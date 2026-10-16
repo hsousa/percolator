@@ -100,6 +100,18 @@ import PercolatorProtocol
         #expect(session.workspace == .worktree(path: external.path, branch: "external", baseRef: nil, owned: false))
     }
 
+    @Test func adoptingADetachedWorktreeStoresNoBranch() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let detached = f.temp.url.appending(path: "detached", directoryHint: .isDirectory)
+        try await Git().run(["worktree", "add", "--detach", detached.path, "HEAD"], in: f.repo)
+        let session = try await f.manager.createSession(SessionCreateParams(
+            projectID: project.id, name: "Detached", workspace: .existingWorktree(path: detached.path)
+        ))
+        #expect(session.workspace == .worktree(path: detached.canonicalized.path, branch: nil, baseRef: nil, owned: false))
+    }
+
     @Test(arguments: [
         WorkspaceRequest.newWorktree(branch: "-f", baseRef: nil),
         WorkspaceRequest.newWorktree(branch: "@{-1}", baseRef: nil),

@@ -20,7 +20,8 @@ public enum Workspace: Codable, Hashable, Sendable {
     /// The project root folder.
     case root
     /// A git worktree. `owned` is true when Percolator created it (and may remove it on archive).
-    case worktree(path: String, branch: String, baseRef: String?, owned: Bool)
+    /// `branch` is nil for a detached HEAD.
+    case worktree(path: String, branch: String?, baseRef: String?, owned: Bool)
 }
 
 public enum SessionStatus: String, Codable, Hashable, Sendable {

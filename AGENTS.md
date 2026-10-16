@@ -27,5 +27,6 @@ swift run --package-path packages/PercolatorCore percolatord          # run the 
 - Swift Testing only (`@Test`, `#expect`); put each test in the lowest package that can host it.
 - Only the daemon touches git, processes, PTYs or the filesystem.
 - IDs are host-qualified (`QualifiedID<Tag>`, wire form `"host:local"`).
+- Persisted and wire models: new fields must be optional (or decoded with `decodeIfPresent` + a default) so older state files and peers still decode. Bump `StateStore.schemaVersion` only for changes older daemons can't read.
 - Commits: `type: description (#issue)` (feat, fix, chore, refactor, test, docs, build). Push to `main` on hsousa/percolator as work lands.
 - Issues: track everything on GitHub (`hsousa/percolator`) so nothing is lost between sessions — use `/percolator:create-issue`. Labels: type (`feature`, `bug`, `scaffolding`, `design`), priority (`P1-high`, `P2-medium`, `P3-low`), `area:*`; epics (`epic`) hold sub-issues; milestone `v1`.

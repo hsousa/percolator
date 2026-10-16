@@ -101,7 +101,7 @@ public actor SessionManager {
             guard let match else {
                 throw ProtocolError(code: .notFound, message: "No worktree of \(project.name) at \(path)")
             }
-            workspace = .worktree(path: target, branch: match.branch ?? "", baseRef: nil, owned: false)
+            workspace = .worktree(path: target, branch: match.branch, baseRef: nil, owned: false)
         }
 
         let timestamp = now()
@@ -125,7 +125,7 @@ public actor SessionManager {
               let project = await store.project(session.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
-        if params.removeWorktree, case let .worktree(path, branch, _, owned) = session.workspace, owned {
+        if params.removeWorktree, case let .worktree(path, branch?, _, owned) = session.workspace, owned {
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
             try await mappingGitErrors {

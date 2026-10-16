@@ -1,0 +1,156 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+@Suite struct SessionManagerTests {
+    @Test func addProjectDetectsGitRootAndIsIdempotent() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let sub = f.repo.appending(path: "Sources", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+
+        let project = try await f.manager.addProject(path: sub.path)
+        #expect(project.path == f.repo.resolvingSymlinksInPath().path)
+        #expect(project.name == "snout")
+        #expect(project.isGitRepository)
+        #expect(project.id.host == ManagerFixture.host)
+        #expect(try await f.manager.addProject(path: f.repo.path) == project)
+        #expect(await f.store.projects.count == 1)
+    }
+
+    @Test func addProjectAcceptsPlainFolders() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let folder = f.temp.url.appending(path: "notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let project = try await f.manager.addProject(path: folder.path)
+        #expect(project.isGitRepository == false)
+    }
+
+    @Test func addProjectRejectsMissingPaths() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        await #expect(throws: ProtocolError.self) { try await f.manager.addProject(path: "/definitely/not/here") }
+    }
+
+    @Test func createsRootSession() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+        #expect(session.workspace == .root)
+        #expect(session.status == .idle)
+        #expect(session.agents.count == 1)
+        #expect(await f.store.session(session.id) == session)
+    }
+
+    @Test func createsWorktreeSessionUsingConfig() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        try #"{"worktrees": {"branchPrefix": "hugo/"}}"#.write(to: f.repo.appending(path: ".percolator.local.json"), atomically: true, encoding: .utf8)
+        let project = try await f.manager.addProject(path: f.repo.path)
+
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: nil))
+        guard case let .worktree(path, branch, baseRef, owned) = session.workspace else {
+            Issue.record("expected a worktree workspace")
+            return
+        }
+        #expect(branch == "hugo/fix-sync")
+        #expect(baseRef == "HEAD")
+        #expect(owned)
+        #expect(path == f.paths.worktreesRoot.appending(path: "snout/fix-sync").resolvingSymlinksInPath().path)
+        #expect(FileManager.default.fileExists(atPath: path + "/README.md"))
+    }
+
+    @Test func rejectsDuplicateWorktreeFolder() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dup", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        await #expect(throws: ProtocolError.self) {
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dup", workspace: .newWorktree(branch: "other", baseRef: nil)))
+        }
+    }
+
+    @Test func adoptsExistingWorktree() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let external = f.temp.url.appending(path: "external-wt", directoryHint: .isDirectory)
+        try await WorktreeService().add(repository: f.repo, path: external, branch: "external", baseRef: "HEAD")
+        let project = try await f.manager.addProject(path: f.repo.path)
+
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "external", workspace: .existingWorktree(path: external.path)))
+        #expect(session.workspace == .worktree(path: external.resolvingSymlinksInPath().path, branch: "external", baseRef: nil, owned: false))
+    }
+
+    @Test func worktreesRequireGit() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let folder = f.temp.url.appending(path: "plain", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let project = try await f.manager.addProject(path: folder.path)
+        await #expect(throws: ProtocolError.self) {
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "x", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        }
+        let defaulted = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "y", workspace: nil))
+        #expect(defaulted.workspace == .root)
+    }
+
+    @Test func archiveRemovesOwnedWorktreeAndBranch() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "temp", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
+
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
+        #expect(archived.status == .archived)
+        #expect(FileManager.default.fileExists(atPath: path) == false)
+        let branches = try await Git().run(["branch", "--list", "temp"], in: f.repo)
+        #expect(branches.isEmpty)
+    }
+
+    @Test func archiveRefusesDirtyWorktreeUnlessForced() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dirty", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
+        try "wip\n".write(toFile: path + "/wip.txt", atomically: true, encoding: .utf8)
+
+        await #expect(throws: ProtocolError(code: .workspaceDirty, message: "dirty has uncommitted changes")) {
+            try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
+        }
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: true))
+        #expect(archived.status == .archived)
+        #expect(FileManager.default.fileExists(atPath: path) == false)
+    }
+
+    @Test func reconcileMarksMissingWorktreesAndResetsRunning() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        var root = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+        root.status = .running
+        try await f.store.save(root)
+        guard case let .worktree(path, _, _, _) = wt.workspace else { Issue.record("expected worktree"); return }
+        try FileManager.default.removeItem(atPath: path)
+
+        try await f.manager.reconcile()
+        #expect(await f.store.session(wt.id)?.status == .missing)
+        #expect(await f.store.session(root.id)?.status == .idle)
+    }
+
+    @Test func mutationsPublishEvents() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let events = await f.hub.subscribe()
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next()?.event == .projectUpserted(project))
+        #expect(await iterator.next()?.event == .sessionUpserted(session))
+    }
+}

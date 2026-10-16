@@ -36,3 +36,11 @@ import Testing
         #expect(String(decoding: data, as: UTF8.self).contains(#""createdAt":"2026-10-14T17:46:40Z""#))
     }
 }
+
+@Test func unknownErrorCodeDecodesAsInternalError() throws {
+    let json = Data(#"{"code":"from-the-future","message":"m"}"#.utf8)
+    let error = try PercolatorJSON.decoder().decode(ProtocolError.self, from: json)
+    #expect(error == ProtocolError(code: .internalError, message: "m"))
+    let known = try PercolatorJSON.encoder().encode(ProtocolError(code: .gitFailed, message: "m"))
+    #expect(String(decoding: known, as: UTF8.self) == #"{"code":"gitFailed","message":"m"}"#)
+}

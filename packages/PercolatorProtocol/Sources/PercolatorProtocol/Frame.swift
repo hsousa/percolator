@@ -70,3 +70,24 @@ extension Envelope {
         self = try PercolatorJSON.decoder().decode(Envelope.self, from: frame.payload)
     }
 }
+
+/// Just an envelope's discriminator and request id, readable even when the rest of the
+/// message is something this build can't decode (unknown method, result kind or event).
+public struct EnvelopeHeader: Sendable, Equatable, Decodable {
+    public var type: String
+    public var id: UInt64?
+
+    public init?(frame: Frame) {
+        guard frame.kind == .control,
+              let header = try? PercolatorJSON.decoder().decode(EnvelopeHeader.self, from: frame.payload) else { return nil }
+        self = header
+    }
+
+    private enum CodingKeys: String, CodingKey { case type, id }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(String.self, forKey: .type)
+        id = try container.decodeIfPresent(UInt64.self, forKey: .id)
+    }
+}

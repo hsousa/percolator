@@ -77,6 +77,12 @@ public struct SessionArchiveParams: Codable, Hashable, Sendable {
 public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringConvertible {
     public enum Code: String, Codable, Hashable, Sendable {
         case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError
+
+        /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
+        public init(from decoder: any Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Code(rawValue: raw) ?? .internalError
+        }
     }
 
     public var code: Code

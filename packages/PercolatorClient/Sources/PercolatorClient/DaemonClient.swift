@@ -85,7 +85,13 @@ public actor DaemonClient {
             do {
                 for try await frame in frames {
                     // A frame or event we can't decode is skipped; only stream errors/EOF end the client.
-                    guard let envelope = try? Envelope(frame: frame) else { continue }
+                    guard let envelope = try? Envelope(frame: frame) else {
+                        // An undecodable response must still fail its request rather than leave it hanging.
+                        if let header = EnvelopeHeader(frame: frame), header.type == "res", let id = header.id {
+                            await self?.fail(id, with: ClientError.unexpectedResponse)
+                        }
+                        continue
+                    }
                     await self?.receive(envelope)
                 }
                 await self?.finishAll(with: ClientError.connectionClosed)

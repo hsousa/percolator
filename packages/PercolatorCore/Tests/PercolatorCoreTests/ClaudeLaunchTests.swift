@@ -145,4 +145,51 @@ import Testing
         #expect(ContinuousClock.now - start < .seconds(10))
         #expect(environment == ShellEnvironment.fallback())
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDetachedHolderOfStdoutDoesNotDefeatTheTimeout() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let pidFile = temp.url.appending(path: "holder.pid").path
+        let shell = try fakeShell(in: temp, body: """
+        perl -e 'use POSIX; setsid(); sleep 60' &
+        echo $! > '\(pidFile)'
+        exit 0
+        """)
+        defer {
+            if let text = try? String(contentsOfFile: pidFile, encoding: .utf8),
+               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) { kill(pid, SIGKILL) }
+        }
+        let start = ContinuousClock.now
+        let environment = await ShellEnvironment(shell: shell, timeout: .milliseconds(500)).environment()
+        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(environment == ShellEnvironment.fallback())
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func concurrentCallsShareOneCapture() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let spawns = temp.url.appending(path: "spawns").path
+        let shell = try fakeShell(in: temp, body: "echo x >> '\(spawns)'; sleep 0.3; eval \"$4\"")
+        let environment = ShellEnvironment(shell: shell)
+        async let a = environment.environment()
+        async let b = environment.environment()
+        async let c = environment.environment()
+        let results = await [a, b, c]
+        #expect(results[0] == results[1] && results[1] == results[2])
+        _ = await environment.environment()
+        let count = try String(contentsOfFile: spawns, encoding: .utf8).split(separator: "\n").count
+        #expect(count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func dropsSeedDerivedVariablesAndTheDumbTerminal() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let shell = try fakeShell(in: temp, body: #"export OLDPWD=/x SHLVL=3 PWD=/y; eval "$4""#)
+        let environment = await ShellEnvironment(shell: shell).capture()
+        for junk in ["PWD", "OLDPWD", "SHLVL", "_"] { #expect(environment?[junk] == nil) }
+        #expect(environment?["TERM"] == "xterm-256color")
+    }
 }

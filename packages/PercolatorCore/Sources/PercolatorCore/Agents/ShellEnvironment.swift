@@ -9,6 +9,7 @@ actor ShellEnvironment {
     private let shell: String
     private let timeout: Duration
     private var cached: [String: String]?
+    private var inFlight: Task<[String: String], Never>?
 
     init(shell: String = ShellEnvironment.loginShell(), timeout: Duration = .seconds(10)) {
         self.shell = shell
@@ -18,8 +19,12 @@ actor ShellEnvironment {
     /// The captured environment, or `fallback()` if the shell failed or took longer than `timeout`.
     func environment() async -> [String: String] {
         if let cached { return cached }
-        let environment = await capture() ?? Self.fallback()
+        if let inFlight { return await inFlight.value }
+        let task = Task { await self.capture() ?? Self.fallback() }
+        inFlight = task
+        let environment = await task.value
         cached = environment
+        inFlight = nil
         return environment
     }
 
@@ -39,21 +44,37 @@ actor ShellEnvironment {
             currentDirectory: URL(fileURLWithPath: home, isDirectory: true)
         )) else { return nil }
         process.closeInput()
+        // Race the read against the deadline: a descendant that outlives the process group kill (a daemonizing
+        // helper started by an rc file) keeps the pipe open, so the output stream alone may never end.
         let timeout = self.timeout
-        let watchdog = Task {
-            try await Task.sleep(for: timeout)
-            await process.terminate(grace: .seconds(1))
+        let (encoded, timedOut) = await withTaskGroup(of: (String?, Bool).self) { group in
+            group.addTask {
+                var encoded: String?
+                for await output in process.output {
+                    guard case let .line(data) = output, let line = String(data: data, encoding: .utf8),
+                          let range = line.range(of: Self.marker) else { continue }
+                    encoded = String(line[range.upperBound...])
+                }
+                return (encoded, false)
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return (nil, !Task.isCancelled)
+            }
+            let first = await group.next() ?? (nil, false)
+            group.cancelAll()
+            return first
         }
-        var encoded: String?
-        for await output in process.output {
-            guard case let .line(data) = output, let line = String(data: data, encoding: .utf8),
-                  let range = line.range(of: Self.marker) else { continue }
-            encoded = String(line[range.upperBound...])
+        if timedOut {
+            await process.terminate(grace: .seconds(1))
+            return nil
         }
         let termination = await process.waitForExit()
-        watchdog.cancel()
         guard termination == .exited(0), let encoded, let data = Data(base64Encoded: encoded) else { return nil }
-        return Self.parse(data)
+        var environment = Self.parse(data)
+        for junk in ["PWD", "OLDPWD", "SHLVL", "_"] { environment[junk] = nil }
+        if environment["TERM"] == nil || environment["TERM"] == seed["TERM"] { environment["TERM"] = "xterm-256color" }
+        return environment
     }
 
     /// Parses `env -0` output: NUL-separated `KEY=value` entries.

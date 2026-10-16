@@ -39,6 +39,18 @@ public struct Welcome: Codable, Hashable, Sendable {
         self.snapshot = snapshot
         self.seq = seq
     }
+
+    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq }
+
+    /// Tolerant: a daemon that predates `seq` decodes as 0, meaning "every event is newer".
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        protocolVersion = try container.decode(Int.self, forKey: .protocolVersion)
+        daemonVersion = try container.decode(String.self, forKey: .daemonVersion)
+        hostID = try container.decode(HostID.self, forKey: .hostID)
+        snapshot = try container.decode(Snapshot.self, forKey: .snapshot)
+        seq = try container.decodeIfPresent(UInt64.self, forKey: .seq) ?? 0
+    }
 }
 
 public struct ProjectAddParams: Codable, Hashable, Sendable {

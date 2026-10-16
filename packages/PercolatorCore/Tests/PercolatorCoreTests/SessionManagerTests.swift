@@ -220,7 +220,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
         let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
-                let root = try await f.store.updateSession(created.id) { $0.status = .running }
+        let root = try await f.store.updateSession(created.id) { $0.status = .running }
         guard case let .worktree(path, _, _, _) = wt.workspace else { Issue.record("expected worktree"); return }
         try FileManager.default.removeItem(atPath: path)
 

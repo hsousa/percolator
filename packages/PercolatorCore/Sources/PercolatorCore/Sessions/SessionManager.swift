@@ -9,6 +9,7 @@ public actor SessionManager {
     private let paths: PercolatorPaths
     private let hostID: HostID
     private let now: @Sendable () -> Date
+    private var busySessions: Set<SessionID> = []
 
     public init(
         store: StateStore,
@@ -112,8 +113,6 @@ public actor SessionManager {
         return session
     }
 
-    private var busySessions: Set<SessionID> = []
-
     /// Claims `id` for one operation; a concurrent one gets `sessionBusy`. Pair with `endOperation(on:)` in a `defer`.
     func beginOperation(on id: SessionID) async throws {
         guard !busySessions.contains(id) else {
@@ -190,6 +189,8 @@ public actor SessionManager {
                 worktreeExists = FileManager.default.fileExists(atPath: path)
             }
             try await store.updateSession(session.id) { [worktreeExists] session in
+                // Re-check against the stored copy: it may have been archived since the snapshot.
+                guard session.status != .archived else { return }
                 if worktreeExists == false {
                     session.status = .missing
                 } else if worktreeExists == true, session.status == .missing {

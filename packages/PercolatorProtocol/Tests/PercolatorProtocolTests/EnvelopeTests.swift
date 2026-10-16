@@ -65,3 +65,11 @@ import Testing
         #expect(throws: DecodingError.self) { try PercolatorJSON.decoder().decode(Envelope.self, from: data) }
     }
 }
+
+@Suite struct WelcomeCompatibilityTests {
+    @Test func welcomeWithoutSeqDecodesAsZero() throws {
+        let json = #"{"protocolVersion":1,"daemonVersion":"0.1.0","hostID":"h","snapshot":{"projects":[],"sessions":[]}}"#
+        let welcome = try PercolatorJSON.decoder().decode(Welcome.self, from: Data(json.utf8))
+        #expect(welcome.seq == 0)
+    }
+}

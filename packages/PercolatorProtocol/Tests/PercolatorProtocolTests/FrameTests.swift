@@ -65,4 +65,37 @@ import Testing
     @Test func dataFrameIsNotAnEnvelope() {
         #expect(throws: FrameError.unexpectedKind(.data)) { try Envelope(frame: Frame(kind: .data, payload: Data())) }
     }
+
+    @Test func decodesEverySplitPointOfTwoFrames() throws {
+        let frames = [Frame(kind: .control, payload: Data("hello".utf8)), Frame(kind: .data, payload: Data(repeating: 7, count: 300))]
+        let wire = try frames.reduce(into: Data()) { $0.append(try FrameCodec.encode($1)) }
+        for split in 0 ... wire.count {
+            var decoder = FrameDecoder()
+            let decoded = try decoder.append(wire.prefix(split)) + decoder.append(wire.dropFirst(split))
+            #expect(decoded == frames)
+            #expect(decoder.bufferedByteCount == 0)
+        }
+    }
+
+    @Test func decodesALargeBatchInOneChunkInOrder() throws {
+        var wire = Data()
+        for i in 0 ..< 50_000 { wire.append(try FrameCodec.encode(Frame(kind: .data, payload: Data([UInt8(i % 251)])))) }
+        var decoder = FrameDecoder()
+        let decoded = try decoder.append(wire)
+        #expect(decoded.count == 50_000)
+        #expect(decoded[49_999].payload == Data([UInt8(49_999 % 251)]))
+        #expect(decoder.bufferedByteCount == 0)
+    }
+
+    @Test func keepsAPartialFrameAcrossCompaction() throws {
+        var decoder = FrameDecoder()
+        let big = Frame(kind: .data, payload: Data(repeating: 1, count: 200_000))
+        let small = Frame(kind: .data, payload: Data([9]))
+        let wire = try FrameCodec.encode(big) + FrameCodec.encode(small) + FrameCodec.encode(big)
+        let cut = wire.count - 1000
+        let first = try decoder.append(wire.prefix(cut))
+        #expect(first == [big, small])
+        #expect(decoder.bufferedByteCount == cut - (try FrameCodec.encode(big).count + FrameCodec.encode(small).count))
+        #expect(try decoder.append(wire.dropFirst(cut)) == [big])
+    }
 }

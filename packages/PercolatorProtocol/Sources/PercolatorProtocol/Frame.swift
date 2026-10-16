@@ -47,20 +47,34 @@ public enum FrameCodec {
 /// Incremental decoder: feed arbitrary chunks, get back every complete frame.
 public struct FrameDecoder: Sendable {
     private var buffer: [UInt8] = []
+    /// Index of the first unconsumed byte; consumed bytes are dropped in bulk, not per frame.
+    private var readIndex = 0
+    private static let compactThreshold = 64 * 1024
 
     public init() {}
+
+    var bufferedByteCount: Int { buffer.count - readIndex }
 
     public mutating func append(_ data: Data) throws -> [Frame] {
         buffer.append(contentsOf: data)
         var frames: [Frame] = []
-        while buffer.count >= 4 {
-            let length = Int(buffer[0]) << 24 | Int(buffer[1]) << 16 | Int(buffer[2]) << 8 | Int(buffer[3])
+        while buffer.count - readIndex >= 4 {
+            let i = readIndex
+            let length = Int(buffer[i]) << 24 | Int(buffer[i + 1]) << 16 | Int(buffer[i + 2]) << 8 | Int(buffer[i + 3])
             guard length >= 1 else { throw FrameError.emptyFrame }
             guard length <= FrameCodec.maxFrameLength else { throw FrameError.frameTooLarge(length) }
-            guard buffer.count >= 4 + length else { break }
-            guard let kind = FrameKind(rawValue: buffer[4]) else { throw FrameError.unknownKind(buffer[4]) }
-            frames.append(Frame(kind: kind, payload: Data(buffer[5 ..< 4 + length])))
-            buffer.removeFirst(4 + length)
+            guard buffer.count - i >= 4 + length else { break }
+            guard let kind = FrameKind(rawValue: buffer[i + 4]) else { throw FrameError.unknownKind(buffer[i + 4]) }
+            frames.append(Frame(kind: kind, payload: Data(buffer[(i + 5) ..< (i + 4 + length)])))
+            readIndex += 4 + length
+        }
+        if readIndex == buffer.count {
+            // A huge frame must not pin its capacity for the connection's life.
+            if buffer.capacity > 1 << 20 { buffer = [] } else { buffer.removeAll(keepingCapacity: true) }
+            readIndex = 0
+        } else if readIndex >= Self.compactThreshold, readIndex * 2 >= buffer.count {
+            buffer.removeFirst(readIndex)
+            readIndex = 0
         }
         return frames
     }

@@ -1,0 +1,39 @@
+{
+  "fill" : {
+    "automatic-gradient" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "Percolator-p.png",
+          "name" : "Percolator-p"
+        },
+        {
+          "glass" : false,
+          "image-name" : "Percolator-dev-grid.png",
+          "name" : "Percolator-dev-grid"
+        },
+        {
+          "glass" : false,
+          "image-name" : "Percolator-background.png",
+          "name" : "Percolator-background"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}

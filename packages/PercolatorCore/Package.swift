@@ -1,0 +1,25 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "PercolatorCore",
+    platforms: [.macOS("27.0")],
+    products: [
+        .library(name: "PercolatorCore", targets: ["PercolatorCore"]),
+        .executable(name: "percolatord", targets: ["percolatord"]),
+    ],
+    dependencies: [
+        .package(path: "../PercolatorProtocol"),
+    ],
+    targets: [
+        .target(
+            name: "PercolatorCore",
+            dependencies: [.product(name: "PercolatorProtocol", package: "PercolatorProtocol")]
+        ),
+        .executableTarget(name: "percolatord", dependencies: ["PercolatorCore"]),
+        .testTarget(
+            name: "PercolatorCoreTests",
+            dependencies: ["PercolatorCore", .product(name: "PercolatorProtocol", package: "PercolatorProtocol")]
+        ),
+    ]
+)

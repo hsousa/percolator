@@ -1,0 +1,36 @@
+import Foundation
+import PercolatorProtocol
+
+/// Everything Percolator stores on disk lives under `root` (`~/.percolator`, or `$PERCOLATOR_HOME`).
+public struct PercolatorPaths: Sendable, Equatable {
+    public let root: URL
+
+    public init(root: URL) {
+        self.root = root
+    }
+
+    public static func `default`(environment: [String: String] = ProcessInfo.processInfo.environment) -> PercolatorPaths {
+        if let override = environment["PERCOLATOR_HOME"], !override.isEmpty {
+            return PercolatorPaths(root: URL(fileURLWithPath: override, isDirectory: true))
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return PercolatorPaths(root: home.appending(path: ".percolator", directoryHint: .isDirectory))
+    }
+
+    public var configFile: URL { root.appending(path: "config.json") }
+    public var socket: URL { root.appending(path: "daemon.sock") }
+    public var hostFile: URL { root.appending(path: "host.json") }
+    public var projectsRoot: URL { root.appending(path: "projects", directoryHint: .isDirectory) }
+    public var worktreesRoot: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
+    public var logsRoot: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
+
+    public func projectDirectory(_ id: ProjectID) -> URL {
+        projectsRoot.appending(path: id.local, directoryHint: .isDirectory)
+    }
+
+    public func createDirectories() throws {
+        for directory in [root, projectsRoot, worktreesRoot, logsRoot] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+    }
+}

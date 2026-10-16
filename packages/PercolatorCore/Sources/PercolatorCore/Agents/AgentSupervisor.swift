@@ -1,0 +1,196 @@
+import Foundation
+import os
+import PercolatorProtocol
+
+/// Owns every agent's `AgentRunner`: starts turns with the right launch configuration, keeps sessions in
+/// the store in step with what runners report, and stops agents on archive and shutdown.
+/// Agent output goes to `hub`; session state goes through `StateStore`, which alone publishes state events.
+actor AgentSupervisor {
+    typealias EnvironmentProvider = @Sendable () async -> [String: String]
+
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
+
+    let hub = ConversationHub()
+    private let store: StateStore
+    private let configs: ProjectConfigs
+    private let environment: EnvironmentProvider
+    private let now: @Sendable () -> Date
+    private var runners: [AgentID: AgentRunner] = [:]
+    private var shuttingDown = false
+
+    init(store: StateStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.store = store
+        self.configs = configs
+        self.environment = environment
+        self.now = now
+    }
+
+    /// Sends `text` to `agentID`, launching Claude if needed. Returns once the prompt is written.
+    /// `SessionManager.prompt` calls this under the session's operation guard.
+    func startTurn(_ text: String, agent agentID: AgentID, in session: Session, project: Project) async throws {
+        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
+        guard let agent = session.agents.first(where: { $0.id == agentID }) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
+        }
+        let config = await configs.config(for: project)
+        let shell = await environment()
+        let agentEnvironment = ClaudeLaunch.environment(base: shell, config: config)
+        let workspace = Self.workspace(of: session, in: project)
+        loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
+
+        let claudeSessionID = agent.claudeSessionID ?? UUID().uuidString.lowercased()
+        if agent.claudeSessionID == nil {
+            // On disk before Claude starts, so even a crash right after launch knows what to resume.
+            try await store.updateSession(session.id) { session in
+                guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                session.agents[index].claudeSessionID = claudeSessionID
+            }
+        }
+        let launch: AgentRunner.Launcher = {
+            guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
+                throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
+            }
+            let resume = ClaudeTranscripts.find(sessionID: claudeSessionID, workspace: workspace, environment: agentEnvironment) != nil
+            return ClaudeLaunch.configuration(
+                binary: binary, claudeSessionID: claudeSessionID, resume: resume, config: config,
+                projectPath: project.path, workspace: workspace, baseEnvironment: shell
+            )
+        }
+        do {
+            try await runner(for: agentID, in: session.id).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
+        } catch let error as ProtocolError where error.code == .launchFailed {
+            let exit = AgentExit(reason: .launchFailed, message: error.message, at: now())
+            _ = try? await store.updateSession(session.id) { session in
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                session.status = .stopped
+                session.agents[index].lastExit = exit
+            }
+            throw error
+        }
+    }
+
+    func interrupt(_ agentID: AgentID) async throws {
+        guard await store.session(containingAgent: agentID) != nil else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
+        }
+        await runners[agentID]?.interrupt()
+    }
+
+    func respond(to requestID: String, from agentID: AgentID, with decision: PermissionDecision) async throws {
+        guard let runner = runners[agentID] else {
+            throw ProtocolError(code: .notFound, message: "No pending request \(requestID)")
+        }
+        try await runner.respond(to: requestID, with: decision)
+    }
+
+    /// Stops these agents' processes and waits for each to exit (archive).
+    func stop(_ agentIDs: [AgentID]) async {
+        for id in agentIDs {
+            await runners[id]?.stop()
+        }
+    }
+
+    /// Stops every agent without recording anything, so turns in flight stay `running` on disk and the
+    /// next start's reconcile marks them interrupted, exactly as after a crash.
+    func shutdown() async {
+        shuttingDown = true
+        let all = Array(runners.values)
+        await withTaskGroup(of: Void.self) { group in
+            for runner in all {
+                group.addTask { await runner.stop() }
+            }
+        }
+    }
+
+    func conversation(of agentID: AgentID) -> Conversation {
+        hub.conversation(agentID)
+    }
+
+    func isProcessRunning(_ agentID: AgentID) async -> Bool {
+        await runners[agentID]?.isProcessRunning ?? false
+    }
+
+    // MARK: Internals
+
+    private func runner(for agentID: AgentID, in sessionID: SessionID) -> AgentRunner {
+        if let runner = runners[agentID] { return runner }
+        let runner = AgentRunner(agentID: agentID, hub: hub, now: now) { [weak self] update in
+            await self?.record(update, agent: agentID, session: sessionID)
+        }
+        runners[agentID] = runner
+        return runner
+    }
+
+    private func record(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
+        guard !shuttingDown else { return }
+        let timestamp = now()
+        do {
+            try await store.updateSession(sessionID) { session in
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                switch update {
+                case .turnStarted:
+                    session.status = .running
+                    session.agents[index].lastExit = nil
+                    session.lastActivityAt = timestamp
+                case .waitingForUser:
+                    session.status = .waiting
+                case .resumed:
+                    if session.status == .waiting { session.status = .running }
+                case .turnEnded:
+                    session.status = .idle
+                    session.lastActivityAt = timestamp
+                case .sessionIdentified(let id):
+                    let current = session.agents[index].claudeSessionID
+                    guard current != id else { return }
+                    if let current { session.agents[index].previousClaudeSessionIDs.append(current) }
+                    session.agents[index].claudeSessionID = id
+                case .exited(let exit?):
+                    session.status = .stopped
+                    session.agents[index].lastExit = exit
+                case .exited(nil):
+                    if session.status == .running || session.status == .waiting { session.status = .idle }
+                }
+            }
+        } catch {
+            Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Seeds the hub with the agent's conversation from Claude's transcript, once per daemon run.
+    private func loadConversation(of agent: Agent, workspace: URL, environment: [String: String]) {
+        guard !hub.isLoaded(agent.id) else { return }
+        var conversation = Conversation()
+        if let id = agent.claudeSessionID, let url = ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment) {
+            var adapter = ClaudeAdapter(mode: .transcript)
+            for line in Self.readTail(of: url).split(separator: 0x0A) {
+                for case let .event(event) in adapter.decode(Data(line)) {
+                    conversation.apply(event)
+                }
+            }
+        }
+        hub.seed(agent.id, with: conversation)
+    }
+
+    /// Transcripts bigger than this are read from the end; older history is left out of the rebuilt view.
+    static let transcriptReadLimit = 32 * 1024 * 1024
+
+    /// The last `limit` bytes of `url`, starting at a line boundary.
+    static func readTail(of url: URL, limit: Int = transcriptReadLimit) -> Data {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return Data() }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return Data() }
+        let start = size > UInt64(limit) ? size - UInt64(limit) : 0
+        guard (try? handle.seek(toOffset: start)) != nil, var data = try? handle.readToEnd() else { return Data() }
+        if start > 0, let newline = data.firstIndex(of: 0x0A) {
+            data = Data(data[data.index(after: newline)...])
+        }
+        return data
+    }
+
+    static func workspace(of session: Session, in project: Project) -> URL {
+        switch session.workspace {
+        case .root: URL(fileURLWithPath: project.path, isDirectory: true)
+        case let .worktree(path, _, _, _): URL(fileURLWithPath: path, isDirectory: true)
+        }
+    }
+}

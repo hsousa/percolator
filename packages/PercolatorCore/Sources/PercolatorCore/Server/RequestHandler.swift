@@ -10,12 +10,14 @@ public protocol RequestHandling: Sendable {
 public struct RequestHandler: RequestHandling {
     let manager: SessionManager
     let store: StateStore
+    let agents: AgentSupervisor
     let hostID: HostID
     let daemonVersion: String
 
-    public init(manager: SessionManager, store: StateStore, hostID: HostID, daemonVersion: String) {
+    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, hostID: HostID, daemonVersion: String) {
         self.manager = manager
         self.store = store
+        self.agents = agents
         self.hostID = hostID
         self.daemonVersion = daemonVersion
     }
@@ -44,8 +46,18 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.createSession(params))
             case .sessionArchive(let params):
                 return .session(try await manager.archiveSession(params))
-            case .agentPrompt, .agentInterrupt, .agentRespond, .agentSubscribe, .agentUnsubscribe:
-                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not supported yet"))
+            case .agentPrompt(let params):
+                try await manager.prompt(params)
+                return .accepted
+            case .agentInterrupt(let target):
+                try await agents.interrupt(target.agentID)
+                return .accepted
+            case .agentRespond(let params):
+                try await agents.respond(to: params.requestID, from: params.agentID, with: params.decision)
+                return .accepted
+            case .agentSubscribe, .agentUnsubscribe:
+                // Connection-scoped; DaemonServer handles these itself (Task 9).
+                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             }
         } catch let error as ProtocolError {
             return .failure(error)

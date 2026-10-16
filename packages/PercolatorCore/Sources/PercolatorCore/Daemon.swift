@@ -49,6 +49,7 @@ public final class Daemon: Sendable {
     public let paths: PercolatorPaths
     public let hostID: HostID
     private let manager: SessionManager
+    private let agents: AgentSupervisor
     private let server: DaemonServer
     private let instanceLock: SingleInstanceLock
 
@@ -61,15 +62,22 @@ public final class Daemon: Sendable {
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub)
         try await store.load()
+        let shell = ShellEnvironment()
+        let agents = AgentSupervisor(
+            store: store,
+            configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
+            environment: { await shell.environment() }
+        )
         let manager = SessionManager(
-            store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths),
+            store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             paths: paths, hostID: hostID
         )
-        let handler = RequestHandler(manager: manager, store: store, hostID: hostID, daemonVersion: version)
+        let handler = RequestHandler(manager: manager, store: store, agents: agents, hostID: hostID, daemonVersion: version)
         self.instanceLock = instanceLock
         self.paths = paths
         self.hostID = hostID
         self.manager = manager
+        self.agents = agents
         self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub)
     }
 

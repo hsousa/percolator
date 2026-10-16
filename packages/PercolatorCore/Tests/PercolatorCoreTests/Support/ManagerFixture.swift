@@ -7,22 +7,77 @@ struct ManagerFixture {
     let paths: PercolatorPaths
     let store: StateStore
     let hub: EventHub
+    let agents: AgentSupervisor
     let manager: SessionManager
     let repo: URL
+    let fake: FakeClaude
+    /// The agents' `CLAUDE_CONFIG_DIR`; Claude keeps transcripts under `projects/` here.
+    let claudeHome: URL
 
     static let host = HostID(rawValue: "test")
+    static let now = Date(timeIntervalSince1970: 1_792_000_000)
 
     static func make() async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
+        let fake = try FakeClaude.make(in: temp.url)
+        let claudeHome = temp.url.appending(path: "claude-home", directoryHint: .isDirectory)
+        try writeConfig(paths: paths, fake: fake, claudeHome: claudeHome)
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub)
+        let home = temp.url.path
+        let agents = AgentSupervisor(
+            store: store,
+            configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
+            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },
+            now: { now }
+        )
         let manager = SessionManager(
-            store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths),
-            paths: paths, hostID: host, now: { Date(timeIntervalSince1970: 1_792_000_000) }
+            store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
+            paths: paths, hostID: host, now: { now }
         )
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
-        return ManagerFixture(temp: temp, paths: paths, store: store, hub: hub, manager: manager, repo: repo)
+        return ManagerFixture(
+            temp: temp, paths: paths, store: store, hub: hub, agents: agents, manager: manager,
+            repo: repo, fake: fake, claudeHome: claudeHome
+        )
+    }
+
+    /// A global config that points agents at the fake `claude` (global config is a trusted layer).
+    static func writeConfig(paths: PercolatorPaths, fake: FakeClaude, claudeHome: URL, binaryPath: String? = nil) throws {
+        let json = #"""
+        {"claude": {"binaryPath": "\#(binaryPath ?? fake.executable.path)"},
+         "env": {"FAKE_CLAUDE_DIR": "\#(fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(claudeHome.path)"}}
+        """#
+        try json.write(to: paths.configFile, atomically: true, encoding: .utf8)
+    }
+
+    /// A root session in `repo`, ready for prompts.
+    func rootSession(named name: String = "main") async throws -> Session {
+        let project = try await manager.addProject(path: repo.path)
+        return try await manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root))
+    }
+
+    /// Where Claude would keep `claudeSessionID`'s transcript for a session working in `repo`.
+    func transcriptURL(for claudeSessionID: String) -> URL {
+        claudeHome.appending(path: "projects", directoryHint: .isDirectory)
+            .appending(path: ClaudeTranscripts.folderName(forWorkspace: repo), directoryHint: .isDirectory)
+            .appending(path: "\(claudeSessionID).jsonl")
+    }
+}
+
+extension AsyncStream<SequencedEvent>.Iterator {
+    /// The statuses session `id` moves through after `initial` (repeats collapsed), up to and including `stop`.
+    mutating func statuses(of id: SessionID, from initial: SessionStatus, until stop: SessionStatus) async -> [SessionStatus] {
+        var seen: [SessionStatus] = []
+        var last = initial
+        while let event = await next() {
+            guard case let .sessionUpserted(session) = event.event, session.id == id, session.status != last else { continue }
+            last = session.status
+            seen.append(session.status)
+            if session.status == stop { break }
+        }
+        return seen
     }
 }

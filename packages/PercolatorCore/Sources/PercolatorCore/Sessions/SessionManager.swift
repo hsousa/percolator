@@ -5,23 +5,26 @@ import PercolatorProtocol
 public actor SessionManager {
     private let store: StateStore
     private let worktrees: WorktreeService
-    private let configLoader: ConfigLoader
+    private let configs: ProjectConfigs
+    private let agents: AgentSupervisor
     private let paths: PercolatorPaths
     private let hostID: HostID
     private let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
 
-    public init(
+    init(
         store: StateStore,
         worktrees: WorktreeService,
         configLoader: ConfigLoader,
+        agents: AgentSupervisor,
         paths: PercolatorPaths,
         hostID: HostID,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.store = store
         self.worktrees = worktrees
-        self.configLoader = configLoader
+        self.configs = ProjectConfigs(loader: configLoader, worktrees: worktrees)
+        self.agents = agents
         self.paths = paths
         self.hostID = hostID
         self.now = now
@@ -53,7 +56,7 @@ public actor SessionManager {
             throw ProtocolError(code: .invalidRequest, message: "Session name is empty")
         }
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
-        let config = await config(for: project)
+        let config = await configs.config(for: project)
         let useRoot = config.defaultWorkspace == .root || !project.isGitRepository
         let request = params.workspace ?? (useRoot ? .root : .newWorktree(branch: nil, baseRef: nil))
 
@@ -135,6 +138,8 @@ public actor SessionManager {
         defer { endOperation(on: session.id) }
         // Already archived: nothing to do, and no git checks that could fail on a gone worktree.
         if let current = await store.session(session.id), current.status == .archived { return current }
+        // Agents first: nothing may keep editing the workspace while it is archived or removed.
+        await agents.stop(session.agents.map(\.id))
         if params.removeWorktree, case let .worktree(path, branch?, _, owned) = session.workspace, owned {
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
@@ -161,13 +166,29 @@ public actor SessionManager {
         }
     }
 
-    /// The project's resolved config; the local layer is trusted only when git doesn't track it (#26).
-    private func config(for project: Project) async -> ResolvedConfig {
-        guard project.isGitRepository else { return configLoader.load(repositoryRoot: nil).config }
-        let root = URL(fileURLWithPath: project.path, isDirectory: true)
-        let local = root.appending(path: ConfigLoader.localFileName)
-        let trusted = FileManager.default.fileExists(atPath: local.path) ? !(await worktrees.isTracked(local, repository: root)) : false
-        return configLoader.load(repositoryRoot: root, trustsLocalLayer: trusted).config
+    /// Starts a turn on `params.agentID`. Returns once Claude has the prompt; progress arrives as events.
+    public func prompt(_ params: AgentPromptParams) async throws {
+        guard !params.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ProtocolError(code: .invalidRequest, message: "The prompt is empty")
+        }
+        guard let session = await store.session(containingAgent: params.agentID) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
+        }
+        try await beginOperation(on: session.id)
+        defer { endOperation(on: session.id) }
+        // Re-read under the guard: an archive may have completed since the lookup.
+        guard let current = await store.session(session.id), let project = await store.project(current.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
+        }
+        switch current.status {
+        case .archived:
+            throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
+        case .missing:
+            throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
+        default:
+            break
+        }
+        try await agents.startTurn(params.text, agent: params.agentID, in: current, project: project)
     }
 
     /// Surfaces git failures (and launch failures such as a missing working directory) as the protocol's `gitFailed` domain error.

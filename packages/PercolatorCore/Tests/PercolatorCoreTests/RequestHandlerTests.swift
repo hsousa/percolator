@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 @Suite struct RequestHandlerTests {
     func handler(_ f: ManagerFixture) -> RequestHandler {
-        RequestHandler(manager: f.manager, store: f.store, hostID: ManagerFixture.host, daemonVersion: "test")
+        RequestHandler(manager: f.manager, store: f.store, agents: f.agents, hostID: ManagerFixture.host, daemonVersion: "test")
     }
 
     @Test func helloReturnsWelcomeWithSnapshot() async throws {
@@ -51,5 +51,26 @@ import PercolatorProtocol
             Issue.record("expected session"); return
         }
         #expect(archived.status == .archived)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func routesAgentRequests() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        let h = handler(f)
+        try f.fake.enqueue(FakeLine.textTurn(reply: "ok"))
+        #expect(await h.handle(.agentPrompt(AgentPromptParams(agentID: agent, text: "hi"))) == .accepted)
+        #expect(await h.handle(.agentInterrupt(AgentTarget(agentID: agent))) == .accepted)
+        guard case let .failure(noRequest) = await h.handle(.agentRespond(AgentRespondParams(agentID: agent, requestID: "nope", decision: .allow))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(noRequest.code == .notFound)
+        guard case let .failure(noAgent) = await h.handle(.agentInterrupt(AgentTarget(agentID: AgentID(host: ManagerFixture.host, local: "nope")))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(noAgent.code == .notFound)
+        await f.agents.stop([agent])
     }
 }

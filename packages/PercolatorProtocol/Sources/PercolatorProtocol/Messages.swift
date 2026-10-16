@@ -91,7 +91,7 @@ public struct SessionArchiveParams: Codable, Hashable, Sendable {
 
 public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringConvertible {
     public enum Code: String, Codable, Hashable, Sendable {
-        case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError, sessionBusy
+        case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError, sessionBusy, launchFailed
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {
@@ -109,4 +109,54 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
     }
 
     public var description: String { "\(code.rawValue): \(message)" }
+}
+
+public struct AgentPromptParams: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var text: String
+
+    public init(agentID: AgentID, text: String) {
+        self.agentID = agentID
+        self.text = text
+    }
+}
+
+/// Params for requests that only name an agent (`agent.interrupt`, `agent.subscribe`, `agent.unsubscribe`).
+public struct AgentTarget: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public init(agentID: AgentID) { self.agentID = agentID }
+}
+
+/// The user's answer to a `PermissionRequest`.
+public enum PermissionDecision: Codable, Hashable, Sendable {
+    case allow
+    case deny(message: String?)
+    /// Answers to an `AskUserQuestion` request, keyed by question text; the value is the chosen label
+    /// (several labels joined with ", " for multi-select).
+    case answer([String: String])
+}
+
+public struct AgentRespondParams: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var requestID: String
+    public var decision: PermissionDecision
+
+    public init(agentID: AgentID, requestID: String, decision: PermissionDecision) {
+        self.agentID = agentID
+        self.requestID = requestID
+        self.decision = decision
+    }
+}
+
+/// An agent's conversation as of stream position `seq`; the stream continues with `seq + 1`.
+public struct ConversationSnapshot: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var conversation: Conversation
+    public var seq: UInt64
+
+    public init(agentID: AgentID, conversation: Conversation, seq: UInt64) {
+        self.agentID = agentID
+        self.conversation = conversation
+        self.seq = seq
+    }
 }

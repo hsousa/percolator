@@ -5,6 +5,11 @@ public enum Request: Sendable, Equatable {
     case projectAdd(ProjectAddParams)
     case sessionCreate(SessionCreateParams)
     case sessionArchive(SessionArchiveParams)
+    case agentPrompt(AgentPromptParams)
+    case agentInterrupt(AgentTarget)
+    case agentRespond(AgentRespondParams)
+    case agentSubscribe(AgentTarget)
+    case agentUnsubscribe(AgentTarget)
 
     public var method: String {
         switch self {
@@ -12,6 +17,11 @@ public enum Request: Sendable, Equatable {
         case .projectAdd: "project.add"
         case .sessionCreate: "session.create"
         case .sessionArchive: "session.archive"
+        case .agentPrompt: "agent.prompt"
+        case .agentInterrupt: "agent.interrupt"
+        case .agentRespond: "agent.respond"
+        case .agentSubscribe: "agent.subscribe"
+        case .agentUnsubscribe: "agent.unsubscribe"
         }
     }
 
@@ -21,6 +31,11 @@ public enum Request: Sendable, Equatable {
         case .projectAdd(let params): try container.encode(params, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionArchive(let params): try container.encode(params, forKey: key)
+        case .agentPrompt(let params): try container.encode(params, forKey: key)
+        case .agentInterrupt(let params): try container.encode(params, forKey: key)
+        case .agentRespond(let params): try container.encode(params, forKey: key)
+        case .agentSubscribe(let params): try container.encode(params, forKey: key)
+        case .agentUnsubscribe(let params): try container.encode(params, forKey: key)
         }
     }
 
@@ -30,6 +45,11 @@ public enum Request: Sendable, Equatable {
         case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
+        case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
+        case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
+        case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))
+        case "agent.subscribe": .agentSubscribe(try container.decode(AgentTarget.self, forKey: key))
+        case "agent.unsubscribe": .agentUnsubscribe(try container.decode(AgentTarget.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
         }
     }
@@ -39,6 +59,9 @@ public enum Response: Sendable, Equatable {
     case welcome(Welcome)
     case project(Project)
     case session(Session)
+    /// The request was accepted; its effects arrive as events.
+    case accepted
+    case conversation(ConversationSnapshot)
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -52,6 +75,11 @@ public enum Response: Sendable, Equatable {
         case .session(let value):
             try container.encode("session", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .accepted:
+            try container.encode("accepted", forKey: kindKey)
+        case .conversation(let value):
+            try container.encode("conversation", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -62,6 +90,8 @@ public enum Response: Sendable, Equatable {
         case "welcome": .welcome(try container.decode(Welcome.self, forKey: key))
         case "project": .project(try container.decode(Project.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
+        case "accepted": .accepted
+        case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }
     }
@@ -109,11 +139,13 @@ public enum Envelope: Sendable, Equatable {
     case request(id: UInt64, Request)
     case response(id: UInt64, Response)
     case event(SequencedEvent)
+    /// One event in an agent's conversation stream, sent to connections subscribed to that agent.
+    case stream(AgentStreamEvent)
 }
 
 extension Envelope: Codable {
     private enum CodingKeys: String, CodingKey {
-        case type, id, seq, method, params, ok, result, error, event, payload
+        case type, id, seq, method, params, ok, result, error, event, payload, agent
     }
 
     private enum ResultKeys: String, CodingKey {
@@ -141,6 +173,12 @@ extension Envelope: Codable {
             let seq = try container.decode(UInt64.self, forKey: .seq)
             let name = try container.decode(String.self, forKey: .event)
             self = .event(SequencedEvent(seq: seq, event: try Event.decode(name: name, from: container, key: .payload)))
+        case "stream":
+            self = .stream(AgentStreamEvent(
+                agentID: try container.decode(AgentID.self, forKey: .agent),
+                seq: try container.decode(UInt64.self, forKey: .seq),
+                event: try container.decode(AgentEvent.self, forKey: .payload)
+            ))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown envelope type \(type)")
         }
@@ -170,6 +208,11 @@ extension Envelope: Codable {
             try container.encode(sequenced.seq, forKey: .seq)
             try container.encode(sequenced.event.name, forKey: .event)
             try sequenced.event.encodePayload(into: &container, key: .payload)
+        case let .stream(streamed):
+            try container.encode("stream", forKey: .type)
+            try container.encode(streamed.agentID, forKey: .agent)
+            try container.encode(streamed.seq, forKey: .seq)
+            try container.encode(streamed.event, forKey: .payload)
         }
     }
 }

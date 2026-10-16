@@ -44,6 +44,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.createSession(params))
             case .sessionArchive(let params):
                 return .session(try await manager.archiveSession(params))
+            case .agentPrompt, .agentInterrupt, .agentRespond, .agentSubscribe, .agentUnsubscribe:
+                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not supported yet"))
             }
         } catch let error as ProtocolError {
             return .failure(error)

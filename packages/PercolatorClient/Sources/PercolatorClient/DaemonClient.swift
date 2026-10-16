@@ -15,6 +15,7 @@ public actor DaemonClient {
     private var readerTask: Task<Void, Never>?
     private var closed = false
     private let eventsContinuation: AsyncStream<SequencedEvent>.Continuation
+    private var agentStreams: [AgentID: AsyncStream<AgentStreamEvent>.Continuation] = [:]
     public nonisolated let events: AsyncStream<SequencedEvent>
 
     /// Events that may queue unread before the client gives up and closes.
@@ -81,6 +82,49 @@ public actor DaemonClient {
         }
     }
 
+    /// Starts following `agent`'s conversation: its current state, then every later event in order.
+    /// The stream ends on `unsubscribe`, when the connection closes, or when the consumer falls more than
+    /// `capacity` events behind (resubscribe to resync). Subscribing again replaces the previous stream.
+    public func subscribe(agent: AgentID, capacity: Int = DaemonClient.defaultEventCapacity) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
+        precondition(capacity > 0, "capacity must be positive")
+        if closed { throw ClientError.connectionClosed }
+        let (stream, continuation) = AsyncStream.makeStream(of: AgentStreamEvent.self, bufferingPolicy: .bufferingOldest(capacity))
+        // Registered before the request so events sent right after the response are never missed.
+        agentStreams.updateValue(continuation, forKey: agent)?.finish()
+        let response: Response
+        do {
+            response = try await request(.agentSubscribe(AgentTarget(agentID: agent)))
+        } catch {
+            finishStream(agent, continuation)
+            throw error
+        }
+        switch response {
+        case .conversation(let snapshot):
+            return (snapshot, stream)
+        case .failure(let error):
+            finishStream(agent, continuation)
+            throw error
+        default:
+            finishStream(agent, continuation)
+            throw ClientError.unexpectedResponse
+        }
+    }
+
+    public func unsubscribe(agent: AgentID) async throws {
+        agentStreams.removeValue(forKey: agent)?.finish()
+        if case let .failure(error) = try await request(.agentUnsubscribe(AgentTarget(agentID: agent))) {
+            throw error
+        }
+    }
+
+    /// Ends `continuation`'s stream, and forgets it unless a newer subscription has replaced it.
+    private func finishStream(_ agent: AgentID, _ continuation: AsyncStream<AgentStreamEvent>.Continuation) {
+        continuation.finish()
+        if let current = agentStreams[agent], current == continuation {
+            agentStreams[agent] = nil
+        }
+    }
+
     public func close() {
         finishAll(with: ClientError.connectionClosed)
     }
@@ -116,6 +160,12 @@ public actor DaemonClient {
                 // The consumer fell behind; better to drop the connection and resync than show stale state.
                 finishAll(with: ClientError.eventBufferOverflow)
             }
+        case let .stream(event):
+            guard let continuation = agentStreams[event.agentID] else { break }
+            if case .dropped = continuation.yield(event) {
+                // This consumer fell behind; end its stream so it resubscribes from a fresh snapshot.
+                finishStream(event.agentID, continuation)
+            }
         case .request:
             break
         }
@@ -135,5 +185,10 @@ public actor DaemonClient {
             continuation.resume(throwing: error)
         }
         eventsContinuation.finish()
+        let streams = agentStreams.values
+        agentStreams.removeAll()
+        for continuation in streams {
+            continuation.finish()
+        }
     }
 }

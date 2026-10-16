@@ -28,17 +28,46 @@ public enum SessionStatus: String, Codable, Hashable, Sendable {
     case creating, idle, running, waiting, stopped, archived, missing
 }
 
+public struct AgentExit: Codable, Hashable, Sendable {
+    public enum Reason: String, Codable, Hashable, Sendable {
+        /// The agent process exited on its own mid-turn or with a failure status.
+        case crashed
+        /// The agent process couldn't be started.
+        case launchFailed
+        /// percolatord stopped (quit, crash or upgrade) while a turn was in flight.
+        case daemonRestart
+
+        /// Tolerant: a reason from a newer peer decodes as `crashed`.
+        public init(from decoder: any Decoder) throws {
+            self = Reason(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .crashed
+        }
+    }
+
+    public var reason: Reason
+    public var message: String?
+    public var at: Date
+
+    public init(reason: Reason, message: String?, at: Date) {
+        self.reason = reason
+        self.message = message
+        self.at = at
+    }
+}
+
 public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var id: AgentID
     /// The Claude Code session currently backing this agent (nil until the first prompt).
     public var claudeSessionID: String?
     /// Earlier Claude session IDs (produced by /clear, fork, rewind), oldest first.
     public var previousClaudeSessionIDs: [String]
+    /// Set when the last turn ended abnormally; nil after a normal turn.
+    public var lastExit: AgentExit?
 
-    public init(id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String]) {
+    public init(id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil) {
         self.id = id
         self.claudeSessionID = claudeSessionID
         self.previousClaudeSessionIDs = previousClaudeSessionIDs
+        self.lastExit = lastExit
     }
 }
 

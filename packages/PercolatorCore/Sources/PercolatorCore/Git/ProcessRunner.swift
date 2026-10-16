@@ -37,7 +37,7 @@ public struct ProcessRunner: CommandRunning {
             exit.finish()
         }
         do {
-            try process.run()
+            try SpawnGate.withLock { try process.run() }
         } catch {
             exit.finish()
             throw error

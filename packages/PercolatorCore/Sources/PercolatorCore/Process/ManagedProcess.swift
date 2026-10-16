@@ -95,14 +95,8 @@ final class ManagedProcess: Sendable {
     /// Signals reset to their default action in the child.
     private static let resetSignals: [Int32] = [SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGCHLD, SIGUSR1, SIGUSR2]
 
-    private struct ExitState {
-        var termination: Termination?
-        /// Set once the process group is known to be empty; after that its id may be reused, so it is never signalled again.
-        var groupGone = false
-        var waiters: [CheckedContinuation<Termination, Never>] = []
-    }
-
-    let pid: pid_t
+    let group: ProcessGroup
+    var pid: pid_t { group.pid }
     /// stdout, one element per line. Finishes when the child (and anything it spawned) closes stdout.
     let output: AsyncStream<ProcessOutput>
     private let input: Mutex<Int32>
@@ -110,12 +104,9 @@ final class ManagedProcess: Sendable {
     private let stderrDrained = Mutex(false)
     /// Serialises writers; held for a whole write but never by `closeInput`, so closing can't wait on a stuck writer.
     private let writeGate = Mutex(())
-    private let exitState = Mutex(ExitState())
-    private let registry: ProcessGroupRegistry
 
-    private init(pid: pid_t, input: Int32, output: AsyncStream<ProcessOutput>, registry: ProcessGroupRegistry) {
-        self.registry = registry
-        self.pid = pid
+    private init(group: ProcessGroup, input: Int32, output: AsyncStream<ProcessOutput>) {
+        self.group = group
         self.input = Mutex(input)
         self.output = output
     }
@@ -124,51 +115,83 @@ final class ManagedProcess: Sendable {
         closeInput()
     }
 
-    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, registry: ProcessGroupRegistry = .shared) throws -> ManagedProcess {
-        var inPipe: [Int32] = [-1, -1]
-        var outPipe: [Int32] = [-1, -1]
-        var errPipe: [Int32] = [-1, -1]
-        guard pipe(&inPipe) == 0 else { throw ManagedProcessError.spawnFailed(errno: errno) }
-        guard pipe(&outPipe) == 0 else {
-            let code = errno
-            [inPipe[0], inPipe[1]].forEach { close($0) }
-            throw ManagedProcessError.spawnFailed(errno: code)
-        }
-        guard pipe(&errPipe) == 0 else {
-            let code = errno
-            [inPipe[0], inPipe[1], outPipe[0], outPipe[1]].forEach { close($0) }
-            throw ManagedProcessError.spawnFailed(errno: code)
-        }
-        // No end may leak into children spawned concurrently (git, other agents): a leaked read end of stdin
-        // would keep the pipe open after our child exits. The dup2 file actions make the child's own copies inheritable.
-        for fd in inPipe + outPipe + errPipe {
-            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-        }
-        // Writing after the child exits must fail with EPIPE, not raise SIGPIPE.
-        _ = fcntl(inPipe[1], F_SETNOSIGPIPE, 1)
-        // Non-blocking so a child that stops reading stdin can't wedge a writer inside write(2).
-        _ = fcntl(inPipe[1], F_SETFL, fcntl(inPipe[1], F_GETFL) | O_NONBLOCK)
+    /// The six descriptors of the three stdio pipes. The child gets `inRead`, `outWrite` and `errWrite`.
+    private struct Pipes {
+        var inRead: Int32 = -1, inWrite: Int32 = -1
+        var outRead: Int32 = -1, outWrite: Int32 = -1
+        var errRead: Int32 = -1, errWrite: Int32 = -1
 
+        var childEnds: [Int32] { [inRead, outWrite, errWrite] }
+        var parentEnds: [Int32] { [inWrite, outRead, errRead] }
+        var all: [Int32] { childEnds + parentEnds }
+    }
+
+    private static func check(_ rc: Int32) throws {
+        if rc != 0 { throw ManagedProcessError.spawnFailed(errno: rc) }
+    }
+
+    /// For calls that return -1 and set errno (pipe, fcntl).
+    @discardableResult
+    private static func checkSystem(_ rc: Int32) throws -> Int32 {
+        if rc == -1 { throw ManagedProcessError.spawnFailed(errno: errno) }
+        return rc
+    }
+
+    /// Creates the pipes and marks every end CLOEXEC under `SpawnGate`; closes whatever it opened if anything fails.
+    private static func makePipes() throws -> Pipes {
+        try SpawnGate.withLock {
+            var pipes = Pipes()
+            var opened: [Int32] = []
+            do {
+                var fds: [Int32] = [-1, -1]
+                try checkSystem(pipe(&fds))
+                opened += fds
+                (pipes.inRead, pipes.inWrite) = (fds[0], fds[1])
+                try checkSystem(pipe(&fds))
+                opened += fds
+                (pipes.outRead, pipes.outWrite) = (fds[0], fds[1])
+                try checkSystem(pipe(&fds))
+                opened += fds
+                (pipes.errRead, pipes.errWrite) = (fds[0], fds[1])
+                // No end may leak into children spawned concurrently (git, other agents): a leaked read end of stdin
+                // would keep the pipe open after our child exits. The dup2 file actions make the child's own copies inheritable.
+                for fd in opened {
+                    try checkSystem(fcntl(fd, F_SETFD, FD_CLOEXEC))
+                }
+                // Writing after the child exits must fail with EPIPE, not raise SIGPIPE.
+                try checkSystem(fcntl(pipes.inWrite, F_SETNOSIGPIPE, 1))
+                // Non-blocking so a child that stops reading stdin can't wedge a writer inside write(2).
+                let flags = try checkSystem(fcntl(pipes.inWrite, F_GETFL))
+                try checkSystem(fcntl(pipes.inWrite, F_SETFL, flags | O_NONBLOCK))
+            } catch {
+                opened.forEach { close($0) }
+                throw error
+            }
+            return pipes
+        }
+    }
+
+    private static func spawn(_ configuration: ProcessConfiguration, pipes: Pipes) throws -> pid_t {
         var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
+        try check(posix_spawn_file_actions_init(&actions))
         defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_adddup2(&actions, inPipe[0], STDIN_FILENO)
-        posix_spawn_file_actions_adddup2(&actions, outPipe[1], STDOUT_FILENO)
-        posix_spawn_file_actions_adddup2(&actions, errPipe[1], STDERR_FILENO)
-        posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path)
+        try check(posix_spawn_file_actions_adddup2(&actions, pipes.inRead, STDIN_FILENO))
+        try check(posix_spawn_file_actions_adddup2(&actions, pipes.outWrite, STDOUT_FILENO))
+        try check(posix_spawn_file_actions_adddup2(&actions, pipes.errWrite, STDERR_FILENO))
+        try check(posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path))
 
         var attributes: posix_spawnattr_t?
-        posix_spawnattr_init(&attributes)
+        try check(posix_spawnattr_init(&attributes))
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        posix_spawnattr_setpgroup(&attributes, 0)
+        try check(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT)))
+        try check(posix_spawnattr_setpgroup(&attributes, 0))
         var defaults = sigset_t()
         sigemptyset(&defaults)
         for signal in resetSignals { sigaddset(&defaults, signal) }
-        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        try check(posix_spawnattr_setsigdefault(&attributes, &defaults))
         var mask = sigset_t()
         sigemptyset(&mask)
-        posix_spawnattr_setsigmask(&attributes, &mask)
+        try check(posix_spawnattr_setsigmask(&attributes, &mask))
 
         let argv = ([configuration.executable.path] + configuration.arguments).map { strdup($0) } + [nil]
         let envp = configuration.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -177,19 +200,25 @@ final class ManagedProcess: Sendable {
             envp.forEach { free($0) }
         }
         var pid: pid_t = 0
-        let result = posix_spawn(&pid, configuration.executable.path, &actions, &attributes, argv, envp)
-        for fd in [inPipe[0], outPipe[1], errPipe[1]] { close(fd) }
-        guard result == 0 else {
-            for fd in [inPipe[1], outPipe[0], errPipe[0]] { close(fd) }
-            throw ManagedProcessError.spawnFailed(errno: result)
-        }
+        try check(posix_spawn(&pid, configuration.executable.path, &actions, &attributes, argv, envp))
+        return pid
+    }
 
-        let childPID = pid
+    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, registry: ProcessGroupRegistry = .shared) throws -> ManagedProcess {
+        let pipes = try makePipes()
+        let childPID: pid_t
+        do {
+            childPID = try spawn(configuration, pipes: pipes)
+        } catch {
+            pipes.all.forEach { close($0) }
+            throw error
+        }
+        pipes.childEnds.forEach { close($0) }
+
         let (output, continuation) = AsyncStream.makeStream(of: ProcessOutput.self)
-        let process = ManagedProcess(pid: childPID, input: inPipe[1], output: output, registry: registry)
-        registry.register(childPID)
-        let stdout = outPipe[0]
-        let stderr = errPipe[0]
+        let process = ManagedProcess(group: ProcessGroup(pid: childPID, registry: registry), input: pipes.inWrite, output: output)
+        let stdout = pipes.outRead
+        let stderr = pipes.errRead
         // Dedicated threads: these block in read(2)/waitpid(2) for the process's whole life.
         Thread.detachNewThread {
             readLines(from: stdout, maxLineLength: maxLineLength, into: continuation)
@@ -197,14 +226,7 @@ final class ManagedProcess: Sendable {
         Thread.detachNewThread {
             process.readStderr(from: stderr)
         }
-        Thread.detachNewThread {
-            var status: Int32 = 0
-            while waitpid(childPID, &status, 0) < 0, errno == EINTR {}
-            // The leader is reaped, so its id stays a valid group id only while members survive (the kernel
-            // doesn't reuse an id that is still a live group). If nothing is left, never signal the group again.
-            let groupEmpty = kill(-childPID, 0) != 0 && errno == ESRCH
-            process.finish(Termination(waitStatus: status), groupEmpty: groupEmpty)
-        }
+        process.group.startReaper()
         return process
     }
 
@@ -253,9 +275,7 @@ final class ManagedProcess: Sendable {
         }
     }
 
-    var termination: Termination? {
-        exitState.withLock { $0.termination }
-    }
+    var termination: Termination? { group.termination }
 
     /// The last `stderrTailLength` bytes the child wrote to stderr.
     var stderrText: String {
@@ -264,14 +284,7 @@ final class ManagedProcess: Sendable {
 
     /// Waits for the child to exit and, briefly, for its stderr to drain so `stderrText` is complete.
     func waitForExit() async -> Termination {
-        let termination = await withCheckedContinuation { continuation in
-            let finished = exitState.withLock { state -> Termination? in
-                if let termination = state.termination { return termination }
-                state.waiters.append(continuation)
-                return nil
-            }
-            if let finished { continuation.resume(returning: finished) }
-        }
+        let termination = await group.waitForExit()
         // A surviving grandchild can hold stderr open, so don't wait for EOF forever.
         let deadline = ContinuousClock.now + .seconds(2)
         while !stderrDrained.withLock({ $0 }), ContinuousClock.now < deadline {
@@ -280,48 +293,15 @@ final class ManagedProcess: Sendable {
         return termination
     }
 
-    /// True while the process group may still have members. Never true once the leader is reaped and the group found empty.
-    private func groupMayBeAlive() -> Bool {
-        exitState.withLock { state in
-            if state.groupGone { return false }
-            if kill(-pid, 0) != 0, errno == ESRCH {
-                // An unreaped leader keeps the group non-empty, so ESRCH means it is empty and the id may be reused.
-                state.groupGone = true
-                registry.unregister(pid)
-                return false
-            }
-            return true
-        }
-    }
-
     /// SIGTERMs the whole process group, then SIGKILLs whatever is left of it if it hasn't emptied after `grace`
     /// (leader or any member ignoring SIGTERM). Also closes stdin. Safe after the leader has already exited.
     @discardableResult
     func terminate(grace: Duration = .seconds(3)) async -> Termination {
         // Signal first and without any lock a blocked writer might hold.
-        if groupMayBeAlive() { kill(-pid, SIGTERM) }
+        group.signal(SIGTERM)
         closeInput()
-        let deadline = ContinuousClock.now + grace
-        while groupMayBeAlive(), ContinuousClock.now < deadline {
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { break } // cancelled: escalate now
-        }
-        if groupMayBeAlive() { kill(-pid, SIGKILL) }
+        await group.terminate(signals: [], grace: grace)
         return await waitForExit()
-    }
-
-    private func finish(_ termination: Termination, groupEmpty: Bool) {
-        let waiters = exitState.withLock { state in
-            state.termination = termination
-            if groupEmpty {
-                state.groupGone = true
-                registry.unregister(pid)
-            }
-            defer { state.waiters = [] }
-            return state.waiters
-        }
-        for waiter in waiters {
-            waiter.resume(returning: termination)
-        }
     }
 
     private static func readLines(from fd: Int32, maxLineLength: Int, into continuation: AsyncStream<ProcessOutput>.Continuation) {

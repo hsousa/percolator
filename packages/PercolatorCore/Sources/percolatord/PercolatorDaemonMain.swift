@@ -7,13 +7,16 @@ nonisolated(unsafe) private var signalSources: [any DispatchSourceSignal] = []
 @main
 struct PercolatorDaemonMain {
     static func main() async throws {
+        // A client vanishing mid-write must surface as an error, not kill the daemon.
+        signal(SIGPIPE, SIG_IGN)
         let paths = PercolatorPaths.default()
         let daemon: Daemon
         do {
             daemon = try await Daemon(paths: paths, version: PercolatorCoreVersion.current)
             try await daemon.start()
         } catch {
-            FileHandle.standardError.write(Data("percolatord: failed to start: \(error)\n".utf8))
+            let reason = (error as? DaemonError)?.localizedDescription ?? "failed to start: \(error.localizedDescription)"
+            FileHandle.standardError.write(Data("percolatord: \(reason)\n".utf8))
             exit(1)
         }
         FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))

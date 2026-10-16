@@ -19,6 +19,7 @@ public struct PercolatorPaths: Sendable, Equatable {
 
     public var configFile: URL { root.appending(path: "config.json") }
     public var socket: URL { root.appending(path: "daemon.sock") }
+    public var lockFile: URL { root.appending(path: "daemon.lock") }
     public var hostFile: URL { root.appending(path: "host.json") }
     public var projectsRoot: URL { root.appending(path: "projects", directoryHint: .isDirectory) }
     public var worktreesRoot: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
@@ -28,11 +29,19 @@ public struct PercolatorPaths: Sendable, Equatable {
         projectsRoot.appending(path: id.local, directoryHint: .isDirectory)
     }
 
-    public func createDirectories() throws {
-        // The root holds the daemon socket and state, so keep it private to the user.
+    /// Creates the root and forces it to 0700 on every call, not only on creation: it holds the
+    /// daemon socket and state, so it must stay private to the user.
+    public func createRoot() throws {
         try FileManager.default.createDirectory(
             at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
+        guard chmod(root.path, 0o700) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPERM)
+        }
+    }
+
+    public func createDirectories() throws {
+        try createRoot()
         for directory in [projectsRoot, worktreesRoot, logsRoot] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }

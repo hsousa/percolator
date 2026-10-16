@@ -1,14 +1,61 @@
 import Foundation
 import PercolatorProtocol
 
+public enum DaemonError: Error, Equatable, Sendable, LocalizedError {
+    case alreadyRunning(lockPath: String)
+    case lockFailed(lockPath: String, errno: Int32)
+
+    public var errorDescription: String? {
+        switch self {
+        case .alreadyRunning(let lockPath):
+            "already running (lock held: \(lockPath))"
+        case .lockFailed(let lockPath, let code):
+            "cannot lock \(lockPath): \(String(cString: strerror(code)))"
+        }
+    }
+}
+
+/// An exclusive advisory `flock(2)` on `<root>/daemon.lock`, held for the daemon's lifetime.
+/// Closing the descriptor (explicitly or at exit/crash) releases it.
+final class SingleInstanceLock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var descriptor: Int32
+
+    init(path: String) throws {
+        // O_CLOEXEC: children (git, later Claude) must not inherit the lock.
+        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw DaemonError.lockFailed(lockPath: path, errno: errno) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            let code = errno
+            close(fd)
+            throw code == EWOULDBLOCK ? DaemonError.alreadyRunning(lockPath: path) : DaemonError.lockFailed(lockPath: path, errno: code)
+        }
+        descriptor = fd
+    }
+
+    func release() {
+        lock.withLock {
+            guard descriptor >= 0 else { return }
+            close(descriptor)
+            descriptor = -1
+        }
+    }
+
+    deinit { release() }
+}
+
 /// Composition root: wires paths → store → manager → handler → server.
 public final class Daemon: Sendable {
     public let paths: PercolatorPaths
     public let hostID: HostID
     private let manager: SessionManager
     private let server: DaemonServer
+    private let instanceLock: SingleInstanceLock
 
     public init(paths: PercolatorPaths, version: String) async throws {
+        try paths.createRoot()
+        // Before any state I/O: a second daemon must fail without touching anything.
+        let instanceLock = try SingleInstanceLock(path: paths.lockFile.path)
         try paths.createDirectories()
         let hostID = try HostIdentity.loadOrCreate(paths: paths)
         let store = StateStore(paths: paths)
@@ -19,6 +66,7 @@ public final class Daemon: Sendable {
             paths: paths, hostID: hostID
         )
         let handler = RequestHandler(manager: manager, store: store, hostID: hostID, daemonVersion: version)
+        self.instanceLock = instanceLock
         self.paths = paths
         self.hostID = hostID
         self.manager = manager
@@ -32,5 +80,6 @@ public final class Daemon: Sendable {
 
     public func stop() {
         server.stop()
+        instanceLock.release()
     }
 }

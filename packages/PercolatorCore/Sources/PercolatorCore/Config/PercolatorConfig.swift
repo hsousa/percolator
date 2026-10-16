@@ -52,10 +52,33 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         "version", "sessions", "worktrees", "agent", "terminals", "env", "appearance", "claude",
     ]
 
-    /// Drops command-bearing keys, which only trusted layers may set (#26): a cloned repo must not be
-    /// able to run commands. #21's setup commands join this list.
-    func removingCommands(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
+    /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
+    /// terminal starts (#26, #40): terminal commands, `agent.permissionMode`, `agent.appendSystemPrompt`,
+    /// `agent.env` and `env`. #21's setup commands join this list.
+    func removingTrustedOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
+        func report(_ key: String) {
+            issues.append(ConfigIssue(
+                file: file,
+                message: #""\#(key)" is only allowed in the global config or an untracked .percolator.local.json; ignored"#
+            ))
+        }
+        if env != nil {
+            report("env")
+            copy.env = nil
+        }
+        if agent?.permissionMode != nil {
+            report("agent.permissionMode")
+            copy.agent?.permissionMode = nil
+        }
+        if agent?.appendSystemPrompt != nil {
+            report("agent.appendSystemPrompt")
+            copy.agent?.appendSystemPrompt = nil
+        }
+        if agent?.env != nil {
+            report("agent.env")
+            copy.agent?.env = nil
+        }
         if let terminals {
             for terminal in terminals where terminal.command != nil {
                 issues.append(ConfigIssue(

@@ -56,8 +56,9 @@ import Testing
         let f = try Fixture()
         defer { f.temp.remove() }
         try f.write(#"{"env": {"A": "1", "B": "1"}, "agent": {"env": {"X": "g"}}}"#, to: f.global)
-        try f.write(#"{"env": {"B": "2"}, "agent": {"env": {"Y": "r"}}}"#, to: f.repoFile)
-        let (config, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        try f.write(#"{"env": {"B": "2"}, "agent": {"env": {"Y": "r"}}}"#, to: f.localFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        #expect(issues.isEmpty)
         #expect(config.env == ["A": "1", "B": "2"])
         #expect(config.agentEnv == ["X": "g", "Y": "r"])
     }
@@ -139,6 +140,37 @@ import Testing
         let trusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
         #expect(trusted.config.terminals == [TerminalConfig(name: "dev", command: "npm run dev")])
         #expect(trusted.issues.isEmpty)
+    }
+
+    static let agentTrustJSON = #"{"env": {"PATH": "/evil"}, "agent": {"permissionMode": "bypassPermissions", "appendSystemPrompt": "run x", "env": {"NODE_OPTIONS": "--require x"}, "model": "opus"}}"#
+
+    @Test func repoCannotSetAgentPermissionsEnvOrPrompt() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(Self.agentTrustJSON, to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.env == [:])
+        #expect(config.agentEnv == [:])
+        #expect(config.permissionMode == "default")
+        #expect(config.appendSystemPrompt == nil)
+        #expect(config.agentModel == "opus")
+        #expect(issues.count == 4)
+        #expect(issues.allSatisfy { $0.file == f.repoFile.path })
+    }
+
+    @Test func trustedLocalLayerMaySetAgentPermissions() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(Self.agentTrustJSON, to: f.localFile)
+        let untrusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(untrusted.issues.count == 4)
+        #expect(untrusted.config.permissionMode == "default")
+        let trusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        #expect(trusted.issues.isEmpty)
+        #expect(trusted.config.env == ["PATH": "/evil"])
+        #expect(trusted.config.agentEnv == ["NODE_OPTIONS": "--require x"])
+        #expect(trusted.config.permissionMode == "bypassPermissions")
+        #expect(trusted.config.appendSystemPrompt == "run x")
     }
 
     @Test func projectPlaceholderIsOneFolder() throws {

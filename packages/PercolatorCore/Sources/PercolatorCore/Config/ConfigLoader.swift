@@ -7,7 +7,7 @@ public struct ConfigIssue: Sendable, Equatable {
 
 /// Reads defaults → global → `<repo>/.percolator.json` → `<repo>/.percolator.local.json`.
 /// Never throws: broken layers are skipped and reported as issues.
-/// Repo layers can't set commands unless the local layer is trusted (#26).
+/// Repo layers can't set trusted-only keys (commands, agent permissions, env, system prompt) unless the local layer is trusted (#26).
 public struct ConfigLoader: Sendable {
     public static let repositoryFileName = ".percolator.json"
     public static let localFileName = ".percolator.local.json"
@@ -35,7 +35,7 @@ public struct ConfigLoader: Sendable {
                 config.claude = nil
             }
             if !layer.isTrusted {
-                config = config.removingCommands(file: layer.url.path, issues: &issues)
+                config = config.removingTrustedOnlyKeys(file: layer.url.path, issues: &issues)
             }
             merged = merged.merging(config)
         }

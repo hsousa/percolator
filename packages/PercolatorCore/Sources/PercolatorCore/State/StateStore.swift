@@ -56,6 +56,7 @@ public actor StateStore {
             let projectURL = directory.appending(path: "project.json")
             guard fileManager.fileExists(atPath: projectURL.path),
                   case let .loaded(projectFile) = read(projectURL, as: ProjectFile.self, issues: &issues) else { continue }
+            // A project.json that couldn't be moved aside is not .loaded, so it never reaches here.
             let project = projectFile.project
             var sessions: [Session] = []
             let sessionsURL = directory.appending(path: "sessions.json")
@@ -67,8 +68,12 @@ public actor StateStore {
                     // Loading the project would let its next session save overwrite the newer file.
                     issues.append(StateIssue(file: projectURL.path, message: "Skipped: its sessions were written by a newer percolatord"))
                     continue
-                case .unreadable:
+                case .unreadable(quarantined: true):
                     break
+                case .unreadable(quarantined: false):
+                    // The corrupt file is still in place; the next session save would overwrite it.
+                    issues.append(StateIssue(file: projectURL.path, message: "Skipped: its sessions file is corrupt and could not be moved aside"))
+                    continue
                 }
             }
             projectsByID[project.id] = project
@@ -90,8 +95,8 @@ public actor StateStore {
         case loaded(T)
         /// Written by a newer schema; left untouched.
         case newer
-        /// Quarantined (or left in place if it couldn't be moved).
-        case unreadable
+        /// Corrupt; `quarantined` is false when it couldn't be moved aside and is still in place.
+        case unreadable(quarantined: Bool)
     }
 
     private func read<T: Decodable>(_ url: URL, as type: T.Type, issues: inout [StateIssue]) -> ReadOutcome<T> {
@@ -107,14 +112,17 @@ public actor StateStore {
             let stamp = "\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8).lowercased())"
             let quarantine = url.deletingLastPathComponent().appending(path: "\(url.lastPathComponent).corrupt-\(stamp)")
             let outcome: String
+            let quarantined: Bool
             do {
                 try FileManager.default.moveItem(at: url, to: quarantine)
                 outcome = "moved to \(quarantine.lastPathComponent)"
+                quarantined = true
             } catch {
                 outcome = "could not move it aside (\(error.localizedDescription))"
+                quarantined = false
             }
             issues.append(StateIssue(file: url.path, message: "Unreadable (\(error.localizedDescription)); \(outcome)"))
-            return .unreadable
+            return .unreadable(quarantined: quarantined)
         }
     }
 

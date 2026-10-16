@@ -21,6 +21,7 @@ public actor DaemonClient {
     public static let defaultEventCapacity = 4096
 
     init(connection: FramedConnection, eventCapacity: Int = DaemonClient.defaultEventCapacity) {
+        precondition(eventCapacity > 0, "eventCapacity must be positive")
         self.connection = connection
         let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self, bufferingPolicy: .bufferingOldest(eventCapacity))
         self.events = stream
@@ -28,6 +29,7 @@ public actor DaemonClient {
     }
 
     public static func connect(socketPath: URL, clientKind: ClientKind, eventCapacity: Int = defaultEventCapacity) async throws -> (client: DaemonClient, welcome: Welcome) {
+        precondition(eventCapacity > 0, "eventCapacity must be positive")
         let connection = try await FramedConnection.connect(unixPath: socketPath.path)
         let client = DaemonClient(connection: connection, eventCapacity: eventCapacity)
         await client.startReading()

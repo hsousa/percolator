@@ -5,6 +5,9 @@ import PercolatorProtocol
 /// Listens on the daemon's Unix socket and serves each connection:
 /// requests → `RequestHandler`; after `welcome`, every hub event is pushed.
 public final class DaemonServer: @unchecked Sendable {
+    /// At the cap the loop stops reading frames, but NWConnection keeps receiving into FramedConnection's
+    /// bounded buffer, so a client pipelining past ~maxInFlightRequests + frame capacity is disconnected
+    /// (receiveBufferOverflow) rather than slowed.
     static let maxInFlightRequests = 32
 
     private let socketPath: URL

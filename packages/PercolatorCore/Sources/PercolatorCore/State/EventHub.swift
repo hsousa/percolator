@@ -27,6 +27,7 @@ public final class EventHub: Sendable {
     }
 
     public func subscribe(capacity: Int = EventHub.defaultCapacity) -> AsyncStream<SequencedEvent> {
+        precondition(capacity > 0, "capacity must be positive")
         let id = UUID()
         let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self, bufferingPolicy: .bufferingOldest(capacity))
         continuation.onTermination = { [weak self] _ in
@@ -36,8 +37,10 @@ public final class EventHub: Sendable {
         return stream
     }
 
+    /// State-bearing events must only be published from inside a `StateStore` actor turn,
+    /// or the Welcome watermark invariant (snapshot reflects exactly seq <= lastSeq) breaks.
     @discardableResult
-    public func publish(_ event: Event) -> SequencedEvent {
+    func publish(_ event: Event) -> SequencedEvent {
         // Yield under the lock so concurrent publishers can't deliver out of seq order.
         let (sequenced, overflowed) = state.withLock { state in
             state.lastSeq += 1

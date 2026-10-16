@@ -133,6 +133,8 @@ public actor SessionManager {
         }
         try await beginOperation(on: session.id)
         defer { endOperation(on: session.id) }
+        // Already archived: nothing to do, and no git checks that could fail on a gone worktree.
+        if let current = await store.session(session.id), current.status == .archived { return current }
         if params.removeWorktree, case let .worktree(path, branch?, _, owned) = session.workspace, owned {
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)

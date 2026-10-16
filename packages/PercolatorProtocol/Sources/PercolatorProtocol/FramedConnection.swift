@@ -35,6 +35,7 @@ public final class FramedConnection: @unchecked Sendable {
     public static let defaultFrameCapacity = 1024
 
     public init(_ connection: NWConnection, frameCapacity: Int = FramedConnection.defaultFrameCapacity) {
+        precondition(frameCapacity > 0, "frameCapacity must be positive")
         self.connection = connection
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingOldest(frameCapacity))
         self.frames = stream

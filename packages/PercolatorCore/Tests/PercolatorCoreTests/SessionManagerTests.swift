@@ -158,6 +158,18 @@ import PercolatorProtocol
         #expect(branches.isEmpty)
     }
 
+    @Test func archivingAnArchivedSessionReturnsItUnchanged() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "temp", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let params = SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false)
+        let first = try await f.manager.archiveSession(params)
+        let second = try await f.manager.archiveSession(params)
+        #expect(second.status == .archived)
+        #expect(second == first)
+    }
+
     @Test func archiveRefusesDirtyWorktreeUnlessForced() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

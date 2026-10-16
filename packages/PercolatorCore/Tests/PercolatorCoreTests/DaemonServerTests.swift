@@ -41,7 +41,42 @@ actor GatedHandler: RequestHandling {
     }
 }
 
+/// Publishes an event during hello, as a real handler's snapshot-taking might race with one.
+struct PublishingHelloHandler: RequestHandling {
+    let hub: EventHub
+
+    func handle(_ request: Request) async -> Response {
+        let host = HostID(rawValue: "t")
+        let project = Project(id: ProjectID(host: host, local: "p"), name: "p", path: "/p", isGitRepository: false)
+        guard case .hello = request else { return .project(project) }
+        // Published after the server subscribed, and reflected in the snapshot's watermark.
+        hub.publish(.projectUpserted(project))
+        return .welcome(Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host, snapshot: Snapshot(projects: [project], sessions: []), seq: hub.lastSeq))
+    }
+}
+
 @Suite struct DaemonServerTests {
+    @Test(.timeLimit(.minutes(1)))
+    func eventsAtOrBelowTheWelcomeWatermarkAreNotForwarded() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let socket = temp.url.appending(path: "d.sock")
+        let hub = EventHub()
+        let server = DaemonServer(socketPath: socket, handler: PublishingHelloHandler(hub: hub), hub: hub)
+        try await server.start()
+        defer { server.stop() }
+
+        let (client, welcome) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        #expect(welcome.seq == 1)
+        let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "q"), name: "q", path: "/q", isGitRepository: false)
+        hub.publish(.projectUpserted(project))
+
+        var iterator = client.events.makeAsyncIterator()
+        let first = await iterator.next()
+        #expect(first?.seq == 2)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func slowRequestDoesNotBlockOthers() async throws {
         let temp = try TempDir()

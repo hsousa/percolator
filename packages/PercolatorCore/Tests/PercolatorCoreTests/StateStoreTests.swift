@@ -138,6 +138,25 @@ import PercolatorProtocol
         #expect(issues.count == 1)
     }
 
+    @Test func corruptFileThatCannotBeMovedKeepsItsProjectUnloaded() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let directory = paths.projectDirectory(project.id)
+        let file = directory.appending(path: "sessions.json")
+        let corrupt = Data("{".utf8)
+        try corrupt.write(to: file)
+        #expect(chmod(directory.path, 0o500) == 0)
+        defer { chmod(directory.path, 0o700) }
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        let issues = try await reloaded.load()
+        #expect(await reloaded.projects.isEmpty)
+        #expect(!issues.isEmpty)
+        #expect(try Data(contentsOf: file) == corrupt)
+    }
+
     @Test func newerSessionsFileSkipsItsProject() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }

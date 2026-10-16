@@ -1,0 +1,47 @@
+import Foundation
+import PercolatorProtocol
+
+/// Maps one request to one response. Never throws.
+public struct RequestHandler: Sendable {
+    let manager: SessionManager
+    let store: StateStore
+    let hostID: HostID
+    let daemonVersion: String
+
+    public init(manager: SessionManager, store: StateStore, hostID: HostID, daemonVersion: String) {
+        self.manager = manager
+        self.store = store
+        self.hostID = hostID
+        self.daemonVersion = daemonVersion
+    }
+
+    public func handle(_ request: Request) async -> Response {
+        do {
+            switch request {
+            case .hello(let hello):
+                guard hello.protocolVersion == ProtocolVersion.current else {
+                    return .failure(ProtocolError(
+                        code: .versionMismatch,
+                        message: "Daemon speaks protocol \(ProtocolVersion.current), client sent \(hello.protocolVersion)"
+                    ))
+                }
+                return .welcome(Welcome(
+                    protocolVersion: ProtocolVersion.current,
+                    daemonVersion: daemonVersion,
+                    hostID: hostID,
+                    snapshot: await store.snapshot
+                ))
+            case .projectAdd(let params):
+                return .project(try await manager.addProject(path: params.path))
+            case .sessionCreate(let params):
+                return .session(try await manager.createSession(params))
+            case .sessionArchive(let params):
+                return .session(try await manager.archiveSession(params))
+            }
+        } catch let error as ProtocolError {
+            return .failure(error)
+        } catch {
+            return .failure(ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+    }
+}

@@ -116,6 +116,23 @@ import PercolatorProtocol
         #expect(issues.count == 1)
     }
 
+    @Test func newerSessionsFileSkipsItsProject() async throws {
+        let (temp, paths, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.save(project)
+        let file = paths.projectDirectory(project.id).appending(path: "sessions.json")
+        let newer = #"{"version": 99, "sessions": []}"#
+        try Data(newer.utf8).write(to: file)
+
+        let reloaded = StateStore(paths: paths)
+        let issues = try await reloaded.load()
+        // Not loading the project means no later save can overwrite the newer file.
+        #expect(await reloaded.projects.isEmpty)
+        #expect(issues.count == 2)
+        #expect(try String(contentsOf: file, encoding: .utf8) == newer)
+    }
+
     @Test func newerSchemaIsSkippedAndLeftAlone() async throws {
         let (temp, paths, store) = try makeStore()
         defer { temp.remove() }

@@ -52,13 +52,24 @@ public actor StateStore {
         for directory in try fileManager.contentsOfDirectory(at: paths.projectsRoot, includingPropertiesForKeys: nil) {
             let projectURL = directory.appending(path: "project.json")
             guard fileManager.fileExists(atPath: projectURL.path),
-                  let projectFile: ProjectFile = read(projectURL, issues: &issues) else { continue }
+                  case let .loaded(projectFile) = read(projectURL, as: ProjectFile.self, issues: &issues) else { continue }
             let project = projectFile.project
-            projectsByID[project.id] = project
+            var sessions: [Session] = []
             let sessionsURL = directory.appending(path: "sessions.json")
-            guard fileManager.fileExists(atPath: sessionsURL.path),
-                  let sessionsFile: SessionsFile = read(sessionsURL, issues: &issues) else { continue }
-            for session in sessionsFile.sessions {
+            if fileManager.fileExists(atPath: sessionsURL.path) {
+                switch read(sessionsURL, as: SessionsFile.self, issues: &issues) {
+                case .loaded(let file):
+                    sessions = file.sessions
+                case .newer:
+                    // Loading the project would let its next session save overwrite the newer file.
+                    issues.append(StateIssue(file: projectURL.path, message: "Skipped: its sessions were written by a newer percolatord"))
+                    continue
+                case .unreadable:
+                    break
+                }
+            }
+            projectsByID[project.id] = project
+            for session in sessions {
                 guard session.projectID == project.id else {
                     issues.append(StateIssue(file: sessionsURL.path, message: "Session \(session.id) belongs to project \(session.projectID); skipped"))
                     continue
@@ -72,21 +83,35 @@ public actor StateStore {
         return issues
     }
 
-    private func read<T: Decodable>(_ url: URL, issues: inout [StateIssue]) -> T? {
+    private enum ReadOutcome<T> {
+        case loaded(T)
+        /// Written by a newer schema; left untouched.
+        case newer
+        /// Quarantined (or left in place if it couldn't be moved).
+        case unreadable
+    }
+
+    private func read<T: Decodable>(_ url: URL, as type: T.Type, issues: inout [StateIssue]) -> ReadOutcome<T> {
         let decoder = PercolatorJSON.decoder()
         do {
             let data = try Data(contentsOf: url)
             if let probe = try? decoder.decode(VersionProbe.self, from: data), probe.version > Self.schemaVersion {
                 issues.append(StateIssue(file: url.path, message: "Written by a newer percolatord (schema \(probe.version)); skipped"))
-                return nil
+                return .newer
             }
-            return try decoder.decode(T.self, from: data)
+            return .loaded(try decoder.decode(T.self, from: data))
         } catch {
-            let quarantine = url.deletingLastPathComponent()
-                .appending(path: "\(url.lastPathComponent).corrupt-\(Int(Date().timeIntervalSince1970))")
-            try? FileManager.default.moveItem(at: url, to: quarantine)
-            issues.append(StateIssue(file: url.path, message: "Unreadable (\(error.localizedDescription)); moved to \(quarantine.lastPathComponent)"))
-            return nil
+            let stamp = "\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8).lowercased())"
+            let quarantine = url.deletingLastPathComponent().appending(path: "\(url.lastPathComponent).corrupt-\(stamp)")
+            let outcome: String
+            do {
+                try FileManager.default.moveItem(at: url, to: quarantine)
+                outcome = "moved to \(quarantine.lastPathComponent)"
+            } catch {
+                outcome = "could not move it aside (\(error.localizedDescription))"
+            }
+            issues.append(StateIssue(file: url.path, message: "Unreadable (\(error.localizedDescription)); \(outcome)"))
+            return .unreadable
         }
     }
 

@@ -29,12 +29,15 @@ public struct Welcome: Codable, Hashable, Sendable {
     public var daemonVersion: String
     public var hostID: HostID
     public var snapshot: Snapshot
+    /// Seq of the last event already reflected in `snapshot`; later events have a greater seq.
+    public var seq: UInt64
 
-    public init(protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot) {
+    public init(protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64) {
         self.protocolVersion = protocolVersion
         self.daemonVersion = daemonVersion
         self.hostID = hostID
         self.snapshot = snapshot
+        self.seq = seq
     }
 }
 
@@ -76,7 +79,7 @@ public struct SessionArchiveParams: Codable, Hashable, Sendable {
 
 public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringConvertible {
     public enum Code: String, Codable, Hashable, Sendable {
-        case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError
+        case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError, sessionBusy
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

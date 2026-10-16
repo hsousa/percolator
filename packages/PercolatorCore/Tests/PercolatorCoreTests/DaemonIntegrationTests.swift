@@ -206,4 +206,37 @@ import PercolatorClient
             _ = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
         }
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func lateJoinerGetsWatermarkAndOnlyNewerEvents() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let folder = temp.url.appending(path: "notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(paths: paths, version: "test")
+        try await daemon.start()
+        defer { daemon.stop() }
+
+        let (alice, first) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await alice.close() } }
+        #expect(first.seq == 0)
+        guard case let .project(project) = try await alice.request(.projectAdd(ProjectAddParams(path: folder.path))) else {
+            Issue.record("expected project"); return
+        }
+        let (bob, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await bob.close() } }
+        #expect(welcome.seq == 1)
+        #expect(welcome.snapshot.projects == [project])
+
+        var bobEvents = bob.events.makeAsyncIterator()
+        guard case let .session(session) = try await alice.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "s", workspace: .root))) else {
+            Issue.record("expected session"); return
+        }
+        #expect(await bobEvents.next() == SequencedEvent(seq: 2, event: .sessionUpserted(session)))
+        guard case .failure(let error) = try await bob.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.code == .invalidRequest)
+    }
 }

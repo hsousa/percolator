@@ -106,8 +106,6 @@ public final class DaemonServer: @unchecked Sendable {
             connection.cancel()
             return
         }
-        // Subscribe before any snapshot is taken so no event can fall in the gap.
-        let events = await hub.subscribe()
         var forwarding: Task<Void, Never>?
         var welcomed = false
         defer {
@@ -129,26 +127,36 @@ public final class DaemonServer: @unchecked Sendable {
                     continue
                 }
                 guard case let .request(id, request) = envelope else { continue }
-                let response: Response
-                if !welcomed, request.method != "hello" {
-                    response = .failure(ProtocolError(code: .invalidRequest, message: "hello required"))
-                } else {
-                    response = await handler.handle(request)
-                }
-                try await send(response, id: id, on: connection)
-                if forwarding == nil, case .welcome = response {
-                    welcomed = true
-                    forwarding = Task {
-                        for await event in events {
-                            do {
-                                try await connection.send(Envelope.event(event).frame())
-                            } catch {
-                                connection.cancel()
-                                return
+                if request.method == "hello" {
+                    guard !welcomed else {
+                        try await send(.failure(ProtocolError(code: .invalidRequest, message: "Already said hello")), id: id, on: connection)
+                        continue
+                    }
+                    // Subscribe before the snapshot is taken so no event can fall in the gap;
+                    // events the snapshot already reflects (seq <= watermark) are skipped below.
+                    let subscription = hub.subscribe()
+                    let response = await handler.handle(request)
+                    try await send(response, id: id, on: connection)
+                    if case let .welcome(welcome) = response {
+                        welcomed = true
+                        forwarding = Task {
+                            for await event in subscription where event.seq > welcome.seq {
+                                do {
+                                    try await connection.send(Envelope.event(event).frame())
+                                } catch {
+                                    connection.cancel()
+                                    return
+                                }
                             }
                         }
                     }
+                    continue
                 }
+                guard welcomed else {
+                    try await send(.failure(ProtocolError(code: .invalidRequest, message: "hello required")), id: id, on: connection)
+                    continue
+                }
+                try await send(await handler.handle(request), id: id, on: connection)
             }
         } catch {
             // Connection dropped or sent garbage; tear it down.

@@ -10,6 +10,7 @@ public struct StateIssue: Sendable, Equatable {
 
 public enum StateError: Error, Equatable, Sendable {
     case unknownProject(ProjectID)
+    case unknownSession(SessionID)
 }
 
 /// Daemon-owned metadata for projects and sessions, persisted per project as versioned JSON.
@@ -35,11 +36,13 @@ public actor StateStore {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "state")
 
     private let paths: PercolatorPaths
+    private let hub: EventHub
     private var projectsByID: [ProjectID: Project] = [:]
     private var sessionsByID: [SessionID: Session] = [:]
 
-    public init(paths: PercolatorPaths) {
+    public init(paths: PercolatorPaths, hub: EventHub) {
         self.paths = paths
+        self.hub = hub
     }
 
     /// Loads every readable project. Unreadable files are quarantined and files from a newer schema are
@@ -135,17 +138,52 @@ public actor StateStore {
         Snapshot(projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt })
     }
 
-    public func save(_ project: Project) throws {
+    private func save(_ project: Project) throws {
         try write(ProjectFile(version: Self.schemaVersion, project: project), to: projectFile(project.id))
         projectsByID[project.id] = project
     }
 
-    public func save(_ session: Session) throws {
+    private func save(_ session: Session) throws {
         guard projectsByID[session.projectID] != nil else { throw StateError.unknownProject(session.projectID) }
         let siblings = sessionsByID.values.filter { $0.projectID == session.projectID && $0.id != session.id }
         let sessions = (siblings + [session]).sorted { $0.createdAt < $1.createdAt }
         try write(SessionsFile(version: Self.schemaVersion, sessions: sessions), to: sessionsFile(session.projectID))
         sessionsByID[session.id] = session
+    }
+
+    /// The project already registered at `path`, or the one `make` builds, saved and published.
+    /// Check and insert happen in one actor turn, so concurrent adds of a path can't duplicate it.
+    @discardableResult
+    public func addProject(at path: String, make: @Sendable () -> Project) throws -> Project {
+        if let existing = projectsByID.values.first(where: { $0.path == path }) {
+            return existing
+        }
+        let project = make()
+        try save(project)
+        hub.publish(.projectUpserted(project))
+        return project
+    }
+
+    public func insert(_ session: Session) throws {
+        try save(session)
+        hub.publish(.sessionUpserted(session))
+    }
+
+    /// Applies `mutate` to the current stored session, then persists and publishes it unless nothing changed.
+    @discardableResult
+    public func updateSession(_ id: SessionID, _ mutate: @Sendable (inout Session) -> Void) throws -> Session {
+        guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
+        var updated = current
+        mutate(&updated)
+        guard updated != current else { return current }
+        try save(updated)
+        hub.publish(.sessionUpserted(updated))
+        return updated
+    }
+
+    /// Snapshot plus the seq of the last event it reflects, read in one actor turn.
+    public func welcomeState() -> (snapshot: Snapshot, seq: UInt64) {
+        (snapshot, hub.lastSeq)
     }
 
     private func projectFile(_ id: ProjectID) -> URL {

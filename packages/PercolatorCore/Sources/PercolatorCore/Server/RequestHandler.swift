@@ -25,11 +25,13 @@ public struct RequestHandler: Sendable {
                         message: "Daemon speaks protocol \(ProtocolVersion.current), client sent \(hello.protocolVersion)"
                     ))
                 }
+                let state = await store.welcomeState()
                 return .welcome(Welcome(
                     protocolVersion: ProtocolVersion.current,
                     daemonVersion: daemonVersion,
                     hostID: hostID,
-                    snapshot: await store.snapshot
+                    snapshot: state.snapshot,
+                    seq: state.seq
                 ))
             case .projectAdd(let params):
                 return .project(try await manager.addProject(path: params.path))

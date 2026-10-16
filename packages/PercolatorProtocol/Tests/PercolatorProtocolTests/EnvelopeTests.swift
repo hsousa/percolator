@@ -49,7 +49,7 @@ import Testing
     }
 
     @Test func welcomeAndArchiveRoundTrip() throws {
-        let welcome = Welcome(protocolVersion: 1, daemonVersion: "0.1.0", hostID: Self.host, snapshot: Snapshot(projects: [Self.project], sessions: []))
+        let welcome = Welcome(protocolVersion: 1, daemonVersion: "0.1.0", hostID: Self.host, snapshot: Snapshot(projects: [Self.project], sessions: []), seq: 7)
         #expect(try roundTrip(.response(id: 1, .welcome(welcome))) == .response(id: 1, .welcome(welcome)))
         let archive = Envelope.request(id: 9, .sessionArchive(SessionArchiveParams(sessionID: SessionID(host: Self.host, local: "s1"), removeWorktree: true, force: false)))
         #expect(try roundTrip(archive) == archive)

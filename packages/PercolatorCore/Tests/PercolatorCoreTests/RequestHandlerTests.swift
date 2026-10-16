@@ -17,6 +17,7 @@ import PercolatorProtocol
         #expect(welcome.hostID == ManagerFixture.host)
         #expect(welcome.daemonVersion == "test")
         #expect(welcome.snapshot.projects == [project])
+        #expect(welcome.seq == f.hub.lastSeq)
     }
 
     @Test func helloWithWrongVersionFails() async throws {

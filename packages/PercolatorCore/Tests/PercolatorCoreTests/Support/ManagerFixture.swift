@@ -16,10 +16,10 @@ struct ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
-        let store = StateStore(paths: paths)
         let hub = EventHub()
+        let store = StateStore(paths: paths, hub: hub)
         let manager = SessionManager(
-            store: store, hub: hub, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths),
+            store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths),
             paths: paths, hostID: host, now: { Date(timeIntervalSince1970: 1_792_000_000) }
         )
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")

@@ -58,11 +58,11 @@ public final class Daemon: Sendable {
         let instanceLock = try SingleInstanceLock(path: paths.lockFile.path)
         try paths.createDirectories()
         let hostID = try HostIdentity.loadOrCreate(paths: paths)
-        let store = StateStore(paths: paths)
-        try await store.load()
         let hub = EventHub()
+        let store = StateStore(paths: paths, hub: hub)
+        try await store.load()
         let manager = SessionManager(
-            store: store, hub: hub, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths),
+            store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths),
             paths: paths, hostID: hostID
         )
         let handler = RequestHandler(manager: manager, store: store, hostID: hostID, daemonVersion: version)

@@ -4,7 +4,6 @@ import PercolatorProtocol
 /// Owns project registration and the session lifecycle (create, archive, reconcile).
 public actor SessionManager {
     private let store: StateStore
-    private let hub: EventHub
     private let worktrees: WorktreeService
     private let configLoader: ConfigLoader
     private let paths: PercolatorPaths
@@ -13,7 +12,6 @@ public actor SessionManager {
 
     public init(
         store: StateStore,
-        hub: EventHub,
         worktrees: WorktreeService,
         configLoader: ConfigLoader,
         paths: PercolatorPaths,
@@ -21,7 +19,6 @@ public actor SessionManager {
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.store = store
-        self.hub = hub
         self.worktrees = worktrees
         self.configLoader = configLoader
         self.paths = paths
@@ -39,13 +36,9 @@ public actor SessionManager {
         }
         let isGit = await worktrees.isRepository(url)
         let root = isGit ? try await mappingGitErrors { try await worktrees.repositoryRoot(url).canonicalized } : url
-        if let existing = await store.projects.first(where: { $0.path == root.path }) {
-            return existing
+        return try await store.addProject(at: root.path) { [hostID] in
+            Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit)
         }
-        let project = Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit)
-        try await store.save(project)
-        await hub.publish(.projectUpserted(project))
-        return project
     }
 
     // MARK: Sessions
@@ -115,16 +108,32 @@ public actor SessionManager {
             createdAt: timestamp,
             lastActivityAt: timestamp
         )
-        try await store.save(session)
-        await hub.publish(.sessionUpserted(session))
+        try await store.insert(session)
         return session
     }
 
+    private var busySessions: Set<SessionID> = []
+
+    /// Claims `id` for one operation; a concurrent one gets `sessionBusy`. Pair with `endOperation(on:)` in a `defer`.
+    func beginOperation(on id: SessionID) async throws {
+        guard !busySessions.contains(id) else {
+            let name = await store.session(id)?.name ?? "\(id)"
+            throw ProtocolError(code: .sessionBusy, message: "\(name) is busy with another operation")
+        }
+        busySessions.insert(id)
+    }
+
+    func endOperation(on id: SessionID) {
+        busySessions.remove(id)
+    }
+
     public func archiveSession(_ params: SessionArchiveParams) async throws -> Session {
-        guard var session = await store.session(params.sessionID),
+        guard let session = await store.session(params.sessionID),
               let project = await store.project(session.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
+        try await beginOperation(on: session.id)
+        defer { endOperation(on: session.id) }
         if params.removeWorktree, case let .worktree(path, branch?, _, owned) = session.workspace, owned {
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
@@ -143,11 +152,12 @@ public actor SessionManager {
                 try await worktrees.deleteBranch(repository: repository, branch: branch, force: params.force)
             }
         }
-        session.status = .archived
-        session.lastActivityAt = now()
-        try await store.save(session)
-        await hub.publish(.sessionUpserted(session))
-        return session
+        let timestamp = now()
+        // Re-read inside the store: the git work above awaited, so `session` may be stale.
+        return try await store.updateSession(session.id) {
+            $0.status = .archived
+            $0.lastActivityAt = timestamp
+        }
     }
 
     /// The project's resolved config; the local layer is trusted only when git doesn't track it (#26).
@@ -175,21 +185,20 @@ public actor SessionManager {
     /// and worktrees may have been deleted or restored outside Percolator.
     public func reconcile() async throws {
         for session in await store.snapshot.sessions where session.status != .archived {
-            var updated = session
+            var worktreeExists: Bool?
             if case let .worktree(path, _, _, _) = session.workspace {
-                let exists = FileManager.default.fileExists(atPath: path)
-                if !exists {
-                    updated.status = .missing
-                } else if session.status == .missing {
-                    updated.status = .idle
+                worktreeExists = FileManager.default.fileExists(atPath: path)
+            }
+            try await store.updateSession(session.id) { [worktreeExists] session in
+                if worktreeExists == false {
+                    session.status = .missing
+                } else if worktreeExists == true, session.status == .missing {
+                    session.status = .idle
+                }
+                if [.creating, .running, .waiting].contains(session.status) {
+                    session.status = .idle
                 }
             }
-            if [.creating, .running, .waiting].contains(updated.status) {
-                updated.status = .idle
-            }
-            guard updated != session else { continue }
-            try await store.save(updated)
-            await hub.publish(.sessionUpserted(updated))
         }
     }
 }

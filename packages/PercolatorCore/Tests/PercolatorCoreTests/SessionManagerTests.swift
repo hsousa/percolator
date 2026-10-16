@@ -219,9 +219,8 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
-        var root = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
-        root.status = .running
-        try await f.store.save(root)
+        let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+                let root = try await f.store.updateSession(created.id) { $0.status = .running }
         guard case let .worktree(path, _, _, _) = wt.workspace else { Issue.record("expected worktree"); return }
         try FileManager.default.removeItem(atPath: path)
 
@@ -233,11 +232,35 @@ import PercolatorProtocol
     @Test func mutationsPublishEvents() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let events = await f.hub.subscribe()
+        let events = f.hub.subscribe()
         let project = try await f.manager.addProject(path: f.repo.path)
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next()?.event == .projectUpserted(project))
         #expect(await iterator.next()?.event == .sessionUpserted(session))
+    }
+
+    @Test func concurrentAddsOfOnePathMakeOneProject() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        async let first = f.manager.addProject(path: f.repo.path)
+        async let second = f.manager.addProject(path: f.repo.path)
+        let (a, b) = try await (first, second)
+        #expect(a.id == b.id)
+        #expect(await f.store.projects.count == 1)
+    }
+
+    @Test func archivingABusySessionIsRefused() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Busy", workspace: .root))
+        try await f.manager.beginOperation(on: session.id)
+        await #expect(throws: ProtocolError(code: .sessionBusy, message: "Busy is busy with another operation")) {
+            _ = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        }
+        await f.manager.endOperation(on: session.id)
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        #expect(archived.status == .archived)
     }
 }

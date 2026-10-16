@@ -69,7 +69,7 @@ public final class FramedConnection: @unchecked Sendable {
     }
 
     public func send(_ frame: Frame) async throws {
-        let data = FrameCodec.encode(frame)
+        let data = try FrameCodec.encode(frame)
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
             connection.send(content: data, completion: .contentProcessed { error in
                 if let error {

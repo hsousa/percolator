@@ -89,6 +89,16 @@ public final class DaemonServer: @unchecked Sendable {
         if !accepted { connection.cancel() }
     }
 
+    /// Sends a response, swapping in an error if it's too big for one frame so the requester isn't left waiting.
+    static func send(_ response: Response, id: UInt64, on connection: FramedConnection) async throws {
+        var frame = try Envelope.response(id: id, response).frame()
+        if !FrameCodec.fits(frame) {
+            let failure = ProtocolError(code: .internalError, message: "Response exceeds the maximum frame size")
+            frame = try Envelope.response(id: id, .failure(failure)).frame()
+        }
+        try await connection.send(frame)
+    }
+
     static func serve(_ connection: FramedConnection, handler: RequestHandler, hub: EventHub) async {
         do {
             try await connection.start()
@@ -114,7 +124,7 @@ public final class DaemonServer: @unchecked Sendable {
                     // Answer a malformed request we can identify so its sender isn't left waiting.
                     if let header = EnvelopeHeader(frame: frame), header.type == "req", let id = header.id {
                         let failure = ProtocolError(code: .invalidRequest, message: "Malformed request")
-                        try await connection.send(Envelope.response(id: id, .failure(failure)).frame())
+                        try await send(.failure(failure), id: id, on: connection)
                     }
                     continue
                 }
@@ -125,7 +135,7 @@ public final class DaemonServer: @unchecked Sendable {
                 } else {
                     response = await handler.handle(request)
                 }
-                try await connection.send(Envelope.response(id: id, response).frame())
+                try await send(response, id: id, on: connection)
                 if forwarding == nil, case .welcome = response {
                     welcomed = true
                     forwarding = Task {
@@ -133,6 +143,7 @@ public final class DaemonServer: @unchecked Sendable {
                             do {
                                 try await connection.send(Envelope.event(event).frame())
                             } catch {
+                                connection.cancel()
                                 return
                             }
                         }

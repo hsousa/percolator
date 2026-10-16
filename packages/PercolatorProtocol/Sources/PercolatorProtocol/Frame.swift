@@ -28,10 +28,16 @@ public enum FrameError: Error, Equatable, Sendable {
 public enum FrameCodec {
     public static let maxFrameLength = 16 * 1024 * 1024
 
-    public static func encode(_ frame: Frame) -> Data {
-        let length = UInt32(1 + frame.payload.count)
-        var data = Data(capacity: 4 + Int(length))
-        withUnsafeBytes(of: length.bigEndian) { data.append(contentsOf: $0) }
+    /// True when `frame` is within `maxFrameLength` (tag byte + payload).
+    public static func fits(_ frame: Frame) -> Bool {
+        1 + frame.payload.count <= maxFrameLength
+    }
+
+    public static func encode(_ frame: Frame) throws -> Data {
+        let length = 1 + frame.payload.count
+        guard length <= maxFrameLength else { throw FrameError.frameTooLarge(length) }
+        var data = Data(capacity: 4 + length)
+        withUnsafeBytes(of: UInt32(length).bigEndian) { data.append(contentsOf: $0) }
         data.append(frame.kind.rawValue)
         data.append(frame.payload)
         return data

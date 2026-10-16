@@ -3,14 +3,14 @@ import Testing
 @testable import PercolatorProtocol
 
 @Suite struct FrameTests {
-    @Test func encodesLengthKindAndPayload() {
-        let data = FrameCodec.encode(Frame(kind: .data, payload: Data([0xAA, 0xBB])))
+    @Test func encodesLengthKindAndPayload() throws {
+        let data = try FrameCodec.encode(Frame(kind: .data, payload: Data([0xAA, 0xBB])))
         #expect(Array(data) == [0x00, 0x00, 0x00, 0x03, 0x01, 0xAA, 0xBB])
     }
 
     @Test func decodesFramesSplitAcrossChunks() throws {
-        let first = FrameCodec.encode(Frame(kind: .control, payload: Data("hello".utf8)))
-        let second = FrameCodec.encode(Frame(kind: .data, payload: Data([1, 2, 3])))
+        let first = try FrameCodec.encode(Frame(kind: .control, payload: Data("hello".utf8)))
+        let second = try FrameCodec.encode(Frame(kind: .data, payload: Data([1, 2, 3])))
         let stream = first + second
         var decoder = FrameDecoder()
         var frames: [Frame] = []
@@ -21,9 +21,23 @@ import Testing
     }
 
     @Test func decodesMultipleFramesInOneChunk() throws {
-        let stream = FrameCodec.encode(Frame(kind: .data, payload: Data([1]))) + FrameCodec.encode(Frame(kind: .data, payload: Data([2])))
+        let stream = try FrameCodec.encode(Frame(kind: .data, payload: Data([1]))) + FrameCodec.encode(Frame(kind: .data, payload: Data([2])))
         var decoder = FrameDecoder()
         #expect(try decoder.append(stream).count == 2)
+    }
+
+    @Test func largestFrameRoundTrips() throws {
+        let payload = Data(count: FrameCodec.maxFrameLength - 1)
+        let frame = Frame(kind: .data, payload: payload)
+        #expect(FrameCodec.fits(frame))
+        var decoder = FrameDecoder()
+        #expect(try decoder.append(try FrameCodec.encode(frame)) == [frame])
+    }
+
+    @Test func encodingAnOversizedFrameThrows() {
+        let frame = Frame(kind: .data, payload: Data(count: FrameCodec.maxFrameLength))
+        #expect(!FrameCodec.fits(frame))
+        #expect(throws: FrameError.frameTooLarge(FrameCodec.maxFrameLength + 1)) { try FrameCodec.encode(frame) }
     }
 
     @Test func rejectsZeroLength() {

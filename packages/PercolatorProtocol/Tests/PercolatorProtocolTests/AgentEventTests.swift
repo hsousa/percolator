@@ -1,0 +1,69 @@
+import Foundation
+import Testing
+@testable import PercolatorProtocol
+
+@Suite struct JSONValueTests {
+    @Test func decodesEveryKindAndRoundTrips() throws {
+        let json = #"{"a":null,"b":true,"c":3,"d":"x","e":[1,"y"],"f":{"g":false}}"#
+        let value = try PercolatorJSON.decoder().decode(JSONValue.self, from: Data(json.utf8))
+        #expect(value["a"] == .null)
+        #expect(value["b"] == .bool(true))
+        #expect(value["c"]?.intValue == 3)
+        #expect(value["d"]?.stringValue == "x")
+        #expect(value["e"] == .array([.number(1), .string("y")]))
+        #expect(value["f"]?["g"]?.boolValue == false)
+        let encoded = try PercolatorJSON.encoder().encode(value)
+        #expect(String(decoding: encoded, as: UTF8.self) == json)
+    }
+}
+
+@Suite struct AgentEventTests {
+    static let samples: [AgentEvent] = [
+        .sessionStarted(AgentSessionInfo(claudeSessionID: "s1", model: "opus", cwd: "/w", permissionMode: "default", slashCommands: ["compact"], agentVersion: "2.1.296")),
+        .userMessage(UserMessage(id: "u1", text: "hi", parentToolUseID: nil)),
+        .messageStarted(MessageStart(messageID: "m1", parentToolUseID: "t0")),
+        .blockStarted(BlockStart(messageID: "m1", index: 0, block: .toolUse(ToolUse(id: "t1", name: "Bash", input: .object(["command": .string("ls")]))))),
+        .blockDelta(BlockDelta(messageID: "m1", index: 1, kind: .thinking, text: "hmm")),
+        .assistantBlocks(AssistantBlocks(messageID: "m1", parentToolUseID: nil, startIndex: 2, blocks: [.text("done"), .other("redacted_thinking")])),
+        .toolResult(ToolResult(toolUseID: "t1", content: "ok", isError: false, truncated: false)),
+        .permissionRequested(PermissionRequest(
+            id: "r1", toolName: "AskUserQuestion", toolUseID: "t2", input: .object([:]), description: nil,
+            questions: [UserQuestion(question: "Tea?", header: "Drink", options: [QuestionOption(label: "Tea", description: nil)], multiSelect: false)]
+        )),
+        .permissionResolved(PermissionResolution(requestID: "r1", outcome: .answered)),
+        .turnCompleted(TurnResult(isError: false, subtype: "success", text: "done", durationMs: 900, costUSD: 0.01)),
+        .processExited(ProcessExit(status: 9, signaled: true, message: "boom")),
+        .unrecognized(.object(["type": .string("mystery")])),
+    ]
+
+    @Test(arguments: samples)
+    func roundTrips(_ event: AgentEvent) throws {
+        let data = try PercolatorJSON.encoder().encode(event)
+        #expect(try PercolatorJSON.decoder().decode(AgentEvent.self, from: data) == event)
+    }
+
+    @Test func wireFormatIsTypeAndValue() throws {
+        let event = AgentEvent.blockDelta(BlockDelta(messageID: "m1", index: 0, kind: .text, text: "Hi"))
+        let json = String(decoding: try PercolatorJSON.encoder().encode(event), as: UTF8.self)
+        #expect(json == #"{"type":"blockDelta","value":{"index":0,"kind":"text","messageID":"m1","text":"Hi"}}"#)
+    }
+
+    @Test func unknownTypeDecodesAsUnrecognized() throws {
+        let json = #"{"type":"hologram","value":{"x":1}}"#
+        let event = try PercolatorJSON.decoder().decode(AgentEvent.self, from: Data(json.utf8))
+        #expect(event == .unrecognized(.object(["type": .string("hologram"), "value": .object(["x": .number(1)])])))
+    }
+
+    @Test func malformedKnownPayloadDecodesAsUnrecognized() throws {
+        let json = #"{"type":"userMessage","value":{"id":7}}"#
+        let event = try PercolatorJSON.decoder().decode(AgentEvent.self, from: Data(json.utf8))
+        guard case .unrecognized = event else { Issue.record("expected unrecognized, got \(event)"); return }
+    }
+
+    @Test func unknownBlockTypeAndOutcomeAreTolerated() throws {
+        let block = try PercolatorJSON.decoder().decode(ContentBlock.self, from: Data(#"{"type":"image","value":{}}"#.utf8))
+        #expect(block == .other("image"))
+        let resolution = try PercolatorJSON.decoder().decode(PermissionResolution.self, from: Data(#"{"requestID":"r","outcome":"deferred"}"#.utf8))
+        #expect(resolution.outcome == .cancelled)
+    }
+}

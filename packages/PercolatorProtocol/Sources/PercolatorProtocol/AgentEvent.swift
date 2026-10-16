@@ -1,0 +1,340 @@
+import Foundation
+
+/// One step of an agent's conversation, independent of the agent CLI's own wire format.
+/// Clients fold these into a `Conversation` with `Conversation.apply(_:)`.
+///
+/// Wire form: `{"type": "<case>", "value": <payload>}`. A type this build doesn't know decodes as
+/// `.unrecognized` with the whole object, so newer daemons don't break older clients.
+public enum AgentEvent: Hashable, Sendable {
+    /// The agent process announced its session (sent at the start of every turn).
+    case sessionStarted(AgentSessionInfo)
+    /// User-authored text: a prompt, or a marker such as "[Request interrupted by user]".
+    case userMessage(UserMessage)
+    /// An assistant message began streaming.
+    case messageStarted(MessageStart)
+    /// A content block began streaming inside an assistant message.
+    case blockStarted(BlockStart)
+    /// More streamed text for a content block.
+    case blockDelta(BlockDelta)
+    /// Final content for one or more blocks of an assistant message, replacing anything streamed.
+    case assistantBlocks(AssistantBlocks)
+    /// The output of a tool call.
+    case toolResult(ToolResult)
+    /// The agent is waiting for the user to approve a tool call or answer questions.
+    case permissionRequested(PermissionRequest)
+    /// A pending permission request was answered or abandoned.
+    case permissionResolved(PermissionResolution)
+    /// A turn finished (successfully, with an error, or interrupted).
+    case turnCompleted(TurnResult)
+    /// The agent process exited unexpectedly.
+    case processExited(ProcessExit)
+    /// Output the adapter doesn't understand, kept verbatim so it can still be shown.
+    case unrecognized(JSONValue)
+}
+
+public struct AgentSessionInfo: Codable, Hashable, Sendable {
+    public var claudeSessionID: String
+    public var model: String?
+    public var cwd: String?
+    public var permissionMode: String?
+    public var slashCommands: [String]
+    public var agentVersion: String?
+
+    public init(claudeSessionID: String, model: String?, cwd: String?, permissionMode: String?, slashCommands: [String], agentVersion: String?) {
+        self.claudeSessionID = claudeSessionID
+        self.model = model
+        self.cwd = cwd
+        self.permissionMode = permissionMode
+        self.slashCommands = slashCommands
+        self.agentVersion = agentVersion
+    }
+}
+
+public struct UserMessage: Codable, Hashable, Sendable {
+    public var id: String
+    public var text: String
+    /// Set when the message belongs to a subagent spawned by this tool call.
+    public var parentToolUseID: String?
+
+    public init(id: String, text: String, parentToolUseID: String?) {
+        self.id = id
+        self.text = text
+        self.parentToolUseID = parentToolUseID
+    }
+}
+
+public struct MessageStart: Codable, Hashable, Sendable {
+    public var messageID: String
+    public var parentToolUseID: String?
+
+    public init(messageID: String, parentToolUseID: String?) {
+        self.messageID = messageID
+        self.parentToolUseID = parentToolUseID
+    }
+}
+
+public struct BlockStart: Codable, Hashable, Sendable {
+    public var messageID: String
+    public var index: Int
+    public var block: ContentBlock
+
+    public init(messageID: String, index: Int, block: ContentBlock) {
+        self.messageID = messageID
+        self.index = index
+        self.block = block
+    }
+}
+
+public struct BlockDelta: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Hashable, Sendable {
+        case text, thinking
+    }
+
+    public var messageID: String
+    public var index: Int
+    public var kind: Kind
+    public var text: String
+
+    public init(messageID: String, index: Int, kind: Kind, text: String) {
+        self.messageID = messageID
+        self.index = index
+        self.kind = kind
+        self.text = text
+    }
+}
+
+public struct AssistantBlocks: Codable, Hashable, Sendable {
+    public var messageID: String
+    public var parentToolUseID: String?
+    /// Index of `blocks[0]` within the message.
+    public var startIndex: Int
+    public var blocks: [ContentBlock]
+
+    public init(messageID: String, parentToolUseID: String?, startIndex: Int, blocks: [ContentBlock]) {
+        self.messageID = messageID
+        self.parentToolUseID = parentToolUseID
+        self.startIndex = startIndex
+        self.blocks = blocks
+    }
+}
+
+public struct ToolUse: Codable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    public var input: JSONValue
+
+    public init(id: String, name: String, input: JSONValue) {
+        self.id = id
+        self.name = name
+        self.input = input
+    }
+}
+
+/// One block of an assistant message. Wire form: `{"type": "<case>", "value": <payload>}`.
+public enum ContentBlock: Hashable, Sendable {
+    case text(String)
+    case thinking(String)
+    case toolUse(ToolUse)
+    /// A block type this build doesn't render (e.g. `redacted_thinking`), by its type name.
+    case other(String)
+}
+
+public struct ToolResult: Codable, Hashable, Sendable {
+    public var toolUseID: String
+    /// Text content, cut to `ToolResult.maxContentLength` characters.
+    public var content: String
+    public var isError: Bool
+    public var truncated: Bool
+
+    public static let maxContentLength = 32_768
+
+    public init(toolUseID: String, content: String, isError: Bool, truncated: Bool) {
+        self.toolUseID = toolUseID
+        self.content = content
+        self.isError = isError
+        self.truncated = truncated
+    }
+}
+
+public struct QuestionOption: Codable, Hashable, Sendable {
+    public var label: String
+    public var description: String?
+
+    public init(label: String, description: String?) {
+        self.label = label
+        self.description = description
+    }
+}
+
+public struct UserQuestion: Codable, Hashable, Sendable {
+    public var question: String
+    public var header: String?
+    public var options: [QuestionOption]
+    public var multiSelect: Bool
+
+    public init(question: String, header: String?, options: [QuestionOption], multiSelect: Bool) {
+        self.question = question
+        self.header = header
+        self.options = options
+        self.multiSelect = multiSelect
+    }
+}
+
+public struct PermissionRequest: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var toolName: String
+    public var toolUseID: String?
+    public var input: JSONValue
+    public var description: String?
+    /// Set when the request asks the user questions (`AskUserQuestion`) instead of approving a tool.
+    public var questions: [UserQuestion]?
+
+    public init(id: String, toolName: String, toolUseID: String?, input: JSONValue, description: String?, questions: [UserQuestion]?) {
+        self.id = id
+        self.toolName = toolName
+        self.toolUseID = toolUseID
+        self.input = input
+        self.description = description
+        self.questions = questions
+    }
+}
+
+public struct PermissionResolution: Codable, Hashable, Sendable {
+    public enum Outcome: String, Codable, Hashable, Sendable {
+        case allowed, denied, answered, cancelled
+
+        /// Tolerant: an outcome from a newer peer decodes as `cancelled`.
+        public init(from decoder: any Decoder) throws {
+            self = Outcome(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .cancelled
+        }
+    }
+
+    public var requestID: String
+    public var outcome: Outcome
+
+    public init(requestID: String, outcome: Outcome) {
+        self.requestID = requestID
+        self.outcome = outcome
+    }
+}
+
+public struct TurnResult: Codable, Hashable, Sendable {
+    public var isError: Bool
+    /// The agent's own result kind, e.g. `success` or `error_during_execution` (Claude reports interrupts this way).
+    public var subtype: String
+    public var text: String?
+    public var durationMs: Int?
+    public var costUSD: Double?
+
+    public init(isError: Bool, subtype: String, text: String?, durationMs: Int?, costUSD: Double?) {
+        self.isError = isError
+        self.subtype = subtype
+        self.text = text
+        self.durationMs = durationMs
+        self.costUSD = costUSD
+    }
+}
+
+public struct ProcessExit: Codable, Hashable, Sendable {
+    /// Exit code, or the signal number when `signaled` is true.
+    public var status: Int32
+    public var signaled: Bool
+    /// The last lines the process wrote to stderr.
+    public var message: String?
+
+    public init(status: Int32, signaled: Bool, message: String?) {
+        self.status = status
+        self.signaled = signaled
+        self.message = message
+    }
+}
+
+/// An agent event with its position in that agent's stream (a per-agent, monotonically increasing `seq`).
+public struct AgentStreamEvent: Hashable, Sendable {
+    public var agentID: AgentID
+    public var seq: UInt64
+    public var event: AgentEvent
+
+    public init(agentID: AgentID, seq: UInt64, event: AgentEvent) {
+        self.agentID = agentID
+        self.seq = seq
+        self.event = event
+    }
+}
+
+private enum TypedKeys: String, CodingKey {
+    case type, value
+}
+
+extension AgentEvent: Codable {
+    public init(from decoder: any Decoder) throws {
+        // Anything this build can't decode (unknown type or payload shape) is kept verbatim instead of failing.
+        do {
+            self = try Self.decodeKnown(from: decoder)
+        } catch {
+            self = .unrecognized(try JSONValue(from: decoder))
+        }
+    }
+
+    private static func decodeKnown(from decoder: any Decoder) throws -> AgentEvent {
+        let container = try decoder.container(keyedBy: TypedKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        return switch type {
+        case "sessionStarted": .sessionStarted(try container.decode(AgentSessionInfo.self, forKey: .value))
+        case "userMessage": .userMessage(try container.decode(UserMessage.self, forKey: .value))
+        case "messageStarted": .messageStarted(try container.decode(MessageStart.self, forKey: .value))
+        case "blockStarted": .blockStarted(try container.decode(BlockStart.self, forKey: .value))
+        case "blockDelta": .blockDelta(try container.decode(BlockDelta.self, forKey: .value))
+        case "assistantBlocks": .assistantBlocks(try container.decode(AssistantBlocks.self, forKey: .value))
+        case "toolResult": .toolResult(try container.decode(ToolResult.self, forKey: .value))
+        case "permissionRequested": .permissionRequested(try container.decode(PermissionRequest.self, forKey: .value))
+        case "permissionResolved": .permissionResolved(try container.decode(PermissionResolution.self, forKey: .value))
+        case "turnCompleted": .turnCompleted(try container.decode(TurnResult.self, forKey: .value))
+        case "processExited": .processExited(try container.decode(ProcessExit.self, forKey: .value))
+        case "unrecognized": .unrecognized(try container.decode(JSONValue.self, forKey: .value))
+        default: throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown agent event \(type)")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: TypedKeys.self)
+        switch self {
+        case .sessionStarted(let value): try container.encode("sessionStarted", forKey: .type); try container.encode(value, forKey: .value)
+        case .userMessage(let value): try container.encode("userMessage", forKey: .type); try container.encode(value, forKey: .value)
+        case .messageStarted(let value): try container.encode("messageStarted", forKey: .type); try container.encode(value, forKey: .value)
+        case .blockStarted(let value): try container.encode("blockStarted", forKey: .type); try container.encode(value, forKey: .value)
+        case .blockDelta(let value): try container.encode("blockDelta", forKey: .type); try container.encode(value, forKey: .value)
+        case .assistantBlocks(let value): try container.encode("assistantBlocks", forKey: .type); try container.encode(value, forKey: .value)
+        case .toolResult(let value): try container.encode("toolResult", forKey: .type); try container.encode(value, forKey: .value)
+        case .permissionRequested(let value): try container.encode("permissionRequested", forKey: .type); try container.encode(value, forKey: .value)
+        case .permissionResolved(let value): try container.encode("permissionResolved", forKey: .type); try container.encode(value, forKey: .value)
+        case .turnCompleted(let value): try container.encode("turnCompleted", forKey: .type); try container.encode(value, forKey: .value)
+        case .processExited(let value): try container.encode("processExited", forKey: .type); try container.encode(value, forKey: .value)
+        case .unrecognized(let value): try container.encode("unrecognized", forKey: .type); try container.encode(value, forKey: .value)
+        }
+    }
+}
+
+extension ContentBlock: Codable {
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: TypedKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "text": self = .text(try container.decode(String.self, forKey: .value))
+        case "thinking": self = .thinking(try container.decode(String.self, forKey: .value))
+        case "toolUse": self = .toolUse(try container.decode(ToolUse.self, forKey: .value))
+        case "other": self = .other(try container.decode(String.self, forKey: .value))
+        default: self = .other(type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: TypedKeys.self)
+        switch self {
+        case .text(let value): try container.encode("text", forKey: .type); try container.encode(value, forKey: .value)
+        case .thinking(let value): try container.encode("thinking", forKey: .type); try container.encode(value, forKey: .value)
+        case .toolUse(let value): try container.encode("toolUse", forKey: .type); try container.encode(value, forKey: .value)
+        case .other(let value): try container.encode("other", forKey: .type); try container.encode(value, forKey: .value)
+        }
+    }
+}

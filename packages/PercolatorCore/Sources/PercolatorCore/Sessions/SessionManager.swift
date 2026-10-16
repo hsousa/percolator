@@ -150,7 +150,6 @@ public actor SessionManager {
         return session
     }
 
-    /// Surfaces git failures (and launch failures such as a missing working directory) as the protocol's `gitFailed` domain error.
     /// The project's resolved config; the local layer is trusted only when git doesn't track it (#26).
     private func config(for project: Project) async -> ResolvedConfig {
         guard project.isGitRepository else { return configLoader.load(repositoryRoot: nil).config }
@@ -160,6 +159,7 @@ public actor SessionManager {
         return configLoader.load(repositoryRoot: root, trustsLocalLayer: trusted).config
     }
 
+    /// Surfaces git failures (and launch failures such as a missing working directory) as the protocol's `gitFailed` domain error.
     private func mappingGitErrors<T>(_ body: () async throws -> T) async throws -> T {
         do {
             return try await body()

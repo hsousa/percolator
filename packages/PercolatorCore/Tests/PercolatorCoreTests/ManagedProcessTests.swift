@@ -130,4 +130,64 @@ import Testing
         _ = await lines.next()
         #expect(await process.terminate(grace: .seconds(5)) == .signaled(SIGTERM))
     }
+
+    func waitUntilGone(_ pid: pid_t) async throws -> Bool {
+        for _ in 0 ..< 150 {
+            if kill(pid, 0) != 0, errno == ESRCH { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func terminateDoesNotHangBehindABlockedWriter() async throws {
+        let process = try launch("sleep 60")
+        let writer = Task.detached { () -> ManagedProcessError? in
+            do {
+                try process.write(Data(repeating: 0x61, count: 1 << 20))
+                return nil
+            } catch {
+                return error as? ManagedProcessError
+            }
+        }
+        try await Task.sleep(for: .milliseconds(300)) // let the writer fill the pipe and block
+        let started = ContinuousClock.now
+        #expect(await process.terminate(grace: .seconds(1)) == .signaled(SIGTERM))
+        #expect(ContinuousClock.now - started < .seconds(3))
+        #expect(await writer.value == .inputClosed)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func terminateKillsMembersIgnoringTermAfterTheLeaderExited() async throws {
+        let process = try launch(#"sh -c 'trap "" TERM; sleep 60' & echo $!"#)
+        var lines = process.output.makeAsyncIterator()
+        guard case let .line(data)? = await lines.next(), let member = pid_t(String(decoding: data, as: UTF8.self)) else {
+            Issue.record("expected the member pid"); return
+        }
+        #expect(await process.waitForExit() == .exited(0))
+        #expect(kill(member, 0) == 0)
+        await process.terminate(grace: .milliseconds(300))
+        #expect(try await waitUntilGone(member))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func terminateKillsMembersIgnoringTermWhileTheLeaderDiesToIt() async throws {
+        let process = try launch(#"sh -c 'trap "" TERM; sleep 60' & echo $!; wait"#)
+        var lines = process.output.makeAsyncIterator()
+        guard case let .line(data)? = await lines.next(), let member = pid_t(String(decoding: data, as: UTF8.self)) else {
+            Issue.record("expected the member pid"); return
+        }
+        #expect(await process.terminate(grace: .milliseconds(300)) == .signaled(SIGTERM))
+        #expect(try await waitUntilGone(member))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancelledTerminateStillEscalatesToKill() async throws {
+        let process = try launch(#"trap "" TERM; echo ready; while :; do sleep 0.1; done"#)
+        var lines = process.output.makeAsyncIterator()
+        _ = await lines.next()
+        let task = Task { await process.terminate(grace: .seconds(30)) }
+        task.cancel()
+        #expect(await task.value == .signaled(SIGKILL))
+    }
 }

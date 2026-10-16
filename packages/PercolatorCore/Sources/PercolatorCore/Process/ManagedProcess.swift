@@ -97,6 +97,8 @@ final class ManagedProcess: Sendable {
 
     private struct ExitState {
         var termination: Termination?
+        /// Set once the process group is known to be empty; after that its id may be reused, so it is never signalled again.
+        var groupGone = false
         var waiters: [CheckedContinuation<Termination, Never>] = []
     }
 
@@ -105,6 +107,9 @@ final class ManagedProcess: Sendable {
     let output: AsyncStream<ProcessOutput>
     private let input: Mutex<Int32>
     private let stderrTail = Mutex(Data())
+    private let stderrDrained = Mutex(false)
+    /// Serialises writers; held for a whole write but never by `closeInput`, so closing can't wait on a stuck writer.
+    private let writeGate = Mutex(())
     private let exitState = Mutex(ExitState())
 
     private init(pid: pid_t, input: Int32, output: AsyncStream<ProcessOutput>) {
@@ -139,6 +144,8 @@ final class ManagedProcess: Sendable {
         }
         // Writing after the child exits must fail with EPIPE, not raise SIGPIPE.
         _ = fcntl(inPipe[1], F_SETNOSIGPIPE, 1)
+        // Non-blocking so a child that stops reading stdin can't wedge a writer inside write(2).
+        _ = fcntl(inPipe[1], F_SETFL, fcntl(inPipe[1], F_GETFL) | O_NONBLOCK)
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
@@ -190,25 +197,44 @@ final class ManagedProcess: Sendable {
         Thread.detachNewThread {
             var status: Int32 = 0
             while waitpid(childPID, &status, 0) < 0, errno == EINTR {}
-            process.finish(Termination(waitStatus: status))
+            // The leader is reaped, so its id stays a valid group id only while members survive (the kernel
+            // doesn't reuse an id that is still a live group). If nothing is left, never signal the group again.
+            let groupEmpty = kill(-childPID, 0) != 0 && errno == ESRCH
+            process.finish(Termination(waitStatus: status), groupEmpty: groupEmpty)
         }
         return process
     }
 
-    /// Writes all of `data` to the child's stdin.
+    /// Writes all of `data` to the child's stdin. Throws `inputClosed` if stdin is (or gets) closed mid-write.
     func write(_ data: Data) throws {
         guard !data.isEmpty else { return }
-        try input.withLock { fd in
-            guard fd >= 0 else { throw ManagedProcessError.inputClosed }
-            try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
-                var offset = 0
-                while offset < buffer.count {
-                    let written = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
-                    if written < 0 {
-                        if errno == EINTR { continue }
-                        throw ManagedProcessError.writeFailed(errno: errno)
+        try writeGate.withLock { _ in
+            var offset = 0
+            while offset < data.count {
+                // The descriptor lock is held per attempt only, so `closeInput` can interleave and unblock us.
+                let result: Result<Int, ManagedProcessError> = input.withLock { fd in
+                    guard fd >= 0 else { return .failure(.inputClosed) }
+                    let written = data.withUnsafeBytes { buffer in
+                        Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
                     }
+                    if written >= 0 { return .success(written) }
+                    let code = errno
+                    if code == EAGAIN || code == EINTR { return .success(-1) }
+                    return .failure(.writeFailed(errno: code))
+                }
+                switch result {
+                case let .success(written) where written >= 0:
                     offset += written
+                case .success:
+                    // Pipe full: wait (without the lock) for room, re-checking for close every 50 ms.
+                    // Polling a descriptor that was just closed only costs one wait round.
+                    let fd = input.withLock { $0 }
+                    if fd >= 0 {
+                        var pollFD = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                        _ = poll(&pollFD, 1, 50)
+                    }
+                case let .failure(error):
+                    throw error
                 }
             }
         }
@@ -233,8 +259,9 @@ final class ManagedProcess: Sendable {
         String(decoding: stderrTail.withLock { $0 }, as: UTF8.self)
     }
 
+    /// Waits for the child to exit and, briefly, for its stderr to drain so `stderrText` is complete.
     func waitForExit() async -> Termination {
-        await withCheckedContinuation { continuation in
+        let termination = await withCheckedContinuation { continuation in
             let finished = exitState.withLock { state -> Termination? in
                 if let termination = state.termination { return termination }
                 state.waiters.append(continuation)
@@ -242,26 +269,46 @@ final class ManagedProcess: Sendable {
             }
             if let finished { continuation.resume(returning: finished) }
         }
+        // A surviving grandchild can hold stderr open, so don't wait for EOF forever.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !stderrDrained.withLock({ $0 }), ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
+        }
+        return termination
     }
 
-    /// Closes stdin and sends SIGTERM to the whole process group, then SIGKILL if it hasn't exited after `grace`.
+    /// True while the process group may still have members. Never true once the leader is reaped and the group found empty.
+    private func groupMayBeAlive() -> Bool {
+        exitState.withLock { state in
+            if state.groupGone { return false }
+            if kill(-pid, 0) != 0, errno == ESRCH {
+                // An unreaped leader keeps the group non-empty, so ESRCH means it is empty and the id may be reused.
+                state.groupGone = true
+                return false
+            }
+            return true
+        }
+    }
+
+    /// SIGTERMs the whole process group, then SIGKILLs whatever is left of it if it hasn't emptied after `grace`
+    /// (leader or any member ignoring SIGTERM). Also closes stdin. Safe after the leader has already exited.
     @discardableResult
     func terminate(grace: Duration = .seconds(3)) async -> Termination {
+        // Signal first and without any lock a blocked writer might hold.
+        if groupMayBeAlive() { kill(-pid, SIGTERM) }
         closeInput()
-        if let termination { return termination }
-        kill(-pid, SIGTERM)
         let deadline = ContinuousClock.now + grace
-        while ContinuousClock.now < deadline {
-            if let termination { return termination }
-            try? await Task.sleep(for: .milliseconds(20))
+        while groupMayBeAlive(), ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break } // cancelled: escalate now
         }
-        if termination == nil { kill(-pid, SIGKILL) }
+        if groupMayBeAlive() { kill(-pid, SIGKILL) }
         return await waitForExit()
     }
 
-    private func finish(_ termination: Termination) {
+    private func finish(_ termination: Termination, groupEmpty: Bool) {
         let waiters = exitState.withLock { state in
             state.termination = termination
+            if groupEmpty { state.groupGone = true }
             defer { state.waiters = [] }
             return state.waiters
         }
@@ -300,5 +347,6 @@ final class ManagedProcess: Sendable {
             }
         }
         close(fd)
+        stderrDrained.withLock { $0 = true }
     }
 }

@@ -1,0 +1,70 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+import PercolatorClient
+@testable import PercolatorCore
+
+/// Answers hello, holds `session.archive` until released, and answers everything else immediately.
+actor GatedHandler: RequestHandling {
+    private var entered: CheckedContinuation<Void, Never>?
+    private var release: CheckedContinuation<Void, Never>?
+    private var isInside = false
+
+    nonisolated func handle(_ request: Request) async -> Response {
+        let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "p"), name: "p", path: "/p", isGitRepository: false)
+        switch request {
+        case .hello:
+            return .welcome(Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: HostID(rawValue: "t"), snapshot: Snapshot(projects: [], sessions: []), seq: 0))
+        case .sessionArchive:
+            await hold()
+            return .failure(ProtocolError(code: .notFound, message: "released"))
+        default:
+            return .project(project)
+        }
+    }
+
+    private func hold() async {
+        isInside = true
+        entered?.resume()
+        entered = nil
+        await withCheckedContinuation { release = $0 }
+    }
+
+    func waitUntilInside() async {
+        if isInside { return }
+        await withCheckedContinuation { entered = $0 }
+    }
+
+    func open() {
+        release?.resume()
+        release = nil
+    }
+}
+
+@Suite struct DaemonServerTests {
+    @Test(.timeLimit(.minutes(1)))
+    func slowRequestDoesNotBlockOthers() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let socket = temp.url.appending(path: "d.sock")
+        let handler = GatedHandler()
+        let server = DaemonServer(socketPath: socket, handler: handler, hub: EventHub())
+        try await server.start()
+        defer { server.stop() }
+
+        let (client, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        let archive = SessionArchiveParams(sessionID: SessionID(host: HostID(rawValue: "t"), local: "s"), removeWorktree: false, force: false)
+        let slow = Task { try await client.request(.sessionArchive(archive)) }
+        await handler.waitUntilInside()
+
+        guard case .project = try await client.request(.projectAdd(ProjectAddParams(path: "/p"))) else {
+            Issue.record("expected project"); return
+        }
+        await handler.open()
+        guard case .failure(let error) = try await slow.value else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.message == "released")
+    }
+}

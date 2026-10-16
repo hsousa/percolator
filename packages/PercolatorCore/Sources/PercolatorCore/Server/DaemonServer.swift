@@ -5,8 +5,10 @@ import PercolatorProtocol
 /// Listens on the daemon's Unix socket and serves each connection:
 /// requests → `RequestHandler`; after `welcome`, every hub event is pushed.
 public final class DaemonServer: @unchecked Sendable {
+    static let maxInFlightRequests = 32
+
     private let socketPath: URL
-    private let handler: RequestHandler
+    private let handler: any RequestHandling
     private let hub: EventHub
     private let queue = DispatchQueue(label: "percolator.daemon-server")
     private let lock = NSLock()
@@ -14,7 +16,7 @@ public final class DaemonServer: @unchecked Sendable {
     private var stopped = false
     private var connections: [UUID: (connection: FramedConnection, task: Task<Void, Never>)] = [:]
 
-    public init(socketPath: URL, handler: RequestHandler, hub: EventHub) {
+    public init(socketPath: URL, handler: any RequestHandling, hub: EventHub) {
         self.socketPath = socketPath
         self.handler = handler
         self.hub = hub
@@ -99,7 +101,8 @@ public final class DaemonServer: @unchecked Sendable {
         try await connection.send(frame)
     }
 
-    static func serve(_ connection: FramedConnection, handler: RequestHandler, hub: EventHub) async {
+    /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
+    static func serve(_ connection: FramedConnection, handler: any RequestHandling, hub: EventHub) async {
         do {
             try await connection.start()
         } catch {
@@ -112,56 +115,69 @@ public final class DaemonServer: @unchecked Sendable {
             forwarding?.cancel()
             connection.cancel()
         }
-        do {
-            for try await frame in connection.frames {
-                guard frame.kind == .control else { continue }
-                let envelope: Envelope
-                do {
-                    envelope = try Envelope(frame: frame)
-                } catch {
-                    // Answer a malformed request we can identify so its sender isn't left waiting.
-                    if let header = EnvelopeHeader(frame: frame), header.type == "req", let id = header.id {
-                        let failure = ProtocolError(code: .invalidRequest, message: "Malformed request")
-                        try await send(.failure(failure), id: id, on: connection)
-                    }
-                    continue
-                }
-                guard case let .request(id, request) = envelope else { continue }
-                if request.method == "hello" {
-                    guard !welcomed else {
-                        try await send(.failure(ProtocolError(code: .invalidRequest, message: "Already said hello")), id: id, on: connection)
+        await withTaskGroup(of: Void.self) { group in
+            var inFlight = 0
+            do {
+                for try await frame in connection.frames {
+                    guard frame.kind == .control else { continue }
+                    let envelope: Envelope
+                    do {
+                        envelope = try Envelope(frame: frame)
+                    } catch {
+                        // Answer a malformed request we can identify so its sender isn't left waiting.
+                        if let header = EnvelopeHeader(frame: frame), header.type == "req", let id = header.id {
+                            let failure = ProtocolError(code: .invalidRequest, message: "Malformed request")
+                            try await send(.failure(failure), id: id, on: connection)
+                        }
                         continue
                     }
-                    // Subscribe before the snapshot is taken so no event can fall in the gap;
-                    // events the snapshot already reflects (seq <= watermark) are skipped below.
-                    let subscription = hub.subscribe()
-                    let response = await handler.handle(request)
-                    try await send(response, id: id, on: connection)
-                    if case let .welcome(welcome) = response {
-                        welcomed = true
-                        forwarding = Task {
-                            for await event in subscription where event.seq > welcome.seq {
-                                do {
-                                    try await connection.send(Envelope.event(event).frame())
-                                } catch {
-                                    connection.cancel()
-                                    return
-                                }
-                            }
-                            // The subscription was cut off (or the hub went away): drop the client so it resyncs.
-                            connection.cancel()
+                    guard case let .request(id, request) = envelope else { continue }
+                    if request.method == "hello" {
+                        guard !welcomed else {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "Already said hello")), id: id, on: connection)
+                            continue
                         }
+                        // Subscribe before the snapshot is taken so no event can fall in the gap;
+                        // events the snapshot already reflects (seq <= watermark) are skipped below.
+                        let subscription = hub.subscribe()
+                        let response = await handler.handle(request)
+                        try await send(response, id: id, on: connection)
+                        if case let .welcome(welcome) = response {
+                            welcomed = true
+                            forwarding = Task {
+                                for await event in subscription where event.seq > welcome.seq {
+                                    do {
+                                        try await connection.send(Envelope.event(event).frame())
+                                    } catch {
+                                        connection.cancel()
+                                        return
+                                    }
+                                }
+                                // The subscription was cut off (or the hub went away): drop the client so it resyncs.
+                                connection.cancel()
+                            }
+                        }
+                        continue
                     }
-                    continue
+                    guard welcomed else {
+                        try await send(.failure(ProtocolError(code: .invalidRequest, message: "hello required")), id: id, on: connection)
+                        continue
+                    }
+                    // Responses are id-correlated, so requests may finish in any order.
+                    if inFlight >= Self.maxInFlightRequests {
+                        _ = await group.next()
+                        inFlight -= 1
+                    }
+                    inFlight += 1
+                    group.addTask {
+                        let response = await handler.handle(request)
+                        try? await send(response, id: id, on: connection)
+                    }
                 }
-                guard welcomed else {
-                    try await send(.failure(ProtocolError(code: .invalidRequest, message: "hello required")), id: id, on: connection)
-                    continue
-                }
-                try await send(await handler.handle(request), id: id, on: connection)
+            } catch {
+                // Connection dropped or sent garbage; tear it down.
             }
-        } catch {
-            // Connection dropped or sent garbage; tear it down.
+            // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
     }
 }

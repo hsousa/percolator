@@ -61,6 +61,25 @@ import Testing
         #expect(try await service.list(repository: repo).count == 1)
     }
 
+    @Test func detectsUnmergedBranches() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        let path = temp.url.appending(path: "wt/feature", directoryHint: .isDirectory)
+        try await service.add(repository: repo, path: path, branch: "feature", baseRef: "HEAD")
+        #expect(try await service.isBranchMerged(repository: repo, branch: "feature"))
+
+        try "more\n".write(to: path.appending(path: "more.txt"), atomically: true, encoding: .utf8)
+        let git = Git()
+        try await git.run(["add", "."], in: path)
+        try await git.run([
+            "-c", "user.name=Percolator", "-c", "user.email=percolator@example.com",
+            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+            "commit", "-m", "more",
+        ], in: path)
+        #expect(try await service.isBranchMerged(repository: repo, branch: "feature") == false)
+    }
+
     @Test func gitFailuresThrowGitError() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

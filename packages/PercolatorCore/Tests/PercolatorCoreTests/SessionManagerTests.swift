@@ -127,6 +127,46 @@ import PercolatorProtocol
         #expect(FileManager.default.fileExists(atPath: path) == false)
     }
 
+    @Test func archiveRefusesUnmergedBranchBeforeRemovingAnything() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "unmerged", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
+        let worktree = URL(fileURLWithPath: path, isDirectory: true)
+        try "work\n".write(toFile: path + "/work.txt", atomically: true, encoding: .utf8)
+        let git = Git()
+        try await git.run(["add", "."], in: worktree)
+        try await git.run([
+            "-c", "user.name=Percolator", "-c", "user.email=percolator@example.com",
+            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+            "commit", "-m", "work",
+        ], in: worktree)
+
+        await #expect(throws: ProtocolError.self) {
+            try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
+        }
+        #expect(FileManager.default.fileExists(atPath: path))
+        #expect(await f.store.session(session.id)?.status != .archived)
+
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: true))
+        #expect(archived.status == .archived)
+        #expect(FileManager.default.fileExists(atPath: path) == false)
+    }
+
+    @Test func existingWorktreeOnMissingRepositoryThrowsProtocolError() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        try FileManager.default.removeItem(at: f.repo)
+        do {
+            _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "x", workspace: .existingWorktree(path: f.temp.url.path)))
+            Issue.record("expected a throw")
+        } catch let error as ProtocolError {
+            #expect(error.code == .gitFailed || error.code == .notFound)
+        }
+    }
+
     @Test func reconcileMarksMissingWorktreesAndResetsRunning() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

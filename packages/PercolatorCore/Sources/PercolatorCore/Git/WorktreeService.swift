@@ -50,6 +50,12 @@ public struct WorktreeService: Sendable {
         try await git.run(["branch", force ? "-D" : "-d", branch], in: repository)
     }
 
+    /// True when `branch` is fully merged into the repository's current HEAD.
+    public func isBranchMerged(repository: URL, branch: String) async throws -> Bool {
+        let output = try await git.run(["branch", "--list", "--merged", "HEAD", branch], in: repository)
+        return !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public func hasUncommittedChanges(_ worktree: URL) async throws -> Bool {
         !(try await git.run(["status", "--porcelain"], in: worktree)).isEmpty
     }

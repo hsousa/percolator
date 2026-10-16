@@ -38,7 +38,7 @@ public actor SessionManager {
             throw ProtocolError(code: .invalidRequest, message: "Not a directory: \(url.path)")
         }
         let isGit = await worktrees.isRepository(url)
-        let root = isGit ? try await worktrees.repositoryRoot(url).resolvingSymlinksInPath() : url
+        let root = isGit ? try await mappingGitErrors { try await worktrees.repositoryRoot(url).resolvingSymlinksInPath() } : url
         if let existing = await store.projects.first(where: { $0.path == root.path }) {
             return existing
         }
@@ -80,10 +80,8 @@ public actor SessionManager {
             guard !FileManager.default.fileExists(atPath: directory.path) else {
                 throw ProtocolError(code: .invalidRequest, message: "Worktree path already exists: \(directory.path)")
             }
-            do {
+            try await mappingGitErrors {
                 try await worktrees.add(repository: projectURL, path: directory, branch: branchName, baseRef: base)
-            } catch let error as GitError {
-                throw ProtocolError(code: .gitFailed, message: error.description)
             }
             workspace = .worktree(path: directory.resolvingSymlinksInPath().path, branch: branchName, baseRef: base, owned: true)
 
@@ -92,7 +90,7 @@ public actor SessionManager {
                 throw ProtocolError(code: .invalidRequest, message: "\(project.name) is not a git repository")
             }
             let target = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().path
-            let match = try await worktrees.list(repository: projectURL).first {
+            let match = try await mappingGitErrors { try await worktrees.list(repository: projectURL) }.first {
                 URL(fileURLWithPath: $0.path, isDirectory: true).resolvingSymlinksInPath().path == target
             }
             guard let match else {
@@ -125,7 +123,11 @@ public actor SessionManager {
         if params.removeWorktree, case let .worktree(path, branch, _, owned) = session.workspace, owned {
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
-            do {
+            try await mappingGitErrors {
+                // Refuse up front so a failure can't leave the worktree removed but the session un-archived.
+                if !params.force, try await worktrees.isBranchMerged(repository: repository, branch: branch) == false {
+                    throw ProtocolError(code: .workspaceDirty, message: "\(session.name)'s branch \(branch) has unmerged commits")
+                }
                 if FileManager.default.fileExists(atPath: path) {
                     if !params.force, try await worktrees.hasUncommittedChanges(worktree) {
                         throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
@@ -134,8 +136,6 @@ public actor SessionManager {
                 }
                 try await worktrees.prune(repository: repository)
                 try await worktrees.deleteBranch(repository: repository, branch: branch, force: params.force)
-            } catch let error as GitError {
-                throw ProtocolError(code: .gitFailed, message: error.description)
             }
         }
         session.status = .archived
@@ -143,6 +143,18 @@ public actor SessionManager {
         try await store.save(session)
         await hub.publish(.sessionUpserted(session))
         return session
+    }
+
+    /// Surfaces git failures (and launch failures such as a missing working directory) as the protocol's `gitFailed` domain error.
+    private func mappingGitErrors<T>(_ body: () async throws -> T) async throws -> T {
+        do {
+            return try await body()
+        } catch let error as GitError {
+            throw ProtocolError(code: .gitFailed, message: error.description)
+        } catch let error as CocoaError {
+            // git couldn't even be launched (e.g. the repository directory is gone).
+            throw ProtocolError(code: .gitFailed, message: error.localizedDescription)
+        }
     }
 
     /// Brings stored status in line with reality after a (re)start: nothing is running yet,

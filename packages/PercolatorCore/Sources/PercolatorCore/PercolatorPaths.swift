@@ -29,7 +29,11 @@ public struct PercolatorPaths: Sendable, Equatable {
     }
 
     public func createDirectories() throws {
-        for directory in [root, projectsRoot, worktreesRoot, logsRoot] {
+        // The root holds the daemon socket and state, so keep it private to the user.
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        for directory in [projectsRoot, worktreesRoot, logsRoot] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
     }

@@ -56,6 +56,7 @@ public final class FramedConnection: @unchecked Sendable {
                 case .failed(let error):
                     if once.claim() { ready.resume(throwing: error) }
                     self?.continuation.finish(throwing: error)
+                    self?.connection.cancel()
                 case .cancelled:
                     if once.claim() { ready.resume(throwing: CancellationError()) }
                     self?.continuation.finish()

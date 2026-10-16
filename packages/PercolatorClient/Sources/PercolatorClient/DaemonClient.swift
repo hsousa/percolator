@@ -12,6 +12,7 @@ public actor DaemonClient {
     private var nextID: UInt64 = 1
     private var pending: [UInt64: CheckedContinuation<Response, any Error>] = [:]
     private var readerTask: Task<Void, Never>?
+    private var closed = false
     private let eventsContinuation: AsyncStream<SequencedEvent>.Continuation
     public nonisolated let events: AsyncStream<SequencedEvent>
 
@@ -26,40 +27,55 @@ public actor DaemonClient {
         let connection = try await FramedConnection.connect(unixPath: socketPath.path)
         let client = DaemonClient(connection: connection)
         await client.startReading()
-        let response = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: clientKind)))
-        switch response {
-        case .welcome(let welcome):
-            return (client, welcome)
-        case .failure(let error):
+        do {
+            let response = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: clientKind)))
+            switch response {
+            case .welcome(let welcome):
+                return (client, welcome)
+            case .failure(let error):
+                throw error
+            default:
+                throw ClientError.unexpectedResponse
+            }
+        } catch {
             await client.close()
             throw error
-        default:
-            await client.close()
-            throw ClientError.unexpectedResponse
         }
     }
 
     public func request(_ request: Request) async throws -> Response {
+        if closed { throw ClientError.connectionClosed }
         let id = nextID
         nextID += 1
         let frame = try Envelope.request(id: id, request).frame()
         let connection = self.connection
-        return try await withCheckedThrowingContinuation { continuation in
-            // Register before sending so a fast response can never miss its continuation.
-            pending[id] = continuation
-            Task.detached { [weak self] in
-                do {
-                    try await connection.send(frame)
-                } catch {
-                    await self?.fail(id, with: error)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if closed {
+                    continuation.resume(throwing: ClientError.connectionClosed)
+                    return
+                }
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                // Register before sending so a fast response can never miss its continuation.
+                pending[id] = continuation
+                Task.detached { [weak self] in
+                    do {
+                        try await connection.send(frame)
+                    } catch {
+                        await self?.fail(id, with: error)
+                    }
                 }
             }
+        } onCancel: {
+            // Whichever of response/cancel removes the id from `pending` first resumes it.
+            Task { await self.fail(id, with: CancellationError()) }
         }
     }
 
     public func close() {
-        readerTask?.cancel()
-        connection.cancel()
         finishAll(with: ClientError.connectionClosed)
     }
 
@@ -68,7 +84,9 @@ public actor DaemonClient {
         readerTask = Task.detached { [weak self] in
             do {
                 for try await frame in frames {
-                    await self?.receive(try Envelope(frame: frame))
+                    // A frame or event we can't decode is skipped; only stream errors/EOF end the client.
+                    guard let envelope = try? Envelope(frame: frame) else { continue }
+                    await self?.receive(envelope)
                 }
                 await self?.finishAll(with: ClientError.connectionClosed)
             } catch {
@@ -93,6 +111,9 @@ public actor DaemonClient {
     }
 
     private func finishAll(with error: any Error) {
+        closed = true
+        readerTask?.cancel()
+        connection.cancel()
         let waiting = pending.values
         pending.removeAll()
         for continuation in waiting {

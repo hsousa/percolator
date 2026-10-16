@@ -86,7 +86,13 @@ final class ConversationHub: Sendable {
         channels.withLock { $0[agent]?.subscribers.count ?? 0 }
     }
 
+    /// Ordering invariant: seq assignment, fold and fan-out (`Channel.append`) and the subscribe snapshot +
+    /// registration all happen under `channels`' lock, so they stay atomic and per-agent ordered. That means
+    /// yields run under the lock, so `onTermination` (which can fire inside a yield) must not block on it;
+    /// see `LockFallback`. Overflow `finish()` calls run outside the lock.
     private func unsubscribe(_ id: UUID, from agent: AgentID) {
-        channels.withLock { _ = $0[agent]?.subscribers.removeValue(forKey: id) }
+        LockFallback.run({ channels.withLockIfAvailable { _ = $0[agent]?.subscribers.removeValue(forKey: id) } }) { [weak self] in
+            _ = self?.channels.withLock { $0[agent]?.subscribers.removeValue(forKey: id) }
+        }
     }
 }

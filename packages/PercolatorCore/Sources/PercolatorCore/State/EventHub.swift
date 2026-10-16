@@ -62,15 +62,10 @@ public final class EventHub: Sendable {
         return sequenced
     }
 
-    /// Runs inside `onTermination`, which can fire while `publish` holds the lock and is itself waiting on that
-    /// same continuation (yield vs. termination). Blocking here would deadlock, so when the lock is busy
-    /// the removal moves off this thread and waits there instead.
+    /// Runs inside `onTermination`; see `LockFallback` for why it must not block on the lock.
     private func unsubscribe(_ id: UUID) {
-        let removed: Void? = state.withLockIfAvailable { _ = $0.subscribers.removeValue(forKey: id) }
-        if removed == nil {
-            DispatchQueue.global().async { [weak self] in
-                _ = self?.state.withLock { $0.subscribers.removeValue(forKey: id) }
-            }
+        LockFallback.run({ state.withLockIfAvailable { _ = $0.subscribers.removeValue(forKey: id) } }) { [weak self] in
+            _ = self?.state.withLock { $0.subscribers.removeValue(forKey: id) }
         }
     }
 }

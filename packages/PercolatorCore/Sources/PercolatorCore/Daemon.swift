@@ -33,6 +33,11 @@ final class SingleInstanceLock: @unchecked Sendable {
         descriptor = fd
     }
 
+    /// A `dup` of the held descriptor, standing in for a forked child's copy (tests only).
+    func duplicateDescriptorForTesting() -> Int32 {
+        lock.withLock { dup(descriptor) }
+    }
+
     func release() {
         lock.withLock {
             guard descriptor >= 0 else { return }

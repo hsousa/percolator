@@ -4,22 +4,6 @@ import PercolatorCore
 /// Signal sources must outlive `main`'s locals.
 nonisolated(unsafe) private var signalSources: [any DispatchSourceSignal] = []
 
-/// Lets only the first termination signal start the shutdown.
-private final class ShutdownGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var started = false
-
-    /// True for the first caller only.
-    func begin() -> Bool {
-        lock.withLock {
-            defer { started = true }
-            return !started
-        }
-    }
-}
-
-private let shutdownGate = ShutdownGate()
-
 @main
 struct PercolatorDaemonMain {
     static func main() async throws {
@@ -37,23 +21,12 @@ struct PercolatorDaemonMain {
         }
         FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))
 
+        let coordinator = ShutdownCoordinator(stop: { await daemon.stop() }, exit: { exit($0) })
         for signalNumber in [SIGINT, SIGTERM] {
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
             source.setEventHandler { @Sendable in
-                // A second signal while stopping force-exits immediately.
-                guard shutdownGate.begin() else { exit(1) }
-                Task {
-                    // Bounded: a stuck stop() must not keep the process alive forever.
-                    let stopped = await withTaskGroup(of: Bool.self) { group in
-                        group.addTask { await daemon.stop(); return true }
-                        group.addTask { try? await Task.sleep(for: .seconds(10)); return false }
-                        let first = await group.next() ?? false
-                        group.cancelAll()
-                        return first
-                    }
-                    exit(stopped ? 0 : 1)
-                }
+                coordinator.signalReceived()
             }
             source.resume()
             signalSources.append(source)

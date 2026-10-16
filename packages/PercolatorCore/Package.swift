@@ -24,7 +24,9 @@ let package = Package(
                 "PercolatorCore",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
-            ]
+            ],
+            // Read straight from the source tree via #filePath (see ClaudeFixtures), not bundled.
+            exclude: ["Fixtures"]
         ),
     ]
 )

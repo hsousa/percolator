@@ -83,6 +83,12 @@ actor AgentSupervisor {
         try await runner.respond(to: requestID, with: decision)
     }
 
+    /// Whether any of these agents is in a turn or waiting on a permission request.
+    func isBusy(_ agentIDs: [AgentID]) async -> Bool {
+        for id in agentIDs where await runners[id]?.isBusy == true { return true }
+        return false
+    }
+
     /// Stops these agents' processes and waits for each to exit (archive).
     func stop(_ agentIDs: [AgentID]) async {
         for id in agentIDs {

@@ -165,12 +165,12 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aPromptMidTurnIsBusyAndArchiveStopsTheAgent() async throws {
+    func aPromptMidTurnIsBusyAndAPlainArchiveIsRefusedWithoutStoppingTheAgent() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        try f.fake.enqueue(["#await", FakeLine.initialize(), "#await", FakeLine.text("Done"), FakeLine.result("Done")])
         var events = f.hub.subscribe().makeAsyncIterator()
 
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "long"))
@@ -180,6 +180,103 @@ import PercolatorProtocol
         }
         #expect(busy?.code == .sessionBusy)
 
+        for removeWorktree in [false, true] {
+            let refused = await #expect(throws: ProtocolError.self) {
+                try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: removeWorktree, force: false))
+            }
+            #expect(refused == ProtocolError(code: .sessionBusy, message: "main's agent is working; interrupt it first or force-archive."))
+        }
+        #expect(await f.agents.isProcessRunning(agent))
+        #expect(await f.store.session(session.id)?.status == .running)
+
+        // The turn can still complete: the agent was never touched.
+        try await f.agents.interrupt(agent)  // any stdin line releases the fake's second #await
+        #expect(await events.statuses(of: session.id, from: .running, until: .idle) == [.idle])
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPendingPermissionRequestAlsoRefusesAPlainArchive() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.toolUse(id: "t1", command: "ls"),
+                            FakeLine.permission(requestID: "r1", toolUseID: "t1", command: "ls"), "#hang"])
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "list"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .waiting)
+        #expect(await f.agents.isBusy([agent]))
+        let refused = await #expect(throws: ProtocolError.self) {
+            try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        }
+        #expect(refused?.code == .sessionBusy)
+        #expect(await f.agents.isProcessRunning(agent))
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aForcedArchiveMidTurnStopsTheAgentAndClosesTheConversation() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "long"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .running)
+
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true))
+        #expect(archived.status == .archived)
+        #expect(await !f.agents.isProcessRunning(agent))
+        guard case .turnResult? = await f.agents.conversation(of: agent).items.last else {
+            Issue.record("expected a terminal item"); return
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedArchiveLeavesAnIdleAgentRunning() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dirty", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
+        let agent = session.agents[0].id
+        try f.fake.enqueue(FakeLine.textTurn(reply: "ok"))
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .idle)
+        #expect(await f.agents.isProcessRunning(agent))
+        let items = await f.agents.conversation(of: agent).items.count
+
+        try "wip\n".write(toFile: path + "/wip.txt", atomically: true, encoding: .utf8)
+        let refused = await #expect(throws: ProtocolError.self) {
+            try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
+        }
+        #expect(refused?.code == .workspaceDirty)
+        #expect(await f.agents.isProcessRunning(agent))
+        #expect(await f.agents.conversation(of: agent).items.count == items)
+        #expect(await f.store.session(session.id)?.status == .idle)
+        #expect(await f.store.session(session.id)?.agents[0].lastExit == nil)
+
+        // Once clean, the idle agent is stopped and the archive goes through.
+        try FileManager.default.removeItem(atPath: path + "/wip.txt")
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
+        #expect(archived.status == .archived)
+        #expect(await !f.agents.isProcessRunning(agent))
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func archivingAnIdleSessionStopsItsAgent() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(FakeLine.textTurn(reply: "ok"))
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .idle)
         let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
         #expect(archived.status == .archived)
         #expect(await !f.agents.isProcessRunning(agent))

@@ -138,17 +138,30 @@ public actor SessionManager {
         defer { endOperation(on: session.id) }
         // Already archived: nothing to do, and no git checks that could fail on a gone worktree.
         if let current = await store.session(session.id), current.status == .archived { return current }
-        // Agents first: nothing may keep editing the workspace while it is archived or removed.
-        await agents.stop(session.agents.map(\.id))
+        let agentIDs = session.agents.map(\.id)
+        // A working agent is never killed by a plain archive; `force` is the explicit way to discard its turn.
+        if !params.force, await agents.isBusy(agentIDs) {
+            throw ProtocolError(code: .sessionBusy, message: "\(session.name)'s agent is working; interrupt it first or force-archive.")
+        }
         if params.removeWorktree, case let .worktree(path, branch?, _, owned) = session.workspace, owned {
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
             try await mappingGitErrors {
-                // Refuse up front so a failure can't leave the worktree removed but the session un-archived.
-                if !params.force, try await worktrees.isBranchMerged(repository: repository, branch: branch) == false {
-                    throw ProtocolError(code: .workspaceDirty, message: "\(session.name)'s branch \(branch) has unmerged commits")
+                // Read-only refusals first, with the agents untouched: a refused archive must not kill anything,
+                // and a failure must not leave the worktree removed but the session un-archived.
+                if !params.force {
+                    if try await worktrees.isBranchMerged(repository: repository, branch: branch) == false {
+                        throw ProtocolError(code: .workspaceDirty, message: "\(session.name)'s branch \(branch) has unmerged commits")
+                    }
+                    if FileManager.default.fileExists(atPath: path), try await worktrees.hasUncommittedChanges(worktree) {
+                        throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
+                    }
                 }
+                // Nothing may keep editing the workspace while it is removed. Idle agents lose nothing here.
+                await agents.stop(agentIDs)
                 if FileManager.default.fileExists(atPath: path) {
+                    // An idle Claude's background shell may have written since the check above. If so the agents are
+                    // already stopped (acceptable: they resume on the next prompt), but nothing has been removed.
                     if !params.force, try await worktrees.hasUncommittedChanges(worktree) {
                         throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
                     }
@@ -157,6 +170,8 @@ public actor SessionManager {
                 try await worktrees.prune(repository: repository)
                 try await worktrees.deleteBranch(repository: repository, branch: branch, force: params.force)
             }
+        } else {
+            await agents.stop(agentIDs)
         }
         let timestamp = now()
         // Re-read inside the store: the git work above awaited, so `session` may be stale.

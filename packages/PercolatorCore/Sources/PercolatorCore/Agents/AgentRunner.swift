@@ -75,6 +75,7 @@ actor AgentRunner {
 
     var isProcessRunning: Bool { process != nil }
     var isInTurn: Bool { inTurn }
+    var isBusy: Bool { inTurn || !pending.isEmpty }
 
     private func enqueue(_ update: AgentRunnerUpdate) {
         deliveries.yield(.update(update))

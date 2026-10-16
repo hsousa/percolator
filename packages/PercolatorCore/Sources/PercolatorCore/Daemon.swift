@@ -36,6 +36,9 @@ final class SingleInstanceLock: @unchecked Sendable {
     func release() {
         lock.withLock {
             guard descriptor >= 0 else { return }
+            // flock locks belong to the open file description: a child forked concurrently (before exec closes its
+            // O_CLOEXEC copy) would otherwise keep the lock alive after close. LOCK_UN releases it for all duplicates.
+            flock(descriptor, LOCK_UN)
             close(descriptor)
             descriptor = -1
         }

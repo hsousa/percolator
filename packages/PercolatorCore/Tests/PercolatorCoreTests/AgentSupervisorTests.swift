@@ -187,6 +187,27 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func stoppingTwiceIsSafeAndARacingTurnLeavesNoChildRunning() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+
+        let prompt = Task { try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go")) }
+        async let first: Void = f.agents.shutdown()
+        async let second: Void = f.agents.shutdown()
+        _ = await (first, second)
+        _ = try? await prompt.value
+        await f.agents.shutdown()
+
+        #expect(await !f.agents.isProcessRunning(agent))
+        // A launch that raced ahead of shutdown must have been stopped with it.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await !f.agents.isProcessRunning(agent))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aTurnStartedBeforeShutdownButLaunchedAfterNeverSpawnsClaude() async throws {
         let gate = EnvironmentGate()
         let f = try await ManagerFixture.make(environment: { await gate.environment() })

@@ -25,7 +25,7 @@ struct AgentDaemon {
 
     func start() async throws -> Daemon {
         let home = temp.url.path
-        let daemon = try await Daemon.restarting(paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] })
+        let daemon = try await Daemon(paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] })
         try await daemon.start()
         return daemon
     }

@@ -64,7 +64,7 @@ import PercolatorClient
         await client.close()
         await first.stop()
 
-        let second = try await Daemon.restarting(paths: paths, version: "test")
+        let second = try await Daemon(paths: paths, version: "test")
         try await second.start()
         defer { await second.stop() }
         let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
@@ -102,7 +102,7 @@ import PercolatorClient
         await first.stop()
         // A stale socket file (e.g. after a crash) is simply replaced once the lock is ours.
         try "stale".write(to: paths.socket, atomically: true, encoding: .utf8)
-        let second = try await Daemon.restarting(paths: paths, version: "test")
+        let second = try await Daemon(paths: paths, version: "test")
         try await second.start()
         defer { await second.stop() }
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
@@ -185,6 +185,22 @@ import PercolatorClient
             result[url.path] = Array(try Data(contentsOf: url)) + Array("\(stamp)".utf8)
         }
         return result
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingADaemonTwiceIsSafe() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createDirectories()
+        let daemon = try await Daemon(paths: paths, version: "test")
+        try await daemon.start()
+        async let first: Void = daemon.stop()
+        async let second: Void = daemon.stop()
+        _ = await (first, second)
+        await daemon.stop()
+        let next = try await Daemon(paths: paths, version: "test")
+        await next.stop()
     }
 
     @Test(.timeLimit(.minutes(1)))

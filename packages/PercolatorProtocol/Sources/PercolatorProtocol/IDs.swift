@@ -1,0 +1,53 @@
+import Foundation
+
+/// Stable identifier of a Mac running `percolatord` (a lowercase slug, never containing ":").
+public struct HostID: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public var description: String { rawValue }
+}
+
+public enum ProjectTag {}
+public enum SessionTag {}
+public enum AgentTag {}
+
+/// An ID that is unique across hosts. Wire form: `"<host>:<local>"`.
+public struct QualifiedID<Tag>: Hashable, Sendable, CustomStringConvertible {
+    public let host: HostID
+    public let local: String
+
+    public init(host: HostID, local: String = UUID().uuidString.lowercased()) {
+        self.host = host
+        self.local = local
+    }
+
+    public init?(string: String) {
+        guard let separator = string.firstIndex(of: ":") else { return nil }
+        let host = String(string[..<separator])
+        let local = String(string[string.index(after: separator)...])
+        guard !host.isEmpty, !local.isEmpty else { return nil }
+        self.init(host: HostID(rawValue: host), local: local)
+    }
+
+    public var description: String { "\(host.rawValue):\(local)" }
+}
+
+extension QualifiedID: Codable {
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let string = try container.decode(String.self)
+        guard let id = QualifiedID(string: string) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid qualified ID: \(string)")
+        }
+        self = id
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(description)
+    }
+}
+
+public typealias ProjectID = QualifiedID<ProjectTag>
+public typealias SessionID = QualifiedID<SessionTag>
+public typealias AgentID = QualifiedID<AgentTag>

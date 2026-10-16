@@ -12,6 +12,9 @@ public final class EventHub: Sendable {
 
     private let state = Mutex(State())
 
+    /// Events a subscriber may have queued before it is considered too slow and cut off.
+    public static let defaultCapacity = 1024
+
     public init() {}
 
     /// Seq of the most recently published event (0 before any).
@@ -23,9 +26,9 @@ public final class EventHub: Sendable {
         state.withLock { $0.subscribers.count }
     }
 
-    public func subscribe() -> AsyncStream<SequencedEvent> {
+    public func subscribe(capacity: Int = EventHub.defaultCapacity) -> AsyncStream<SequencedEvent> {
         let id = UUID()
-        let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
+        let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self, bufferingPolicy: .bufferingOldest(capacity))
         continuation.onTermination = { [weak self] _ in
             self?.unsubscribe(id)
         }
@@ -36,14 +39,24 @@ public final class EventHub: Sendable {
     @discardableResult
     public func publish(_ event: Event) -> SequencedEvent {
         // Yield under the lock so concurrent publishers can't deliver out of seq order.
-        state.withLock { state in
+        let (sequenced, overflowed) = state.withLock { state in
             state.lastSeq += 1
             let sequenced = SequencedEvent(seq: state.lastSeq, event: event)
-            for continuation in state.subscribers.values {
-                continuation.yield(sequenced)
+            var overflowed: [AsyncStream<SequencedEvent>.Continuation] = []
+            for (id, continuation) in state.subscribers {
+                if case .dropped = continuation.yield(sequenced) {
+                    state.subscribers[id] = nil
+                    overflowed.append(continuation)
+                }
             }
-            return sequenced
+            return (sequenced, overflowed)
         }
+        // Outside the lock: finishing runs onTermination, which takes the lock.
+        // The client sees its stream end, gets disconnected, and resyncs on reconnect.
+        for continuation in overflowed {
+            continuation.finish()
+        }
+        return sequenced
     }
 
     private func unsubscribe(_ id: UUID) {

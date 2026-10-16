@@ -148,6 +148,8 @@ public final class DaemonServer: @unchecked Sendable {
                                     return
                                 }
                             }
+                            // The subscription was cut off (or the hub went away): drop the client so it resyncs.
+                            connection.cancel()
                         }
                     }
                     continue

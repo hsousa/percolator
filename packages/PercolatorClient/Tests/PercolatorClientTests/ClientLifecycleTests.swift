@@ -40,6 +40,62 @@ import PercolatorProtocol
     }
 }
 
+@Suite struct ClientBackpressureTests {
+    @Test(.timeLimit(.minutes(1)))
+    func slowEventConsumerIsDisconnected() async throws {
+        let path = "/tmp/percolator-chatty-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (listener, server) = try await ChattyServer.start(path: path)
+        defer {
+            listener.cancel()
+            server.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test, eventCapacity: 2)
+
+        var closed = false
+        for _ in 0 ..< 40 {
+            let outcome = await Self.attempt(client)
+            if outcome == .closed {
+                closed = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(closed)
+
+        var seen = 0
+        for await _ in client.events { seen += 1 }
+        #expect(seen <= 2)
+    }
+
+    enum Outcome { case closed, pending }
+
+    /// The server never answers this request, so a 100 ms timeout means "not closed yet".
+    static func attempt(_ client: DaemonClient) async -> Outcome {
+        await withTaskGroup(of: Outcome.self) { group in
+            group.addTask {
+                do {
+                    _ = try await client.request(.projectAdd(ProjectAddParams(path: "/x")))
+                    return .pending
+                } catch ClientError.connectionClosed {
+                    return .closed
+                } catch ClientError.eventBufferOverflow {
+                    return .closed
+                } catch {
+                    return .pending
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(100))
+                return .pending
+            }
+            let first = await group.next() ?? .pending
+            group.cancelAll()
+            return first
+        }
+    }
+}
+
 @Suite struct ClientDecodingTests {
     @Test(.timeLimit(.minutes(1)))
     func undecodableResponseFailsTheRequestInsteadOfHanging() async throws {
@@ -53,6 +109,58 @@ import PercolatorProtocol
         await #expect(throws: ClientError.unexpectedResponse) {
             _ = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
         }
+    }
+}
+
+/// Answers hello with a welcome, then immediately pushes five events and goes quiet.
+final class ChattyServer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var connections: [FramedConnection] = []
+
+    func cancelAll() {
+        lock.withLock { connections }.forEach { $0.cancel() }
+    }
+
+    static func start(path: String) async throws -> (NWListener, ChattyServer) {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .unix(path: path)
+        let listener = try NWListener(using: parameters)
+        let server = ChattyServer()
+        let queue = DispatchQueue(label: "percolator.chatty-server")
+        let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "p"), name: "p", path: "/p", isGitRepository: false)
+        listener.newConnectionHandler = { connection in
+            let framed = FramedConnection(connection)
+            server.lock.withLock { server.connections.append(framed) }
+            Task {
+                try await framed.start()
+                var iterator = framed.frames.makeAsyncIterator()
+                guard try await iterator.next() != nil else { return }
+                let welcome = Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: HostID(rawValue: "t"), snapshot: Snapshot(projects: [], sessions: []), seq: 0)
+                try await framed.send(Envelope.response(id: 1, .welcome(welcome)).frame())
+                for seq in 1 ... 5 {
+                    try await framed.send(Envelope.event(SequencedEvent(seq: UInt64(seq), event: .projectUpserted(project))).frame())
+                }
+                while try await iterator.next() != nil {}
+            }
+        }
+        try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, any Error>) in
+            let once = ResumeOnce()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if once.claim() { ready.resume() }
+                case .waiting(let error), .failed(let error):
+                    if once.claim() { ready.resume(throwing: error) }
+                    listener.cancel()
+                case .cancelled:
+                    if once.claim() { ready.resume(throwing: CancellationError()) }
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+        return (listener, server)
     }
 }
 

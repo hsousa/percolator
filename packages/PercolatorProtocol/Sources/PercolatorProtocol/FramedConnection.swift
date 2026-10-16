@@ -17,6 +17,11 @@ public final class ResumeOnce: @unchecked Sendable {
     }
 }
 
+public enum FramedConnectionError: Error, Equatable, Sendable {
+    /// The consumer of `frames` fell too far behind.
+    case receiveBufferOverflow
+}
+
 /// A stream-oriented NWConnection speaking Percolator frames.
 /// All NWConnection callbacks run on `queue`, which also guards `decoder`.
 public final class FramedConnection: @unchecked Sendable {
@@ -26,9 +31,12 @@ public final class FramedConnection: @unchecked Sendable {
     private let continuation: AsyncThrowingStream<Frame, any Error>.Continuation
     public let frames: AsyncThrowingStream<Frame, any Error>
 
-    public init(_ connection: NWConnection) {
+    /// Frames that may queue unread before the connection is dropped.
+    public static let defaultFrameCapacity = 1024
+
+    public init(_ connection: NWConnection, frameCapacity: Int = FramedConnection.defaultFrameCapacity) {
         self.connection = connection
-        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Frame.self)
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingOldest(frameCapacity))
         self.frames = stream
         self.continuation = continuation
     }
@@ -91,7 +99,9 @@ public final class FramedConnection: @unchecked Sendable {
             if let data, !data.isEmpty {
                 do {
                     for frame in try self.decoder.append(data) {
-                        self.continuation.yield(frame)
+                        if case .dropped = self.continuation.yield(frame) {
+                            throw FramedConnectionError.receiveBufferOverflow
+                        }
                     }
                 } catch {
                     self.continuation.finish(throwing: error)

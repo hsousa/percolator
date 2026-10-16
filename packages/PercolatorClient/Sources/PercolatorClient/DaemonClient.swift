@@ -4,6 +4,7 @@ import PercolatorProtocol
 public enum ClientError: Error, Equatable, Sendable {
     case connectionClosed
     case unexpectedResponse
+    case eventBufferOverflow
 }
 
 /// Connection to `percolatord`: correlated request/response plus a stream of pushed events.
@@ -16,16 +17,19 @@ public actor DaemonClient {
     private let eventsContinuation: AsyncStream<SequencedEvent>.Continuation
     public nonisolated let events: AsyncStream<SequencedEvent>
 
-    init(connection: FramedConnection) {
+    /// Events that may queue unread before the client gives up and closes.
+    public static let defaultEventCapacity = 4096
+
+    init(connection: FramedConnection, eventCapacity: Int = DaemonClient.defaultEventCapacity) {
         self.connection = connection
-        let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
+        let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self, bufferingPolicy: .bufferingOldest(eventCapacity))
         self.events = stream
         self.eventsContinuation = continuation
     }
 
-    public static func connect(socketPath: URL, clientKind: ClientKind) async throws -> (client: DaemonClient, welcome: Welcome) {
+    public static func connect(socketPath: URL, clientKind: ClientKind, eventCapacity: Int = defaultEventCapacity) async throws -> (client: DaemonClient, welcome: Welcome) {
         let connection = try await FramedConnection.connect(unixPath: socketPath.path)
-        let client = DaemonClient(connection: connection)
+        let client = DaemonClient(connection: connection, eventCapacity: eventCapacity)
         await client.startReading()
         do {
             let response = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: clientKind)))
@@ -106,7 +110,10 @@ public actor DaemonClient {
         case let .response(id, response):
             pending.removeValue(forKey: id)?.resume(returning: response)
         case let .event(event):
-            eventsContinuation.yield(event)
+            if case .dropped = eventsContinuation.yield(event) {
+                // The consumer fell behind; better to drop the connection and resync than show stale state.
+                finishAll(with: ClientError.eventBufferOverflow)
+            }
         case .request:
             break
         }

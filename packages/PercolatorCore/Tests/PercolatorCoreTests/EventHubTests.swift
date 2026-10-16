@@ -23,6 +23,19 @@ import PercolatorProtocol
         #expect(await b.next() == SequencedEvent(seq: 1, event: .projectUpserted(Self.project)))
     }
 
+    @Test func overflowingSubscriberIsCutOff() async {
+        let hub = EventHub()
+        let stream = hub.subscribe(capacity: 2)
+        for _ in 0 ..< 3 {
+            hub.publish(.projectUpserted(Self.project))
+        }
+        var iterator = stream.makeAsyncIterator()
+        #expect(await iterator.next()?.seq == 1)
+        #expect(await iterator.next()?.seq == 2)
+        #expect(await iterator.next() == nil)
+        #expect(hub.subscriberCount == 0)
+    }
+
     @Test func endedSubscriptionsAreRemoved() async {
         let hub = EventHub()
         do {

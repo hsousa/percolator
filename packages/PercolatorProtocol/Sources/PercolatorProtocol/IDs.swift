@@ -10,6 +10,7 @@ public struct HostID: RawRepresentable, Hashable, Codable, Sendable, CustomStrin
 public enum ProjectTag {}
 public enum SessionTag {}
 public enum AgentTag {}
+public enum TerminalTag {}
 
 /// An ID that is unique across hosts. Wire form: `"<host>:<local>"`.
 public struct QualifiedID<Tag>: Hashable, Sendable, CustomStringConvertible {
@@ -51,3 +52,4 @@ extension QualifiedID: Codable {
 public typealias ProjectID = QualifiedID<ProjectTag>
 public typealias SessionID = QualifiedID<SessionTag>
 public typealias AgentID = QualifiedID<AgentTag>
+public typealias TerminalID = QualifiedID<TerminalTag>

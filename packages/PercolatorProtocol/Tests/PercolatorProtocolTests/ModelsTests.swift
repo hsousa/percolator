@@ -34,6 +34,22 @@ import Testing
         let data = try PercolatorJSON.encoder().encode(session)
         #expect(try PercolatorJSON.decoder().decode(Session.self, from: data) == session)
         #expect(String(decoding: data, as: UTF8.self).contains(#""createdAt":"2026-10-14T17:46:40Z""#))
+        #expect(String(decoding: data, as: UTF8.self).contains(#""terminals":[]"#))
+    }
+
+    @Test func sessionWithoutTerminalsDecodesAsEmpty() throws {
+        let json = #"{"agents":[],"createdAt":"2026-10-14T17:46:40Z","id":"studio:s1","lastActivityAt":"2026-10-14T17:46:40Z","name":"n","projectID":"studio:p1","status":"idle","workspace":{"root":{}}}"#
+        let session = try PercolatorJSON.decoder().decode(Session.self, from: Data(json.utf8))
+        #expect(session.terminals.isEmpty)
+    }
+
+    @Test func sessionWithTerminalsRoundTrips() throws {
+        let info = TerminalInfo(id: TerminalID(host: Self.host, local: "t1"), name: "zsh", command: nil, cwd: "/w", createdAt: Self.date)
+        let session = Session(
+            id: SessionID(host: Self.host, local: "s1"), projectID: ProjectID(host: Self.host, local: "p1"), name: "n",
+            workspace: .root, status: .idle, agents: [], terminals: [info], createdAt: Self.date, lastActivityAt: Self.date
+        )
+        #expect(try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session)) == session)
     }
 }
 

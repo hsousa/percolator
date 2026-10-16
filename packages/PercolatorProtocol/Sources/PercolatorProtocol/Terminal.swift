@@ -1,0 +1,168 @@
+import Foundation
+
+public enum TerminalState: String, Codable, Hashable, Sendable {
+    case running, exited
+
+    /// Tolerant: a state from a newer peer decodes as `exited`.
+    public init(from decoder: any Decoder) throws {
+        self = TerminalState(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .exited
+    }
+}
+
+public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
+    public var id: TerminalID
+    public var name: String
+    /// nil: an interactive shell.
+    public var command: String?
+    public var cwd: String
+    public var state: TerminalState
+    /// Set when exited normally.
+    public var exitCode: Int32?
+    /// Set when killed by a signal.
+    public var signal: Int32?
+    public var createdAt: Date
+
+    public init(
+        id: TerminalID,
+        name: String,
+        command: String?,
+        cwd: String,
+        state: TerminalState = .running,
+        exitCode: Int32? = nil,
+        signal: Int32? = nil,
+        createdAt: Date
+    ) {
+        self.id = id
+        self.name = name
+        self.command = command
+        self.cwd = cwd
+        self.state = state
+        self.exitCode = exitCode
+        self.signal = signal
+        self.createdAt = createdAt
+    }
+}
+
+public struct TerminalOpenParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    /// Name of a configured `terminals` entry; nil opens a plain interactive shell.
+    public var preset: String?
+    public var cols: UInt16
+    public var rows: UInt16
+
+    public init(sessionID: SessionID, preset: String?, cols: UInt16, rows: UInt16) {
+        self.sessionID = sessionID
+        self.preset = preset
+        self.cols = cols
+        self.rows = rows
+    }
+}
+
+/// Params for requests that only name a terminal (`terminal.close`, `terminal.unsubscribe`).
+public struct TerminalTarget: Codable, Hashable, Sendable {
+    public var terminalID: TerminalID
+    public init(terminalID: TerminalID) { self.terminalID = terminalID }
+}
+
+public struct TerminalResizeParams: Codable, Hashable, Sendable {
+    public var terminalID: TerminalID
+    public var cols: UInt16
+    public var rows: UInt16
+
+    public init(terminalID: TerminalID, cols: UInt16, rows: UInt16) {
+        self.terminalID = terminalID
+        self.cols = cols
+        self.rows = rows
+    }
+}
+
+public struct TerminalSubscribeParams: Codable, Hashable, Sendable {
+    public var terminalID: TerminalID
+    /// Client-chosen, unique per connection.
+    public var streamID: UInt32
+
+    public init(terminalID: TerminalID, streamID: UInt32) {
+        self.terminalID = terminalID
+        self.streamID = streamID
+    }
+}
+
+public struct TerminalSubscription: Codable, Hashable, Sendable {
+    public var terminalID: TerminalID
+    public var streamID: UInt32
+    /// Data frames cover [replayStart, replayEnd) first, then live bytes from replayEnd, contiguously.
+    public var replayStart: UInt64
+    public var replayEnd: UInt64
+    public var cols: UInt16
+    public var rows: UInt16
+    public var info: TerminalInfo
+
+    public init(terminalID: TerminalID, streamID: UInt32, replayStart: UInt64, replayEnd: UInt64, cols: UInt16, rows: UInt16, info: TerminalInfo) {
+        self.terminalID = terminalID
+        self.streamID = streamID
+        self.replayStart = replayStart
+        self.replayEnd = replayEnd
+        self.cols = cols
+        self.rows = rows
+        self.info = info
+    }
+}
+
+public enum TerminalNoticeKind: String, Codable, Hashable, Sendable {
+    case exited, closed, overflow, inputDropped
+
+    /// Tolerant: a kind from a newer peer decodes as `closed`.
+    public init(from decoder: any Decoder) throws {
+        self = TerminalNoticeKind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .closed
+    }
+}
+
+public struct TerminalNotice: Codable, Hashable, Sendable {
+    public var terminalID: TerminalID
+    public var streamID: UInt32
+    public var kind: TerminalNoticeKind
+
+    public init(terminalID: TerminalID, streamID: UInt32, kind: TerminalNoticeKind) {
+        self.terminalID = terminalID
+        self.streamID = streamID
+        self.kind = kind
+    }
+}
+
+/// Binary payload of a `FrameKind.data` frame. Daemon to client: terminal output at `offset`.
+/// Client to daemon: input for the stream; `offset` is ignored (send 0).
+/// Layout: u32 big-endian stream ID, u64 big-endian offset, then the bytes.
+public struct TerminalData: Sendable, Equatable {
+    public static let headerLength = 12
+    public static let maxChunk = 256 * 1024
+
+    public var streamID: UInt32
+    public var offset: UInt64
+    public var bytes: Data
+
+    public init(streamID: UInt32, offset: UInt64, bytes: Data) {
+        self.streamID = streamID
+        self.offset = offset
+        self.bytes = bytes
+    }
+
+    public func frame() -> Frame {
+        var payload = Data(capacity: Self.headerLength + bytes.count)
+        withUnsafeBytes(of: streamID.bigEndian) { payload.append(contentsOf: $0) }
+        withUnsafeBytes(of: offset.bigEndian) { payload.append(contentsOf: $0) }
+        payload.append(bytes)
+        return Frame(kind: .data, payload: payload)
+    }
+
+    /// nil unless `frame` is a data frame with at least a full header.
+    public init?(frame: Frame) {
+        guard frame.kind == .data, frame.payload.count >= Self.headerLength else { return nil }
+        let payload = frame.payload
+        let start = payload.startIndex
+        var streamID: UInt32 = 0
+        for index in start..<(start + 4) { streamID = streamID << 8 | UInt32(payload[index]) }
+        var offset: UInt64 = 0
+        for index in (start + 4)..<(start + Self.headerLength) { offset = offset << 8 | UInt64(payload[index]) }
+        self.init(streamID: streamID, offset: offset, bytes: Data(payload[(start + Self.headerLength)...]))
+    }
+}

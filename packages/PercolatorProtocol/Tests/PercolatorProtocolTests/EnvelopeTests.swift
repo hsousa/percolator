@@ -15,8 +15,8 @@ import Testing
     }
 
     @Test func helloRequestGolden() throws {
-        let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: 1, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":1},"type":"req"}"#)
+        let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":2},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -71,5 +71,50 @@ import Testing
         let json = #"{"protocolVersion":1,"daemonVersion":"0.1.0","hostID":"h","snapshot":{"projects":[],"sessions":[]}}"#
         let welcome = try PercolatorJSON.decoder().decode(Welcome.self, from: Data(json.utf8))
         #expect(welcome.seq == 0)
+    }
+}
+
+@Suite struct TerminalEnvelopeTests {
+    static let host = HostID(rawValue: "studio")
+    static let terminal = TerminalID(host: host, local: "t1")
+    static let session = SessionID(host: host, local: "s1")
+    static let info = TerminalInfo(
+        id: terminal, name: "zsh", command: nil, cwd: "/w", state: .running, createdAt: Date(timeIntervalSince1970: 1_792_000_000)
+    )
+    static let infoJSON = #"{"createdAt":"2026-10-14T17:46:40Z","cwd":"/w","id":"studio:t1","name":"zsh","state":"running"}"#
+
+    func json(_ envelope: Envelope) throws -> String {
+        String(decoding: try PercolatorJSON.encoder().encode(envelope), as: UTF8.self)
+    }
+
+    func check(_ envelope: Envelope, _ expected: String) throws {
+        #expect(try json(envelope) == expected)
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: Data(expected.utf8)) == envelope)
+    }
+
+    @Test func requestGoldens() throws {
+        try check(.request(id: 1, .terminalOpen(TerminalOpenParams(sessionID: Self.session, preset: "dev", cols: 80, rows: 24))),
+                  #"{"id":1,"method":"terminal.open","params":{"cols":80,"preset":"dev","rows":24,"sessionID":"studio:s1"},"type":"req"}"#)
+        try check(.request(id: 2, .terminalClose(TerminalTarget(terminalID: Self.terminal))),
+                  #"{"id":2,"method":"terminal.close","params":{"terminalID":"studio:t1"},"type":"req"}"#)
+        try check(.request(id: 3, .terminalResize(TerminalResizeParams(terminalID: Self.terminal, cols: 100, rows: 30))),
+                  #"{"id":3,"method":"terminal.resize","params":{"cols":100,"rows":30,"terminalID":"studio:t1"},"type":"req"}"#)
+        try check(.request(id: 4, .terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminal, streamID: 9))),
+                  #"{"id":4,"method":"terminal.subscribe","params":{"streamID":9,"terminalID":"studio:t1"},"type":"req"}"#)
+        try check(.request(id: 5, .terminalUnsubscribe(TerminalTarget(terminalID: Self.terminal))),
+                  #"{"id":5,"method":"terminal.unsubscribe","params":{"terminalID":"studio:t1"},"type":"req"}"#)
+    }
+
+    @Test func responseGoldens() throws {
+        try check(.response(id: 6, .terminal(Self.info)),
+                  #"{"id":6,"ok":true,"result":{"kind":"terminal","value":\#(Self.infoJSON)},"type":"res"}"#)
+        let subscription = TerminalSubscription(terminalID: Self.terminal, streamID: 9, replayStart: 0, replayEnd: 42, cols: 80, rows: 24, info: Self.info)
+        try check(.response(id: 7, .terminalStream(subscription)),
+                  #"{"id":7,"ok":true,"result":{"kind":"terminalStream","value":{"cols":80,"info":\#(Self.infoJSON),"replayEnd":42,"replayStart":0,"rows":24,"streamID":9,"terminalID":"studio:t1"}},"type":"res"}"#)
+    }
+
+    @Test func noticeGolden() throws {
+        try check(.terminalNotice(TerminalNotice(terminalID: Self.terminal, streamID: 9, kind: .inputDropped)),
+                  #"{"payload":"inputDropped","stream":9,"terminal":"studio:t1","type":"tnote"}"#)
     }
 }

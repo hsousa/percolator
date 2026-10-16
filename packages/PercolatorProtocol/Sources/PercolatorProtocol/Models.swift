@@ -78,6 +78,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var workspace: Workspace
     public var status: SessionStatus
     public var agents: [Agent]
+    public var terminals: [TerminalInfo]
     public var createdAt: Date
     public var lastActivityAt: Date
 
@@ -88,6 +89,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         workspace: Workspace,
         status: SessionStatus,
         agents: [Agent],
+        terminals: [TerminalInfo] = [],
         createdAt: Date,
         lastActivityAt: Date
     ) {
@@ -97,7 +99,26 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.workspace = workspace
         self.status = status
         self.agents = agents
+        self.terminals = terminals
         self.createdAt = createdAt
         self.lastActivityAt = lastActivityAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt
+    }
+
+    /// Tolerant: state files and peers that predate `terminals` decode it as empty.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(SessionID.self, forKey: .id)
+        projectID = try container.decode(ProjectID.self, forKey: .projectID)
+        name = try container.decode(String.self, forKey: .name)
+        workspace = try container.decode(Workspace.self, forKey: .workspace)
+        status = try container.decode(SessionStatus.self, forKey: .status)
+        agents = try container.decode([Agent].self, forKey: .agents)
+        terminals = try container.decodeIfPresent([TerminalInfo].self, forKey: .terminals) ?? []
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        lastActivityAt = try container.decode(Date.self, forKey: .lastActivityAt)
     }
 }

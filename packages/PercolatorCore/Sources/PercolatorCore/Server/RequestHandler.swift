@@ -58,6 +58,8 @@ public struct RequestHandler: RequestHandling {
             case .agentSubscribe, .agentUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself (Task 9).
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
+            case .terminalOpen, .terminalClose, .terminalResize, .terminalSubscribe, .terminalUnsubscribe:
+                return .failure(ProtocolError(code: .internalError, message: "terminals are not available yet"))
             }
         } catch let error as ProtocolError {
             return .failure(error)

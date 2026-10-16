@@ -182,7 +182,7 @@ public actor DaemonClient {
             }
         case let .stream(event):
             deliver(event, to: event.agentID)
-        case .request:
+        case .request, .terminalNotice:
             break
         }
     }

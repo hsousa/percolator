@@ -88,4 +88,17 @@ import Testing
             try await service.add(repository: repo, path: temp.url.appending(path: "wt/x"), branch: "x", baseRef: "does-not-exist")
         }
     }
+
+    @Test func isTrackedDistinguishesTrackedFiles() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        let service = WorktreeService()
+        let local = repo.appending(path: ".percolator.local.json")
+        try "{}".write(to: local, atomically: true, encoding: .utf8)
+        #expect(await service.isTracked(local, repository: repo) == false)
+        try await Git().run(["add", "--", local.path], in: repo)
+        #expect(await service.isTracked(local, repository: repo) == true)
+        #expect(await service.isTracked(repo.appending(path: "README.md"), repository: repo) == true)
+    }
 }

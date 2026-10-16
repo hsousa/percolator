@@ -34,10 +34,17 @@ public struct ResolvedConfig: Sendable, Equatable {
 
     /// Folder holding this project's worktrees (each session gets `<folder>/<session-slug>`).
     public func worktreeDirectory(projectName: String, paths: PercolatorPaths) -> URL {
+        let component = Self.pathComponent(projectName)
         guard let template = worktreeDirectoryTemplate else {
-            return paths.worktreesRoot.appending(path: projectName, directoryHint: .isDirectory)
+            return paths.worktreesRoot.appending(path: component, directoryHint: .isDirectory)
         }
-        let substituted = template.replacingOccurrences(of: "{project}", with: projectName)
+        let substituted = template.replacingOccurrences(of: "{project}", with: component)
         return URL(fileURLWithPath: (substituted as NSString).expandingTildeInPath, isDirectory: true)
+    }
+
+    /// `name` as exactly one path component, so `{project}` can't climb out of or nest under the template's folder.
+    static func pathComponent(_ name: String) -> String {
+        let cleaned = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: "\0", with: "")
+        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "project" : cleaned
     }
 }

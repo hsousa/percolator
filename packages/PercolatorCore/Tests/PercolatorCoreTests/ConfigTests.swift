@@ -108,4 +108,47 @@ import Testing
         let expected = FileManager.default.homeDirectoryForCurrentUser.appending(path: "wt/snout").path
         #expect(custom.worktreeDirectory(projectName: "snout", paths: f.paths).path == expected)
     }
+
+    @Test func repoTerminalCommandsAreIgnored() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"terminals": [{"name": "dev", "command": "npm run dev"}, {"name": "shell"}]}"#, to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.terminals == [TerminalConfig(name: "shell", command: nil)])
+        #expect(issues.count == 1)
+        #expect(issues.first?.file == f.repoFile.path)
+        #expect(issues.first?.message.contains(#""dev""#) == true)
+    }
+
+    @Test func repoLayerOfOnlyCommandsLeavesEarlierTerminals() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"terminals": [{"name": "logs", "command": "tail -f log"}]}"#, to: f.global)
+        try f.write(#"{"terminals": [{"name": "dev", "command": "npm run dev"}]}"#, to: f.repoFile)
+        let (config, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.terminals == [TerminalConfig(name: "logs", command: "tail -f log")])
+    }
+
+    @Test func localCommandsNeedTrust() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"terminals": [{"name": "dev", "command": "npm run dev"}]}"#, to: f.localFile)
+        let untrusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(untrusted.config.terminals == [TerminalConfig(name: "zsh", command: nil)])
+        #expect(untrusted.issues.count == 1)
+        let trusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        #expect(trusted.config.terminals == [TerminalConfig(name: "dev", command: "npm run dev")])
+        #expect(trusted.issues.isEmpty)
+    }
+
+    @Test func projectPlaceholderIsOneFolder() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"worktrees": {"directory": "/w/{project}"}}"#, to: f.repoFile)
+        let (config, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.worktreeDirectory(projectName: "a/b", paths: f.paths).path == "/w/a-b")
+        #expect(config.worktreeDirectory(projectName: "..", paths: f.paths).path == "/w/project")
+        let defaults = ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config
+        #expect(defaults.worktreeDirectory(projectName: "..", paths: f.paths).path == f.paths.worktreesRoot.appending(path: "project").path)
+    }
 }

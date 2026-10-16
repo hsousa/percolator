@@ -7,19 +7,25 @@ public struct ConfigIssue: Sendable, Equatable {
 
 /// Reads defaults → global → `<repo>/.percolator.json` → `<repo>/.percolator.local.json`.
 /// Never throws: broken layers are skipped and reported as issues.
+/// Repo layers can't set commands unless the local layer is trusted (#26).
 public struct ConfigLoader: Sendable {
+    public static let repositoryFileName = ".percolator.json"
+    public static let localFileName = ".percolator.local.json"
+
     let paths: PercolatorPaths
 
     public init(paths: PercolatorPaths) {
         self.paths = paths
     }
 
-    public func load(repositoryRoot: URL?) -> (config: ResolvedConfig, issues: [ConfigIssue]) {
+    /// `trustsLocalLayer` must be true only when `.percolator.local.json` is untracked by git;
+    /// otherwise it came from the repo and gets the same restrictions as `.percolator.json`.
+    public func load(repositoryRoot: URL?, trustsLocalLayer: Bool = false) -> (config: ResolvedConfig, issues: [ConfigIssue]) {
         var issues: [ConfigIssue] = []
-        var layers: [(url: URL, isRepository: Bool)] = [(paths.configFile, false)]
+        var layers: [(url: URL, isRepository: Bool, isTrusted: Bool)] = [(paths.configFile, false, true)]
         if let repositoryRoot {
-            layers.append((repositoryRoot.appending(path: ".percolator.json"), true))
-            layers.append((repositoryRoot.appending(path: ".percolator.local.json"), true))
+            layers.append((repositoryRoot.appending(path: Self.repositoryFileName), true, false))
+            layers.append((repositoryRoot.appending(path: Self.localFileName), true, trustsLocalLayer))
         }
         var merged = PercolatorConfig()
         for layer in layers {
@@ -27,6 +33,9 @@ public struct ConfigLoader: Sendable {
             if layer.isRepository, config.claude != nil {
                 issues.append(ConfigIssue(file: layer.url.path, message: #""claude" is only allowed in the global config; ignored"#))
                 config.claude = nil
+            }
+            if !layer.isTrusted {
+                config = config.removingCommands(file: layer.url.path, issues: &issues)
             }
             merged = merged.merging(config)
         }

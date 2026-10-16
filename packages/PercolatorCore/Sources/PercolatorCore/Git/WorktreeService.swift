@@ -68,6 +68,19 @@ public struct WorktreeService: Sendable {
         !(try await git.run(["status", "--porcelain"], in: worktree)).isEmpty
     }
 
+    /// True when git tracks `file`. Fails closed: any error other than "not tracked" counts as tracked,
+    /// because the answer decides whether the file is trusted.
+    public func isTracked(_ file: URL, repository: URL) async -> Bool {
+        do {
+            try await git.run(["ls-files", "--error-unmatch", "--", file.path], in: repository)
+            return true
+        } catch let error as GitError where error.status == 1 {
+            return false
+        } catch {
+            return true
+        }
+    }
+
     static func parsePorcelain(_ text: String) -> [WorktreeInfo] {
         var result: [WorktreeInfo] = []
         var current: WorktreeInfo?

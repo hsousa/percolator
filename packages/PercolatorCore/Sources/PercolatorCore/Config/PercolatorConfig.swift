@@ -52,6 +52,24 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         "version", "sessions", "worktrees", "agent", "terminals", "env", "appearance", "claude",
     ]
 
+    /// Drops command-bearing keys, which only trusted layers may set (#26): a cloned repo must not be
+    /// able to run commands. #21's setup commands join this list.
+    func removingCommands(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
+        var copy = self
+        if let terminals {
+            for terminal in terminals where terminal.command != nil {
+                issues.append(ConfigIssue(
+                    file: file,
+                    message: #"Terminal "\#(terminal.name)" runs a command; commands are only allowed in the global config or an untracked .percolator.local.json; ignored"#
+                ))
+            }
+            let kept = terminals.filter { $0.command == nil }
+            // A layer whose terminals were all commands no longer overrides earlier layers.
+            copy.terminals = kept.isEmpty && !terminals.isEmpty ? nil : kept
+        }
+        return copy
+    }
+
     /// Field-wise merge: values set in `overlay` win; dictionaries merge by key; arrays are replaced.
     public func merging(_ overlay: PercolatorConfig) -> PercolatorConfig {
         PercolatorConfig(

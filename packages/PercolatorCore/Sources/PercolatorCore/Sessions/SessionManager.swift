@@ -59,7 +59,7 @@ public actor SessionManager {
             throw ProtocolError(code: .invalidRequest, message: "Session name is empty")
         }
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
-        let config = configLoader.load(repositoryRoot: project.isGitRepository ? projectURL : nil).config
+        let config = await config(for: project)
         let useRoot = config.defaultWorkspace == .root || !project.isGitRepository
         let request = params.workspace ?? (useRoot ? .root : .newWorktree(branch: nil, baseRef: nil))
 
@@ -151,6 +151,15 @@ public actor SessionManager {
     }
 
     /// Surfaces git failures (and launch failures such as a missing working directory) as the protocol's `gitFailed` domain error.
+    /// The project's resolved config; the local layer is trusted only when git doesn't track it (#26).
+    private func config(for project: Project) async -> ResolvedConfig {
+        guard project.isGitRepository else { return configLoader.load(repositoryRoot: nil).config }
+        let root = URL(fileURLWithPath: project.path, isDirectory: true)
+        let local = root.appending(path: ConfigLoader.localFileName)
+        let trusted = FileManager.default.fileExists(atPath: local.path) ? !(await worktrees.isTracked(local, repository: root)) : false
+        return configLoader.load(repositoryRoot: root, trustsLocalLayer: trusted).config
+    }
+
     private func mappingGitErrors<T>(_ body: () async throws -> T) async throws -> T {
         do {
             return try await body()

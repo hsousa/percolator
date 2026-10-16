@@ -28,7 +28,7 @@ actor AgentSupervisor {
     /// Sends `text` to `agentID`, launching Claude if needed. Returns once the prompt is written.
     /// `SessionManager.prompt` calls this under the session's operation guard.
     func startTurn(_ text: String, agent agentID: AgentID, in session: Session, project: Project) async throws {
-        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
+        try ensureRunning()
         guard let agent = session.agents.first(where: { $0.id == agentID }) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
         }
@@ -46,6 +46,9 @@ actor AgentSupervisor {
                 session.agents[index].claudeSessionID = claudeSessionID
             }
         }
+        // Shutdown may have run during the awaits above; it only stops runners that exist by now, so no
+        // runner may be created after this check (nothing suspends between it and `runner(for:in:)`).
+        try ensureRunning()
         let launch: AgentRunner.Launcher = {
             guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
                 throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
@@ -59,6 +62,7 @@ actor AgentSupervisor {
         do {
             try await runner(for: agentID, in: session.id).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
         } catch let error as ProtocolError where error.code == .launchFailed {
+            if shuttingDown { throw error }
             let exit = AgentExit(reason: .launchFailed, message: error.message, at: now())
             _ = try? await store.updateSession(session.id) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
@@ -67,6 +71,10 @@ actor AgentSupervisor {
             }
             throw error
         }
+    }
+
+    private func ensureRunning() throws {
+        if shuttingDown { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
     }
 
     func interrupt(_ agentID: AgentID) async throws {

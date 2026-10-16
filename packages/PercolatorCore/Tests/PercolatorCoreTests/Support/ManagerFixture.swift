@@ -17,7 +17,7 @@ struct ManagerFixture {
     static let host = HostID(rawValue: "test")
     static let now = Date(timeIntervalSince1970: 1_792_000_000)
 
-    static func make() async throws -> ManagerFixture {
+    static func make(environment: (@Sendable () async -> [String: String])? = nil) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
@@ -30,7 +30,7 @@ struct ManagerFixture {
         let agents = AgentSupervisor(
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },
+            environment: environment ?? { ["PATH": "/usr/bin:/bin", "HOME": home] },
             now: { now }
         )
         let manager = SessionManager(

@@ -164,4 +164,77 @@ import PercolatorProtocol
         #expect(archived?.code == .invalidRequest)
         #expect(f.fake.launches().isEmpty)
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func shutdownStopsRunningAgentsWithoutRecordingTheStop() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "long"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .running)
+
+        await f.agents.shutdown()
+
+        #expect(await !f.agents.isProcessRunning(agent))
+        let stored = try #require(await f.store.session(session.id))
+        #expect(stored.status == .running)
+        #expect(stored.agents[0].lastExit == nil)
+        let late = await #expect(throws: ProtocolError.self) { try await f.agents.startTurn("x", agent: agent, in: stored, project: try #require(await f.store.project(session.projectID))) }
+        #expect(late?.code == .internalError)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aTurnStartedBeforeShutdownButLaunchedAfterNeverSpawnsClaude() async throws {
+        let gate = EnvironmentGate()
+        let f = try await ManagerFixture.make(environment: { await gate.environment() })
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(FakeLine.textTurn(reply: "never"))
+        await gate.arm(home: f.temp.url.path)
+
+        let prompt = Task { try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go")) }
+        await gate.waitUntilEntered()
+        await f.agents.shutdown()
+        await gate.release()
+
+        let error = await #expect(throws: ProtocolError.self) { try await prompt.value }
+        #expect(error?.code == .internalError)
+        #expect(f.fake.launches().isEmpty)
+        #expect(await !f.agents.isProcessRunning(agent))
+        #expect(try #require(await f.store.session(session.id)).status == .idle)
+    }
+}
+
+/// Holds `AgentSupervisor.startTurn` inside its environment lookup so a test can shut down mid-start.
+private actor EnvironmentGate {
+    private var home: String?
+    private var entered = false
+    private var released = false
+    private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func arm(home: String) { self.home = home }
+
+    func environment() async -> [String: String] {
+        guard let home else { return ["PATH": "/usr/bin:/bin", "HOME": NSTemporaryDirectory()] }
+        entered = true
+        enteredWaiters.forEach { $0.resume() }
+        enteredWaiters = []
+        if !released { await withCheckedContinuation { releaseWaiters.append($0) } }
+        return ["PATH": "/usr/bin:/bin", "HOME": home]
+    }
+
+    func waitUntilEntered() async {
+        if !entered { await withCheckedContinuation { enteredWaiters.append($0) } }
+    }
+
+    func release() {
+        released = true
+        releaseWaiters.forEach { $0.resume() }
+        releaseWaiters = []
+    }
 }

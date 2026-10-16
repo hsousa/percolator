@@ -226,19 +226,21 @@ import PercolatorProtocol
         }
     }
 
-    @Test func reconcileMarksMissingWorktreesAndResetsRunning() async throws {
+    @Test func reconcileMarksMissingWorktreesAndInterruptedTurns() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
         let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
-        let root = try await f.store.updateSession(created.id) { $0.status = .running }
+        let root = try await f.store.updateSession(created.id) { $0.status = .running; $0.agents[0].claudeSessionID = "c1" }
         guard case let .worktree(path, _, _, _) = wt.workspace else { Issue.record("expected worktree"); return }
         try FileManager.default.removeItem(atPath: path)
 
         try await f.manager.reconcile()
         #expect(await f.store.session(wt.id)?.status == .missing)
-        #expect(await f.store.session(root.id)?.status == .idle)
+        let interrupted = try #require(await f.store.session(root.id))
+        #expect(interrupted.status == .stopped)
+        #expect(interrupted.agents[0].lastExit == AgentExit(reason: .daemonRestart, message: "percolatord stopped during this turn", at: ManagerFixture.now))
     }
 
     @Test func mutationsPublishEvents() async throws {

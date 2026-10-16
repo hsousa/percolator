@@ -67,7 +67,8 @@ public final class DaemonServer: @unchecked Sendable {
         lock.withLock { self.listener = listener }
     }
 
-    public func stop() {
+    /// Stops listening, disconnects every client and waits for their in-flight requests to finish.
+    public func stop() async {
         let (listener, live) = lock.withLock {
             stopped = true
             defer {
@@ -80,6 +81,10 @@ public final class DaemonServer: @unchecked Sendable {
         for entry in live {
             entry.task.cancel()
             entry.connection.cancel()
+        }
+        // serve() leaves its task group only once in-flight handlers return, so this drains them.
+        for entry in live {
+            await entry.task.value
         }
         try? FileManager.default.removeItem(at: socketPath)
     }

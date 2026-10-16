@@ -25,8 +25,10 @@ struct PercolatorDaemonMain {
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
             source.setEventHandler { @Sendable in
-                daemon.stop()
-                exit(0)
+                Task {
+                    await daemon.stop()
+                    exit(0)
+                }
             }
             source.resume()
             signalSources.append(source)

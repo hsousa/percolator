@@ -28,5 +28,7 @@ swift run --package-path packages/PercolatorCore percolatord          # run the 
 - Only the daemon touches git, processes, PTYs or the filesystem.
 - IDs are host-qualified (`QualifiedID<Tag>`, wire form `"host:local"`).
 - Persisted and wire models: new fields must be optional (or decoded with `decodeIfPresent` + a default) so older state files and peers still decode. Bump `StateStore.schemaVersion` only for changes older daemons can't read.
+- Agents: only `ClaudeAdapter` knows Claude's stream-json/transcript format. Long-lived children (agents) start only through `ManagedProcess` (own process group, explicit environment); short commands use `ProcessRunner`. Agent output goes to `ConversationHub`; only `StateStore` publishes state events.
+- Agent tests use `FakeClaude` (`Tests/PercolatorCoreTests/Support`) — no tokens. Refresh recorded Claude output with `scripts/record-claude-fixture.sh` when Claude Code changes its format; never hand-edit fixtures.
 - Commits: `type: description (#issue)` (feat, fix, chore, refactor, test, docs, build). Push to `main` on hsousa/percolator as work lands.
 - Issues: track everything on GitHub (`hsousa/percolator`) so nothing is lost between sessions — use `/percolator:create-issue`. Labels: type (`feature`, `bug`, `scaffolding`, `design`), priority (`P1-high`, `P2-medium`, `P3-low`), `area:*`; epics (`epic`) hold sub-issues; milestone `v1`.

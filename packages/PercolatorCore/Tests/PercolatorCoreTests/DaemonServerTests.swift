@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 import PercolatorClient
@@ -64,7 +65,7 @@ struct PublishingHelloHandler: RequestHandling {
         let hub = EventHub()
         let server = DaemonServer(socketPath: socket, handler: PublishingHelloHandler(hub: hub), hub: hub)
         try await server.start()
-        defer { server.stop() }
+        defer { await server.stop() }
 
         let (client, welcome) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
         defer { Task { await client.close() } }
@@ -85,7 +86,7 @@ struct PublishingHelloHandler: RequestHandling {
         let handler = GatedHandler()
         let server = DaemonServer(socketPath: socket, handler: handler, hub: EventHub())
         try await server.start()
-        defer { server.stop() }
+        defer { await server.stop() }
 
         let (client, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
         defer { Task { await client.close() } }
@@ -101,5 +102,33 @@ struct PublishingHelloHandler: RequestHandling {
             Issue.record("expected failure"); return
         }
         #expect(error.message == "released")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stopWaitsForInFlightRequests() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let socket = temp.url.appending(path: "d.sock")
+        let handler = GatedHandler()
+        let server = DaemonServer(socketPath: socket, handler: handler, hub: EventHub())
+        try await server.start()
+
+        let (client, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        let archive = SessionArchiveParams(sessionID: SessionID(host: HostID(rawValue: "t"), local: "s"), removeWorktree: false, force: false)
+        let slow = Task { try? await client.request(.sessionArchive(archive)) }
+        await handler.waitUntilInside()
+
+        let stopped = Mutex(false)
+        let stopping = Task {
+            await server.stop()
+            stopped.withLock { $0 = true }
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!stopped.withLock { $0 })
+        await handler.open()
+        await stopping.value
+        #expect(stopped.withLock { $0 })
+        _ = await slow.value
     }
 }

@@ -13,7 +13,7 @@ import PercolatorClient
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let daemon = try await Daemon(paths: paths, version: "test")
         try await daemon.start()
-        defer { daemon.stop() }
+        defer { await daemon.stop() }
 
         let socketAttributes = try FileManager.default.attributesOfItem(atPath: paths.socket.path)
         #expect((socketAttributes[.posixPermissions] as? Int) == 0o600)
@@ -62,11 +62,11 @@ import PercolatorClient
         defer { Task { await client.close() } }
         _ = try await client.request(.projectAdd(ProjectAddParams(path: folder.path)))
         await client.close()
-        first.stop()
+        await first.stop()
 
-        let second = try await Daemon(paths: paths, version: "test")
+        let second = try await Daemon.restarting(paths: paths, version: "test")
         try await second.start()
-        defer { second.stop() }
+        defer { await second.stop() }
         let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await again.close() } }
         #expect(welcome.snapshot.projects.map(\.name) == ["notes"])
@@ -79,7 +79,7 @@ import PercolatorClient
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let first = try await Daemon(paths: paths, version: "test")
         try await first.start()
-        defer { first.stop() }
+        defer { await first.stop() }
 
         let before = try stateFingerprint(paths)
         await #expect(throws: DaemonError.alreadyRunning(lockPath: paths.lockFile.path)) {
@@ -99,12 +99,12 @@ import PercolatorClient
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let first = try await Daemon(paths: paths, version: "test")
         try await first.start()
-        first.stop()
+        await first.stop()
         // A stale socket file (e.g. after a crash) is simply replaced once the lock is ours.
         try "stale".write(to: paths.socket, atomically: true, encoding: .utf8)
-        let second = try await Daemon(paths: paths, version: "test")
+        let second = try await Daemon.restarting(paths: paths, version: "test")
         try await second.start()
-        defer { second.stop() }
+        defer { await second.stop() }
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         await client.close()
     }
@@ -116,7 +116,7 @@ import PercolatorClient
         let root = temp.url.appending(path: "home", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
         let daemon = try await Daemon(paths: PercolatorPaths(root: root), version: "test")
-        defer { daemon.stop() }
+        defer { await daemon.stop() }
         let attributes = try FileManager.default.attributesOfItem(atPath: root.path)
         #expect((attributes[.posixPermissions] as? Int) == 0o700)
     }
@@ -124,7 +124,7 @@ import PercolatorClient
     @Test(.timeLimit(.minutes(1)))
     func requestsBeforeHelloAreRejected() async throws {
         let (daemon, paths, temp) = try await startedDaemon()
-        defer { daemon.stop(); temp.remove() }
+        defer { await daemon.stop(); temp.remove() }
         let raw = try await FramedConnection.connect(unixPath: paths.socket.path)
         defer { raw.cancel() }
         var responses = raw.frames.makeAsyncIterator()
@@ -146,7 +146,7 @@ import PercolatorClient
     @Test(.timeLimit(.minutes(1)))
     func malformedRequestGetsInvalidRequestAndConnectionStaysUsable() async throws {
         let (daemon, paths, temp) = try await startedDaemon()
-        defer { daemon.stop(); temp.remove() }
+        defer { await daemon.stop(); temp.remove() }
         let raw = try await FramedConnection.connect(unixPath: paths.socket.path)
         defer { raw.cancel() }
         var responses = raw.frames.makeAsyncIterator()
@@ -194,11 +194,11 @@ import PercolatorClient
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let daemon = try await Daemon(paths: paths, version: "test")
         try await daemon.start()
-        defer { daemon.stop() }
+        defer { await daemon.stop() }
 
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await client.close() } }
-        daemon.stop()
+        await daemon.stop()
 
         var events = client.events.makeAsyncIterator()
         #expect(await events.next() == nil)
@@ -216,7 +216,7 @@ import PercolatorClient
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let daemon = try await Daemon(paths: paths, version: "test")
         try await daemon.start()
-        defer { daemon.stop() }
+        defer { await daemon.stop() }
 
         let (alice, first) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await alice.close() } }

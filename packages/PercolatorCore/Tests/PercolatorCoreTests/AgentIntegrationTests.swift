@@ -25,7 +25,7 @@ struct AgentDaemon {
 
     func start() async throws -> Daemon {
         let home = temp.url.path
-        let daemon = try await Daemon(paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] })
+        let daemon = try await Daemon.restarting(paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] })
         try await daemon.start()
         return daemon
     }
@@ -59,7 +59,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }
         let daemon = try await setup.start()
-        defer { daemon.stop() }
+        defer { await daemon.stop() }
         let (client, session) = try await setup.connectWithSession()
         defer { Task { await client.close() } }
         let agent = session.agents[0].id
@@ -97,7 +97,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }
         let daemon = try await setup.start()
-        defer { daemon.stop() }
+        defer { await daemon.stop() }
         let (client, session) = try await setup.connectWithSession()
         defer { Task { await client.close() } }
         let agent = session.agents[0].id
@@ -121,7 +121,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }
         let daemon = try await setup.start()
-        defer { daemon.stop() }
+        defer { await daemon.stop() }
         let (client, session) = try await setup.connectWithSession()
         let agent = session.agents[0].id
 
@@ -138,7 +138,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }
         let daemon = try await setup.start()
-        defer { daemon.stop() }
+        defer { await daemon.stop() }
         let (client, session) = try await setup.connectWithSession()
         defer { Task { await client.close() } }
         let agent = session.agents[0].id
@@ -185,7 +185,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }
         let daemon = try await setup.start()
-        defer { daemon.stop() }
+        defer { await daemon.stop() }
         let raw = try await FramedConnection.connect(unixPath: setup.paths.socket.path)
         defer { raw.cancel() }
         var responses = raw.frames.makeAsyncIterator()
@@ -198,5 +198,49 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         #expect(id == 1)
         #expect(error.code == .invalidRequest)
         #expect(error.message == "hello required")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aTurnCutOffByARestartIsMarkedAndTheNextPromptResumes() async throws {
+        let setup = try AgentDaemon()
+        defer { setup.temp.remove() }
+        let first = try await setup.start()
+        let (client, session) = try await setup.connectWithSession()
+        let agent = session.agents[0].id
+        try setup.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.text("Working on it"), "#hang"])
+        var events = client.events.makeAsyncIterator()
+        #expect(try await client.request(.agentPrompt(AgentPromptParams(agentID: agent, text: "long task"))) == .accepted)
+        _ = await events.statuses(of: session.id, from: .idle, until: .running)
+        // `running` is published before the process spawns; wait until the fake has read the prompt so the turn is truly in flight.
+        #expect(try await setup.fake.waitForStdin(count: 1).count == 1)
+        await client.close()
+        await first.stop()
+
+        let second = try await setup.start()
+        defer { await second.stop() }
+        let (again, welcome) = try await DaemonClient.connect(socketPath: setup.paths.socket, clientKind: .test)
+        defer { Task { await again.close() } }
+        let restored = try #require(welcome.snapshot.sessions.first { $0.id == session.id })
+        #expect(restored.status == .stopped)
+        #expect(restored.agents[0].lastExit?.reason == .daemonRestart)
+        let claudeID = try #require(restored.agents[0].claudeSessionID)
+
+        // What Claude wrote before it was stopped.
+        let transcript = setup.claudeHome.appending(path: "projects", directoryHint: .isDirectory)
+            .appending(path: ClaudeTranscripts.folderName(forWorkspace: setup.folder), directoryHint: .isDirectory)
+            .appending(path: "\(claudeID).jsonl")
+        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: ClaudeFixtures.url("transcript-interrupt-then-deny"), to: transcript)
+
+        let (snapshot, stream) = try await again.subscribe(agent: agent)
+        #expect(snapshot.conversation.pendingRequests.isEmpty)
+        #expect(snapshot.conversation.items.contains { if case let .user(message) = $0 { message.text == "Write a 400-word story about a lighthouse." } else { false } })
+
+        try setup.fake.enqueue(FakeLine.textTurn(reply: "Resumed"))
+        var streamed = stream.makeAsyncIterator()
+        #expect(try await again.request(.agentPrompt(AgentPromptParams(agentID: agent, text: "continue"))) == .accepted)
+        _ = await streamed.collect { if case .turnCompleted = $0 { true } else { false } }
+        #expect(setup.fake.launches().count == 2)
+        #expect(setup.fake.launches().last?.suffix(2) == ["--resume", claudeID])
     }
 }

@@ -91,8 +91,10 @@ public final class Daemon: Sendable {
         agents.hub.subscriberCount(agent)
     }
 
-    public func stop() {
-        server.stop()
+    /// Stops serving (waiting for in-flight requests), stops every agent, then releases the instance lock.
+    public func stop() async {
+        await server.stop()
+        await agents.shutdown()
         instanceLock.release()
     }
 }

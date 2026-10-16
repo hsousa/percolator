@@ -237,4 +237,31 @@ private actor EnvironmentGate {
         releaseWaiters.forEach { $0.resume() }
         releaseWaiters = []
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func subscribingRebuildsTheConversationFromTheTranscript() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = "c1" }
+        let transcript = f.transcriptURL(for: "c1")
+        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: ClaudeFixtures.url("transcript-interrupt-then-deny"), to: transcript)
+
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        let prompts = snapshot.conversation.items.compactMap { if case let .user(message) = $0 { message.text } else { nil } }
+        #expect(prompts.first == "Write a 400-word story about a lighthouse.")
+        #expect(prompts.count == 4)
+        #expect(snapshot.seq == 0)
+    }
+
+    @Test func transcriptTailsStartAtALineBoundary() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = temp.url.appending(path: "t.jsonl")
+        try Data("line1\nline2\nline3\n".utf8).write(to: url)
+        #expect(AgentSupervisor.readTail(of: url, limit: 10) == Data("line3\n".utf8))
+        #expect(AgentSupervisor.readTail(of: url) == Data("line1\nline2\nline3\n".utf8))
+    }
 }

@@ -203,9 +203,10 @@ public actor SessionManager {
         }
     }
 
-    /// Brings stored status in line with reality after a (re)start: nothing is running yet,
+    /// Brings stored status in line with reality after a (re)start: turns that were in flight are marked interrupted,
     /// and worktrees may have been deleted or restored outside Percolator.
     public func reconcile() async throws {
+        let timestamp = now()
         for session in await store.snapshot.sessions where session.status != .archived {
             var worktreeExists: Bool?
             if case let .worktree(path, _, _, _) = session.workspace {
@@ -219,7 +220,15 @@ public actor SessionManager {
                 } else if worktreeExists == true, session.status == .missing {
                     session.status = .idle
                 }
-                if [.creating, .running, .waiting].contains(session.status) {
+                if session.status == .running || session.status == .waiting {
+                    // The turn died with the previous daemon; Claude's transcript keeps what it had produced.
+                    session.status = .stopped
+                    for index in session.agents.indices where session.agents[index].claudeSessionID != nil {
+                        session.agents[index].lastExit = AgentExit(
+                            reason: .daemonRestart, message: "percolatord stopped during this turn", at: timestamp
+                        )
+                    }
+                } else if session.status == .creating {
                     session.status = .idle
                 }
             }

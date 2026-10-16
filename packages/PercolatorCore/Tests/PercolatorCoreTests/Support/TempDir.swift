@@ -8,7 +8,9 @@ struct TempDir {
     init() throws {
         let raw = URL(fileURLWithPath: "/tmp/percolator-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: raw, withIntermediateDirectories: true)
-        url = raw.resolvingSymlinksInPath()
+        // Foundation's resolvingSymlinksInPath() strips the `/private` prefix on macOS, which
+        // disagrees with the real paths git reports; use realpath(3) instead.
+        url = URL(fileURLWithPath: realpath(raw.path, nil).map { String(cString: $0) } ?? raw.path, isDirectory: true)
     }
 
     func remove() {

@@ -1,0 +1,91 @@
+import Foundation
+
+public enum ClientKind: String, Codable, Hashable, Sendable {
+    case mac, ios, cli, test
+}
+
+public struct Hello: Codable, Hashable, Sendable {
+    public var protocolVersion: Int
+    public var clientKind: ClientKind
+
+    public init(protocolVersion: Int, clientKind: ClientKind) {
+        self.protocolVersion = protocolVersion
+        self.clientKind = clientKind
+    }
+}
+
+public struct Snapshot: Codable, Hashable, Sendable {
+    public var projects: [Project]
+    public var sessions: [Session]
+
+    public init(projects: [Project], sessions: [Session]) {
+        self.projects = projects
+        self.sessions = sessions
+    }
+}
+
+public struct Welcome: Codable, Hashable, Sendable {
+    public var protocolVersion: Int
+    public var daemonVersion: String
+    public var hostID: HostID
+    public var snapshot: Snapshot
+
+    public init(protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot) {
+        self.protocolVersion = protocolVersion
+        self.daemonVersion = daemonVersion
+        self.hostID = hostID
+        self.snapshot = snapshot
+    }
+}
+
+public struct ProjectAddParams: Codable, Hashable, Sendable {
+    public var path: String
+    public init(path: String) { self.path = path }
+}
+
+/// How the client wants a new session's workspace created. `nil` in `SessionCreateParams` means "project default".
+public enum WorkspaceRequest: Codable, Hashable, Sendable {
+    case root
+    case newWorktree(branch: String?, baseRef: String?)
+    case existingWorktree(path: String)
+}
+
+public struct SessionCreateParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var name: String
+    public var workspace: WorkspaceRequest?
+
+    public init(projectID: ProjectID, name: String, workspace: WorkspaceRequest?) {
+        self.projectID = projectID
+        self.name = name
+        self.workspace = workspace
+    }
+}
+
+public struct SessionArchiveParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var removeWorktree: Bool
+    public var force: Bool
+
+    public init(sessionID: SessionID, removeWorktree: Bool, force: Bool) {
+        self.sessionID = sessionID
+        self.removeWorktree = removeWorktree
+        self.force = force
+    }
+}
+
+public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringConvertible {
+    public enum Code: String, Codable, Hashable, Sendable {
+        case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError
+    }
+
+    public var code: Code
+    public var message: String
+
+    public init(code: Code, message: String) {
+        self.code = code
+        self.message = message
+    }
+
+    public var description: String { "\(code.rawValue): \(message)" }
+}

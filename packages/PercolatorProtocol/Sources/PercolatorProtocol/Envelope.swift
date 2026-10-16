@@ -1,0 +1,175 @@
+import Foundation
+
+public enum Request: Sendable, Equatable {
+    case hello(Hello)
+    case projectAdd(ProjectAddParams)
+    case sessionCreate(SessionCreateParams)
+    case sessionArchive(SessionArchiveParams)
+
+    public var method: String {
+        switch self {
+        case .hello: "hello"
+        case .projectAdd: "project.add"
+        case .sessionCreate: "session.create"
+        case .sessionArchive: "session.archive"
+        }
+    }
+
+    func encodeParams<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, key: K) throws {
+        switch self {
+        case .hello(let params): try container.encode(params, forKey: key)
+        case .projectAdd(let params): try container.encode(params, forKey: key)
+        case .sessionCreate(let params): try container.encode(params, forKey: key)
+        case .sessionArchive(let params): try container.encode(params, forKey: key)
+        }
+    }
+
+    static func decode<K: CodingKey>(method: String, from container: KeyedDecodingContainer<K>, key: K) throws -> Request {
+        switch method {
+        case "hello": .hello(try container.decode(Hello.self, forKey: key))
+        case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
+        case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
+        case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
+        default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
+        }
+    }
+}
+
+public enum Response: Sendable, Equatable {
+    case welcome(Welcome)
+    case project(Project)
+    case session(Session)
+    case failure(ProtocolError)
+
+    func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
+        switch self {
+        case .welcome(let value):
+            try container.encode("welcome", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .project(let value):
+            try container.encode("project", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .session(let value):
+            try container.encode("session", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .failure:
+            preconditionFailure("failures are encoded as errors, not results")
+        }
+    }
+
+    static func decodeSuccess<K: CodingKey>(kind: String, from container: KeyedDecodingContainer<K>, key: K) throws -> Response {
+        switch kind {
+        case "welcome": .welcome(try container.decode(Welcome.self, forKey: key))
+        case "project": .project(try container.decode(Project.self, forKey: key))
+        case "session": .session(try container.decode(Session.self, forKey: key))
+        default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
+        }
+    }
+}
+
+public enum Event: Sendable, Equatable {
+    case projectUpserted(Project)
+    case sessionUpserted(Session)
+
+    public var name: String {
+        switch self {
+        case .projectUpserted: "project.upserted"
+        case .sessionUpserted: "session.upserted"
+        }
+    }
+
+    func encodePayload<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, key: K) throws {
+        switch self {
+        case .projectUpserted(let project): try container.encode(project, forKey: key)
+        case .sessionUpserted(let session): try container.encode(session, forKey: key)
+        }
+    }
+
+    static func decode<K: CodingKey>(name: String, from container: KeyedDecodingContainer<K>, key: K) throws -> Event {
+        switch name {
+        case "project.upserted": .projectUpserted(try container.decode(Project.self, forKey: key))
+        case "session.upserted": .sessionUpserted(try container.decode(Session.self, forKey: key))
+        default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
+        }
+    }
+}
+
+public struct SequencedEvent: Sendable, Equatable {
+    public var seq: UInt64
+    public var event: Event
+
+    public init(seq: UInt64, event: Event) {
+        self.seq = seq
+        self.event = event
+    }
+}
+
+/// One JSON control message on the wire.
+public enum Envelope: Sendable, Equatable {
+    case request(id: UInt64, Request)
+    case response(id: UInt64, Response)
+    case event(SequencedEvent)
+}
+
+extension Envelope: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case type, id, seq, method, params, ok, result, error, event, payload
+    }
+
+    private enum ResultKeys: String, CodingKey {
+        case kind, value
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "req":
+            let id = try container.decode(UInt64.self, forKey: .id)
+            let method = try container.decode(String.self, forKey: .method)
+            self = .request(id: id, try Request.decode(method: method, from: container, key: .params))
+        case "res":
+            let id = try container.decode(UInt64.self, forKey: .id)
+            if try container.decode(Bool.self, forKey: .ok) {
+                let result = try container.nestedContainer(keyedBy: ResultKeys.self, forKey: .result)
+                let kind = try result.decode(String.self, forKey: .kind)
+                self = .response(id: id, try Response.decodeSuccess(kind: kind, from: result, key: .value))
+            } else {
+                self = .response(id: id, .failure(try container.decode(ProtocolError.self, forKey: .error)))
+            }
+        case "evt":
+            let seq = try container.decode(UInt64.self, forKey: .seq)
+            let name = try container.decode(String.self, forKey: .event)
+            self = .event(SequencedEvent(seq: seq, event: try Event.decode(name: name, from: container, key: .payload)))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown envelope type \(type)")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .request(id, request):
+            try container.encode("req", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(request.method, forKey: .method)
+            try request.encodeParams(into: &container, key: .params)
+        case let .response(id, response):
+            try container.encode("res", forKey: .type)
+            try container.encode(id, forKey: .id)
+            if case let .failure(error) = response {
+                try container.encode(false, forKey: .ok)
+                try container.encode(error, forKey: .error)
+            } else {
+                try container.encode(true, forKey: .ok)
+                var result = container.nestedContainer(keyedBy: ResultKeys.self, forKey: .result)
+                try response.encodeSuccess(into: &result, kindKey: .kind, valueKey: .value)
+            }
+        case let .event(sequenced):
+            try container.encode("evt", forKey: .type)
+            try container.encode(sequenced.seq, forKey: .seq)
+            try container.encode(sequenced.event.name, forKey: .event)
+            try sequenced.event.encodePayload(into: &container, key: .payload)
+        }
+    }
+}

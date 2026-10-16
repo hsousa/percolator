@@ -16,6 +16,6 @@ enum GitFixture {
             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
             "commit", "-m", "init",
         ], in: repo)
-        return URL(fileURLWithPath: realpath(repo.path, nil).map { String(cString: $0) } ?? repo.path, isDirectory: true)
+        return repo.realPath
     }
 }

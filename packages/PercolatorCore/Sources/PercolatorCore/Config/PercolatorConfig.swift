@@ -35,6 +35,9 @@ public struct AppearanceConfig: Codable, Sendable, Equatable {
 /// Global-only settings (ignored in repo layers).
 public struct ClaudeConfig: Codable, Sendable, Equatable {
     public var binaryPath: String?
+    /// Claude settings file per project folder, passed as `claude --settings <file>`. Keys are folder
+    /// prefixes (`~` allowed); the longest one containing the project's root wins (#15).
+    public var settings: [String: String]?
 }
 
 /// One config layer as written on disk; every field optional.
@@ -115,7 +118,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             terminals: overlay.terminals ?? terminals,
             env: (env ?? [:]).merging(overlay.env ?? [:]) { _, new in new },
             appearance: AppearanceConfig(tint: overlay.appearance?.tint ?? appearance?.tint),
-            claude: ClaudeConfig(binaryPath: overlay.claude?.binaryPath ?? claude?.binaryPath)
+            claude: ClaudeConfig(
+                binaryPath: overlay.claude?.binaryPath ?? claude?.binaryPath,
+                settings: overlay.claude?.settings ?? claude?.settings
+            )
         )
     }
 }

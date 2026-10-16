@@ -1,0 +1,90 @@
+import Foundation
+
+/// How to start Claude Code for one agent: binary, flags, environment and working directory.
+enum ClaudeLaunch {
+    /// Structured mode: NDJSON in and out, partial messages, permission prompts answered by the daemon over stdio.
+    static let baseArguments = [
+        "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+        "--include-partial-messages", "--permission-prompt-tool", "stdio",
+    ]
+
+    /// Variables that make Claude think it is nested inside another Claude Code session.
+    static let strippedVariables: Set<String> = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]
+
+    /// - Parameters:
+    ///   - resume: true to continue `claudeSessionID` (`--resume`), false to start it (`--session-id`).
+    ///   - baseEnvironment: the user's shell environment; config `env` then `agent.env` are layered on top.
+    static func configuration(
+        binary: URL,
+        claudeSessionID: String,
+        resume: Bool,
+        config: ResolvedConfig,
+        projectPath: String,
+        workspace: URL,
+        baseEnvironment: [String: String]
+    ) -> ProcessConfiguration {
+        var arguments = baseArguments
+        arguments += resume ? ["--resume", claudeSessionID] : ["--session-id", claudeSessionID]
+        if let model = config.agentModel { arguments += ["--model", model] }
+        if let mode = config.permissionMode { arguments += ["--permission-mode", mode] }
+        if let prompt = config.appendSystemPrompt { arguments += ["--append-system-prompt", prompt] }
+        if let settings = config.claudeSettingsFile(forProjectAt: projectPath) { arguments += ["--settings", settings] }
+
+        return ProcessConfiguration(
+            executable: binary, arguments: arguments,
+            environment: environment(base: baseEnvironment, config: config), currentDirectory: workspace
+        )
+    }
+
+    /// The agent's environment: the shell's, minus nesting markers, with config `env` then `agent.env` on top.
+    static func environment(base: [String: String], config: ResolvedConfig) -> [String: String] {
+        var environment = base.filter { !strippedVariables.contains($0.key) }
+        environment.merge(config.env) { _, new in new }
+        environment.merge(config.agentEnv) { _, new in new }
+        return environment
+    }
+
+    /// `claude.binaryPath` when set, else the first `claude` on the shell environment's PATH.
+    static func resolveBinary(configured: String?, environment: [String: String]) -> URL? {
+        let fileManager = FileManager.default
+        if let configured, !configured.isEmpty {
+            let path = (configured as NSString).expandingTildeInPath
+            return fileManager.isExecutableFile(atPath: path) ? URL(fileURLWithPath: path) : nil
+        }
+        for directory in (environment["PATH"] ?? "").split(separator: ":") where !directory.isEmpty {
+            let candidate = URL(fileURLWithPath: String(directory), isDirectory: true).appending(path: "claude")
+            if fileManager.isExecutableFile(atPath: candidate.path) { return candidate }
+        }
+        return nil
+    }
+}
+
+/// Where Claude Code keeps conversation transcripts: `<config>/projects/<folder>/<session-id>.jsonl`.
+enum ClaudeTranscripts {
+    /// `$CLAUDE_CONFIG_DIR`, else `~/.claude`, using the agent's environment.
+    static func configDirectory(environment: [String: String]) -> URL {
+        if let directory = environment["CLAUDE_CONFIG_DIR"], !directory.isEmpty {
+            return URL(fileURLWithPath: (directory as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        let home = environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
+        return URL(fileURLWithPath: home, isDirectory: true).appending(path: ".claude", directoryHint: .isDirectory)
+    }
+
+    /// Claude's folder name for a working directory: its real path with every character other than
+    /// ASCII letters and digits replaced by "-".
+    static func folderName(forWorkspace workspace: URL) -> String {
+        String(workspace.canonicalized.path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+    }
+
+    /// The transcript for `sessionID`, looked up in the workspace's folder first, then in every project
+    /// folder (Claude shortens very long folder names, and a session may have started elsewhere).
+    static func find(sessionID: String, workspace: URL, environment: [String: String]) -> URL? {
+        let projects = configDirectory(environment: environment).appending(path: "projects", directoryHint: .isDirectory)
+        let fileName = "\(sessionID).jsonl"
+        let direct = projects.appending(path: folderName(forWorkspace: workspace)).appending(path: fileName)
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: direct.path) { return direct }
+        let folders = (try? fileManager.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
+        return folders.map { $0.appending(path: fileName) }.first { fileManager.fileExists(atPath: $0.path) }
+    }
+}

@@ -7,7 +7,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var baseRef: String
     public var branchPrefix: String
     public var agentModel: String?
-    public var permissionMode: String
+    /// nil leaves Claude's own settings in charge.
+    public var permissionMode: String?
     public var appendSystemPrompt: String?
     public var agentEnv: [String: String]
     public var idleTimeoutSeconds: Int
@@ -15,6 +16,7 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var env: [String: String]
     public var tint: String
     public var claudeBinaryPath: String?
+    public var claudeSettings: [String: String]
 
     init(_ config: PercolatorConfig) {
         defaultWorkspace = config.sessions?.defaultWorkspace ?? .worktree
@@ -22,7 +24,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         baseRef = config.worktrees?.baseRef ?? "HEAD"
         branchPrefix = config.worktrees?.branchPrefix ?? ""
         agentModel = config.agent?.model
-        permissionMode = config.agent?.permissionMode ?? "default"
+        permissionMode = config.agent?.permissionMode
         appendSystemPrompt = config.agent?.appendSystemPrompt
         agentEnv = config.agent?.env ?? [:]
         idleTimeoutSeconds = config.agent?.idleTimeoutSeconds ?? 900
@@ -30,6 +32,18 @@ public struct ResolvedConfig: Sendable, Equatable {
         env = config.env ?? [:]
         tint = config.appearance?.tint ?? "#B3122E"
         claudeBinaryPath = config.claude?.binaryPath
+        claudeSettings = config.claude?.settings ?? [:]
+    }
+
+    /// The `claude.settings` file for a project rooted at `projectPath`: the longest folder prefix that contains it.
+    public func claudeSettingsFile(forProjectAt projectPath: String) -> String? {
+        let normalize = { (path: String) in URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path }
+        let project = normalize(projectPath)
+        return claudeSettings
+            .map { (prefix: normalize($0.key), file: normalize($0.value)) }
+            .filter { $0.prefix == "/" || project == $0.prefix || project.hasPrefix($0.prefix + "/") }
+            .max { $0.prefix.count < $1.prefix.count }?
+            .file
     }
 
     /// Folder holding this project's worktrees (each session gets `<folder>/<session-slug>`).

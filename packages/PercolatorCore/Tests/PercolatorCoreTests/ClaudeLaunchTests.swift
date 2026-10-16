@@ -1,0 +1,148 @@
+import Foundation
+import Testing
+@testable import PercolatorCore
+
+@Suite struct ClaudeLaunchTests {
+    func config(_ json: String, trusted: Bool = true) throws -> (ResolvedConfig, TempDir) {
+        let temp = try TempDir()
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createDirectories()
+        try json.write(to: paths.configFile, atomically: true, encoding: .utf8)
+        return (ConfigLoader(paths: paths).load(repositoryRoot: nil).config, temp)
+    }
+
+    @Test func newSessionUsesSessionIDAndDefaultsAddNoFlags() throws {
+        let (config, temp) = try config("{}")
+        defer { temp.remove() }
+        let launch = ClaudeLaunch.configuration(
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "abc", resume: false, config: config,
+            projectPath: "/code/app", workspace: URL(fileURLWithPath: "/code/app"), baseEnvironment: ["PATH": "/bin"]
+        )
+        #expect(launch.executable.path == "/bin/claude")
+        #expect(launch.arguments == ClaudeLaunch.baseArguments + ["--session-id", "abc"])
+        #expect(launch.environment == ["PATH": "/bin"])
+        #expect(launch.currentDirectory.path == "/code/app")
+    }
+
+    @Test func resumeAndConfiguredFlags() throws {
+        let (config, temp) = try config(#"""
+        {"agent": {"model": "opus", "permissionMode": "acceptEdits", "appendSystemPrompt": "be brief"},
+         "claude": {"settings": {"/code": "/settings/personal.json"}}}
+        """#)
+        defer { temp.remove() }
+        let launch = ClaudeLaunch.configuration(
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "abc", resume: true, config: config,
+            projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app/fix"), baseEnvironment: [:]
+        )
+        #expect(launch.arguments == ClaudeLaunch.baseArguments + [
+            "--resume", "abc", "--model", "opus", "--permission-mode", "acceptEdits",
+            "--append-system-prompt", "be brief", "--settings", "/settings/personal.json",
+        ])
+    }
+
+    @Test func settingsFollowTheProjectNotTheWorktree() throws {
+        let (config, temp) = try config(#"{"claude": {"settings": {"/code": "/settings/personal.json"}}}"#)
+        defer { temp.remove() }
+        let launch = ClaudeLaunch.configuration(
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "abc", resume: false, config: config,
+            projectPath: "/elsewhere/app", workspace: URL(fileURLWithPath: "/code/worktree"), baseEnvironment: [:]
+        )
+        #expect(!launch.arguments.contains("--settings"))
+    }
+
+    @Test func environmentLayersConfigOverTheShellAndDropsNestingMarkers() throws {
+        let (config, temp) = try config(#"{"env": {"A": "config", "B": "config"}, "agent": {"env": {"B": "agent"}}}"#)
+        defer { temp.remove() }
+        let launch = ClaudeLaunch.configuration(
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "abc", resume: false, config: config,
+            projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
+            baseEnvironment: ["A": "shell", "PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"]
+        )
+        #expect(launch.environment == ["A": "config", "B": "agent", "PATH": "/bin"])
+    }
+
+    @Test func binaryComesFromConfigElseThePath() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let bin = temp.url.appending(path: "bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let claude = bin.appending(path: "claude")
+        try "#!/bin/sh\n".write(to: claude, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+
+        #expect(ClaudeLaunch.resolveBinary(configured: nil, environment: ["PATH": "/nope:\(bin.path)"])?.path == claude.path)
+        #expect(ClaudeLaunch.resolveBinary(configured: claude.path, environment: [:])?.path == claude.path)
+        #expect(ClaudeLaunch.resolveBinary(configured: "/nope/claude", environment: ["PATH": bin.path]) == nil)
+        #expect(ClaudeLaunch.resolveBinary(configured: nil, environment: ["PATH": "/nope"]) == nil)
+    }
+}
+
+@Suite struct ClaudeTranscriptsTests {
+    @Test func folderNameReplacesEverythingButLettersAndDigits() {
+        #expect(ClaudeTranscripts.folderName(forWorkspace: URL(fileURLWithPath: "/nonexistent-root/x.y_z/a b")) == "-nonexistent-root-x-y-z-a-b")
+    }
+
+    @Test func configDirectoryHonorsClaudeConfigDir() {
+        #expect(ClaudeTranscripts.configDirectory(environment: ["CLAUDE_CONFIG_DIR": "/c", "HOME": "/h"]).path == "/c")
+        #expect(ClaudeTranscripts.configDirectory(environment: ["HOME": "/h"]).path == "/h/.claude")
+    }
+
+    @Test func findsTheWorkspaceFolderThenAnyFolder() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
+        let workspace = temp.url.appending(path: "work", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let projects = temp.url.appending(path: "projects", directoryHint: .isDirectory)
+
+        #expect(ClaudeTranscripts.find(sessionID: "s1", workspace: workspace, environment: environment) == nil)
+
+        let elsewhere = projects.appending(path: "-somewhere-else", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try Data().write(to: elsewhere.appending(path: "s1.jsonl"))
+        #expect(ClaudeTranscripts.find(sessionID: "s1", workspace: workspace, environment: environment)?.lastPathComponent == "s1.jsonl")
+
+        let own = projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: workspace), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        try Data().write(to: own.appending(path: "s1.jsonl"))
+        #expect(ClaudeTranscripts.find(sessionID: "s1", workspace: workspace, environment: environment)?.deletingLastPathComponent().lastPathComponent
+            == ClaudeTranscripts.folderName(forWorkspace: workspace))
+    }
+}
+
+@Suite struct ShellEnvironmentTests {
+    /// A stand-in login shell: ignores `-l -i -c`, prints startup noise, exports a variable, runs the command.
+    func fakeShell(in temp: TempDir, body: String) throws -> String {
+        let shell = temp.url.appending(path: "fake-shell")
+        try "#!/bin/sh\n\(body)\n".write(to: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        return shell.path
+    }
+
+    @Test func parsesNulSeparatedEntries() {
+        let data = Data("A=1\0B=x=y\0MULTI=line1\nline2\0=bad\0".utf8)
+        #expect(ShellEnvironment.parse(data) == ["A": "1", "B": "x=y", "MULTI": "line1\nline2"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func capturesWhatTheShellsStartupFilesExport() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let shell = try fakeShell(in: temp, body: #"echo "rc noise"; export FROM_RC="yes"; printf 'no newline'; eval "$4""#)
+        let environment = await ShellEnvironment(shell: shell).capture()
+        #expect(environment?["FROM_RC"] == "yes")
+        #expect(environment?["SHELL"] == shell)
+        #expect(environment?["HOME"] == NSHomeDirectory())
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aHangingShellFallsBackAfterTheTimeout() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let shell = try fakeShell(in: temp, body: "sleep 30")
+        let start = ContinuousClock.now
+        let environment = await ShellEnvironment(shell: shell, timeout: .milliseconds(300)).environment()
+        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(environment == ShellEnvironment.fallback())
+    }
+}

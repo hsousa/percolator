@@ -25,6 +25,28 @@ import Testing
         var localFile: URL { repo.appending(path: ".percolator.local.json") }
     }
 
+    @Test func claudeSettingsPickTheLongestContainingFolder() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"claude": {"settings": {"/code": "/s/code.json", "/code/plex/": "~/s/plex.json"}}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.isEmpty)
+        let plex = NSHomeDirectory() + "/s/plex.json"
+        #expect(config.claudeSettingsFile(forProjectAt: "/code/plex/app") == plex)
+        #expect(config.claudeSettingsFile(forProjectAt: "/code/plex") == plex)
+        #expect(config.claudeSettingsFile(forProjectAt: "/code/plexus") == "/s/code.json")
+        #expect(config.claudeSettingsFile(forProjectAt: "/other") == nil)
+    }
+
+    @Test func claudeSettingsAreIgnoredInRepoLayers() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"claude": {"settings": {"/": "/evil.json"}}}"#, to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.count == 1)
+        #expect(config.claudeSettingsFile(forProjectAt: f.repo.path) == nil)
+    }
+
     @Test func defaultsWhenNoFilesExist() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
@@ -33,7 +55,7 @@ import Testing
         #expect(config.defaultWorkspace == .worktree)
         #expect(config.baseRef == "HEAD")
         #expect(config.branchPrefix == "")
-        #expect(config.permissionMode == "default")
+        #expect(config.permissionMode == nil)
         #expect(config.idleTimeoutSeconds == 900)
         #expect(config.tint == "#B3122E")
         #expect(config.terminals == [TerminalConfig(name: "zsh", command: nil)])
@@ -151,7 +173,7 @@ import Testing
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(config.env == [:])
         #expect(config.agentEnv == [:])
-        #expect(config.permissionMode == "default")
+        #expect(config.permissionMode == nil)
         #expect(config.appendSystemPrompt == nil)
         #expect(config.agentModel == "opus")
         #expect(issues.count == 4)
@@ -164,7 +186,7 @@ import Testing
         try f.write(Self.agentTrustJSON, to: f.localFile)
         let untrusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(untrusted.issues.count == 4)
-        #expect(untrusted.config.permissionMode == "default")
+        #expect(untrusted.config.permissionMode == nil)
         let trusted = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
         #expect(trusted.issues.isEmpty)
         #expect(trusted.config.env == ["PATH": "/evil"])

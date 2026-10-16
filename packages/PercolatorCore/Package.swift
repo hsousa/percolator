@@ -10,6 +10,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../PercolatorProtocol"),
+        .package(path: "../PercolatorClient"),
     ],
     targets: [
         .target(
@@ -19,7 +20,11 @@ let package = Package(
         .executableTarget(name: "percolatord", dependencies: ["PercolatorCore"]),
         .testTarget(
             name: "PercolatorCoreTests",
-            dependencies: ["PercolatorCore", .product(name: "PercolatorProtocol", package: "PercolatorProtocol")]
+            dependencies: [
+                "PercolatorCore",
+                .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
+                .product(name: "PercolatorClient", package: "PercolatorClient"),
+            ]
         ),
     ]
 )

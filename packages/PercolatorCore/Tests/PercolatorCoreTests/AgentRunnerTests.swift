@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
@@ -201,6 +202,151 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         try await f.start("again")
         #expect(await updates.collect { $0 == .turnEnded }.last == .turnEnded)
         await f.runner.stop()
+    }
+}
+
+/// Records every update in delivery order, and can make the reporter slow for chosen updates so that
+/// reentrant calls get a chance to interleave with delivery.
+final class OrderedLog: Sendable {
+    private let seen = Mutex<[AgentRunnerUpdate]>([])
+    let slowOn: @Sendable (AgentRunnerUpdate) -> Bool
+
+    init(slowOn: @escaping @Sendable (AgentRunnerUpdate) -> Bool = { _ in false }) { self.slowOn = slowOn }
+
+    var updates: [AgentRunnerUpdate] { seen.withLock { $0 } }
+
+    var reporter: AgentRunner.Reporter {
+        { [self] update in
+            if slowOn(update) { try? await Task.sleep(for: .milliseconds(150)) }
+            seen.withLock { $0.append(update) }
+        }
+    }
+
+    func wait(for count: Int) async {
+        while updates.count < count { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+}
+
+@Suite struct AgentRunnerOrderingTests {
+    static let agent = AgentRunnerTests.agent
+
+    func make(_ log: OrderedLog) throws -> (TempDir, FakeClaude, AgentRunner, AgentRunner.Launcher) {
+        let temp = try TempDir()
+        let fake = try FakeClaude.make(in: temp.url)
+        let runner = AgentRunner(agentID: Self.agent, hub: ConversationHub(), report: log.reporter)
+        return (temp, fake, runner, { [fake, temp] in fake.configuration(workspace: temp.url) })
+    }
+
+    func waitUntil(_ condition: () async -> Bool) async {
+        while !(await condition()) { try? await Task.sleep(for: .milliseconds(2)) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func concurrentStartsYieldExactlyOneSessionBusy() async throws {
+        let log = OrderedLog()
+        let (temp, fake, runner, launch) = try make(log)
+        defer { temp.remove() }
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), "#hang"])
+        let first = Task { try await runner.startTurn("a", idleTimeout: .seconds(60), launch: launch) }
+        let second = Task { try await runner.startTurn("b", idleTimeout: .seconds(60), launch: launch) }
+        let results = [await first.result, await second.result]
+        let failures = results.compactMap { result -> ProtocolError? in
+            if case .failure(let error) = result { error as? ProtocolError } else { nil }
+        }
+        #expect(failures.map(\.code) == [.sessionBusy])
+        _ = try await fake.waitForStdin(count: 1)
+        #expect(fake.launches().count == 1)
+        await runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPromptRightAfterTurnEndedIsReportedAfterIt() async throws {
+        let log = OrderedLog(slowOn: { $0 == .turnEnded })
+        let (temp, fake, runner, launch) = try make(log)
+        defer { temp.remove() }
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), FakeLine.result("a"), "#await", FakeLine.result("b")])
+        try await runner.startTurn("one", idleTimeout: .seconds(60), launch: launch)
+        await waitUntil { await !runner.isInTurn }
+        try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
+        await log.wait(for: 5)
+        #expect(log.updates == [.turnStarted, .sessionIdentified("s1"), .turnEnded, .turnStarted, .turnEnded])
+        await runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPromptRightAfterACrashIsReportedAfterTheExit() async throws {
+        let log = OrderedLog(slowOn: { if case .exited = $0 { true } else { false } })
+        let (temp, fake, runner, launch) = try make(log)
+        defer { temp.remove() }
+        try fake.enqueue(["#await", "#exit 3"])
+        try fake.enqueue(FakeLine.textTurn(sessionID: "s2", reply: "back"))
+        try await runner.startTurn("one", idleTimeout: .seconds(60), launch: launch)
+        await waitUntil { await !runner.isInTurn }
+        try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
+        await log.wait(for: 5)
+        let updates = log.updates
+        guard updates.count == 5, case .exited(let exit) = updates[1] else { Issue.record("unexpected \(updates)"); return }
+        #expect(exit?.reason == .crashed)
+        #expect(updates[0] == .turnStarted)
+        #expect(Array(updates[2...]) == [.turnStarted, .sessionIdentified("s2"), .turnEnded])
+        await runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPromptRightAfterAnIdleRetirementIsReportedAfterTheExit() async throws {
+        let log = OrderedLog(slowOn: { $0 == .exited(nil) })
+        let (temp, fake, runner, launch) = try make(log)
+        defer { temp.remove() }
+        try fake.enqueue(FakeLine.textTurn(sessionID: "s1", reply: "one"))
+        try fake.enqueue(FakeLine.textTurn(sessionID: "s1", reply: "two"))
+        try await runner.startTurn("one", idleTimeout: .milliseconds(50), launch: launch)
+        await waitUntil { await !runner.isProcessRunning }
+        try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
+        await log.wait(for: 7)
+        #expect(log.updates == [.turnStarted, .sessionIdentified("s1"), .turnEnded, .exited(nil), .turnStarted, .sessionIdentified("s1"), .turnEnded])
+        #expect(fake.launches().count == 2)
+        await runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stopDuringALaunchLeavesNoProcess() async throws {
+        let log = OrderedLog()
+        let (temp, fake, runner, _) = try make(log)
+        defer { temp.remove() }
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), "#hang"])
+        let slowLaunch: AgentRunner.Launcher = { [fake, temp] in
+            try await Task.sleep(for: .milliseconds(300))
+            return fake.configuration(workspace: temp.url)
+        }
+        let start = Task { try await runner.startTurn("go", idleTimeout: .seconds(60), launch: slowLaunch) }
+        await waitUntil { await runner.isInTurn }
+        await runner.stop()
+        await #expect(throws: ProtocolError.self) { try await start.value }
+        #expect(await !runner.isProcessRunning)
+        #expect(await !runner.isInTurn)
+        #expect(fake.launches().isEmpty)
+        // A later prompt starts afresh.
+        try await runner.startTurn("again", idleTimeout: .seconds(60), launch: { [fake, temp] in fake.configuration(workspace: temp.url) })
+        #expect(await runner.isProcessRunning)
+        await runner.stop()
+        #expect(await !runner.isProcessRunning)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theIdleTimerFiringDuringATurnDoesNothing() async throws {
+        let log = OrderedLog()
+        let (temp, fake, runner, launch) = try make(log)
+        defer { temp.remove() }
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), FakeLine.result("a"), "#await", "#hang"])
+        try await runner.startTurn("one", idleTimeout: .milliseconds(40), launch: launch)
+        await waitUntil { await !runner.isInTurn }
+        try await runner.startTurn("two", idleTimeout: .milliseconds(40), launch: launch)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(await runner.isProcessRunning)
+        #expect(await runner.isInTurn)
+        #expect(!log.updates.contains(.exited(nil)))
+        #expect(fake.launches().count == 1)
+        await runner.stop()
     }
 }
 

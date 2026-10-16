@@ -32,13 +32,13 @@ public actor SessionManager {
     // MARK: Projects
 
     public func addProject(path: String) async throws -> Project {
-        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true).resolvingSymlinksInPath()
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true).canonicalized
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw ProtocolError(code: .invalidRequest, message: "Not a directory: \(url.path)")
         }
         let isGit = await worktrees.isRepository(url)
-        let root = isGit ? try await mappingGitErrors { try await worktrees.repositoryRoot(url).resolvingSymlinksInPath() } : url
+        let root = isGit ? try await mappingGitErrors { try await worktrees.repositoryRoot(url).canonicalized } : url
         if let existing = await store.projects.first(where: { $0.path == root.path }) {
             return existing
         }
@@ -80,18 +80,23 @@ public actor SessionManager {
             guard !FileManager.default.fileExists(atPath: directory.path) else {
                 throw ProtocolError(code: .invalidRequest, message: "Worktree path already exists: \(directory.path)")
             }
+            do {
+                try await worktrees.validateBranchName(branchName, repository: projectURL)
+            } catch is GitError {
+                throw ProtocolError(code: .invalidRequest, message: "Invalid branch name: \(branchName)")
+            }
             try await mappingGitErrors {
                 try await worktrees.add(repository: projectURL, path: directory, branch: branchName, baseRef: base)
             }
-            workspace = .worktree(path: directory.resolvingSymlinksInPath().path, branch: branchName, baseRef: base, owned: true)
+            workspace = .worktree(path: directory.canonicalized.path, branch: branchName, baseRef: base, owned: true)
 
         case let .existingWorktree(path):
             guard project.isGitRepository else {
                 throw ProtocolError(code: .invalidRequest, message: "\(project.name) is not a git repository")
             }
-            let target = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().path
+            let target = URL(fileURLWithPath: path, isDirectory: true).canonicalized.path
             let match = try await mappingGitErrors { try await worktrees.list(repository: projectURL) }.first {
-                URL(fileURLWithPath: $0.path, isDirectory: true).resolvingSymlinksInPath().path == target
+                URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path == target
             }
             guard let match else {
                 throw ProtocolError(code: .notFound, message: "No worktree of \(project.name) at \(path)")

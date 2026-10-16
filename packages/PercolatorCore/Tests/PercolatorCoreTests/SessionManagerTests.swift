@@ -11,12 +11,28 @@ import PercolatorProtocol
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
 
         let project = try await f.manager.addProject(path: sub.path)
-        #expect(project.path == f.repo.resolvingSymlinksInPath().path)
+        #expect(project.path == f.repo.path)
         #expect(project.name == "snout")
         #expect(project.isGitRepository)
         #expect(project.id.host == ManagerFixture.host)
         #expect(try await f.manager.addProject(path: f.repo.path) == project)
         #expect(await f.store.projects.count == 1)
+    }
+
+    @Test func addProjectPathMatchesGitToplevel() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let toplevel = try await Git().run(["rev-parse", "--show-toplevel"], in: f.repo)
+        let project = try await f.manager.addProject(path: f.repo.path)
+        #expect(project.path == toplevel.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    @Test func canonicalizedResolvesMissingPathsThroughExistingAncestor() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let missing = temp.url.appending(path: "a/b", directoryHint: .isDirectory)
+        #expect(missing.canonicalized.path == missing.path)
+        #expect(URL(fileURLWithPath: "/tmp/definitely-missing-\(UUID().uuidString)").canonicalized.path.hasPrefix("/private/tmp/"))
     }
 
     @Test func addProjectAcceptsPlainFolders() async throws {
@@ -59,7 +75,7 @@ import PercolatorProtocol
         #expect(branch == "hugo/fix-sync")
         #expect(baseRef == "HEAD")
         #expect(owned)
-        #expect(path == f.paths.worktreesRoot.appending(path: "snout/fix-sync").resolvingSymlinksInPath().path)
+        #expect(path == f.paths.worktreesRoot.appending(path: "snout/fix-sync").path)
         #expect(FileManager.default.fileExists(atPath: path + "/README.md"))
     }
 
@@ -81,7 +97,26 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
 
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "external", workspace: .existingWorktree(path: external.path)))
-        #expect(session.workspace == .worktree(path: external.resolvingSymlinksInPath().path, branch: "external", baseRef: nil, owned: false))
+        #expect(session.workspace == .worktree(path: external.path, branch: "external", baseRef: nil, owned: false))
+    }
+
+    @Test(arguments: [
+        WorkspaceRequest.newWorktree(branch: "-f", baseRef: nil),
+        WorkspaceRequest.newWorktree(branch: "@{-1}", baseRef: nil),
+        WorkspaceRequest.newWorktree(branch: "ok", baseRef: "--no-checkout"),
+    ])
+    func optionLikeRefsAreRejectedAndCreateNothing(workspace: WorkspaceRequest) async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        await #expect(throws: ProtocolError.self) {
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "inject", workspace: workspace))
+        }
+        #expect(await f.store.snapshot.sessions.isEmpty)
+        let branches = try await Git().run(["branch", "--list"], in: f.repo)
+        #expect(!branches.contains("ok") && !branches.contains("-f"))
+        let worktrees = try await WorktreeService().list(repository: f.repo)
+        #expect(worktrees.count == 1)
     }
 
     @Test func worktreesRequireGit() async throws {

@@ -32,13 +32,21 @@ public struct WorktreeService: Sendable {
         Self.parsePorcelain(try await git.run(["worktree", "list", "--porcelain"], in: repository))
     }
 
+    /// Throws `GitError` unless `name` is a plain, valid branch name (not an option, `@{-1}` shorthand, etc.).
+    public func validateBranchName(_ name: String, repository: URL) async throws {
+        let resolved = try await git.run(["check-ref-format", "--branch", name], in: repository)
+        guard resolved.trimmingCharacters(in: .whitespacesAndNewlines) == name else {
+            throw GitError(arguments: ["check-ref-format", "--branch", name], status: 1, stderr: "'\(name)' is not a valid branch name")
+        }
+    }
+
     public func add(repository: URL, path: URL, branch: String, baseRef: String) async throws {
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try await git.run(["worktree", "add", "-b", branch, path.path, baseRef], in: repository)
+        try await git.run(["worktree", "add", "-b", branch, "--end-of-options", path.path, baseRef], in: repository)
     }
 
     public func remove(repository: URL, path: URL, force: Bool) async throws {
-        try await git.run(["worktree", "remove"] + (force ? ["--force"] : []) + [path.path], in: repository)
+        try await git.run(["worktree", "remove"] + (force ? ["--force"] : []) + ["--end-of-options", path.path], in: repository)
     }
 
     public func prune(repository: URL) async throws {
@@ -47,12 +55,12 @@ public struct WorktreeService: Sendable {
 
     /// `force == false` uses `-d`, which refuses to delete unmerged branches.
     public func deleteBranch(repository: URL, branch: String, force: Bool) async throws {
-        try await git.run(["branch", force ? "-D" : "-d", branch], in: repository)
+        try await git.run(["branch", force ? "-D" : "-d", "--end-of-options", branch], in: repository)
     }
 
     /// True when `branch` is fully merged into the repository's current HEAD.
     public func isBranchMerged(repository: URL, branch: String) async throws -> Bool {
-        let output = try await git.run(["branch", "--list", "--merged", "HEAD", branch], in: repository)
+        let output = try await git.run(["branch", "--list", "--merged", "HEAD", "--end-of-options", branch], in: repository)
         return !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 

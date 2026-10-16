@@ -16,6 +16,6 @@ enum GitFixture {
             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
             "commit", "-m", "init",
         ], in: repo)
-        return repo.realPath
+        return repo.canonicalized
     }
 }

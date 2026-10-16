@@ -61,11 +61,11 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     func aTurnStreamsIntoTheHubAndReportsItsLifecycle() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try f.fake.enqueue(FakeLine.textTurn(sessionID: "s1", reply: "Hello"))
+        try f.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "Hello"))
         var updates = f.log.stream.makeAsyncIterator()
 
         try await f.start("hi")
-        #expect(await updates.collect { $0 == .turnEnded } == [.turnStarted, .sessionIdentified("s1"), .turnEnded])
+        #expect(await updates.collect { $0 == .turnEnded } == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded])
 
         let conversation = f.hub.conversation(Self.agent)
         guard conversation.items.count == 3, case let .user(prompt) = conversation.items[0] else {
@@ -73,7 +73,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         }
         #expect(prompt.text == "hi")
         #expect(conversation.items[1] == .assistant(AssistantMessage(id: "msg_1", parentToolUseID: nil, blocks: [.text("Hello")])))
-        #expect(conversation.info?.claudeSessionID == "s1")
+        #expect(conversation.info?.claudeSessionID == "00000000-0000-4000-8000-000000000001")
         #expect(f.fake.stdinLines() == [#"{"message":{"content":"hi","role":"user"},"type":"user"}"#])
         #expect(await f.runner.isProcessRunning)
         await f.runner.stop()
@@ -85,7 +85,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         defer { f.temp.remove() }
         try f.fake.enqueue([
             "#await",
-            FakeLine.initialize(sessionID: "s1"),
+            FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"),
             FakeLine.toolUse(id: "t1", command: "ls"),
             FakeLine.permission(requestID: "r1", toolUseID: "t1", command: "ls"),
             "#await",
@@ -113,7 +113,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     func aSecondPromptMidTurnIsRejectedAndInterruptReachesClaude() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), "#hang"])
+        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), "#hang"])
         try await f.start("long task")
         await #expect(throws: ProtocolError.self) { try await f.start("another") }
 
@@ -128,7 +128,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     func aCrashMidTurnIsPublishedAndReported() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), "#stderr boom: out of tokens", "#exit 3"])
+        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), "#stderr boom: out of tokens", "#exit 3"])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("go")
         let seen = await updates.collect { if case .exited = $0 { true } else { false } }
@@ -142,12 +142,12 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     func anIdleProcessIsRetiredAndTheNextPromptRelaunches() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try f.fake.enqueue(FakeLine.textTurn(sessionID: "s1", reply: "one"))
-        try f.fake.enqueue(FakeLine.textTurn(sessionID: "s1", reply: "two"))
+        try f.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "one"))
+        try f.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "two"))
         var updates = f.log.stream.makeAsyncIterator()
 
         try await f.start("first", idleTimeout: .milliseconds(100))
-        #expect(await updates.collect { $0 == .exited(nil) } == [.turnStarted, .sessionIdentified("s1"), .turnEnded, .exited(nil)])
+        #expect(await updates.collect { $0 == .exited(nil) } == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded, .exited(nil)])
         #expect(await !f.runner.isProcessRunning)
 
         try await f.start("second")
@@ -160,7 +160,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     func stopEndsTheProcessAsAnExpectedExit() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), "#hang"])
+        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), "#hang"])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("go")
         await f.runner.stop()
@@ -187,6 +187,115 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func stoppingWhileAPermissionIsPendingClosesTheConversation() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"),
+            FakeLine.toolUse(id: "t1", command: "ls"), FakeLine.permission(requestID: "r1", toolUseID: "t1", command: "ls"), "#hang",
+        ])
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start("list")
+        _ = await updates.collect { $0 == .waitingForUser }
+        #expect(f.hub.conversation(Self.agent).pendingRequests.map(\.id) == ["r1"])
+
+        await f.runner.stop()
+        let conversation = f.hub.conversation(Self.agent)
+        #expect(conversation.pendingRequests.isEmpty)
+        guard case let .turnResult(result)? = conversation.items.last else { Issue.record("expected a terminal item, got \(String(describing: conversation.items.last))"); return }
+        #expect(result.isError && result.subtype == "stopped")
+        await #expect(throws: ProtocolError(code: .notFound, message: "No pending request r1")) {
+            try await f.runner.respond(to: "r1", with: .allow)
+        }
+        #expect(await updates.collect { $0 == .exited(nil) }.last == .exited(nil))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingMidTurnEndsTheStreamedTurnButStoppingAnIdleAgentAddsNothing() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), FakeLine.text("partial"), "#hang"])
+        try await f.start("go")
+        for _ in 0 ..< 250 where f.hub.conversation(Self.agent).items.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        await f.runner.stop()
+        #expect(f.hub.conversation(Self.agent).items.last == .turnResult(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)))
+
+        let idle = try Fixture()
+        defer { idle.temp.remove() }
+        try idle.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "ok"))
+        var updates = idle.log.stream.makeAsyncIterator()
+        try await idle.start("hi")
+        _ = await updates.collect { $0 == .turnEnded }
+        let before = idle.hub.conversation(Self.agent).items.count
+        await idle.runner.stop()
+        #expect(idle.hub.conversation(Self.agent).items.count == before)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stopReturnsPromptlyWhenADescendantEscapedTheGroupAndHoldsStdout() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), "#holder 40", "#hang"])
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start("go")
+        let holder = try await f.fake.waitForHolder()
+        defer { kill(holder, SIGKILL) }
+
+        let started = ContinuousClock.now
+        await f.runner.stop()
+        #expect(ContinuousClock.now - started < .seconds(8))
+        #expect(await updates.collect { $0 == .exited(nil) }.last == .exited(nil))
+        #expect(await !f.runner.isProcessRunning)
+        #expect(kill(holder, 0) == 0, "the escaped holder is still alive, so only the bounded drain ended the reader")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLaunchFailureIsReportedThroughTheOrderedQueue() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let missing: AgentRunner.Launcher = {
+            ProcessConfiguration(executable: URL(fileURLWithPath: "/nonexistent/claude"), arguments: [], environment: [:], currentDirectory: URL(fileURLWithPath: "/"))
+        }
+        var updates = f.log.stream.makeAsyncIterator()
+        await #expect(throws: ProtocolError.self) { try await f.runner.startTurn("go", idleTimeout: .seconds(60), launch: missing) }
+        let seen = await updates.collect { if case .exited = $0 { true } else { false } }
+        guard case let .exited(exit?) = seen.last else { Issue.record("expected a launch failure, got \(seen)"); return }
+        #expect(exit.reason == .launchFailed)
+        #expect(seen.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSessionIDThatIsNotAUUIDIsNotReported() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue(FakeLine.textTurn(sessionID: "--evil", reply: "ok"))
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start("hi")
+        #expect(await updates.collect { $0 == .turnEnded } == [.turnStarted, .turnEnded])
+        await f.runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func allowingAHugePermissionEchoesTheOriginalInputNotTheCappedCopy() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let command = String(repeating: "z", count: 200_000)
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"),
+            FakeLine.permission(requestID: "r1", toolUseID: "t1", command: command), "#await", FakeLine.result("done"),
+        ])
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start("go")
+        _ = await updates.collect { $0 == .waitingForUser }
+        let shown = f.hub.conversation(Self.agent).pendingRequests.first?.input["command"]?.stringValue ?? ""
+        #expect(shown.count < 40_000)
+        try await f.runner.respond(to: "r1", with: .allow)
+        let lines = try await f.fake.waitForStdin(count: 2)
+        #expect(lines.last?.contains(command) == true)
+        await f.runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aFailedLaunchLeavesTheRunnerReady() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
@@ -197,7 +306,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
             try await f.runner.startTurn("go", idleTimeout: .seconds(60), launch: missing)
         }
         #expect(await !f.runner.isInTurn)
-        try f.fake.enqueue(FakeLine.textTurn(sessionID: "s1", reply: "ok"))
+        try f.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "ok"))
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("again")
         #expect(await updates.collect { $0 == .turnEnded }.last == .turnEnded)
@@ -246,7 +355,7 @@ final class OrderedLog: Sendable {
         let log = OrderedLog()
         let (temp, fake, runner, launch) = try make(log)
         defer { temp.remove() }
-        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), "#hang"])
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), "#hang"])
         let first = Task { try await runner.startTurn("a", idleTimeout: .seconds(60), launch: launch) }
         let second = Task { try await runner.startTurn("b", idleTimeout: .seconds(60), launch: launch) }
         let results = [await first.result, await second.result]
@@ -264,12 +373,12 @@ final class OrderedLog: Sendable {
         let log = OrderedLog(slowOn: { $0 == .turnEnded })
         let (temp, fake, runner, launch) = try make(log)
         defer { temp.remove() }
-        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), FakeLine.result("a"), "#await", FakeLine.result("b")])
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), FakeLine.result("a"), "#await", FakeLine.result("b")])
         try await runner.startTurn("one", idleTimeout: .seconds(60), launch: launch)
         await waitUntil { await !runner.isInTurn }
         try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
         await log.wait(for: 5)
-        #expect(log.updates == [.turnStarted, .sessionIdentified("s1"), .turnEnded, .turnStarted, .turnEnded])
+        #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded, .turnStarted, .turnEnded])
         await runner.stop()
     }
 
@@ -279,7 +388,7 @@ final class OrderedLog: Sendable {
         let (temp, fake, runner, launch) = try make(log)
         defer { temp.remove() }
         try fake.enqueue(["#await", "#exit 3"])
-        try fake.enqueue(FakeLine.textTurn(sessionID: "s2", reply: "back"))
+        try fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000002", reply: "back"))
         try await runner.startTurn("one", idleTimeout: .seconds(60), launch: launch)
         await waitUntil { await !runner.isInTurn }
         try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
@@ -288,7 +397,7 @@ final class OrderedLog: Sendable {
         guard updates.count == 5, case .exited(let exit) = updates[1] else { Issue.record("unexpected \(updates)"); return }
         #expect(exit?.reason == .crashed)
         #expect(updates[0] == .turnStarted)
-        #expect(Array(updates[2...]) == [.turnStarted, .sessionIdentified("s2"), .turnEnded])
+        #expect(Array(updates[2...]) == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000002"), .turnEnded])
         await runner.stop()
     }
 
@@ -297,13 +406,13 @@ final class OrderedLog: Sendable {
         let log = OrderedLog(slowOn: { $0 == .exited(nil) })
         let (temp, fake, runner, launch) = try make(log)
         defer { temp.remove() }
-        try fake.enqueue(FakeLine.textTurn(sessionID: "s1", reply: "one"))
-        try fake.enqueue(FakeLine.textTurn(sessionID: "s1", reply: "two"))
+        try fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "one"))
+        try fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "two"))
         try await runner.startTurn("one", idleTimeout: .milliseconds(50), launch: launch)
         await waitUntil { await !runner.isProcessRunning }
         try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
         await log.wait(for: 7)
-        #expect(log.updates == [.turnStarted, .sessionIdentified("s1"), .turnEnded, .exited(nil), .turnStarted, .sessionIdentified("s1"), .turnEnded])
+        #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded, .exited(nil), .turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded])
         #expect(fake.launches().count == 2)
         await runner.stop()
     }
@@ -313,7 +422,7 @@ final class OrderedLog: Sendable {
         let log = OrderedLog()
         let (temp, fake, runner, _) = try make(log)
         defer { temp.remove() }
-        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), "#hang"])
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), "#hang"])
         let slowLaunch: AgentRunner.Launcher = { [fake, temp] in
             try await Task.sleep(for: .milliseconds(300))
             return fake.configuration(workspace: temp.url)
@@ -337,7 +446,7 @@ final class OrderedLog: Sendable {
         let log = OrderedLog()
         let (temp, fake, runner, launch) = try make(log)
         defer { temp.remove() }
-        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "s1"), FakeLine.result("a"), "#await", "#hang"])
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), FakeLine.result("a"), "#await", "#hang"])
         try await runner.startTurn("one", idleTimeout: .milliseconds(40), launch: launch)
         await waitUntil { await !runner.isInTurn }
         try await runner.startTurn("two", idleTimeout: .milliseconds(40), launch: launch)

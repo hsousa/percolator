@@ -99,10 +99,18 @@ public final class Daemon: Sendable {
         agents.hub.subscriberCount(agent)
     }
 
-    /// Stops serving (waiting for in-flight requests), stops every agent, then releases the instance lock.
+    /// Stops serving (waiting for in-flight requests) and stops every agent, then releases the instance lock.
+    /// Agents stop concurrently with the drain, not after it: a slow in-flight request must not use up the
+    /// shutdown deadline while Claude processes keep running. Safe to call more than once.
     public func stop() async {
-        await server.stop()
+        async let drained: Void = server.stop()
         await agents.shutdown()
+        await drained
         instanceLock.release()
+    }
+
+    /// Whether `agent`'s Claude process is alive (for tests).
+    func isAgentProcessRunning(_ agent: AgentID) async -> Bool {
+        await agents.isProcessRunning(agent)
     }
 }

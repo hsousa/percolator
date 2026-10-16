@@ -9,10 +9,24 @@ public final class ShutdownCoordinator: Sendable {
     private let stop: @Sendable () async -> Void
     private let timeout: TimeInterval
     private let exit: @Sendable (Int32) -> Void
+    private let killGroups: @Sendable () -> Void
 
     /// - Parameters:
     ///   - exit: Called with 0 once `stop` returns, 1 on timeout or a repeated signal.
-    public init(timeout: TimeInterval = 10, stop: @escaping @Sendable () async -> Void, exit: @escaping @Sendable (Int32) -> Void) {
+    public convenience init(timeout: TimeInterval = 10, stop: @escaping @Sendable () async -> Void, exit: @escaping @Sendable (Int32) -> Void) {
+        self.init(timeout: timeout, killGroups: { ProcessGroupRegistry.shared.killAll() }, stop: stop, exit: exit)
+    }
+
+    /// - Parameters:
+    ///   - killGroups: Called just before a forced `exit(1)` (timeout or repeated signal); in production it
+    ///     SIGKILLs every live agent process group, so none outlives the daemon.
+    init(
+        timeout: TimeInterval,
+        killGroups: @escaping @Sendable () -> Void,
+        stop: @escaping @Sendable () async -> Void,
+        exit: @escaping @Sendable (Int32) -> Void
+    ) {
+        self.killGroups = killGroups
         self.timeout = timeout
         self.stop = stop
         self.exit = exit
@@ -24,9 +38,16 @@ public final class ShutdownCoordinator: Sendable {
             defer { begun = true }
             return !begun
         }
-        guard first else { return exit(1) }
         let exit = self.exit
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { exit(1) }
+        let killGroups = self.killGroups
+        guard first else {
+            killGroups()
+            return exit(1)
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+            killGroups()
+            exit(1)
+        }
         let stop = self.stop
         Task {
             await stop()

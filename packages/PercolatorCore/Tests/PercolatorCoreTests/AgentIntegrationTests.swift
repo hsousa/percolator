@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 import PercolatorClient
@@ -242,5 +243,46 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         _ = await streamed.collect { if case .turnCompleted = $0 { true } else { false } }
         #expect(setup.fake.launches().count == 2)
         #expect(setup.fake.launches().last?.suffix(2) == ["--resume", claudeID])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func shutdownStopsAgentsWhileASlowRequestIsStillDraining() async throws {
+        let setup = try AgentDaemon()
+        defer { setup.temp.remove() }
+        let home = setup.temp.url.path
+        let calls = Mutex(0)
+        let gate = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        let daemon = try await Daemon(paths: setup.paths, version: "test", environment: {
+            // The first prompt is fast; the second one hangs inside its launch preparation until released.
+            if calls.withLock({ defer { $0 += 1 }; return $0 }) >= 1 {
+                await withCheckedContinuation { continuation in gate.withLock { $0 = continuation } }
+            }
+            return ["PATH": "/usr/bin:/bin", "HOME": home]
+        })
+        try await daemon.start()
+        let (client, first) = try await setup.connectWithSession()
+        defer { Task { await client.close() } }
+        guard case let .session(second) = try await client.request(.sessionCreate(SessionCreateParams(projectID: first.projectID, name: "other", workspace: .root))) else {
+            Issue.record("expected a session"); return
+        }
+        try setup.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        #expect(try await client.request(.agentPrompt(AgentPromptParams(agentID: first.agents[0].id, text: "one"))) == .accepted)
+        #expect(await daemon.isAgentProcessRunning(first.agents[0].id))
+
+        let slow = Task { try? await client.request(.agentPrompt(AgentPromptParams(agentID: second.agents[0].id, text: "two"))) }
+        for _ in 0 ..< 250 where gate.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(gate.withLock { $0 } != nil, "the second request must be in flight")
+
+        let stopping = Task { await daemon.stop() }
+        var stopped = false
+        for _ in 0 ..< 250 {
+            if await !daemon.isAgentProcessRunning(first.agents[0].id) { stopped = true; break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(stopped, "agents must stop even though the drain is still waiting on the slow request")
+
+        gate.withLock { $0 }?.resume()
+        await stopping.value
+        _ = await slow.value
     }
 }

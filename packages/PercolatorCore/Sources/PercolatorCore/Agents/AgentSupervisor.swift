@@ -38,8 +38,10 @@ actor AgentSupervisor {
         let workspace = Self.workspace(of: session, in: project)
         await loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
 
-        let claudeSessionID = agent.claudeSessionID ?? UUID().uuidString.lowercased()
-        if agent.claudeSessionID == nil {
+        // A stored ID that isn't a UUID (hand-edited state) is replaced: it must never reach argv or a file path.
+        let storedID = agent.claudeSessionID.flatMap { ClaudeLaunch.isValidSessionID($0) ? $0 : nil }
+        let claudeSessionID = storedID ?? UUID().uuidString.lowercased()
+        if storedID == nil {
             // On disk before Claude starts, so even a crash right after launch knows what to resume.
             try await store.updateSession(session.id) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
@@ -59,18 +61,8 @@ actor AgentSupervisor {
                 projectPath: project.path, workspace: workspace, baseEnvironment: shell
             )
         }
-        do {
-            try await runner(for: agentID, in: session.id).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
-        } catch let error as ProtocolError where error.code == .launchFailed {
-            if shuttingDown { throw error }
-            let exit = AgentExit(reason: .launchFailed, message: error.message, at: now())
-            _ = try? await store.updateSession(session.id) { session in
-                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
-                session.status = .stopped
-                session.agents[index].lastExit = exit
-            }
-            throw error
-        }
+        // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
+        try await runner(for: agentID, in: session.id).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
     }
 
     private func ensureRunning() throws {

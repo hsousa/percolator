@@ -111,8 +111,10 @@ final class ManagedProcess: Sendable {
     /// Serialises writers; held for a whole write but never by `closeInput`, so closing can't wait on a stuck writer.
     private let writeGate = Mutex(())
     private let exitState = Mutex(ExitState())
+    private let registry: ProcessGroupRegistry
 
-    private init(pid: pid_t, input: Int32, output: AsyncStream<ProcessOutput>) {
+    private init(pid: pid_t, input: Int32, output: AsyncStream<ProcessOutput>, registry: ProcessGroupRegistry) {
+        self.registry = registry
         self.pid = pid
         self.input = Mutex(input)
         self.output = output
@@ -122,7 +124,7 @@ final class ManagedProcess: Sendable {
         closeInput()
     }
 
-    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength) throws -> ManagedProcess {
+    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, registry: ProcessGroupRegistry = .shared) throws -> ManagedProcess {
         var inPipe: [Int32] = [-1, -1]
         var outPipe: [Int32] = [-1, -1]
         var errPipe: [Int32] = [-1, -1]
@@ -184,7 +186,8 @@ final class ManagedProcess: Sendable {
 
         let childPID = pid
         let (output, continuation) = AsyncStream.makeStream(of: ProcessOutput.self)
-        let process = ManagedProcess(pid: childPID, input: inPipe[1], output: output)
+        let process = ManagedProcess(pid: childPID, input: inPipe[1], output: output, registry: registry)
+        registry.register(childPID)
         let stdout = outPipe[0]
         let stderr = errPipe[0]
         // Dedicated threads: these block in read(2)/waitpid(2) for the process's whole life.
@@ -284,6 +287,7 @@ final class ManagedProcess: Sendable {
             if kill(-pid, 0) != 0, errno == ESRCH {
                 // An unreaped leader keeps the group non-empty, so ESRCH means it is empty and the id may be reused.
                 state.groupGone = true
+                registry.unregister(pid)
                 return false
             }
             return true
@@ -308,7 +312,10 @@ final class ManagedProcess: Sendable {
     private func finish(_ termination: Termination, groupEmpty: Bool) {
         let waiters = exitState.withLock { state in
             state.termination = termination
-            if groupEmpty { state.groupGone = true }
+            if groupEmpty {
+                state.groupGone = true
+                registry.unregister(pid)
+            }
             defer { state.waiters = [] }
             return state.waiters
         }

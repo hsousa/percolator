@@ -8,6 +8,11 @@ enum ClaudeLaunch {
         "--include-partial-messages", "--permission-prompt-tool", "stdio",
     ]
 
+    /// Claude session IDs are UUIDs; anything else is never put in argv or a transcript path.
+    static func isValidSessionID(_ id: String) -> Bool {
+        id.count == 36 && UUID(uuidString: id) != nil
+    }
+
     /// Variables that make Claude think it is nested inside another Claude Code session.
     static let strippedVariables: Set<String> = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]
 
@@ -24,8 +29,12 @@ enum ClaudeLaunch {
         baseEnvironment: [String: String]
     ) -> ProcessConfiguration {
         var arguments = baseArguments
-        arguments += resume ? ["--resume", claudeSessionID] : ["--session-id", claudeSessionID]
-        if let model = config.agentModel { arguments += ["--model", model] }
+        // Repo-controlled values never reach argv unvalidated: an ID that isn't a UUID starts a fresh session.
+        let validID = isValidSessionID(claudeSessionID)
+        let sessionID = validID ? claudeSessionID : UUID().uuidString.lowercased()
+        arguments += resume && validID ? ["--resume", sessionID] : ["--session-id", sessionID]
+        // One argv element, so a model starting with "-" can't be read as a separate flag.
+        if let model = config.agentModel { arguments += ["--model=\(model)"] }
         if let mode = config.permissionMode { arguments += ["--permission-mode", mode] }
         if let prompt = config.appendSystemPrompt { arguments += ["--append-system-prompt", prompt] }
         if let settings = config.claudeSettingsFile(forProjectAt: projectPath) { arguments += ["--settings", settings] }
@@ -80,6 +89,7 @@ enum ClaudeTranscripts {
     /// folder (Claude shortens very long folder names, and a session may have started elsewhere).
     static func find(sessionID: String, workspace: URL, environment: [String: String]) -> URL? {
         let projects = configDirectory(environment: environment).appending(path: "projects", directoryHint: .isDirectory)
+        guard ClaudeLaunch.isValidSessionID(sessionID) else { return nil }
         let fileName = "\(sessionID).jsonl"
         let direct = projects.appending(path: folderName(forWorkspace: workspace)).appending(path: fileName)
         let fileManager = FileManager.default

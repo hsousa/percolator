@@ -11,7 +11,10 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var permissionMode: String?
     public var appendSystemPrompt: String?
     public var agentEnv: [String: String]
+    /// Seconds without a turn before the agent's process is retired. Repo config can't go below
+    /// `minimumIdleTimeoutSeconds`, so a tiny value can't make the daemon respawn Claude constantly.
     public var idleTimeoutSeconds: Int
+    public static let minimumIdleTimeoutSeconds = 30
     public var terminals: [TerminalConfig]
     public var env: [String: String]
     public var tint: String
@@ -27,7 +30,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         permissionMode = config.agent?.permissionMode
         appendSystemPrompt = config.agent?.appendSystemPrompt
         agentEnv = config.agent?.env ?? [:]
-        idleTimeoutSeconds = config.agent?.idleTimeoutSeconds ?? 900
+        idleTimeoutSeconds = max(Self.minimumIdleTimeoutSeconds, config.agent?.idleTimeoutSeconds ?? 900)
         terminals = config.terminals ?? [TerminalConfig(name: "zsh", command: nil)]
         env = config.env ?? [:]
         tint = config.appearance?.tint ?? "#B3122E"

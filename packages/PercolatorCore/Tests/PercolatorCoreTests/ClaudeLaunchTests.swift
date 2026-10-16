@@ -15,11 +15,11 @@ import Testing
         let (config, temp) = try config("{}")
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "abc", resume: false, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/code/app"), baseEnvironment: ["PATH": "/bin"]
         )
         #expect(launch.executable.path == "/bin/claude")
-        #expect(launch.arguments == ClaudeLaunch.baseArguments + ["--session-id", "abc"])
+        #expect(launch.arguments == ClaudeLaunch.baseArguments + ["--session-id", "00000000-0000-4000-8000-000000000001"])
         #expect(launch.environment == ["PATH": "/bin"])
         #expect(launch.currentDirectory.path == "/code/app")
     }
@@ -31,11 +31,11 @@ import Testing
         """#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "abc", resume: true, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: true, config: config,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app/fix"), baseEnvironment: [:]
         )
         #expect(launch.arguments == ClaudeLaunch.baseArguments + [
-            "--resume", "abc", "--model", "opus", "--permission-mode", "acceptEdits",
+            "--resume", "00000000-0000-4000-8000-000000000001", "--model=opus", "--permission-mode", "acceptEdits",
             "--append-system-prompt", "be brief", "--settings", "/settings/personal.json",
         ])
     }
@@ -44,7 +44,7 @@ import Testing
         let (config, temp) = try config(#"{"claude": {"settings": {"/code": "/settings/personal.json"}}}"#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "abc", resume: false, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config,
             projectPath: "/elsewhere/app", workspace: URL(fileURLWithPath: "/code/worktree"), baseEnvironment: [:]
         )
         #expect(!launch.arguments.contains("--settings"))
@@ -54,7 +54,7 @@ import Testing
         let (config, temp) = try config(#"{"env": {"A": "config", "B": "config"}, "agent": {"env": {"B": "agent"}}}"#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "abc", resume: false, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config,
             projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
             baseEnvironment: ["A": "shell", "PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"]
         )
@@ -74,6 +74,47 @@ import Testing
         #expect(ClaudeLaunch.resolveBinary(configured: claude.path, environment: [:])?.path == claude.path)
         #expect(ClaudeLaunch.resolveBinary(configured: "/nope/claude", environment: ["PATH": bin.path]) == nil)
         #expect(ClaudeLaunch.resolveBinary(configured: nil, environment: ["PATH": "/nope"]) == nil)
+    }
+
+    @Test func theModelIsASingleArgumentSoADashValueCannotBecomeAFlag() throws {
+        let (config, temp) = try config(#"{"agent": {"model": "--dangerously-skip-permissions"}}"#)
+        defer { temp.remove() }
+        let launch = ClaudeLaunch.configuration(
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config,
+            projectPath: "/code/app", workspace: URL(fileURLWithPath: "/w"), baseEnvironment: [:]
+        )
+        #expect(launch.arguments.suffix(3) == ["--session-id", "00000000-0000-4000-8000-000000000001", "--model=--dangerously-skip-permissions"])
+        #expect(!launch.arguments.contains("--dangerously-skip-permissions"))
+    }
+
+    @Test func idleTimeoutIsClampedToAMinimum() throws {
+        let (tiny, temp) = try config(#"{"agent": {"idleTimeoutSeconds": 1}}"#)
+        defer { temp.remove() }
+        #expect(tiny.idleTimeoutSeconds == ResolvedConfig.minimumIdleTimeoutSeconds)
+        let (negative, other) = try config(#"{"agent": {"idleTimeoutSeconds": -5}}"#)
+        defer { other.remove() }
+        #expect(negative.idleTimeoutSeconds == ResolvedConfig.minimumIdleTimeoutSeconds)
+        let (long, third) = try config(#"{"agent": {"idleTimeoutSeconds": 600}}"#)
+        defer { third.remove() }
+        #expect(long.idleTimeoutSeconds == 600)
+    }
+
+    @Test func sessionIDsMustBeUUIDs() throws {
+        #expect(ClaudeLaunch.isValidSessionID("00000000-0000-4000-8000-000000000001"))
+        for bad in ["", "abc", "--evil", "../../etc/passwd", "00000000-0000-4000-8000-00000000000g", "00000000-0000-4000-8000-0000000000011"] {
+            #expect(!ClaudeLaunch.isValidSessionID(bad), "\(bad)")
+        }
+        let (config, temp) = try config("{}")
+        defer { temp.remove() }
+        let launch = ClaudeLaunch.configuration(
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "--evil", resume: true, config: config,
+            projectPath: "/code/app", workspace: URL(fileURLWithPath: "/w"), baseEnvironment: [:]
+        )
+        let tail = Array(launch.arguments.suffix(2))
+        #expect(tail[0] == "--session-id")
+        #expect(ClaudeLaunch.isValidSessionID(tail[1]))
+        #expect(!launch.arguments.contains("--evil") && !launch.arguments.contains("--resume"))
+        #expect(ClaudeTranscripts.find(sessionID: "../../etc/passwd", workspace: temp.url, environment: ["CLAUDE_CONFIG_DIR": temp.url.path]) == nil)
     }
 }
 
@@ -95,17 +136,17 @@ import Testing
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
         let projects = temp.url.appending(path: "projects", directoryHint: .isDirectory)
 
-        #expect(ClaudeTranscripts.find(sessionID: "s1", workspace: workspace, environment: environment) == nil)
+        #expect(ClaudeTranscripts.find(sessionID: "00000000-0000-4000-8000-000000000001", workspace: workspace, environment: environment) == nil)
 
         let elsewhere = projects.appending(path: "-somewhere-else", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
-        try Data().write(to: elsewhere.appending(path: "s1.jsonl"))
-        #expect(ClaudeTranscripts.find(sessionID: "s1", workspace: workspace, environment: environment)?.lastPathComponent == "s1.jsonl")
+        try Data().write(to: elsewhere.appending(path: "00000000-0000-4000-8000-000000000001.jsonl"))
+        #expect(ClaudeTranscripts.find(sessionID: "00000000-0000-4000-8000-000000000001", workspace: workspace, environment: environment)?.lastPathComponent == "00000000-0000-4000-8000-000000000001.jsonl")
 
         let own = projects.appending(path: ClaudeTranscripts.folderName(forWorkspace: workspace), directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        try Data().write(to: own.appending(path: "s1.jsonl"))
-        #expect(ClaudeTranscripts.find(sessionID: "s1", workspace: workspace, environment: environment)?.deletingLastPathComponent().lastPathComponent
+        try Data().write(to: own.appending(path: "00000000-0000-4000-8000-000000000001.jsonl"))
+        #expect(ClaudeTranscripts.find(sessionID: "00000000-0000-4000-8000-000000000001", workspace: workspace, environment: environment)?.deletingLastPathComponent().lastPathComponent
             == ClaudeTranscripts.folderName(forWorkspace: workspace))
     }
 }

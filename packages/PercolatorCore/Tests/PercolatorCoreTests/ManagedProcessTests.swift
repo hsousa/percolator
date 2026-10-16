@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import PercolatorCore
 
@@ -189,5 +190,45 @@ import Testing
         let task = Task { await process.terminate(grace: .seconds(30)) }
         task.cancel()
         #expect(await task.value == .signaled(SIGKILL))
+    }
+}
+
+@Suite struct ProcessGroupRegistryTests {
+    private func launch(_ script: String, registry: ProcessGroupRegistry) throws -> ManagedProcess {
+        try ManagedProcess.launch(ProcessConfiguration(
+            executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: ["PATH": "/usr/bin:/bin"],
+            currentDirectory: URL(fileURLWithPath: "/")
+        ), registry: registry)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func killAllKillsEveryLiveGroupIncludingChildren() async throws {
+        let registry = ProcessGroupRegistry()
+        let first = try launch("sleep 60 & sleep 60", registry: registry)
+        let second = try launch("sleep 60", registry: registry)
+        #expect(registry.live == [first.pid, second.pid])
+        #expect(Set(registry.killAll()) == [first.pid, second.pid])
+        #expect(await first.waitForExit() == .signaled(SIGKILL))
+        #expect(await second.waitForExit() == .signaled(SIGKILL))
+        #expect(registry.live.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aGroupIsUnregisteredOnceItsGoneAndNeverSignalledAgain() async throws {
+        let registry = ProcessGroupRegistry()
+        let process = try launch("exit 0", registry: registry)
+        _ = await process.waitForExit()
+        for _ in 0 ..< 200 where !registry.live.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(registry.live.isEmpty)
+        // A registered group the probe reports empty (its id may be reused) is skipped, not killed.
+        registry.register(424_242)
+        let calls = Mutex<[Int32]>([])
+        let killed = registry.killAll { _, signal in
+            calls.withLock { $0.append(signal) }
+            errno = ESRCH
+            return -1
+        }
+        #expect(killed.isEmpty)
+        #expect(calls.withLock { $0 } == [0])
     }
 }

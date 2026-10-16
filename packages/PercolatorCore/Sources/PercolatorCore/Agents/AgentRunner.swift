@@ -103,8 +103,14 @@ actor AgentRunner {
             if process == nil { try await spawn(launch, generation: generation) }
         } catch {
             inTurn = false
-            if let error = error as? ProtocolError { throw error }
-            throw ProtocolError(code: .launchFailed, message: "Couldn't start Claude: \(error)")
+            let failure = (error as? ProtocolError) ?? ProtocolError(code: .launchFailed, message: "Couldn't start Claude: \(error)")
+            // No process was spawned, so nothing else will report this. Queued here (not written by the owner)
+            // so it is ordered with every other update; a failure caused by `stop()` is not a launch failure.
+            if failure.code == .launchFailed, generation == stopGeneration, process == nil {
+                enqueue(.exited(AgentExit(reason: .launchFailed, message: failure.message, at: now())))
+                await flushReports()
+            }
+            throw failure
         }
         guard let process, generation == stopGeneration else {
             inTurn = false
@@ -202,13 +208,30 @@ actor AgentRunner {
         adapter = ClaudeAdapter()
         expectingExit = false
         reader = Task { [weak self] in
-            for await output in process.output {
-                await self?.handle(output, from: process)
+            // Race output EOF against the process's exit: a descendant that escaped the group (setsid) can hold
+            // stdout open forever. Once the leader is gone, output gets `outputDrainGrace` to finish, then it is dropped.
+            await withTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    for await output in process.output {
+                        await self?.handle(output, from: process)
+                    }
+                    return true
+                }
+                group.addTask {
+                    _ = await process.waitForExit()
+                    do { try await Task.sleep(for: Self.outputDrainGrace) } catch { return false }
+                    return false
+                }
+                _ = await group.next()
+                group.cancelAll()
             }
             let termination = await process.waitForExit()
             await self?.ended(process, with: termination)
         }
     }
+
+    /// How long output may keep arriving after the process exited (a descendant holding stdout open).
+    static let outputDrainGrace: Duration = .seconds(2)
 
     private func handle(_ output: ProcessOutput, from source: ManagedProcess) {
         guard source === process else { return }
@@ -229,11 +252,8 @@ actor AgentRunner {
         case .event(let event):
             hub.publish(event, for: agentID)
             switch event {
-            case .sessionStarted(let info) where !info.claudeSessionID.isEmpty:
+            case .sessionStarted(let info) where ClaudeLaunch.isValidSessionID(info.claudeSessionID):
                 enqueue(.sessionIdentified(info.claudeSessionID))
-            case .permissionRequested(let request):
-                pending[request.id] = request
-                enqueue(.waitingForUser)
             case .turnCompleted:
                 // The conversation drops pending requests at the end of a turn; so does the runner.
                 pending.removeAll()
@@ -244,6 +264,13 @@ actor AgentRunner {
             default:
                 break
             }
+        case let .permission(request, fullInput):
+            hub.publish(.permissionRequested(request), for: agentID)
+            // Answers echo Claude's original input, not the capped copy clients saw.
+            var original = request
+            original.input = fullInput
+            pending[request.id] = original
+            enqueue(.waitingForUser)
         case let .unsupportedControlRequest(id, subtype):
             try? source.write(ClaudeAdapter.controlError(requestID: id, message: "Percolator doesn't handle \(subtype) requests"))
         case .controlCancelled(let requestID):
@@ -261,9 +288,15 @@ actor AgentRunner {
         cancelIdleTimer()
         let wasInTurn = inTurn
         inTurn = false
+        let hadPending = !pending.isEmpty
         pending.removeAll()
         if expectingExit {
             expectingExit = false
+            if wasInTurn || hadPending {
+                // Clients would otherwise keep a half-streamed message and permission prompts nobody can answer.
+                // The conversation drops pending requests on a turn result, like at the end of any turn.
+                hub.publish(.turnCompleted(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)), for: agentID)
+            }
             enqueue(.exited(nil))
             return
         }

@@ -82,6 +82,45 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aCrashDuringLaunchIsNeverOverwrittenWithALaunchFailure() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        // Exits at once: the prompt write (or the flush before it) races the exit, whichever way it falls.
+        try f.fake.enqueue(["#exit 1"])
+        _ = try? await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        for _ in 0 ..< 250 {
+            if await f.store.session(session.id)?.agents[0].lastExit?.reason == .crashed { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let stored = try #require(await f.store.session(session.id))
+        #expect(stored.agents[0].lastExit?.reason == .crashed)
+        #expect(stored.status == .stopped)
+        await f.agents.stop([agent])
+        #expect(await f.store.session(session.id)?.agents[0].lastExit?.reason == .crashed)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aStoredSessionIDThatIsNotAUUIDIsReplacedBeforeLaunch() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = "--evil" }
+        try f.fake.enqueue(FakeLine.textTurn(reply: "ok"))
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "hi"))
+        // The prompt returns once written; the fake logs its arguments as it starts.
+        for _ in 0 ..< 250 where f.fake.launches().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        let stored = try #require(await f.store.session(session.id)?.agents[0].claudeSessionID)
+        #expect(ClaudeLaunch.isValidSessionID(stored))
+        let launch = try #require(f.fake.launches().first)
+        #expect(!launch.contains("--evil"))
+        #expect(launch.suffix(2) == ["--session-id", stored])
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func theNextLaunchResumesOnceClaudeHasATranscript() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -113,14 +152,14 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try f.fake.enqueue(FakeLine.textTurn(sessionID: "forked", reply: "ok"))
+        try f.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000002", reply: "ok"))
         var events = f.hub.subscribe().makeAsyncIterator()
 
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
         _ = await events.statuses(of: session.id, from: .idle, until: .idle)
         let original = try #require(f.fake.launches().first?.last)
         let stored = try #require(await f.store.session(session.id))
-        #expect(stored.agents[0].claudeSessionID == "forked")
+        #expect(stored.agents[0].claudeSessionID == "00000000-0000-4000-8000-000000000002")
         #expect(stored.agents[0].previousClaudeSessionIDs == [original])
         await f.agents.stop([agent])
     }
@@ -265,8 +304,8 @@ private actor EnvironmentGate {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = "c1" }
-        let transcript = f.transcriptURL(for: "c1")
+        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = "00000000-0000-4000-8000-000000000002" }
+        let transcript = f.transcriptURL(for: "00000000-0000-4000-8000-000000000002")
         try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: ClaudeFixtures.url("transcript-interrupt-then-deny"), to: transcript)
 

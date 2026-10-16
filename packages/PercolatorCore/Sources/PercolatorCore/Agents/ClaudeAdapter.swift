@@ -4,6 +4,9 @@ import PercolatorProtocol
 /// What one line of Claude output means to the daemon.
 enum ClaudeOutput: Equatable, Sendable {
     case event(AgentEvent)
+    /// A `can_use_tool` request. `request` is what goes to clients (its input capped for the wire); `fullInput` is
+    /// Claude's original input, which is what an allow response must echo back as `updatedInput`.
+    case permission(PermissionRequest, fullInput: JSONValue)
     /// Claude asked the host something the daemon doesn't support; answer with `ClaudeAdapter.controlError`.
     case unsupportedControlRequest(id: String, subtype: String)
     /// Claude withdrew a pending permission request (e.g. after an interrupt).
@@ -54,7 +57,7 @@ struct ClaudeAdapter {
         case "system":
             let subtype = json["subtype"]?.stringValue ?? ""
             if subtype == "init" { return [.event(.sessionStarted(sessionInfo(json)))] }
-            return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(json))]
+            return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(Self.capped(json)))]
         case "stream_event":
             return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
         case "assistant":
@@ -75,7 +78,7 @@ struct ClaudeAdapter {
             guard let id = json["request_id"]?.stringValue else { return [] }
             return [.controlCancelled(requestID: id)]
         default:
-            return Self.ignoredTypes.contains(type) ? [] : [.event(.unrecognized(json))]
+            return Self.ignoredTypes.contains(type) ? [] : [.event(.unrecognized(Self.capped(json)))]
         }
     }
 
@@ -164,14 +167,15 @@ struct ClaudeAdapter {
             return .unsupportedControlRequest(id: id, subtype: subtype)
         }
         let input = request["input"] ?? .object([:])
-        return .event(.permissionRequested(PermissionRequest(
+        let wireInput = Self.capped(input)
+        return .permission(PermissionRequest(
             id: id,
             toolName: toolName,
             toolUseID: request["tool_use_id"]?.stringValue,
-            input: input,
-            description: request["description"]?.stringValue,
-            questions: toolName == "AskUserQuestion" ? Self.questions(input) : nil
-        )))
+            input: wireInput,
+            description: request["description"]?.stringValue.map { Self.truncated($0).0 },
+            questions: toolName == "AskUserQuestion" ? Self.questions(wireInput) : nil
+        ), fullInput: input)
     }
 
     static func contentBlock(_ block: JSONValue) -> ContentBlock {
@@ -181,7 +185,7 @@ struct ClaudeAdapter {
         case "thinking":
             .thinking(block["thinking"]?.stringValue ?? "")
         case "tool_use":
-            .toolUse(ToolUse(id: block["id"]?.stringValue ?? "", name: block["name"]?.stringValue ?? "", input: block["input"] ?? .object([:])))
+            .toolUse(ToolUse(id: block["id"]?.stringValue ?? "", name: block["name"]?.stringValue ?? "", input: capped(block["input"] ?? .object([:]))))
         case let type:
             .other(type ?? "unknown")
         }
@@ -216,6 +220,36 @@ struct ClaudeAdapter {
             }.joined(separator: "\n")
         default:
             return ""
+        }
+    }
+
+    /// Longest string kept inside a tool input or an unrecognized payload; longer ones are cut and say so.
+    static let maxPayloadStringLength = ToolResult.maxContentLength
+    /// Largest encoded size of a tool input or unrecognized payload; a bigger one is replaced by a preview.
+    /// Keeps one event far below the 16 MiB frame limit, which would otherwise drop the client's connection.
+    static let maxPayloadBytes = 256 * 1024
+
+    /// `value` with long strings truncated (the result stays valid JSON) and, if it is still too big,
+    /// replaced by `{"truncated": true, "preview": "<start of its JSON>"}`.
+    static func capped(_ value: JSONValue) -> JSONValue {
+        let shortened = shortenStrings(value)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(shortened), data.count > maxPayloadBytes else { return shortened }
+        return .object(["truncated": .bool(true), "preview": .string(String(decoding: data.prefix(4096), as: UTF8.self))])
+    }
+
+    private static func shortenStrings(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case .string(let text):
+            guard text.count > maxPayloadStringLength else { return value }
+            return .string(String(text.prefix(maxPayloadStringLength)) + "\n… [truncated \(text.count - maxPayloadStringLength) characters]")
+        case .array(let items):
+            return .array(items.map(shortenStrings))
+        case .object(let object):
+            return .object(object.mapValues(shortenStrings))
+        default:
+            return value
         }
     }
 

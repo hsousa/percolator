@@ -16,7 +16,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func exitsZeroAfterStop() async {
         let codes = Codes()
-        let coordinator = ShutdownCoordinator(timeout: 30, stop: {}, exit: codes.record)
+        let coordinator = ShutdownCoordinator(timeout: 30, killGroups: {}, stop: {}, exit: codes.record)
         coordinator.signalReceived()
         await waitUntil { !codes.all.isEmpty }
         #expect(codes.all == [0])
@@ -25,7 +25,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func stopThatNeverReturnsIsBoundedByTheWatchdog() async {
         let codes = Codes()
         // Ignores cancellation and never returns: a task-group bound would hang here.
-        let coordinator = ShutdownCoordinator(timeout: 0.2, stop: {
+        let coordinator = ShutdownCoordinator(timeout: 0.2, killGroups: {}, stop: {
             await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
         }, exit: codes.record)
         coordinator.signalReceived()
@@ -35,11 +35,40 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func secondSignalForcesExitOne() async {
         let codes = Codes()
-        let coordinator = ShutdownCoordinator(timeout: 30, stop: {
+        let coordinator = ShutdownCoordinator(timeout: 30, killGroups: {}, stop: {
             await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
         }, exit: codes.record)
         coordinator.signalReceived()
         coordinator.signalReceived()
         #expect(codes.all == [1])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theWatchdogKillsLiveProcessGroupsBeforeExiting() async throws {
+        let events = Mutex<[String]>([])
+        let coordinator = ShutdownCoordinator(timeout: 0.2, killGroups: { events.withLock { $0.append("kill") } }, stop: {
+            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+        }, exit: { code in events.withLock { $0.append("exit \(code)") } })
+        coordinator.signalReceived()
+        await waitUntil { events.withLock { $0.count } >= 2 }
+        #expect(events.withLock { $0 } == ["kill", "exit 1"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSecondSignalKillsGroupsToo() {
+        let events = Mutex<[String]>([])
+        let coordinator = ShutdownCoordinator(timeout: 30, killGroups: { events.withLock { $0.append("kill") } }, stop: {
+            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+        }, exit: { code in events.withLock { $0.append("exit \(code)") } })
+        coordinator.signalReceived()
+        coordinator.signalReceived()
+        #expect(events.withLock { $0 } == ["kill", "exit 1"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCleanStopDoesNotKillAnything() async {
+        let killed = Mutex(false)
+        let codes = Codes()
+        let coordinator = ShutdownCoordinator(timeout: 30, killGroups: { killed.withLock { $0 = true } }, stop: {}, exit: codes.record)
+        coordinator.signalReceived()
+        await waitUntil { !codes.all.isEmpty }
+        #expect(codes.all == [0] && !killed.withLock { $0 })
     }
 }

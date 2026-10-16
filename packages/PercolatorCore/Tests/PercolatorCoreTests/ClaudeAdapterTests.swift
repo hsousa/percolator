@@ -5,7 +5,13 @@ import PercolatorProtocol
 
 @Suite struct ClaudeAdapterTests {
     func events(_ outputs: [ClaudeOutput]) -> [AgentEvent] {
-        outputs.compactMap { if case let .event(event) = $0 { event } else { nil } }
+        outputs.compactMap {
+            switch $0 {
+            case let .event(event): event
+            case let .permission(request, _): .permissionRequested(request)
+            default: nil
+            }
+        }
     }
 
     func folded(_ outputs: [ClaudeOutput]) -> Conversation {
@@ -19,7 +25,7 @@ import PercolatorProtocol
         let outputs = try ClaudeFixtures.decode(fixture)
         let unrecognized = events(outputs).filter { if case .unrecognized = $0 { true } else { false } }
         #expect(unrecognized.isEmpty)
-        #expect(outputs.allSatisfy { if case .event = $0 { true } else { false } })
+        #expect(outputs.allSatisfy { if case .unsupportedControlRequest = $0 { false } else { true } })
     }
 
     @Test func textTurn() throws {
@@ -142,5 +148,49 @@ import PercolatorProtocol
             == #"{"response":{"request_id":"r2","response":{"behavior":"allow","updatedInput":{"answers":{"Tea or coffee?":"Tea"},"questions":[]}},"subtype":"success"},"type":"control_response"}"# + "\n")
         #expect(text(ClaudeAdapter.controlError(requestID: "c1", message: "Unsupported"))
             == #"{"response":{"error":"Unsupported","request_id":"c1","subtype":"error"},"type":"control_response"}"# + "\n")
+    }
+
+    // MARK: Per-event size caps
+
+    private func huge(_ count: Int = ClaudeAdapter.maxPayloadStringLength * 20) -> String { String(repeating: "y", count: count) }
+
+    @Test func hugeToolUseInputsAreCappedAndStayValid() {
+        var adapter = ClaudeAdapter()
+        let line = #"{"type":"assistant","message":{"id":"m","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Write","input":{"content":"\#(huge())","path":"/a"}}]}}"#
+        guard case let .event(.assistantBlocks(blocks))? = adapter.decode(Data(line.utf8)).first, case let .toolUse(use) = blocks.blocks[0],
+              let content = use.input["content"]?.stringValue else { Issue.record("expected a tool use"); return }
+        #expect(content.count < ClaudeAdapter.maxPayloadStringLength + 100)
+        #expect(content.contains("truncated"))
+        #expect(use.input["path"]?.stringValue == "/a")
+        #expect((try? JSONEncoder().encode(use.input)) != nil)
+    }
+
+    @Test func aPayloadThatIsBigWithoutBeingLongStringsIsReplacedByAPreview() {
+        let many = JSONValue.array((0 ..< 80_000).map { .string("item-\($0)") })
+        guard case let .object(capped) = ClaudeAdapter.capped(many) else { Issue.record("expected the preview object"); return }
+        #expect(capped["truncated"] == .bool(true))
+        #expect(capped["preview"]?.stringValue?.hasPrefix(#"["item-0""#) == true)
+        #expect(ClaudeAdapter.capped(.object(["a": .string("small")])) == .object(["a": .string("small")]))
+    }
+
+    @Test func unrecognizedPayloadsAreCapped() throws {
+        var adapter = ClaudeAdapter()
+        let line = #"{"type":"hologram","blob":"\#(huge())"}"#
+        guard case let .event(.unrecognized(value))? = adapter.decode(Data(line.utf8)).first else { Issue.record("expected unrecognized"); return }
+        #expect(try JSONEncoder().encode(value).count < ClaudeAdapter.maxPayloadStringLength + 200)
+        let system = #"{"type":"system","subtype":"weird","blob":"\#(huge())"}"#
+        guard case let .event(.unrecognized(other))? = adapter.decode(Data(system.utf8)).first else { Issue.record("expected unrecognized"); return }
+        #expect(try JSONEncoder().encode(other).count < ClaudeAdapter.maxPayloadStringLength + 200)
+    }
+
+    @Test func permissionInputsAreCappedForClientsButTheOriginalIsKeptForTheAnswer() throws {
+        var adapter = ClaudeAdapter()
+        let command = huge()
+        let line = #"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"\#(command)"},"tool_use_id":"t1"}}"#
+        guard case let .permission(request, fullInput)? = adapter.decode(Data(line.utf8)).first else { Issue.record("expected a permission"); return }
+        #expect((request.input["command"]?.stringValue?.count ?? .max) < ClaudeAdapter.maxPayloadStringLength + 100)
+        #expect(fullInput["command"]?.stringValue == command)
+        let answer = String(decoding: ClaudeAdapter.permissionResponse(requestID: "r1", decision: .allow, input: fullInput), as: UTF8.self)
+        #expect(answer.contains(command))
     }
 }

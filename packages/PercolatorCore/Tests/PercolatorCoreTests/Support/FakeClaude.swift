@@ -6,7 +6,7 @@ import Foundation
 ///
 /// Scenario steps are printed verbatim (one NDJSON line each), except for directives:
 /// `#await` reads one stdin line; `#hang` reads stdin until it closes, then exits 0;
-/// `#sleep S`; `#stderr TEXT`; `#exit N`. `@SESSION@` in a printed line becomes the session ID the fake was
+/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `@SESSION@` in a printed line becomes the session ID the fake was
 /// launched with (`--session-id` or `--resume`). After the last step the fake idles, logging stdin, until stdin closes.
 struct FakeClaude {
     let directory: URL
@@ -32,6 +32,7 @@ struct FakeClaude {
       case $step in
         '#await') IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log" ;;
         '#hang') while IFS= read -r input; do print -r -- "$input" >> "$dir/stdin.log"; done; exit 0 ;;
+        '#holder '*) perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0]/holder.pid"); print $f $$; close $f; exec "sleep", $ARGV[1]' "$dir" ${step#'#holder '} </dev/null 2>/dev/null & ;;
         '#sleep '*) sleep ${step#'#sleep '} ;;
         '#stderr '*) print -r -u2 -- "${step#'#stderr '}" ;;
         '#exit '*) exit ${step#'#exit '} ;;
@@ -77,6 +78,15 @@ struct FakeClaude {
             try await Task.sleep(for: .milliseconds(20))
         }
         return stdinLines()
+    }
+
+    /// The pid of the stdout holder left by `#holder`, once it has started.
+    func waitForHolder() async throws -> pid_t {
+        for _ in 0 ..< 250 {
+            if let text = try? String(contentsOf: directory.appending(path: "holder.pid"), encoding: .utf8), let pid = pid_t(text) { return pid }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw CocoaError(.fileNoSuchFile)
     }
 
     func configuration(arguments: [String] = [], workspace: URL) -> ProcessConfiguration {

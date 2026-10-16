@@ -1,12 +1,12 @@
 import Foundation
 import PercolatorProtocol
 
-/// Maps one request to one response. Never throws.
 /// Maps one request to one response without throwing. `DaemonServer` depends on this, not the concrete handler.
 public protocol RequestHandling: Sendable {
     func handle(_ request: Request) async -> Response
 }
 
+/// The daemon's `RequestHandling`: routes each request to `SessionManager` / `StateStore`.
 public struct RequestHandler: RequestHandling {
     let manager: SessionManager
     let store: StateStore

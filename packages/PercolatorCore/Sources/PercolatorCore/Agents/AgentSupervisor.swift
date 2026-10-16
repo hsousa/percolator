@@ -110,6 +110,20 @@ actor AgentSupervisor {
         }
     }
 
+    /// The agent's conversation so far (rebuilt from Claude's transcript after a restart) and every later event.
+    func subscribe(_ agentID: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
+        guard let session = await store.session(containingAgent: agentID), let project = await store.project(session.projectID),
+              let agent = session.agents.first(where: { $0.id == agentID }) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
+        }
+        if !hub.isLoaded(agentID) {
+            let config = await configs.config(for: project)
+            let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
+            loadConversation(of: agent, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment)
+        }
+        return hub.subscribe(agentID)
+    }
+
     func conversation(of agentID: AgentID) -> Conversation {
         hub.conversation(agentID)
     }
@@ -202,3 +216,5 @@ actor AgentSupervisor {
         }
     }
 }
+
+extension AgentSupervisor: ConversationSubscribing {}

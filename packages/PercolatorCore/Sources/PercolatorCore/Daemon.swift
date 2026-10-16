@@ -53,7 +53,7 @@ public final class Daemon: Sendable {
     private let server: DaemonServer
     private let instanceLock: SingleInstanceLock
 
-    public init(paths: PercolatorPaths, version: String) async throws {
+    public init(paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil) async throws {
         try paths.createRoot()
         // Before any state I/O: a second daemon must fail without touching anything.
         let instanceLock = try SingleInstanceLock(path: paths.lockFile.path)
@@ -66,7 +66,7 @@ public final class Daemon: Sendable {
         let agents = AgentSupervisor(
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: { await shell.environment() }
+            environment: environment ?? { await shell.environment() }
         )
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
@@ -78,7 +78,7 @@ public final class Daemon: Sendable {
         self.hostID = hostID
         self.manager = manager
         self.agents = agents
-        self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub)
+        self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub, conversations: agents)
     }
 
     public func start() async throws {

@@ -2,6 +2,11 @@ import Foundation
 import Network
 import PercolatorProtocol
 
+/// Supplies agent conversation streams for `agent.subscribe`.
+public protocol ConversationSubscribing: Sendable {
+    func subscribe(_ agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
+}
+
 /// Listens on the daemon's Unix socket and serves each connection:
 /// requests → `RequestHandler`; after `welcome`, every hub event is pushed.
 public final class DaemonServer: @unchecked Sendable {
@@ -13,16 +18,18 @@ public final class DaemonServer: @unchecked Sendable {
     private let socketPath: URL
     private let handler: any RequestHandling
     private let hub: EventHub
+    private let conversations: (any ConversationSubscribing)?
     private let queue = DispatchQueue(label: "percolator.daemon-server")
     private let lock = NSLock()
     private var listener: NWListener?
     private var stopped = false
     private var connections: [UUID: (connection: FramedConnection, task: Task<Void, Never>)] = [:]
 
-    public init(socketPath: URL, handler: any RequestHandling, hub: EventHub) {
+    public init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil) {
         self.socketPath = socketPath
         self.handler = handler
         self.hub = hub
+        self.conversations = conversations
     }
 
     public func start() async throws {
@@ -83,8 +90,8 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, weak self] in
-                await Self.serve(framed, handler: handler, hub: hub)
+            let task = Task { [handler, hub, conversations, weak self] in
+                await Self.serve(framed, handler: handler, hub: hub, conversations: conversations)
                 self?.lock.withLock { _ = self?.connections.removeValue(forKey: id) }
             }
             connections[id] = (framed, task)
@@ -104,8 +111,10 @@ public final class DaemonServer: @unchecked Sendable {
         try await connection.send(frame)
     }
 
+    /// `hello`, `agent.subscribe` and `agent.unsubscribe` are handled inline in the connection loop because the
+    /// event feed and conversation subscriptions belong to the connection.
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
-    static func serve(_ connection: FramedConnection, handler: any RequestHandling, hub: EventHub) async {
+    static func serve(_ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?) async {
         do {
             try await connection.start()
         } catch {
@@ -113,9 +122,11 @@ public final class DaemonServer: @unchecked Sendable {
             return
         }
         var forwarding: Task<Void, Never>?
+        var streams: [AgentID: Task<Void, Never>] = [:]
         var welcomed = false
         defer {
             forwarding?.cancel()
+            for task in streams.values { task.cancel() }
             connection.cancel()
         }
         await withTaskGroup(of: Void.self) { group in
@@ -165,6 +176,43 @@ public final class DaemonServer: @unchecked Sendable {
                     guard welcomed else {
                         try await send(.failure(ProtocolError(code: .invalidRequest, message: "hello required")), id: id, on: connection)
                         continue
+                    }
+                    switch request {
+                    case .agentSubscribe(let target):
+                        streams.removeValue(forKey: target.agentID)?.cancel()
+                        guard let conversations else {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "Conversations aren't available")), id: id, on: connection)
+                            continue
+                        }
+                        let subscription: (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
+                        do {
+                            subscription = try await conversations.subscribe(target.agentID)
+                        } catch {
+                            let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
+                            try await send(.failure(failure), id: id, on: connection)
+                            continue
+                        }
+                        // The snapshot goes out before forwarding starts, so it always precedes its events.
+                        try await send(.conversation(subscription.snapshot), id: id, on: connection)
+                        streams[target.agentID] = Task {
+                            for await event in subscription.events {
+                                do {
+                                    try await connection.send(Envelope.stream(event).frame())
+                                } catch {
+                                    connection.cancel()
+                                    return
+                                }
+                            }
+                            // Ended without being cancelled: the hub cut this subscriber off. Drop the client so it resyncs.
+                            if !Task.isCancelled { connection.cancel() }
+                        }
+                        continue
+                    case .agentUnsubscribe(let target):
+                        streams.removeValue(forKey: target.agentID)?.cancel()
+                        try await send(.accepted, id: id, on: connection)
+                        continue
+                    default:
+                        break
                     }
                     // Responses are id-correlated, so requests may finish in any order.
                     if inFlight >= Self.maxInFlightRequests {

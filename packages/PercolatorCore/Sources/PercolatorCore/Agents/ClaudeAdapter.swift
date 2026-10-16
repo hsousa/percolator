@@ -1,0 +1,268 @@
+import Foundation
+import PercolatorProtocol
+
+/// What one line of Claude output means to the daemon.
+enum ClaudeOutput: Equatable, Sendable {
+    case event(AgentEvent)
+    /// Claude asked the host something the daemon doesn't support; answer with `ClaudeAdapter.controlError`.
+    case unsupportedControlRequest(id: String, subtype: String)
+    /// Claude withdrew a pending permission request (e.g. after an interrupt).
+    case controlCancelled(requestID: String)
+}
+
+/// Translates Claude Code's stream-json output (and its transcript JSONL) into `AgentEvent`s, and builds
+/// the messages the daemon writes to Claude's stdin. The only code that knows Claude's wire format.
+struct ClaudeAdapter {
+    enum Mode: Sendable {
+        /// `claude -p --output-format stream-json --include-partial-messages` stdout.
+        case stream
+        /// `~/.claude/projects/<folder>/<session>.jsonl`: only conversation lines matter; bookkeeping is skipped.
+        case transcript
+    }
+
+    /// System subtypes that carry nothing a conversation renders.
+    static let ignoredSystemSubtypes: Set<String> = [
+        "status", "thinking_tokens", "hook_started", "hook_progress", "hook_response", "commands_changed",
+    ]
+
+    /// Top-level types that carry nothing a conversation renders.
+    static let ignoredTypes: Set<String> = ["control_response", "rate_limit_event", "keep_alive"]
+
+    private let mode: Mode
+    /// Final blocks already seen per assistant message; Claude sends them one line at a time.
+    private var finalBlockCounts: [String: Int] = [:]
+    /// The message currently streaming, per parent tool use ("" for the main thread).
+    private var streamingMessage: [String: String] = [:]
+
+    init(mode: Mode = .stream) {
+        self.mode = mode
+    }
+
+    mutating func decode(_ line: Data) -> [ClaudeOutput] {
+        guard let json = try? JSONDecoder().decode(JSONValue.self, from: line), let type = json["type"]?.stringValue else {
+            if mode == .transcript { return [] }
+            return [.event(.unrecognized(.string(String(decoding: line.prefix(4096), as: UTF8.self))))]
+        }
+        if mode == .transcript {
+            // Transcripts also hold subagent (sidechain) and injected (meta) lines that aren't part of the thread.
+            guard type == "user" || type == "assistant", json["isSidechain"]?.boolValue != true, json["isMeta"]?.boolValue != true else {
+                return []
+            }
+        }
+        let parent = json["parent_tool_use_id"]?.stringValue
+        switch type {
+        case "system":
+            let subtype = json["subtype"]?.stringValue ?? ""
+            if subtype == "init" { return [.event(.sessionStarted(sessionInfo(json)))] }
+            return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(json))]
+        case "stream_event":
+            return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
+        case "assistant":
+            return assistant(json["message"] ?? .null, parent: parent).map { .event($0) }
+        case "user":
+            return user(json, parent: parent).map { .event($0) }
+        case "result":
+            return [.event(.turnCompleted(TurnResult(
+                isError: json["is_error"]?.boolValue ?? false,
+                subtype: json["subtype"]?.stringValue ?? "unknown",
+                text: json["result"]?.stringValue,
+                durationMs: json["duration_ms"]?.intValue,
+                costUSD: json["total_cost_usd"]?.doubleValue
+            )))]
+        case "control_request":
+            return [controlRequest(json)]
+        case "control_cancel_request":
+            guard let id = json["request_id"]?.stringValue else { return [] }
+            return [.controlCancelled(requestID: id)]
+        default:
+            return Self.ignoredTypes.contains(type) ? [] : [.event(.unrecognized(json))]
+        }
+    }
+
+    private func sessionInfo(_ json: JSONValue) -> AgentSessionInfo {
+        AgentSessionInfo(
+            claudeSessionID: json["session_id"]?.stringValue ?? "",
+            model: json["model"]?.stringValue,
+            cwd: json["cwd"]?.stringValue,
+            permissionMode: json["permissionMode"]?.stringValue,
+            slashCommands: json["slash_commands"]?.arrayValue?.compactMap(\.stringValue) ?? [],
+            agentVersion: json["claude_code_version"]?.stringValue
+        )
+    }
+
+    private mutating func streamEvent(_ event: JSONValue, parent: String?) -> [AgentEvent] {
+        let thread = parent ?? ""
+        switch event["type"]?.stringValue {
+        case "message_start":
+            guard let id = event["message"]?["id"]?.stringValue else { return [] }
+            streamingMessage[thread] = id
+            return [.messageStarted(MessageStart(messageID: id, parentToolUseID: parent))]
+        case "content_block_start":
+            guard let id = streamingMessage[thread], let index = event["index"]?.intValue,
+                  let block = event["content_block"] else { return [] }
+            return [.blockStarted(BlockStart(messageID: id, index: index, block: Self.contentBlock(block)))]
+        case "content_block_delta":
+            guard let id = streamingMessage[thread], let index = event["index"]?.intValue, let delta = event["delta"] else { return [] }
+            switch delta["type"]?.stringValue {
+            case "text_delta":
+                return [.blockDelta(BlockDelta(messageID: id, index: index, kind: .text, text: delta["text"]?.stringValue ?? ""))]
+            case "thinking_delta":
+                return [.blockDelta(BlockDelta(messageID: id, index: index, kind: .thinking, text: delta["thinking"]?.stringValue ?? ""))]
+            default:
+                // Tool input and signature deltas: the final block carries the complete value.
+                return []
+            }
+        default:
+            // content_block_stop, message_delta, message_stop and future streaming internals.
+            return []
+        }
+    }
+
+    private mutating func assistant(_ message: JSONValue, parent: String?) -> [AgentEvent] {
+        guard let id = message["id"]?.stringValue, let content = message["content"]?.arrayValue else { return [] }
+        let start = finalBlockCounts[id, default: 0]
+        finalBlockCounts[id] = start + content.count
+        return [.assistantBlocks(AssistantBlocks(messageID: id, parentToolUseID: parent, startIndex: start, blocks: content.map(Self.contentBlock)))]
+    }
+
+    private func user(_ json: JSONValue, parent: String?) -> [AgentEvent] {
+        let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
+        switch json["message"]?["content"] {
+        case .string(let text):
+            return [.userMessage(UserMessage(id: id, text: text, parentToolUseID: parent))]
+        case .array(let blocks):
+            var events: [AgentEvent] = []
+            var texts: [String] = []
+            for block in blocks {
+                switch block["type"]?.stringValue {
+                case "text":
+                    texts.append(block["text"]?.stringValue ?? "")
+                case "tool_result":
+                    guard let toolUseID = block["tool_use_id"]?.stringValue else { continue }
+                    let (content, truncated) = Self.truncated(Self.text(of: block["content"] ?? .null))
+                    events.append(.toolResult(ToolResult(
+                        toolUseID: toolUseID, content: content, isError: block["is_error"]?.boolValue ?? false, truncated: truncated
+                    )))
+                default:
+                    continue
+                }
+            }
+            if !texts.isEmpty {
+                events.insert(.userMessage(UserMessage(id: id, text: texts.joined(separator: "\n"), parentToolUseID: parent)), at: 0)
+            }
+            return events
+        default:
+            return []
+        }
+    }
+
+    private func controlRequest(_ json: JSONValue) -> ClaudeOutput {
+        let id = json["request_id"]?.stringValue ?? ""
+        let request = json["request"] ?? .null
+        let subtype = request["subtype"]?.stringValue ?? ""
+        guard subtype == "can_use_tool", let toolName = request["tool_name"]?.stringValue else {
+            return .unsupportedControlRequest(id: id, subtype: subtype)
+        }
+        let input = request["input"] ?? .object([:])
+        return .event(.permissionRequested(PermissionRequest(
+            id: id,
+            toolName: toolName,
+            toolUseID: request["tool_use_id"]?.stringValue,
+            input: input,
+            description: request["description"]?.stringValue,
+            questions: toolName == "AskUserQuestion" ? Self.questions(input) : nil
+        )))
+    }
+
+    static func contentBlock(_ block: JSONValue) -> ContentBlock {
+        switch block["type"]?.stringValue {
+        case "text":
+            .text(block["text"]?.stringValue ?? "")
+        case "thinking":
+            .thinking(block["thinking"]?.stringValue ?? "")
+        case "tool_use":
+            .toolUse(ToolUse(id: block["id"]?.stringValue ?? "", name: block["name"]?.stringValue ?? "", input: block["input"] ?? .object([:])))
+        case let type:
+            .other(type ?? "unknown")
+        }
+    }
+
+    static func questions(_ input: JSONValue) -> [UserQuestion] {
+        (input["questions"]?.arrayValue ?? []).compactMap { question in
+            guard let text = question["question"]?.stringValue else { return nil }
+            return UserQuestion(
+                question: text,
+                header: question["header"]?.stringValue,
+                options: (question["options"]?.arrayValue ?? []).compactMap { option in
+                    option["label"]?.stringValue.map { QuestionOption(label: $0, description: option["description"]?.stringValue) }
+                },
+                multiSelect: question["multiSelect"]?.boolValue ?? false
+            )
+        }
+    }
+
+    /// Tool result content is a string or a list of blocks; only text is kept.
+    static func text(of content: JSONValue) -> String {
+        switch content {
+        case .string(let text):
+            return text
+        case .array(let blocks):
+            return blocks.map { block in
+                switch block["type"]?.stringValue {
+                case "text": block["text"]?.stringValue ?? ""
+                case "image": "[image]"
+                case let type: "[\(type ?? "content")]"
+                }
+            }.joined(separator: "\n")
+        default:
+            return ""
+        }
+    }
+
+    static func truncated(_ text: String) -> (String, Bool) {
+        guard text.count > ToolResult.maxContentLength else { return (text, false) }
+        return (String(text.prefix(ToolResult.maxContentLength)), true)
+    }
+
+    // MARK: Messages to Claude (each one NDJSON line, newline included)
+
+    static func userMessage(_ text: String) -> Data {
+        line(.object(["type": .string("user"), "message": .object(["role": .string("user"), "content": .string(text)])]))
+    }
+
+    /// The answer to a `can_use_tool` request. `input` is the request's original tool input.
+    static func permissionResponse(requestID: String, decision: PermissionDecision, input: JSONValue) -> Data {
+        let response: JSONValue = switch decision {
+        case .allow:
+            .object(["behavior": .string("allow"), "updatedInput": input])
+        case .deny(let message):
+            .object(["behavior": .string("deny"), "message": .string(message ?? "The user denied this request")])
+        case .answer(let answers):
+            .object(["behavior": .string("allow"), "updatedInput": .object((input.objectValue ?? [:]).merging(["answers": .object(answers.mapValues(JSONValue.string))]) { _, new in new })])
+        }
+        return controlResponse(requestID: requestID, body: ["subtype": .string("success"), "response": response])
+    }
+
+    static func controlError(requestID: String, message: String) -> Data {
+        controlResponse(requestID: requestID, body: ["subtype": .string("error"), "error": .string(message)])
+    }
+
+    static func interrupt(requestID: String) -> Data {
+        line(.object(["type": .string("control_request"), "request_id": .string(requestID), "request": .object(["subtype": .string("interrupt")])]))
+    }
+
+    private static func controlResponse(requestID: String, body: [String: JSONValue]) -> Data {
+        var response = body
+        response["request_id"] = .string(requestID)
+        return line(.object(["type": .string("control_response"), "response": .object(response)]))
+    }
+
+    private static func line(_ value: JSONValue) -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        // Encoding a JSONValue can't fail.
+        var data = (try? encoder.encode(value)) ?? Data()
+        data.append(0x0A)
+        return data
+    }
+}

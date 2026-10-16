@@ -56,7 +56,6 @@ public struct ProcessRunner: CommandRunning {
     }
 
     private static func drain(_ handle: FileHandle) async throws -> Data {
-        nonisolated(unsafe) let handle = handle
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
                 continuation.resume(with: Result { try handle.readToEnd() ?? Data() })

@@ -130,7 +130,7 @@ import PercolatorClient
         var responses = raw.frames.makeAsyncIterator()
 
         try await raw.send(Envelope.request(id: 1, .projectAdd(ProjectAddParams(path: "/tmp"))).frame())
-        guard case let .response(id, .failure(error)) = try await Envelope(frame: try #require(await responses.next())) else {
+        guard case let .response(id, .failure(error)) = try Envelope(frame: try #require(await responses.next())) else {
             Issue.record("expected failure"); return
         }
         #expect(id == 1)
@@ -138,7 +138,7 @@ import PercolatorClient
         #expect(error.message == "hello required")
 
         try await raw.send(Envelope.request(id: 2, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))).frame())
-        guard case let .response(_, .welcome) = try await Envelope(frame: try #require(await responses.next())) else {
+        guard case .response(_, .welcome) = try Envelope(frame: try #require(await responses.next())) else {
             Issue.record("expected welcome"); return
         }
     }
@@ -153,14 +153,14 @@ import PercolatorClient
 
         let bogus = #"{"id":7,"method":"does.not.exist","params":{},"type":"req"}"#
         try await raw.send(Frame(kind: .control, payload: Data(bogus.utf8)))
-        guard case let .response(id, .failure(error)) = try await Envelope(frame: try #require(await responses.next())) else {
+        guard case let .response(id, .failure(error)) = try Envelope(frame: try #require(await responses.next())) else {
             Issue.record("expected failure"); return
         }
         #expect(id == 7)
         #expect(error.code == .invalidRequest)
 
         try await raw.send(Envelope.request(id: 8, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))).frame())
-        guard case let .response(id: again, .welcome) = try await Envelope(frame: try #require(await responses.next())) else {
+        guard case let .response(id: again, .welcome) = try Envelope(frame: try #require(await responses.next())) else {
             Issue.record("expected welcome"); return
         }
         #expect(again == 8)

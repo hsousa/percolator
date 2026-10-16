@@ -131,7 +131,7 @@ final class ChattyServer: @unchecked Sendable {
         listener.newConnectionHandler = { connection in
             let framed = FramedConnection(connection)
             server.lock.withLock { server.connections.append(framed) }
-            Task {
+            _ = Task {
                 try await framed.start()
                 var iterator = framed.frames.makeAsyncIterator()
                 guard try await iterator.next() != nil else { return }
@@ -182,7 +182,7 @@ final class BogusResponder: @unchecked Sendable {
         listener.newConnectionHandler = { connection in
             let framed = FramedConnection(connection)
             responder.lock.withLock { responder.connections.append(framed) }
-            Task {
+            _ = Task {
                 try await framed.start()
                 let json = #"{"id":1,"ok":true,"result":{"kind":"from-the-future","value":{}},"type":"res"}"#
                 for try await _ in framed.frames {

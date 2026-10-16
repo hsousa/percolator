@@ -86,6 +86,11 @@ public final class Daemon: Sendable {
         try await server.start()
     }
 
+    /// Conversation streams the server currently feeds for `agent` (for tests of subscription cleanup).
+    func conversationSubscriberCount(_ agent: AgentID) -> Int {
+        agents.hub.subscriberCount(agent)
+    }
+
     public func stop() {
         server.stop()
         instanceLock.release()

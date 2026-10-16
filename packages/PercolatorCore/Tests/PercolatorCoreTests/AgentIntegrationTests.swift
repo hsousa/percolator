@@ -93,21 +93,110 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func unsubscribingEndsTheStreamAndUnknownAgentsFail() async throws {
+    func unsubscribingCancelsTheServerStreamAndUnknownAgentsFail() async throws {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }
         let daemon = try await setup.start()
         defer { daemon.stop() }
         let (client, session) = try await setup.connectWithSession()
         defer { Task { await client.close() } }
+        let agent = session.agents[0].id
 
-        let (_, stream) = try await client.subscribe(agent: session.agents[0].id)
-        try await client.unsubscribe(agent: session.agents[0].id)
+        let (_, stream) = try await client.subscribe(agent: agent)
+        #expect(daemon.conversationSubscriberCount(agent) == 1)
+        try await client.unsubscribe(agent: agent)
+        // The server has stopped forwarding by the time it answers.
+        #expect(daemon.conversationSubscriberCount(agent) == 0)
         var events = stream.makeAsyncIterator()
         #expect(await events.next() == nil)
 
-        await #expect(throws: ProtocolError.self) {
+        let error = await #expect(throws: ProtocolError.self) {
             _ = try await client.subscribe(agent: AgentID(host: daemon.hostID, local: "nope"))
         }
+        #expect(error?.code == .notFound)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDroppedConnectionReleasesItsServerSubscriptions() async throws {
+        let setup = try AgentDaemon()
+        defer { setup.temp.remove() }
+        let daemon = try await setup.start()
+        defer { daemon.stop() }
+        let (client, session) = try await setup.connectWithSession()
+        let agent = session.agents[0].id
+
+        _ = try await client.subscribe(agent: agent)
+        #expect(daemon.conversationSubscriberCount(agent) == 1)
+        await client.close()
+        while daemon.conversationSubscriberCount(agent) != 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func resubscribingReplacesTheStreamWithoutGapsOrDuplicates() async throws {
+        let setup = try AgentDaemon()
+        defer { setup.temp.remove() }
+        let daemon = try await setup.start()
+        defer { daemon.stop() }
+        let (client, session) = try await setup.connectWithSession()
+        defer { Task { await client.close() } }
+        let agent = session.agents[0].id
+        try setup.fake.enqueue([
+            "#await",
+            FakeLine.initialize(),
+            FakeLine.toolUse(id: "t1", command: "ls"),
+            FakeLine.permission(requestID: "r1", toolUseID: "t1", command: "ls"),
+            "#await",
+            FakeLine.toolResult(toolUseID: "t1", content: "a.txt"),
+            FakeLine.text("Listed", messageID: "msg_2"),
+            FakeLine.result("Listed"),
+        ])
+
+        let (_, first) = try await client.subscribe(agent: agent)
+        var firstEvents = first.makeAsyncIterator()
+        #expect(try await client.request(.agentPrompt(AgentPromptParams(agentID: agent, text: "list"))) == .accepted)
+        _ = await firstEvents.collect { if case .permissionRequested = $0 { true } else { false } }
+
+        let (snapshot, second) = try await client.subscribe(agent: agent)
+        #expect(!snapshot.conversation.items.isEmpty)
+        #expect(snapshot.conversation.pendingRequests.count == 1)
+        #expect(await firstEvents.next() == nil)
+
+        #expect(try await client.request(.agentRespond(AgentRespondParams(agentID: agent, requestID: "r1", decision: .allow))) == .accepted)
+        var conversation = snapshot.conversation
+        var seqs: [UInt64] = []
+        var events = second.makeAsyncIterator()
+        while let streamed = await events.next() {
+            seqs.append(streamed.seq)
+            conversation.apply(streamed.event)
+            if case .turnCompleted = streamed.event { break }
+        }
+        #expect(seqs.first == snapshot.seq + 1)
+        #expect(seqs == Array(seqs.first!...seqs.last!))
+
+        let (fresh, _) = try await client.subscribe(agent: agent)
+        #expect(fresh.conversation == conversation)
+        #expect(fresh.seq == seqs.last)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func subscribingBeforeHelloIsRejected() async throws {
+        let setup = try AgentDaemon()
+        defer { setup.temp.remove() }
+        let daemon = try await setup.start()
+        defer { daemon.stop() }
+        let raw = try await FramedConnection.connect(unixPath: setup.paths.socket.path)
+        defer { raw.cancel() }
+        var responses = raw.frames.makeAsyncIterator()
+
+        let agent = AgentID(host: daemon.hostID, local: "any")
+        try await raw.send(Envelope.request(id: 1, .agentSubscribe(AgentTarget(agentID: agent))).frame())
+        guard case let .response(id, .failure(error)) = try Envelope(frame: try #require(await responses.next())) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(id == 1)
+        #expect(error.code == .invalidRequest)
+        #expect(error.message == "hello required")
     }
 }

@@ -36,7 +36,7 @@ actor AgentSupervisor {
         let shell = await environment()
         let agentEnvironment = ClaudeLaunch.environment(base: shell, config: config)
         let workspace = Self.workspace(of: session, in: project)
-        loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
+        await loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
 
         let claudeSessionID = agent.claudeSessionID ?? UUID().uuidString.lowercased()
         if agent.claudeSessionID == nil {
@@ -119,8 +119,9 @@ actor AgentSupervisor {
         if !hub.isLoaded(agentID) {
             let config = await configs.config(for: project)
             let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
-            loadConversation(of: agent, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment)
+            await loadConversation(of: agent, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment)
         }
+        // Nothing suspends between the seed above and this, so the snapshot always includes the seeded history.
         return hub.subscribe(agentID)
     }
 
@@ -179,18 +180,26 @@ actor AgentSupervisor {
     }
 
     /// Seeds the hub with the agent's conversation from Claude's transcript, once per daemon run.
-    private func loadConversation(of agent: Agent, workspace: URL, environment: [String: String]) {
+    /// Rebuilds the conversation from Claude's transcript off the actor (the read and decode can be large), then seeds the hub.
+    /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other.
+    private func loadConversation(of agent: Agent, workspace: URL, environment: [String: String]) async {
         guard !hub.isLoaded(agent.id) else { return }
+        let conversation = await Self.rebuildConversation(claudeSessionID: agent.claudeSessionID, workspace: workspace, environment: environment)
+        hub.seed(agent.id, with: conversation)
+    }
+
+    @concurrent
+    private static func rebuildConversation(claudeSessionID: String?, workspace: URL, environment: [String: String]) async -> Conversation {
         var conversation = Conversation()
-        if let id = agent.claudeSessionID, let url = ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment) {
+        if let id = claudeSessionID, let url = ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment) {
             var adapter = ClaudeAdapter(mode: .transcript)
-            for line in Self.readTail(of: url).split(separator: 0x0A) {
+            for line in readTail(of: url).split(separator: 0x0A) {
                 for case let .event(event) in adapter.decode(Data(line)) {
                     conversation.apply(event)
                 }
             }
         }
-        hub.seed(agent.id, with: conversation)
+        return conversation
     }
 
     /// Transcripts bigger than this are read from the end; older history is left out of the rebuilt view.

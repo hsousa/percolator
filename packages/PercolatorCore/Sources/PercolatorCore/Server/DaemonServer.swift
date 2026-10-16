@@ -179,7 +179,6 @@ public final class DaemonServer: @unchecked Sendable {
                     }
                     switch request {
                     case .agentSubscribe(let target):
-                        streams.removeValue(forKey: target.agentID)?.cancel()
                         guard let conversations else {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Conversations aren't available")), id: id, on: connection)
                             continue
@@ -191,6 +190,12 @@ public final class DaemonServer: @unchecked Sendable {
                             let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
                             try await send(.failure(failure), id: id, on: connection)
                             continue
+                        }
+                        // The replaced forwarder must be fully done (no send in flight) before the new snapshot goes out,
+                        // or one of its stale events could land after it. Only replaced once the new subscribe succeeded.
+                        if let old = streams.removeValue(forKey: target.agentID) {
+                            old.cancel()
+                            await old.value
                         }
                         // The snapshot goes out before forwarding starts, so it always precedes its events.
                         try await send(.conversation(subscription.snapshot), id: id, on: connection)
@@ -208,7 +213,10 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                         continue
                     case .agentUnsubscribe(let target):
-                        streams.removeValue(forKey: target.agentID)?.cancel()
+                        if let old = streams.removeValue(forKey: target.agentID) {
+                            old.cancel()
+                            await old.value
+                        }
                         try await send(.accepted, id: id, on: connection)
                         continue
                     default:

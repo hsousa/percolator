@@ -120,6 +120,71 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func theMismatchHookRunsOncePerStreakAndAPersistingMismatchIsFlagged() async {
+        let hookCalls = CallCounter()
+        let connector = ScriptedConnector()
+        for _ in 0 ..< 3 { connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "protocol 9")) }
+        connector.enqueue(ScriptedLink(welcome: Fixtures.welcome()))
+        let gate = SleepGate()
+        let store = makeStore(connector, gate: gate, onVersionMismatch: { hookCalls.increment() })
+        store.start()
+        await waitUntil { store.connection == .versionMismatch }
+        #expect(!store.mismatchPersists)
+        gate.release()
+        await waitUntil { store.mismatchPersists }
+        #expect(store.mismatchDetail == "protocol 9")
+        gate.release()
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        #expect(hookCalls.value == 1)
+        #expect(!store.mismatchPersists)
+        #expect(store.mismatchDetail == nil)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aNewMismatchStreakAfterAConnectionRunsTheHookAgain() async {
+        let hookCalls = CallCounter()
+        let first = ScriptedLink(welcome: Fixtures.welcome())
+        let connector = ScriptedConnector()
+        connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "a"))
+        connector.enqueue(first)
+        connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "b"))
+        connector.enqueue(ScriptedLink(welcome: Fixtures.welcome()))
+        let gate = SleepGate()
+        let store = makeStore(connector, gate: gate, onVersionMismatch: { hookCalls.increment() })
+        store.start()
+        await waitUntil { store.connection == .versionMismatch }
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        first.drop()
+        await waitUntil { if case .reconnecting = store.connection { true } else { false } }
+        gate.release()
+        await waitUntil { store.connection == .versionMismatch }
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        #expect(hookCalls.value == 2)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func projectsWithEqualNamesKeepAStableOrderByID() async {
+        let a = Fixtures.project("same")
+        let b = Project(id: ProjectID(host: Fixtures.host, local: "aaa"), name: "same", path: "/tmp/other", isGitRepository: true)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [a], seq: 1))
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = makeStore(connector)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        link.emit(2, .projectUpserted(b))
+        await waitUntil { store.lastSeq == 2 }
+        let expected = [a, b].sorted { $0.id.description < $1.id.description }
+        #expect(store.projects.map(\.id) == expected.map(\.id))
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func intentsFailWhileDisconnected() async {
         let store = makeStore(ScriptedConnector())
         await #expect(throws: ClientError.connectionClosed) { _ = try await store.addProject(path: "/x") }
@@ -177,6 +242,7 @@ import PercolatorProtocol
         await store.stop()
         #expect(store.link == nil)
         #expect(link.closed)
+        #expect(store.connection == .connecting)
     }
 }
 

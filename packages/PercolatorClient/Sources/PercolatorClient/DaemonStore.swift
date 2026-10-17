@@ -12,7 +12,7 @@ public final class DaemonStore {
         case connected(daemonVersion: String)
         /// Lost the daemon; `attempt` counts failures since the last good connection. The last state stays visible.
         case reconnecting(attempt: Int)
-        /// The daemon speaks another protocol version; `onVersionMismatch` was asked to replace it.
+        /// The daemon speaks another protocol version; `onVersionMismatch` was asked to replace it (once per streak).
         case versionMismatch
     }
 
@@ -23,12 +23,18 @@ public final class DaemonStore {
     /// Seq of the last event applied (or the Welcome's).
     public private(set) var lastSeq: UInt64 = 0
     public private(set) var link: (any DaemonLink)?
+    /// The replace hook already ran for this mismatch streak and the daemon still speaks another version, so it is
+    /// not retried on its own: another copy of the app probably owns the daemon. Cleared on the next connection.
+    public private(set) var mismatchPersists = false
+    /// What the daemon said about the mismatch, while `connection == .versionMismatch`.
+    public private(set) var mismatchDetail: String?
 
     @ObservationIgnored private let connector: any DaemonConnecting
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let onVersionMismatch: (@Sendable () async -> Void)?
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var mismatchHookRan = false
 
     public init(
         connector: any DaemonConnecting,
@@ -63,6 +69,10 @@ public final class DaemonStore {
         task?.cancel()
         await task?.value
         task = nil
+        connection = .connecting
+        mismatchPersists = false
+        mismatchDetail = nil
+        mismatchHookRan = false
         let current = link
         link = nil
         await current?.close()
@@ -95,7 +105,14 @@ public final class DaemonStore {
                 guard !Task.isCancelled else { return }
                 attempt += 1
                 connection = .versionMismatch
-                await onVersionMismatch?()
+                mismatchDetail = error.message
+                // Replacing the daemon kills its terminals and agents: once per streak, never on a loop.
+                if mismatchHookRan {
+                    mismatchPersists = true
+                } else {
+                    mismatchHookRan = true
+                    await onVersionMismatch?()
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 attempt += 1
@@ -113,6 +130,9 @@ public final class DaemonStore {
         sessionsByID = Dictionary(welcome.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
         lastSeq = welcome.seq
         connection = .connected(daemonVersion: welcome.daemonVersion)
+        mismatchHookRan = false
+        mismatchPersists = false
+        mismatchDetail = nil
     }
 
     private func apply(_ sequenced: SequencedEvent) {
@@ -124,12 +144,20 @@ public final class DaemonStore {
         }
     }
 
+    private static func projectOrder(_ a: Project, _ b: Project) -> Bool {
+        switch a.name.localizedStandardCompare(b.name) {
+        case .orderedAscending: true
+        case .orderedDescending: false
+        case .orderedSame: a.id.description < b.id.description
+        }
+    }
+
     private func upsert(_ project: Project) {
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             projects[index] = project
         } else {
             projects.append(project)
-            projects.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            projects.sort(by: Self.projectOrder)
         }
     }
 

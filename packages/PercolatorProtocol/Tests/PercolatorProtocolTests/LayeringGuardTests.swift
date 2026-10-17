@@ -30,18 +30,82 @@ import Testing
     /// The app's own module in each configuration (`@testable import Percolator_Dev` in the unit tests).
     static let appModuleNames: Set<String> = ["Percolator", "Percolator_Dev"]
 
+    static let accessModifiers: Set<Substring> = ["public", "internal", "package", "private", "fileprivate"]
+    static let importKinds: Set<Substring> = ["struct", "class", "enum", "protocol", "func", "var", "let", "typealias"]
+
+    /// Every module named by an import statement: tolerates access modifiers, attributes, several statements per
+    /// line, kind-qualified (`import struct Foo.Bar`) and submodule imports; ignores comments and string literals.
     static func importedModules(in source: String) -> Set<String> {
         var modules: Set<String> = []
-        for line in source.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            let words = trimmed.split(separator: " ", omittingEmptySubsequences: true)
-            guard let importIndex = words.firstIndex(of: "import"), importIndex + 1 < words.count else { continue }
-            // Only a leading `import X` / `@testable import X` is an import; skip anything after code.
-            guard words[..<importIndex].allSatisfy({ $0.hasPrefix("@") }) else { continue }
-            let module = String(words[importIndex + 1]).split(separator: ".").first.map(String.init) ?? ""
-            if module.hasPrefix("Percolator") { modules.insert(module) }
+        let code = blankingCommentsAndStrings(in: source)
+        for statement in code.split(whereSeparator: { $0 == "\n" || $0 == ";" }) {
+            var words = statement.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\r" })[...]
+            while let first = words.first, first.hasPrefix("@") || accessModifiers.contains(first) { words = words.dropFirst() }
+            guard words.first == "import" else { continue }
+            words = words.dropFirst()
+            if let kind = words.first, importKinds.contains(kind), words.count > 1 { words = words.dropFirst() }
+            guard let path = words.first, let module = path.split(separator: ".").first else { continue }
+            if module.hasPrefix("Percolator") { modules.insert(String(module)) }
         }
         return modules
+    }
+
+    /// `source` with comments (`//`, nested `/* */`) and string literal contents (plain, multi-line, raw) replaced by
+    /// spaces; newlines are kept so line structure survives.
+    static func blankingCommentsAndStrings(in source: String) -> String {
+        let chars = Array(source)
+        var out: [Character] = []
+        var i = 0
+        func blank(_ c: Character) -> Character { c == "\n" ? "\n" : " " }
+        while i < chars.count {
+            let c = chars[i]
+            if c == "/", i + 1 < chars.count, chars[i + 1] == "/" {
+                while i < chars.count, chars[i] != "\n" { out.append(" "); i += 1 }
+            } else if c == "/", i + 1 < chars.count, chars[i + 1] == "*" {
+                var depth = 0
+                repeat {
+                    if chars[i] == "/", i + 1 < chars.count, chars[i + 1] == "*" {
+                        depth += 1; out += [" ", " "]; i += 2
+                    } else if chars[i] == "*", i + 1 < chars.count, chars[i + 1] == "/" {
+                        depth -= 1; out += [" ", " "]; i += 2
+                    } else { out.append(blank(chars[i])); i += 1 }
+                } while depth > 0 && i < chars.count
+            } else if c == "#" || c == "\"" {
+                var j = i
+                while j < chars.count, chars[j] == "#" { j += 1 }
+                let hashes = j - i
+                guard j < chars.count, chars[j] == "\"" else { out.append(c); i += 1; continue } // `#if`, `#endif`
+                let multiline = j + 2 < chars.count && chars[j + 1] == "\"" && chars[j + 2] == "\""
+                let quotes = multiline ? 3 : 1
+                out += Array(repeating: " ", count: hashes + quotes)
+                i = j + quotes
+                while i < chars.count {
+                    if chars[i] == "\\" {
+                        // Escapes need `hashes` hashes after the backslash in a raw string.
+                        let escape = i + 1 + hashes
+                        let isEscape = escape <= chars.count && chars[(i + 1)..<escape].allSatisfy { $0 == "#" }
+                        if isEscape, escape < chars.count {
+                            for k in i...escape { out.append(blank(chars[k])) }
+                            i = escape + 1
+                            continue
+                        }
+                    }
+                    let closeEnd = i + quotes + hashes
+                    if closeEnd <= chars.count,
+                       chars[i..<(i + quotes)].allSatisfy({ $0 == "\"" }),
+                       chars[(i + quotes)..<closeEnd].allSatisfy({ $0 == "#" }) {
+                        out += Array(repeating: " ", count: quotes + hashes)
+                        i = closeEnd
+                        break
+                    }
+                    if !multiline, chars[i] == "\n" { break } // unterminated single-line string
+                    out.append(blank(chars[i])); i += 1
+                }
+            } else {
+                out.append(c); i += 1
+            }
+        }
+        return String(out)
     }
 
     static func localPackageDependencies(in manifest: String) -> Set<String> {
@@ -71,6 +135,50 @@ import Testing
         #expect(Self.importedModules(in: source) == ["PercolatorCore", "PercolatorClient"])
     }
 
+    @Test(arguments: [
+        "public import PercolatorCore", "internal import PercolatorCore", "package import PercolatorCore",
+        "private import PercolatorCore", "fileprivate import PercolatorCore", "@testable import PercolatorCore",
+        "@_exported import PercolatorCore", "@preconcurrency public import PercolatorCore",
+        "@_exported @testable public import PercolatorCore", "  \timport   PercolatorCore  ",
+    ])
+    func importParserHandlesModifiersAndAttributes(line: String) {
+        #expect(Self.importedModules(in: line) == ["PercolatorCore"])
+    }
+
+    @Test func importParserHandlesSeveralStatementsPerLine() {
+        #expect(Self.importedModules(in: "import PercolatorCore; import PercolatorClient") == ["PercolatorCore", "PercolatorClient"])
+        #expect(Self.importedModules(in: "import Foundation;import PercolatorUI;") == ["PercolatorUI"])
+        #expect(Self.importedModules(in: "let x = 1; import PercolatorCore") == ["PercolatorCore"])
+        #expect(Self.importedModules(in: "let importPercolatorCore = 1") == [])
+    }
+
+    @Test(arguments: ["struct", "class", "enum", "protocol", "func", "var", "let", "typealias"])
+    func importParserUsesTheModuleNotTheKindKeyword(kind: String) {
+        #expect(Self.importedModules(in: "import \(kind) PercolatorCore.Bar") == ["PercolatorCore"])
+        #expect(Self.importedModules(in: "public import \(kind) PercolatorClient.Bar.baz") == ["PercolatorClient"])
+        #expect(Self.importedModules(in: "import \(kind) Foundation.Bar") == [])
+    }
+
+    @Test func importParserHandlesSubmodules() {
+        #expect(Self.importedModules(in: "import PercolatorCore.Sub.Deeper") == ["PercolatorCore"])
+    }
+
+    @Test func importParserIgnoresCommentsAndStringLiterals() {
+        let source = #"""
+        /* import PercolatorCore
+        /* nested */ import PercolatorClient */
+        let a = """
+        import PercolatorUI
+        """
+        let b = #"import PercolatorUI "quoted" "#
+        let c = "say \"import PercolatorUI\"" // import PercolatorUI
+        #if os(macOS)
+        import PercolatorProtocol
+        #endif
+        """#
+        #expect(Self.importedModules(in: source) == ["PercolatorProtocol"])
+    }
+
     @Test func manifestParserFindsLocalPackages() {
         let manifest = """
             .package(path: "../PercolatorProtocol"),
@@ -89,11 +197,23 @@ import Testing
 
     @Test(arguments: ["PercolatorProtocol", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageSourcesImportOnlyLowerLayers(package: String) throws {
-        let sources = Self.repo.appending(path: "packages/\(package)/Sources")
-        let allowed = (Self.allowedSourceImports[package] ?? []).union([package])
-        for file in Self.swiftFiles(under: sources) {
-            let imported = Self.importedModules(in: try String(contentsOf: file, encoding: .utf8))
-            let extra = imported.subtracting(allowed)
+        try Self.expectImports(in: "packages/\(package)/Sources", within: (Self.allowedSourceImports[package] ?? []).union([package]))
+    }
+
+    /// Tests follow the same rule, except Core's tests which may use Client (AGENTS.md).
+    @Test(arguments: ["PercolatorProtocol", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
+    func packageTestsImportOnlyLowerLayers(package: String) throws {
+        var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
+        if package == "PercolatorCore" { allowed.insert("PercolatorClient") }
+        try Self.expectImports(in: "packages/\(package)/Tests", within: allowed)
+    }
+
+    /// A package directory that yields no Swift files fails rather than silently passing.
+    static func expectImports(in relativePath: String, within allowed: Set<String>) throws {
+        let files = swiftFiles(under: repo.appending(path: relativePath))
+        #expect(!files.isEmpty, "\(relativePath) has no Swift files")
+        for file in files {
+            let extra = importedModules(in: try String(contentsOf: file, encoding: .utf8)).subtracting(allowed)
             #expect(extra.isEmpty, "\(file.lastPathComponent) imports \(extra.sorted())")
         }
     }

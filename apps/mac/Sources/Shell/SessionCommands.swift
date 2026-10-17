@@ -1,14 +1,18 @@
 import SwiftUI
 
 struct SessionCommands: Commands {
-    @FocusedValue(\.sceneActions) private var actions
+    let app: AppModel
+    @FocusedValue(\.sceneModel) private var scene
     @Environment(\.openWindow) private var openWindow
+
+    /// Nil when no window is focused.
+    private var actions: SceneActions? { scene.map { SceneActions(scene: $0, store: app.store) } }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Session…") { actions?.newSession() }
                 .keyboardShortcut("n")
-                .disabled(actions == nil)
+                .disabled(scene == nil)
             Button("New Window") { openWindow(id: "main") }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
         }
@@ -37,7 +41,7 @@ struct SessionCommands: Commands {
             ForEach(1 ... 9, id: \.self) { number in
                 Button("Session \(number)") { actions?.switchToRecent(number - 1) }
                     .keyboardShortcut(KeyEquivalent(Character("\(number)")))
-                    .disabled(actions == nil)
+                    .disabled(scene == nil)
             }
         }
     }

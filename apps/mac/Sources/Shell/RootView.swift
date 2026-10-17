@@ -20,7 +20,7 @@ struct RootView: View {
                 status: review.status, changedWhileReviewing: review.changedWhileReviewing, scene: scene
             )
         }
-        .focusedSceneValue(\.sceneActions, actions)
+        .focusedSceneValue(\.sceneModel, scene)
         .task {
             var sessions: [Session]?
             if case .connected = app.store.connection { sessions = app.store.sessions }
@@ -32,37 +32,6 @@ struct RootView: View {
         } message: {
             Text(scene.errorMessage ?? "")
         }
-    }
-
-    /// Resolves the session when an action runs, so this body doesn't re-run on every session change.
-    private var actions: SceneActions {
-        let store = app.store
-        let scene = scene
-        let workspace = WorkspaceActions(store: store, scene: scene)
-        func current() -> Session? { scene.selectedSession(in: store) }
-        return SceneActions(
-            hasSession: scene.selectedSessionID != nil,
-            newSession: { scene.newSessionProject = current()?.projectID ?? store.projects.first?.id },
-            newTerminal: { if let session = current() { Task { await workspace.openTerminal(in: session) } } },
-            toggleBottom: {
-                if let session = current() {
-                    let collapsed = !session.effectiveLayout.bottomCollapsed
-                    Task { await workspace.setCollapsed(.bottom, collapsed, in: session) }
-                }
-            },
-            toggleInspector: {
-                if let session = current() {
-                    let collapsed = !session.effectiveLayout.sideCollapsed
-                    Task { await workspace.setCollapsed(.side, collapsed, in: session) }
-                }
-            },
-            openDiff: { if let session = current() { Task { await workspace.openDiff(in: session) } } },
-            cycleTab: { step in if let session = current() { scene.cycleMainTab(step, in: session) } },
-            switchToRecent: { index in
-                let order = SidebarModel(projects: store.projects, sessions: store.sessions).quickSwitchOrder
-                if order.indices.contains(index) { scene.selectedSessionID = order[index] }
-            }
-        )
     }
 
     private var errorBinding: Binding<Bool> {

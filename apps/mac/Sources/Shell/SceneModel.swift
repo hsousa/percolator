@@ -18,8 +18,29 @@ final class SceneModel {
     /// The string `@SceneStorage` keeps.
     var encoded: String { state.encoded() }
 
-    func restore(from stored: String) {
+    /// Restores the stored state and, when the daemon's sessions are already known (`sessions` non-nil), reconciles
+    /// it in the same step, so a stale selection is dropped whichever of restore and connect comes first.
+    func restore(from stored: String, reconcilingWith sessions: [Session]? = nil) {
         if let restored = ClientSceneState(encoded: stored) { state = restored }
+        if let sessions { reconcile(with: sessions) }
+    }
+
+    /// The selected session was archived: nothing is selected any more.
+    func didArchive(_ id: SessionID) {
+        if selectedSessionID == id { selectedSessionID = nil }
+    }
+
+    enum Detail: Equatable {
+        case session, none, notFound, connecting
+    }
+
+    /// What the detail column shows. "Not found" only once connected: before that (or while reconnecting, or against
+    /// a mismatched daemon) the store simply has no sessions yet.
+    static func detail(selected: SessionID?, found: Bool, connection: DaemonStore.Connection) -> Detail {
+        guard selected != nil else { return .none }
+        if found { return .session }
+        if case .connected = connection { return .notFound }
+        return .connecting
     }
 
     func reconcile(with sessions: [Session]) {

@@ -6,18 +6,22 @@ struct DetailView: View {
     let scene: SceneModel
 
     var body: some View {
-        if let session = scene.selectedSession(in: app.store) {
+        let session = scene.selectedSession(in: app.store)
+        let detail = SceneModel.detail(
+            selected: scene.selectedSessionID, found: session != nil, connection: app.store.connection
+        )
+        if let session, detail == .session {
             Text(session.name)
                 .font(.title)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(session.name)
                 .accessibilityIdentifier("detail-title")
-        } else if scene.selectedSessionID != nil, app.store.connection != .connecting {
+        } else if detail == .notFound {
             ContentUnavailableView(
                 "Session Not Found", systemImage: "questionmark.folder",
                 description: Text("It may have been archived.")
             )
-        } else if scene.selectedSessionID != nil {
+        } else if detail == .connecting {
             ProgressView("Connecting…").accessibilityIdentifier("connecting-placeholder")
         } else {
             ContentUnavailableView(

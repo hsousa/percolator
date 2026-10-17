@@ -7,8 +7,9 @@ import Testing
 @MainActor @Suite struct SceneModelTests {
     static let host = HostID(rawValue: "h")
     static let session = Session(
-        id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "main", workspace: .root, status: .idle,
-        agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "main",
+        workspace: .root, status: .idle, agents: [],
+        createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
     )
 
     @Test func restoresWhatItEncoded() {
@@ -31,5 +32,50 @@ import Testing
         model.state.selectedSession = Self.session.id
         model.reconcile(with: [])
         #expect(model.state.selectedSession == nil)
+    }
+
+    @Test func restoringWithTheSessionsKnownDropsAStaleSelectionRegardlessOfOrder() {
+        var stale = ClientSceneState()
+        stale.selectedSession = Self.session.id
+        let model = SceneModel()
+        model.reconcile(with: [])  // connect won the race: nothing to reconcile yet
+        model.restore(from: stale.encoded(), reconcilingWith: [])
+        #expect(model.state.selectedSession == nil)
+
+        let kept = SceneModel()
+        kept.restore(from: stale.encoded(), reconcilingWith: [Self.session])
+        #expect(kept.state.selectedSession == Self.session.id)
+
+        let offline = SceneModel()
+        offline.restore(from: stale.encoded(), reconcilingWith: nil)
+        #expect(offline.state.selectedSession == Self.session.id)
+    }
+
+    @Test func archivingTheSelectedSessionClearsTheSelection() {
+        let model = SceneModel()
+        model.state.selectedSession = Self.session.id
+        model.didArchive(SessionID(host: Self.host, local: "other"))
+        #expect(model.state.selectedSession == Self.session.id)
+        model.didArchive(Self.session.id)
+        #expect(model.state.selectedSession == nil)
+    }
+
+    @Test func sessionNotFoundOnlyShowsOnceConnected() {
+        let id = Self.session.id
+        func detail(_ connection: DaemonStore.Connection, found: Bool = false) -> SceneModel.Detail {
+            SceneModel.detail(selected: id, found: found, connection: connection)
+        }
+        #expect(detail(.connecting) == .connecting)
+        #expect(detail(.reconnecting(attempt: 2)) == .connecting)
+        #expect(detail(.versionMismatch) == .connecting)
+        #expect(detail(.connected(daemonVersion: "1")) == .notFound)
+        #expect(detail(.connected(daemonVersion: "1"), found: true) == .session)
+        #expect(SceneModel.detail(selected: nil, found: false, connection: .connecting) == .none)
+    }
+
+    @Test func errorsReadAsSentencesNotDebugDumps() {
+        let text = UserMessage.text(for: ProtocolError(code: .gitFailed, message: "boom"))
+        #expect(text == "Git failed. (boom)")
+        #expect(!UserMessage.text(for: ClientError.connectionClosed).contains("connectionClosed"))
     }
 }

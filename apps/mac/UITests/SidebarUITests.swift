@@ -39,6 +39,7 @@ final class SidebarUITests: PercolatorUITestCase {
         search.click()
         search.typeText("feat")
         XCTAssertTrue(element("session-row-feature").exists)
-        XCTAssertFalse(element("session-row-main").waitForExistence(timeout: 2))
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element("session-row-main"))
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed)
     }
 }

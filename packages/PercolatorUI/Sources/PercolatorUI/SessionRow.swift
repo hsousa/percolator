@@ -9,7 +9,9 @@ public struct SessionRow: View {
     private let sharedWorkspace: Bool
     private let isArchived: Bool
 
-    public init(name: String, kind: SidebarModel.Kind, badge: SidebarModel.Badge, sharedWorkspace: Bool, isArchived: Bool) {
+    public init(
+        name: String, kind: SidebarModel.Kind, badge: SidebarModel.Badge, sharedWorkspace: Bool, isArchived: Bool
+    ) {
         self.name = name
         self.kind = kind
         self.badge = badge

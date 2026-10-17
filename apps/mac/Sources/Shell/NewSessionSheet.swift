@@ -60,7 +60,7 @@ struct NewSessionSheet: View {
                 onCreated(session)
                 dismiss()
             } catch {
-                errorMessage = String(describing: error)
+                errorMessage = UserMessage.text(for: error)
                 isCreating = false
             }
         }

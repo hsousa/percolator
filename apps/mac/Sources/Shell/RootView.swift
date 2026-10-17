@@ -1,4 +1,5 @@
 import PercolatorClient
+import PercolatorProtocol
 import SwiftUI
 
 struct RootView: View {
@@ -13,7 +14,11 @@ struct RootView: View {
         } detail: {
             DetailView(scene: scene)
         }
-        .task { scene.restore(from: storedState) }
+        .task {
+            var sessions: [Session]?
+            if case .connected = app.store.connection { sessions = app.store.sessions }
+            scene.restore(from: storedState, reconcilingWith: sessions)
+        }
         .background { SceneSideEffects(scene: scene, store: app.store, storedState: $storedState) }
         .alert("Something went wrong", isPresented: errorBinding) {
             Button("OK") { scene.errorMessage = nil }

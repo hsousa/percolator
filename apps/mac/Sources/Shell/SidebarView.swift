@@ -148,7 +148,7 @@ struct SidebarView: View {
                 do {
                     try await app.store.addProject(path: url.path)
                 } catch {
-                    scene.errorMessage = String(describing: error)
+                    scene.errorMessage = UserMessage.text(for: error)
                 }
             }
         case .failure(let error):
@@ -160,10 +160,11 @@ struct SidebarView: View {
         Task {
             do {
                 try await app.store.archiveSession(session.id, removeWorktree: removeWorktree, force: force)
+                scene.didArchive(session.id)
             } catch let error as ProtocolError where error.code == .workspaceDirty {
                 dirtyArchive = PendingArchive(session: session, removeWorktree: removeWorktree)
             } catch {
-                scene.errorMessage = String(describing: error)
+                scene.errorMessage = UserMessage.text(for: error)
             }
         }
     }

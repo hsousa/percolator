@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The badge for a session row: spinner while running, a symbol otherwise. Orange (waiting) pulses unless Reduce Motion is on.
+/// The badge for a session row: spinner while running, a symbol otherwise. Orange (waiting) pulses unless Reduce
+/// Motion is on.
 public struct StatusBadge: View {
     private let presentation: StatusPresentation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

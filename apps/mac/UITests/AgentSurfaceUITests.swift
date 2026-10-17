@@ -83,7 +83,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         // The prompt echoes into the transcript and the recorded reply streams in.
         XCTAssertTrue(app.staticTexts["hello"].waitForExistence(timeout: 20))
         XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Hello from Claude'")).firstMatch.waitForExistence(timeout: 20)
+            app.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch.waitForExistence(timeout: 20)
         )
     }
 }

@@ -7,6 +7,7 @@ public actor SessionManager {
     private let worktrees: WorktreeService
     private let configs: ProjectConfigs
     private let agents: AgentSupervisor
+    private let terminals: TerminalSupervisor
     private let paths: PercolatorPaths
     private let hostID: HostID
     private let now: @Sendable () -> Date
@@ -17,6 +18,7 @@ public actor SessionManager {
         worktrees: WorktreeService,
         configLoader: ConfigLoader,
         agents: AgentSupervisor,
+        terminals: TerminalSupervisor,
         paths: PercolatorPaths,
         hostID: HostID,
         now: @escaping @Sendable () -> Date = { Date() }
@@ -25,6 +27,7 @@ public actor SessionManager {
         self.worktrees = worktrees
         self.configs = ProjectConfigs(loader: configLoader, worktrees: worktrees)
         self.agents = agents
+        self.terminals = terminals
         self.paths = paths
         self.hostID = hostID
         self.now = now
@@ -204,6 +207,23 @@ public actor SessionManager {
             break
         }
         try await agents.startTurn(params.text, agent: params.agentID, in: current, project: project)
+    }
+
+    /// Opens a terminal in the session's workspace. Takes the same guard as `prompt`, so it can't interleave with an archive.
+    public func openTerminal(_ params: TerminalOpenParams) async throws -> TerminalInfo {
+        guard let session = await store.session(params.sessionID), await store.project(session.projectID) != nil else {
+            throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
+        try await beginOperation(on: session.id)
+        defer { endOperation(on: session.id) }
+        // Re-read under the guard: an archive may have completed since the lookup.
+        guard let current = await store.session(session.id), let project = await store.project(current.projectID) else {
+            throw ProtocolError(code: .invalidRequest, message: "No such session \(params.sessionID)")
+        }
+        guard current.status != .archived else {
+            throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
+        }
+        return try await terminals.open(params, session: current, project: project)
     }
 
     /// Surfaces git failures (and launch failures such as a missing working directory) as the protocol's `gitFailed` domain error.

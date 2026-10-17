@@ -8,6 +8,10 @@ struct ManagerFixture {
     let store: StateStore
     let hub: EventHub
     let agents: AgentSupervisor
+    let terminals: TerminalSupervisor
+    let shell: FakeShell
+    /// Private to this fixture, so a test can assert on exactly its own process groups.
+    let registry: ProcessGroupRegistry
     let manager: SessionManager
     let repo: URL
     let fake: FakeClaude
@@ -33,13 +37,23 @@ struct ManagerFixture {
             environment: environment ?? { ["PATH": "/usr/bin:/bin", "HOME": home] },
             now: { now }
         )
+        let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)
+        let shell = try FakeShell(directory: shellDirectory)
+        let registry = ProcessGroupRegistry()
+        let terminals = TerminalSupervisor(
+            store: store,
+            configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
+            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },
+            shell: shell.executable, registry: registry, now: { now }
+        )
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            paths: paths, hostID: host, now: { now }
+            terminals: terminals, paths: paths, hostID: host, now: { now }
         )
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         return ManagerFixture(
-            temp: temp, paths: paths, store: store, hub: hub, agents: agents, manager: manager,
+            temp: temp, paths: paths, store: store, hub: hub, agents: agents, terminals: terminals, shell: shell, registry: registry, manager: manager,
             repo: repo, fake: fake, claudeHome: claudeHome
         )
     }

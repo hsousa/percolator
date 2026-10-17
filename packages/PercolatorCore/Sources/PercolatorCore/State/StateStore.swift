@@ -142,6 +142,10 @@ public actor StateStore {
         sessionsByID.values.first { $0.agents.contains { $0.id == id } }
     }
 
+    public func session(containingTerminal id: TerminalID) -> Session? {
+        sessionsByID.values.first { $0.terminals.contains { $0.id == id } }
+    }
+
     public func sessions(in projectID: ProjectID) -> [Session] {
         sessionsByID.values.filter { $0.projectID == projectID }.sorted { $0.createdAt < $1.createdAt }
     }

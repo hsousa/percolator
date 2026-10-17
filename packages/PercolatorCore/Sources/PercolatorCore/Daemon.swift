@@ -76,9 +76,15 @@ public final class Daemon: Sendable {
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: environment ?? { await shell.environment() }
         )
+        // Wired to requests, archive and shutdown in Tasks 7 and 9.
+        let terminals = TerminalSupervisor(
+            store: store,
+            configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
+            environment: environment ?? { await shell.environment() }
+        )
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            paths: paths, hostID: hostID
+            terminals: terminals, paths: paths, hostID: hostID
         )
         let handler = RequestHandler(manager: manager, store: store, agents: agents, hostID: hostID, daemonVersion: version)
         self.instanceLock = instanceLock

@@ -82,7 +82,7 @@ final class PTYProcess: Sendable {
                 var path = [CChar](repeating: 0, count: Int(PATH_MAX))
                 let rc = ttyname_r(fds.slave, &path, path.count)
                 try ManagedProcess.check(rc)
-                fds.slavePath = String(cString: path)
+                fds.slavePath = String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
                 try onDescriptors?(fds.all)
             } catch {
                 fds.all.forEach { close($0) }

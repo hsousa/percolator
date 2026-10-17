@@ -29,6 +29,9 @@ struct PTYConfiguration: Equatable, Sendable {
 final class PTYProcess: Sendable {
     static let maxPendingInput = 256 * 1024
     private static let readChunk = 64 * 1024
+    /// After the leader exited and its group is empty, the reader stops after this much more output or time.
+    static let finalDrainBytes = 2 * 1024 * 1024
+    static let finalDrainTime: Duration = .seconds(1)
     /// How long `waitForExit` waits for output to drain after the child exits, when a stray holder keeps the slave open.
     private static let drainGrace: Duration = .seconds(2)
 
@@ -228,33 +231,46 @@ final class PTYProcess: Sendable {
         // Only this thread closes the master, so reading it outside the lock is safe.
         let fd = master.withLock { $0 }
         var buffer = [UInt8](repeating: 0, count: Self.readChunk)
-        /// Returns false at end of stream (EOF/EIO) or when nothing is readable right now (`wouldBlock`).
-        func readOnce() -> (more: Bool, wouldBlock: Bool) {
+        /// `more` is false at end of stream (EOF/EIO); `wouldBlock` when nothing is readable right now; `bytes` is what was delivered.
+        func readOnce() -> (more: Bool, wouldBlock: Bool, bytes: Int) {
             let count = read(fd, &buffer, buffer.count)
             if count > 0 {
                 onOutput(Data(buffer[0 ..< count]))
-                return (true, false)
+                return (true, false, count)
             }
-            if count < 0, errno == EINTR { return (true, false) }
-            if count < 0, errno == EAGAIN { return (true, true) }
-            return (false, false)
+            if count < 0, errno == EINTR { return (true, false, 0) }
+            if count < 0, errno == EAGAIN { return (true, true, 0) }
+            return (false, false, 0)
         }
+        // Once the leader is reaped and its group is empty, only an escaped process can still hold the terminal open (and
+        // keep it busy). What it prints from then on is bounded in bytes and time, so a flood can't pin this thread.
+        var afterExit: (deadline: ContinuousClock.Instant, bytes: Int)?
         loop: while true {
             var pollFD = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let ready = poll(&pollFD, 1, 100)
             if ready > 0 {
                 let result = readOnce()
                 if !result.more { break loop }
+                afterExit?.bytes += result.bytes
             } else if ready == 0 || errno == EINTR {
-                // Idle: if the leader is reaped and nothing is left in its group, only an escaped process can still hold
-                // the terminal open. Drain what's buffered and stop.
+                // Idle: drain what's buffered and stop.
                 if group.termination != nil, !group.signal(0) {
-                    while case let result = readOnce(), result.more, !result.wouldBlock {}
+                    var drained = afterExit?.bytes ?? 0
+                    let deadline = afterExit?.deadline ?? ContinuousClock.now + Self.finalDrainTime
+                    while drained < Self.finalDrainBytes, ContinuousClock.now < deadline {
+                        let result = readOnce()
+                        guard result.more, !result.wouldBlock else { break }
+                        drained += result.bytes
+                    }
                     break loop
                 }
             } else {
                 break loop
             }
+            if afterExit == nil, group.termination != nil, !group.signal(0) {
+                afterExit = (ContinuousClock.now + Self.finalDrainTime, 0)
+            }
+            if let afterExit, afterExit.bytes >= Self.finalDrainBytes || ContinuousClock.now >= afterExit.deadline { break loop }
         }
         master.withLock { fd in
             if fd >= 0 { close(fd) }

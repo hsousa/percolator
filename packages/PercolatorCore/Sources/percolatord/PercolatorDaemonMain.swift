@@ -17,7 +17,7 @@ struct PercolatorDaemonMain {
         let paths = PercolatorPaths.default()
         let daemon: Daemon
         do {
-            daemon = try await Daemon(paths: paths, version: PercolatorCoreVersion.current, ledger: ProcessGroupLedger(url: paths.processGroupsFile))
+            daemon = try await Daemon(paths: paths, version: PercolatorCoreVersion.current, ledger: ProcessGroupLedger(url: paths.processGroupsFile), terminalShell: TerminalShellOverride.url())
         } catch {
             fail(error)
         }

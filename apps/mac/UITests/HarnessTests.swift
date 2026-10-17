@@ -1,0 +1,32 @@
+import PercolatorClient
+import PercolatorProtocol
+import XCTest
+
+/// Proves the harness itself, with no app launched: a real daemon starts, seeds, survives a kill, and runs the scripted shell.
+final class HarnessTests: XCTestCase {
+    func testDaemonSeedsRestartsWithItsStateAndRunsTheScriptedShell() async throws {
+        let daemon = try TestDaemon()
+        defer { daemon.stop() }
+        try await daemon.start()
+
+        let seed = try await daemon.seed(sessions: ["main", "feature"])
+        XCTAssertEqual(seed.sessions.count, 2)
+
+        daemon.kill()
+        try await daemon.start()
+        let (client, welcome) = try await daemon.connect()
+        XCTAssertEqual(welcome.snapshot.projects.map(\.id), [seed.project.id])
+        XCTAssertEqual(Set(welcome.snapshot.sessions.map(\.name)), ["main", "feature"])
+
+        let session = try XCTUnwrap(welcome.snapshot.sessions.first { $0.name == "main" })
+        let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        let (_, events) = try await client.subscribe(terminal: info.id)
+        var output = Data()
+        for await event in events {
+            if case .output(let bytes) = event { output.append(bytes) }
+            if String(decoding: output, as: UTF8.self).contains("READY") { break }
+        }
+        await client.close()
+        XCTAssertTrue(String(decoding: output, as: UTF8.self).contains("READY"))
+    }
+}

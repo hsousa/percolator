@@ -84,11 +84,12 @@ public final class Daemon: Sendable {
 
     /// - Parameters:
     ///   - ledger: Persists the live process groups so the next start can reap what a crash left behind.
+    ///   - terminalShell: Overrides the shell terminals run (`TerminalShellOverride.url()` in the daemon executable).
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
-        ledger: ProcessGroupLedger? = nil
+        ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil
     ) async throws {
-        try await self.init(paths: paths, version: version, environment: environment, terminalShell: nil, registry: .shared, ledger: ledger)
+        try await self.init(paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger)
     }
 
     /// - Parameters:

@@ -17,7 +17,11 @@ struct ConnectionBanner: View {
                 }
                 Text(message)
                 Spacer()
-                if app.launchState == .requiresApproval {
+                if app.store.mismatchPersists, app.launcher != nil {
+                    Button("Replace") { Task { await app.replaceDaemon() } }
+                        .help("Restart the daemon from this copy. Running terminals and agents stop.")
+                        .accessibilityIdentifier("replace-daemon-button")
+                } else if app.launchState == .requiresApproval {
                     Button("Open Settings") { app.launcher?.openLoginItemsSettings() }
                 }
             }
@@ -31,9 +35,10 @@ struct ConnectionBanner: View {
 
     /// A registration problem is a warning, not progress.
     private var showsSpinner: Bool {
+        if app.store.mismatchPersists { return false }
         switch app.launchState {
-        case .requiresApproval?, .failed?: false
-        case .enabled?, nil: true
+        case .requiresApproval?, .failed?: return false
+        case .enabled?, nil: return true
         }
     }
 
@@ -41,6 +46,11 @@ struct ConnectionBanner: View {
     /// connection's. The initial `connecting` state says nothing, so the banner doesn't flash at launch.
     private var message: String? {
         if case .connected = app.store.connection { return nil }
+        // The automatic replacement already ran once and the daemon still differs: the person decides.
+        if app.store.mismatchPersists {
+            let detail = app.store.mismatchDetail.map { " (\($0))" } ?? ""
+            return "Another copy of Percolator owns the daemon\(detail)."
+        }
         switch app.launchState {
         case .requiresApproval?: return "Allow Percolator's background service in System Settings → Login Items."
         case .failed(let reason)?: return "Couldn't start the background service: \(reason)"

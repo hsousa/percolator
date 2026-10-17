@@ -41,14 +41,15 @@ final class DaemonLauncher {
             result = .enabled
         case .requiresApproval:
             result = .requiresApproval
-        case .notFound:
-            result = .failed(Self.missingPlist)
-        case .notRegistered:
+        case .notRegistered, .notFound:
+            // `.notFound` can also be reported before the first registration, so registering is the only way to know
+            // whether the plist is really missing from the bundle.
+            let missing = service.status == .notFound
             do {
                 try service.register()
                 result = currentStatus()
             } catch {
-                result = .failed(error.localizedDescription)
+                result = .failed(missing ? Self.missingPlist : error.localizedDescription)
             }
         @unknown default:
             result = .failed("Unknown service status")

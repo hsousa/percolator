@@ -1,4 +1,5 @@
 import PercolatorProtocol
+import PercolatorClient
 import Testing
 @testable import Percolator_Dev
 
@@ -18,5 +19,45 @@ import Testing
         model.requestSelection(Self.id)
         model.requestSelection(other)
         #expect(model.takePendingSelection() == other)
+    }
+
+    struct NeverConnects: DaemonConnecting {
+        func connect() async throws -> any DaemonLink { throw ClientError.connectionClosed }
+    }
+
+    private func normalLaunch() -> LaunchOptions { LaunchOptions(arguments: ["Percolator"], environment: [:]) }
+
+    @Test func startRegistersAndConnectsOncePerLaunchNoMatterHowManyWindowsAsk() async {
+        let service = DaemonLauncherTests.FakeService(.notRegistered)
+        let model = AppModel(options: normalLaunch(), service: service, connector: NeverConnects())
+        model.start()
+        model.start()
+        #expect(model.hasStarted)
+        #expect(service.registerCalls == 1)
+        await model.store.stop()
+    }
+
+    @Test func aHostedUnitTestRunNeverStartsTheStoreOrTheLauncher() {
+        let options = LaunchOptions(arguments: ["Percolator"], environment: ["XCTestConfigurationFilePath": "/x"])
+        let service = DaemonLauncherTests.FakeService(.notRegistered)
+        let model = AppModel(options: options, service: service, connector: NeverConnects())
+        model.start()
+        #if DEBUG
+        #expect(!model.hasStarted)
+        #expect(model.launcher == nil)
+        #endif
+        #expect(service.registerCalls == 0)
+    }
+
+    @Test func replacingTheDaemonRestartsTheAgent() async {
+        let service = DaemonLauncherTests.FakeService(.enabled)
+        let model = AppModel(options: normalLaunch(), service: service, connector: NeverConnects())
+        await model.replaceDaemon()
+        #expect(service.unregisterCalls == 1)
+        #expect(service.registerCalls == 1)
+    }
+
+    @Test func registeredDefaultsKeepWindowsOnQuit() {
+        #expect(PercolatorApp.registeredDefaults["NSQuitAlwaysKeepsWindows"] as? Bool == true)
     }
 }

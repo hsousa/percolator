@@ -6,6 +6,7 @@ import Testing
     final class FakeService: ServiceRegistration {
         var status: SMAppService.Status
         var registerError: (any Error)?
+        var statusAfterRegister: SMAppService.Status = .enabled
         var unregisterError: (any Error)?
         private(set) var registerCalls = 0
         private(set) var unregisterCalls = 0
@@ -15,7 +16,7 @@ import Testing
         func register() throws {
             registerCalls += 1
             if let registerError { throw registerError }
-            status = .enabled
+            status = statusAfterRegister
         }
 
         func unregister() async throws {
@@ -112,10 +113,30 @@ import Testing
         #expect(service.registerCalls == 0)
     }
 
-    @Test func aMissingPlistIsReportedSpecifically() {
-        let launcher = DaemonLauncher(service: FakeService(.notFound))
+    @Test func aMissingPlistIsReportedSpecificallyWhenRegisteringFails() {
+        let service = FakeService(.notFound)
+        service.registerError = Boom()
+        let launcher = DaemonLauncher(service: service)
         _ = launcher.ensureRegistered()
         guard case .failed(let message)? = launcher.state else {
+            Issue.record("expected .failed")
+            return
+        }
+        #expect(message.contains("missing"))
+        #expect(service.registerCalls == 1)
+    }
+
+    @Test func notFoundBeforeTheFirstRegistrationStillRegisters() {
+        let service = FakeService(.notFound)
+        #expect(DaemonLauncher(service: service).ensureRegistered() == .enabled)
+        #expect(service.registerCalls == 1)
+    }
+
+    @Test func aPlistThatStaysNotFoundAfterRegisteringIsReportedAsMissing() {
+        let service = FakeService(.notFound)
+        service.statusAfterRegister = .notFound
+        let launcher = DaemonLauncher(service: service)
+        guard case .failed(let message) = launcher.ensureRegistered() else {
             Issue.record("expected .failed")
             return
         }

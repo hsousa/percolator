@@ -16,20 +16,36 @@ final class AppModel {
     let launcher: DaemonLauncher?
     var launchState: DaemonLauncher.State? { launcher?.state }
 
-    init(options: LaunchOptions = LaunchOptions()) {
+    /// `service` and `connector` default to the real LaunchAgent and the daemon's socket; tests pass fakes.
+    init(
+        options: LaunchOptions = LaunchOptions(),
+        service: (any ServiceRegistration)? = nil,
+        connector: (any DaemonConnecting)? = nil
+    ) {
         self.options = options
-        let launcher = options.skipDaemonRegistration ? nil : DaemonLauncher()
+        let launcher = options.registersDaemon ? (service.map { DaemonLauncher(service: $0) } ?? DaemonLauncher()) : nil
         self.launcher = launcher
         store = DaemonStore(
-            connector: SocketConnector(socket: PercolatorHome.socket()),
+            connector: connector ?? SocketConnector(socket: PercolatorHome.socket()),
             onVersionMismatch: { await launcher?.restart() }
         )
         trust = TrustCenter(store: store)
     }
 
+    /// Set once `start()` has registered and connected; every window asks, only the first one acts.
+    private(set) var hasStarted = false
+
+    /// Registers the agent and connects, once per app launch (each window's `.task` calls this).
     func start() {
+        guard !hasStarted, options.connectsToDaemon else { return }
+        hasStarted = true
         launcher?.ensureRegistered()
         store.start()
+    }
+
+    /// The person chose to replace a daemon another copy of the app owns (the banner's "Replace" button).
+    func replaceDaemon() async {
+        await launcher?.restart()
     }
 
     /// Re-reads the agent's status when the app becomes active, so approving in System Settings shows. Never

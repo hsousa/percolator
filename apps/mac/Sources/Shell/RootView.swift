@@ -20,7 +20,7 @@ struct RootView: View {
             if case .connected = app.store.connection { sessions = app.store.sessions }
             scene.restore(from: storedState, reconcilingWith: sessions)
         }
-        .background { SceneSideEffects(scene: scene, store: app.store, storedState: $storedState) }
+        .background { SceneSideEffects(scene: scene, app: app, storedState: $storedState) }
         .alert("Something went wrong", isPresented: errorBinding) {
             Button("OK") { scene.errorMessage = nil }
         } message: {
@@ -67,14 +67,22 @@ struct RootView: View {
 /// `onChange` side effects in their own view, so the dependencies they read don't re-run `RootView`'s body.
 private struct SceneSideEffects: View {
     let scene: SceneModel
-    let store: DaemonStore
+    let app: AppModel
     @Binding var storedState: String
+    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
         Color.clear
             .onChange(of: scene.encoded) { _, encoded in storedState = encoded }
-            .onChange(of: store.connection, initial: true) { _, connection in
-                if case .connected = connection { scene.reconcile(with: store.sessions) }
+            .onChange(of: app.store.connection, initial: true) { _, connection in
+                if case .connected = connection { scene.reconcile(with: app.store.sessions) }
             }
+            .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
+            .onChange(of: appearsActive) { consumePendingSelection() }
+    }
+
+    private func consumePendingSelection() {
+        guard appearsActive, let id = app.takePendingSelection() else { return }
+        scene.selectedSessionID = id
     }
 }

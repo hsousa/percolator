@@ -20,5 +20,12 @@ struct PercolatorApp: App {
         }
         .defaultSize(width: 1100, height: 720)
         .commands { SessionCommands() }
+
+        MenuBarExtra {
+            MenuBarContent().environment(model)
+        } label: {
+            MenuBarLabel().environment(model)
+        }
+        .menuBarExtraStyle(.window)
     }
 }

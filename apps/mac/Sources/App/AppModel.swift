@@ -1,7 +1,9 @@
+import AppKit
 import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import SwiftUI
 
 /// App-wide state shared by every window: the launch options and the one daemon store. Tasks 11 and 12 add trust and
 /// the LaunchAgent launcher.
@@ -17,5 +19,34 @@ final class AppModel {
 
     func start() {
         store.start()
+    }
+
+    /// A session the menu bar extra asked to show; the active window takes it.
+    private(set) var pendingSelection: SessionID?
+
+    /// Everything the menu bar extra and the Dock badge summarise.
+    var summary: SidebarModel { SidebarModel(projects: store.projects, sessions: store.sessions) }
+
+    func requestSelection(_ id: SessionID) { pendingSelection = id }
+
+    /// One-shot: the first window to take it wins.
+    func takePendingSelection() -> SessionID? {
+        defer { pendingSelection = nil }
+        return pendingSelection
+    }
+
+    /// Activates the app and shows a window, opening one if every window was closed.
+    func bringWindowToFront(openWindow: OpenWindowAction) {
+        NSApp.activate()
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: "main")
+        }
+    }
+
+    func updateDockBadge() {
+        let waiting = summary.waitingCount
+        NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
     }
 }

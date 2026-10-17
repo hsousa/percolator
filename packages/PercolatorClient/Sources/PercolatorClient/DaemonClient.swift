@@ -5,6 +5,17 @@ public enum ClientError: Error, Equatable, Sendable {
     case connectionClosed
     case unexpectedResponse
     case eventBufferOverflow
+    /// `sendInput` for a terminal this connection has no stream for.
+    case notSubscribed
+    /// The input queue is full; the daemon (or the link) is not keeping up.
+    case inputBackpressure
+}
+
+public enum TerminalEvent: Sendable, Equatable {
+    /// Contiguous, deduplicated bytes: replay first, then live.
+    case output(Data)
+    /// `.exited`, `.closed` and `.overflow` end the stream; `.inputDropped` does not.
+    case ended(TerminalNoticeKind)
 }
 
 /// Connection to `percolatord`: correlated request/response plus a stream of pushed events.
@@ -25,14 +36,46 @@ public actor DaemonClient {
         var held: [AgentStreamEvent] = []
     }
     private var agentStreams: [AgentID: AgentSubscription] = [:]
+    /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
+    /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
+    private struct TerminalStreamState {
+        enum Held {
+            case chunk(offset: UInt64, bytes: Data)
+            case notice(TerminalNoticeKind)
+        }
+        let terminal: TerminalID
+        let continuation: AsyncStream<TerminalEvent>.Continuation
+        let capacity: Int
+        var watermark: UInt64?
+        var held: [Held] = []
+    }
+    private var terminalStreams: [UInt32: TerminalStreamState] = [:]
+    /// The stream input goes to: the newest one the daemon has confirmed (or the first one still pending).
+    private var currentTerminalStream: [TerminalID: UInt32] = [:]
+    private var nextStreamID: UInt32 = 1
+    private let inputStream: AsyncStream<Frame>
+    private let inputContinuation: AsyncStream<Frame>.Continuation
+    private let inputSender: @Sendable (Frame) async throws -> Void
+    private var senderTask: Task<Void, Never>?
     public nonisolated let events: AsyncStream<SequencedEvent>
 
     /// Events that may queue unread before the client gives up and closes.
     public static let defaultEventCapacity = 4096
 
-    init(connection: FramedConnection, eventCapacity: Int = DaemonClient.defaultEventCapacity) {
+    /// Queued terminal input frames before `sendInput` reports backpressure.
+    public static let defaultInputCapacity = 4096
+
+    init(
+        connection: FramedConnection,
+        eventCapacity: Int = DaemonClient.defaultEventCapacity,
+        inputCapacity: Int = DaemonClient.defaultInputCapacity,
+        inputSender: (@Sendable (Frame) async throws -> Void)? = nil
+    ) {
         precondition(eventCapacity > 0, "eventCapacity must be positive")
+        precondition(inputCapacity > 0, "inputCapacity must be positive")
         self.connection = connection
+        self.inputSender = inputSender ?? { frame in try await connection.send(frame) }
+        (inputStream, inputContinuation) = AsyncStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingOldest(inputCapacity))
         let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self, bufferingPolicy: .bufferingOldest(eventCapacity))
         self.events = stream
         self.eventsContinuation = continuation
@@ -145,15 +188,201 @@ public actor DaemonClient {
         }
     }
 
+    // MARK: Terminals
+
+    public func openTerminal(session: SessionID, preset: String? = nil, cols: UInt16, rows: UInt16) async throws -> TerminalInfo {
+        switch try await request(.terminalOpen(TerminalOpenParams(sessionID: session, preset: preset, cols: cols, rows: rows))) {
+        case .terminal(let info): return info
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    public func closeTerminal(_ id: TerminalID) async throws {
+        try await expectAccepted(.terminalClose(TerminalTarget(terminalID: id)))
+    }
+
+    public func resizeTerminal(_ id: TerminalID, cols: UInt16, rows: UInt16) async throws {
+        try await expectAccepted(.terminalResize(TerminalResizeParams(terminalID: id, cols: cols, rows: rows)))
+    }
+
+    private func expectAccepted(_ request: Request) async throws {
+        switch try await self.request(request) {
+        case .accepted: return
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    /// Registers a stream, asks the daemon to attach, and returns the subscription (size, replay range, info) plus the output stream.
+    /// The stream ends on `.ended`, `unsubscribe`, connection close or when the consumer falls more than `capacity` events behind
+    /// (resubscribe to resync). Subscribing again to the same terminal replaces the previous stream once the daemon accepts;
+    /// a failed second subscribe leaves the first untouched.
+    public func subscribe(terminal: TerminalID, capacity: Int = 256) async throws -> (subscription: TerminalSubscription, events: AsyncStream<TerminalEvent>) {
+        precondition(capacity > 0, "capacity must be positive")
+        if closed { throw ClientError.connectionClosed }
+        let (stream, continuation) = AsyncStream.makeStream(of: TerminalEvent.self, bufferingPolicy: .bufferingOldest(capacity))
+        let streamID = nextStreamID
+        nextStreamID &+= 1
+        // Registered before the request so no data frame sent right after the response can be missed.
+        terminalStreams[streamID] = TerminalStreamState(terminal: terminal, continuation: continuation, capacity: capacity)
+        if currentTerminalStream[terminal] == nil { currentTerminalStream[terminal] = streamID }
+        let response: Response
+        do {
+            response = try await request(.terminalSubscribe(TerminalSubscribeParams(terminalID: terminal, streamID: streamID)))
+        } catch {
+            finishTerminalStream(streamID)
+            throw error
+        }
+        switch response {
+        case .terminalStream(let subscription):
+            guard var state = terminalStreams[streamID] else {
+                // Ended (or unsubscribed, or the client closed) while the response was in flight.
+                continuation.finish()
+                return (subscription, stream)
+            }
+            // The daemon now serves this stream; the one it replaced is done.
+            if let previous = currentTerminalStream[terminal], previous != streamID {
+                finishTerminalStream(previous)
+            }
+            currentTerminalStream[terminal] = streamID
+            state.watermark = subscription.replayStart
+            let held = state.held
+            state.held = []
+            terminalStreams[streamID] = state
+            for item in held {
+                switch item {
+                case let .chunk(offset, bytes): deliverTerminalChunk(streamID, offset: offset, bytes: bytes)
+                case let .notice(kind): deliverTerminalNotice(streamID, kind)
+                }
+            }
+            return (subscription, stream)
+        case .failure(let error):
+            finishTerminalStream(streamID)
+            throw error
+        default:
+            finishTerminalStream(streamID)
+            throw ClientError.unexpectedResponse
+        }
+    }
+
+    public func unsubscribe(terminal: TerminalID) async throws {
+        // Local first, so frames still in flight are dropped. A pending replacement goes too.
+        for (id, state) in terminalStreams where state.terminal == terminal { finishTerminalStream(id) }
+        currentTerminalStream[terminal] = nil
+        try await expectAccepted(.terminalUnsubscribe(TerminalTarget(terminalID: terminal)))
+    }
+
+    /// Queues `bytes` as input for the terminal's current stream, in call order (one queue, one sender task).
+    /// Throws `notSubscribed` without a stream and `inputBackpressure` when the queue is full.
+    public func sendInput(_ bytes: Data, to terminal: TerminalID) throws {
+        if closed { throw ClientError.connectionClosed }
+        guard let streamID = currentTerminalStream[terminal] else { throw ClientError.notSubscribed }
+        startSenderIfNeeded()
+        var rest = bytes[...]
+        repeat {
+            let chunk = rest.prefix(TerminalData.maxChunk)
+            rest = rest.dropFirst(chunk.count)
+            let frame = TerminalData(streamID: streamID, offset: 0, bytes: Data(chunk)).frame()
+            switch inputContinuation.yield(frame) {
+            case .enqueued: break
+            case .dropped: throw ClientError.inputBackpressure
+            case .terminated: throw ClientError.connectionClosed
+            @unknown default: throw ClientError.inputBackpressure
+            }
+        } while !rest.isEmpty
+    }
+
+    private func startSenderIfNeeded() {
+        guard senderTask == nil else { return }
+        let input = inputStream
+        let send = inputSender
+        senderTask = Task.detached { [weak self] in
+            do {
+                for await frame in input { try await send(frame) }
+            } catch {
+                // Cancellation is `close()`; anything else means the link is gone.
+                if !(error is CancellationError) { await self?.finishAll(with: error) }
+            }
+        }
+    }
+
+    /// Ends `streamID`'s stream and forgets it (and the terminal's current pointer if it points here).
+    private func finishTerminalStream(_ streamID: UInt32) {
+        guard let state = terminalStreams.removeValue(forKey: streamID) else { return }
+        if currentTerminalStream[state.terminal] == streamID { currentTerminalStream[state.terminal] = nil }
+        state.continuation.finish()
+    }
+
+    private func deliverTerminal(_ data: TerminalData) {
+        guard var state = terminalStreams[data.streamID] else { return }
+        guard state.watermark != nil else {
+            state.held.append(.chunk(offset: data.offset, bytes: data.bytes))
+            terminalStreams[data.streamID] = state
+            if state.held.count > state.capacity { finishTerminalStream(data.streamID) }
+            return
+        }
+        deliverTerminalChunk(data.streamID, offset: data.offset, bytes: data.bytes)
+    }
+
+    /// Yields the part of a chunk the watermark has not covered: duplicates are dropped, overlaps trimmed, a gap ends the stream.
+    private func deliverTerminalChunk(_ streamID: UInt32, offset: UInt64, bytes: Data) {
+        guard var state = terminalStreams[streamID], let watermark = state.watermark else { return }
+        guard offset <= watermark else {
+            // Bytes were lost; the consumer must resubscribe to resync.
+            finishTerminalStream(streamID)
+            return
+        }
+        let covered = watermark - offset
+        guard covered < UInt64(bytes.count) else { return }
+        let fresh = covered == 0 ? bytes : Data(bytes.dropFirst(Int(covered)))
+        let (next, overflow) = watermark.addingReportingOverflow(UInt64(fresh.count))
+        guard !overflow else {
+            finishTerminalStream(streamID)
+            return
+        }
+        state.watermark = next
+        terminalStreams[streamID] = state
+        if case .dropped = state.continuation.yield(.output(fresh)) {
+            finishTerminalStream(streamID)
+        }
+    }
+
+    private func receiveNotice(_ notice: TerminalNotice) {
+        guard var state = terminalStreams[notice.streamID], state.terminal == notice.terminalID else { return }
+        guard state.watermark != nil else {
+            state.held.append(.notice(notice.kind))
+            terminalStreams[notice.streamID] = state
+            if state.held.count > state.capacity { finishTerminalStream(notice.streamID) }
+            return
+        }
+        deliverTerminalNotice(notice.streamID, notice.kind)
+    }
+
+    private func deliverTerminalNotice(_ streamID: UInt32, _ kind: TerminalNoticeKind) {
+        guard let state = terminalStreams[streamID] else { return }
+        let result = state.continuation.yield(.ended(kind))
+        if kind != .inputDropped {
+            finishTerminalStream(streamID)
+        } else if case .dropped = result {
+            finishTerminalStream(streamID)
+        }
+    }
+
     public func close() {
         finishAll(with: ClientError.connectionClosed)
     }
 
-    private func startReading() {
+    func startReading() {
         let frames = connection.frames
         readerTask = Task.detached { [weak self] in
             do {
                 for try await frame in frames {
+                    // Terminal output is binary; it never goes through the JSON envelope.
+                    if frame.kind == .data {
+                        if let data = TerminalData(frame: frame) { await self?.deliverTerminal(data) }
+                        continue
+                    }
                     // A frame or event we can't decode is skipped; only stream errors/EOF end the client.
                     guard let envelope = try? Envelope(frame: frame) else {
                         // An undecodable response must still fail its request rather than leave it hanging.
@@ -182,7 +411,9 @@ public actor DaemonClient {
             }
         case let .stream(event):
             deliver(event, to: event.agentID)
-        case .request, .terminalNotice:
+        case let .terminalNotice(notice):
+            receiveNotice(notice)
+        case .request:
             break
         }
     }
@@ -219,6 +450,15 @@ public actor DaemonClient {
             continuation.resume(throwing: error)
         }
         eventsContinuation.finish()
+        inputContinuation.finish()
+        senderTask?.cancel()
+        senderTask = nil
+        let terminals = terminalStreams.values
+        terminalStreams.removeAll()
+        currentTerminalStream.removeAll()
+        for stream in terminals {
+            stream.continuation.finish()
+        }
         let streams = agentStreams.values
         agentStreams.removeAll()
         for subscription in streams {

@@ -47,11 +47,18 @@ final class RawClient: @unchecked Sendable {
         return nil
     }
 
-    /// Sends a request and returns its response plus every item that arrived before it.
-    func request(_ request: Request) async throws -> (Response, before: [Item]) {
+    /// Sends a request without waiting for its response (it arrives through `next()`/`collect`).
+    @discardableResult
+    func sendRequest(_ request: Request) async throws -> UInt64 {
         let id = nextID
         nextID += 1
         try await connection.send(Envelope.request(id: id, request).frame())
+        return id
+    }
+
+    /// Sends a request and returns its response plus every item that arrived before it.
+    func request(_ request: Request) async throws -> (Response, before: [Item]) {
+        let id = try await sendRequest(request)
         var before: [Item] = []
         while let item = await next() {
             if case let .response(responseID, response) = item, responseID == id { return (response, before) }
@@ -128,7 +135,7 @@ final class StalledClient: @unchecked Sendable {
         }
     }
 
-    /// Starts reading and returns the notices and response ids seen, up to and including `stopAt`'s notice kind.
+    /// Starts reading and returns the notices and response ids seen, once at least one notice and every id in `responses` has arrived.
     func readUntilNotice(responses: Set<UInt64>) async throws -> (notices: [TerminalNotice], responses: Set<UInt64>) {
         var decoder = FrameDecoder()
         var notices: [TerminalNotice] = [], seen: Set<UInt64> = []
@@ -394,6 +401,120 @@ private struct Rig {
         client.close()
         let hub = rig.f.terminals.hub
         #expect(await TerminalProbe.eventually { hub.subscriberCount(id) == 0 })
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func inputQueuedOnAReplacedStreamStillReachesTheShell() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        // The client keeps typing on stream 1 until the response to its resubscribe arrives: the input follows the request.
+        try await client.sendRequest(.terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 2)))
+        try await client.input("echo VIAOLD\n", stream: 1)
+        let seen = await client.collect(stream: 2, until: "VIAOLD\r\n")
+        #expect(seen.text.hasSuffix("VIAOLD\r\n"))
+        #expect(seen.notices.isEmpty)
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func refusedInputOnAReplacedStreamIsReportedOnTheNewStream() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        _ = try await client.subscribe(id, stream: 2)
+        await rig.f.terminals.setWriterPausedForTesting(id, true)
+        try await client.input(String(repeating: "\n", count: PTYProcess.maxPendingInput + 1), stream: 1)
+        let seen = await client.collect(stream: 2, untilNotice: true)
+        #expect(seen.notices == [TerminalNotice(terminalID: id, streamID: 2, kind: .inputDropped)])
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unsubscribingForgetsReplacedStreams() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        _ = try await client.subscribe(id, stream: 2)
+        let (response, _) = try await client.request(.terminalUnsubscribe(TerminalTarget(terminalID: id)))
+        #expect(response == .accepted)
+        try await client.input("echo GHOST\n", stream: 1)
+        _ = try await client.subscribe(id, stream: 5)
+        try await client.input("echo real\n", stream: 5)
+        let seen = await client.collect(stream: 5, until: "real\r\n")
+        #expect(!seen.text.contains("GHOST"))
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func resubscribingTheSameStreamKeepsInputFlowingWithOneSubscriber() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        let again = try await client.subscribe(id, stream: 1)
+        #expect(again.streamID == 1)
+        try await client.input("echo SAME\n", stream: 1)
+        let seen = await client.collect(stream: 1, until: "SAME\r\n")
+        #expect(seen.text.hasSuffix("SAME\r\n"))
+        #expect(await TerminalProbe.eventually { rig.f.terminals.hub.subscriberCount(id) == 1 })
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func subscribingToAnUnknownTerminalIsNotFoundAndLeavesTheConnectionUsable() async throws {
+        let rig = try await Rig.make()
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(rig.terminal.id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        let (response, _) = try await client.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: TerminalID(host: ManagerFixture.host), streamID: 2)))
+        guard case let .failure(error) = response else { Issue.record("expected failure, got \(response)"); return }
+        #expect(error.code == .notFound)
+        // The existing stream is untouched.
+        try await client.input("echo still\n", stream: 1)
+        let seen = await client.collect(stream: 1, until: "still\r\n")
+        #expect(seen.text.hasSuffix("still\r\n"))
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func afterARefusedFrameLaterInputIsDroppedUntilResubscribe() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        // The writer is paused, so nothing drains between frames: the first frame fits, the second doesn't, and the third
+        // would fit again unless the refusal cuts the stream off.
+        await rig.f.terminals.setWriterPausedForTesting(id, true)
+        try await client.input(String(repeating: "\n", count: 200 * 1024), stream: 1)
+        try await client.input(String(repeating: "\n", count: 100 * 1024), stream: 1)
+        let first = await client.collect(stream: 1, untilNotice: true)
+        #expect(first.notices == [TerminalNotice(terminalID: id, streamID: 1, kind: .inputDropped)])
+        try await client.input("echo TAILMARK\n", stream: 1)
+        try await client.input("echo TAILMARK2\n", stream: 1)
+
+        // A resubscribe lifts the latch (the queue's `echo`s were never sent).
+        _ = try await client.subscribe(id, stream: 2)
+        await rig.f.terminals.setWriterPausedForTesting(id, false)
+        try await client.input("echo AFTER\n", stream: 2)
+        let seen = await client.collect(stream: 2, until: "AFTER\r\n")
+        #expect(!seen.text.contains("TAILMARK"))
+        #expect(seen.notices.isEmpty, "one notice per latch, not per frame")
+        client.close()
         await rig.teardown()
     }
 }

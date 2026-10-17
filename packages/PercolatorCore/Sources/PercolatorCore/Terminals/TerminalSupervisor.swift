@@ -351,6 +351,8 @@ actor TerminalSupervisor: TerminalAttaching {
 extension TerminalSupervisor {
     func setAfterPersistForTesting(_ hook: (@Sendable () async -> Void)?) { afterPersist = hook }
     func flushForTesting() { flushDirty() }
+    /// Pauses or resumes the terminal's PTY writer, so its input queue can't drain between frames.
+    func setWriterPausedForTesting(_ id: TerminalID, _ paused: Bool) { entries[id]?.process?.setWriterPaused(paused) }
     func setAfterRestoreQueuedForTesting(_ hook: (@Sendable () async -> Void)?) { afterRestoreQueued = hook }
     func setAfterClosingForTesting(_ hook: (@Sendable () async -> Void)?) { afterClosing = hook }
 }

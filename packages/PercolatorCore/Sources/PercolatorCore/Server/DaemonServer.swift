@@ -14,6 +14,8 @@ public final class DaemonServer: @unchecked Sendable {
     /// bounded buffer, so a client pipelining past ~maxInFlightRequests + frame capacity is disconnected
     /// (receiveBufferOverflow) rather than slowed.
     static let maxInFlightRequests = 32
+    /// How many replaced stream IDs per terminal still route input (see `serve`).
+    static let maxRetiredPerTerminal = 3
 
     private let socketPath: URL
     private let handler: any RequestHandling
@@ -163,6 +165,13 @@ public final class DaemonServer: @unchecked Sendable {
         // Keyed by the client's stream ID. A finished forwarder (its terminal ended) stays until replaced or unsubscribed,
         // so input for it is still answered with `inputDropped`.
         var terminalStreams: [UInt32: (terminal: TerminalID, task: Task<Void, Never>)] = [:]
+        // Stream IDs a resubscribe replaced, oldest first. A client's queued input can still carry the old ID after the
+        // resubscribe (it switches only when the response arrives), so it keeps reaching the terminal instead of vanishing.
+        // At most `maxRetiredPerTerminal` per terminal; dropped on unsubscribe and with the connection.
+        var retired: [(stream: UInt32, terminal: TerminalID)] = []
+        // Terminals whose input a refused write has cut off: once one frame is refused, every later frame is dropped until
+        // the client resubscribes or unsubscribes, so a split paste can't reach the shell with a chunk missing from the middle.
+        var latched: Set<TerminalID> = []
         var welcomed = false
         defer {
             forwarding?.cancel()
@@ -178,9 +187,22 @@ public final class DaemonServer: @unchecked Sendable {
                     if frame.kind == .data {
                         // Input stays in this loop so it is serial and ordered; `write` only queues, so it can't stall reads.
                         // A client flooding input is disconnected by the receive-buffer bound, not slowed.
-                        guard welcomed, let input = TerminalData(frame: frame), let stream = terminalStreams[input.streamID], let terminals else { continue }
-                        if !(await terminals.write(input.bytes, to: stream.terminal)) {
-                            let notice = TerminalNotice(terminalID: stream.terminal, streamID: input.streamID, kind: .inputDropped)
+                        guard welcomed, let input = TerminalData(frame: frame), let terminals else { continue }
+                        let terminal: TerminalID
+                        var current = input.streamID
+                        if let stream = terminalStreams[input.streamID] {
+                            terminal = stream.terminal
+                        } else if let old = retired.first(where: { $0.stream == input.streamID }) {
+                            terminal = old.terminal
+                            // Notices name the stream the client now listens on.
+                            if let newer = terminalStreams.first(where: { $0.value.terminal == terminal }) { current = newer.key }
+                        } else {
+                            continue
+                        }
+                        guard !latched.contains(terminal) else { continue }
+                        if !(await terminals.write(input.bytes, to: terminal)) {
+                            latched.insert(terminal)
+                            let notice = TerminalNotice(terminalID: terminal, streamID: current, kind: .inputDropped)
                             try await connection.send(Envelope.terminalNotice(notice).frame())
                         }
                         continue
@@ -292,6 +314,15 @@ public final class DaemonServer: @unchecked Sendable {
                         // of their frames could land after it. They are replaced only once the new attach succeeded.
                         let replaced = terminalStreams.filter { $0.key == target.streamID || $0.value.terminal == target.terminalID }
                         for key in replaced.keys { terminalStreams[key] = nil }
+                        latched.remove(target.terminalID)
+                        retired.removeAll { $0.stream == target.streamID }
+                        for key in replaced.keys.sorted() where key != target.streamID {
+                            retired.append((key, target.terminalID))
+                            if retired.filter({ $0.terminal == target.terminalID }).count > Self.maxRetiredPerTerminal,
+                               let oldest = retired.firstIndex(where: { $0.terminal == target.terminalID }) {
+                                retired.remove(at: oldest)
+                            }
+                        }
                         for stream in replaced.values { stream.task.cancel() }
                         for stream in replaced.values { await stream.task.value }
                         let subscription = TerminalSubscription(
@@ -313,6 +344,8 @@ public final class DaemonServer: @unchecked Sendable {
                     case .terminalUnsubscribe(let target):
                         let removed = terminalStreams.filter { $0.value.terminal == target.terminalID }
                         for key in removed.keys { terminalStreams[key] = nil }
+                        retired.removeAll { $0.terminal == target.terminalID }
+                        latched.remove(target.terminalID)
                         for stream in removed.values { stream.task.cancel() }
                         for stream in removed.values { await stream.task.value }
                         try await send(.accepted, id: id, on: connection)

@@ -52,6 +52,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.createSession(params))
             case .sessionArchive(let params):
                 return .session(try await manager.archiveSession(params))
+            case .layoutApply:
+                return .failure(ProtocolError(code: .internalError, message: "layout.apply is not implemented"))
             case .agentPrompt(let params):
                 try await manager.prompt(params)
                 return .accepted

@@ -85,6 +85,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var terminals: [TerminalInfo]
     public var createdAt: Date
     public var lastActivityAt: Date
+    /// Nil until the first layout change; read it through `effectiveLayout`.
+    public var layout: SessionLayout?
 
     public init(
         id: SessionID,
@@ -95,7 +97,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         agents: [Agent],
         terminals: [TerminalInfo] = [],
         createdAt: Date,
-        lastActivityAt: Date
+        lastActivityAt: Date,
+        layout: SessionLayout? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -106,10 +109,11 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.terminals = terminals
         self.createdAt = createdAt
         self.lastActivityAt = lastActivityAt
+        self.layout = layout
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt
+        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -124,5 +128,11 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         terminals = try container.decodeIfPresent([TerminalInfo].self, forKey: .terminals) ?? []
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         lastActivityAt = try container.decode(Date.self, forKey: .lastActivityAt)
+        layout = try container.decodeIfPresent(SessionLayout.self, forKey: .layout)
     }
+}
+
+extension Session {
+    /// The stored layout, or the default arrangement until one has been stored.
+    public var effectiveLayout: SessionLayout { layout ?? .default(for: self) }
 }

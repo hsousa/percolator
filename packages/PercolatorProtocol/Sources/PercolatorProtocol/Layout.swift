@@ -1,0 +1,214 @@
+import Foundation
+
+/// Where a surface (a tab's content) is shown. Semantic placements: a client maps them to its own idiom (iOS
+/// may show `bottom` and `side` in a menu or sheet).
+public enum LayoutRegion: String, Codable, Hashable, Sendable, CaseIterable {
+    case main, bottom, side
+
+    /// Tolerant: a region from a newer peer decodes as `.main`.
+    public init(from decoder: any Decoder) throws {
+        self = LayoutRegion(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .main
+    }
+}
+
+/// A typed tab. The set of kinds grows (simulator, browser, …): a kind this peer doesn't know is kept, not dropped, so an
+/// older client never erases a newer client's tab.
+public enum Surface: Hashable, Sendable {
+    case agent(AgentID)
+    case diff
+    case terminal(TerminalID)
+    case unknown(kind: String, id: String?)
+}
+
+extension Surface: Identifiable {
+    public var id: String {
+        switch self {
+        case .agent(let id): "agent:\(id)"
+        case .diff: "diff"
+        case .terminal(let id): "terminal:\(id)"
+        case .unknown(let kind, let id): "unknown:\(kind):\(id ?? "")"
+        }
+    }
+}
+
+extension Surface: Codable {
+    private enum CodingKeys: String, CodingKey { case kind, id }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        let rawID = try container.decodeIfPresent(String.self, forKey: .id)
+        switch kind {
+        case "agent":
+            if let rawID, let id = AgentID(string: rawID) { self = .agent(id) } else { self = .unknown(kind: kind, id: rawID) }
+        case "diff":
+            self = .diff
+        case "terminal":
+            if let rawID, let id = TerminalID(string: rawID) { self = .terminal(id) } else { self = .unknown(kind: kind, id: rawID) }
+        default:
+            self = .unknown(kind: kind, id: rawID)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .agent(let id):
+            try container.encode("agent", forKey: .kind)
+            try container.encode(id, forKey: .id)
+        case .diff:
+            try container.encode("diff", forKey: .kind)
+        case .terminal(let id):
+            try container.encode("terminal", forKey: .kind)
+            try container.encode(id, forKey: .id)
+        case .unknown(let kind, let id):
+            try container.encode(kind, forKey: .kind)
+            try container.encodeIfPresent(id, forKey: .id)
+        }
+    }
+}
+
+/// A session's open tabs per region, region sizes (fractions of the available height or width) and collapsed flags.
+/// The daemon persists it and changes it only through `LayoutOp`. Tab *selection*, window frames and inspector
+/// visibility are per client and not part of it.
+public struct SessionLayout: Codable, Hashable, Sendable {
+    public static let fractionRange: ClosedRange<Double> = 0.1 ... 0.8
+    public static let defaultBottomFraction = 0.3
+    public static let defaultSideFraction = 0.3
+
+    public var main: [Surface]
+    public var bottom: [Surface]
+    public var side: [Surface]
+    /// Share of the detail area's height the bottom panel takes.
+    public var bottomFraction: Double
+    /// Share of the window's width the side region (inspector) takes.
+    public var sideFraction: Double
+    public var bottomCollapsed: Bool
+    public var sideCollapsed: Bool
+
+    public init(
+        main: [Surface] = [], bottom: [Surface] = [], side: [Surface] = [],
+        bottomFraction: Double = SessionLayout.defaultBottomFraction, sideFraction: Double = SessionLayout.defaultSideFraction,
+        bottomCollapsed: Bool = false, sideCollapsed: Bool = true
+    ) {
+        self.main = main
+        self.bottom = bottom
+        self.side = side
+        self.bottomFraction = bottomFraction
+        self.sideFraction = sideFraction
+        self.bottomCollapsed = bottomCollapsed
+        self.sideCollapsed = sideCollapsed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case main, bottom, side, bottomFraction, sideFraction, bottomCollapsed, sideCollapsed
+    }
+
+    /// Tolerant: every field is optional on the wire and falls back to its default.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        main = try container.decodeIfPresent([Surface].self, forKey: .main) ?? []
+        bottom = try container.decodeIfPresent([Surface].self, forKey: .bottom) ?? []
+        side = try container.decodeIfPresent([Surface].self, forKey: .side) ?? []
+        bottomFraction = try container.decodeIfPresent(Double.self, forKey: .bottomFraction) ?? Self.defaultBottomFraction
+        sideFraction = try container.decodeIfPresent(Double.self, forKey: .sideFraction) ?? Self.defaultSideFraction
+        bottomCollapsed = try container.decodeIfPresent(Bool.self, forKey: .bottomCollapsed) ?? false
+        sideCollapsed = try container.decodeIfPresent(Bool.self, forKey: .sideCollapsed) ?? true
+    }
+
+    /// What a session shows before anyone has changed its layout: agents in main, terminals in the bottom panel.
+    /// A pure function of the session, so every client derives the same arrangement.
+    public static func `default`(for session: Session) -> SessionLayout {
+        SessionLayout(
+            main: session.agents.map { .agent($0.id) },
+            bottom: session.terminals.map { .terminal($0.id) },
+            bottomCollapsed: session.terminals.isEmpty
+        )
+    }
+
+    public func surfaces(in region: LayoutRegion) -> [Surface] {
+        switch region {
+        case .main: main
+        case .bottom: bottom
+        case .side: side
+        }
+    }
+
+    public mutating func setSurfaces(_ surfaces: [Surface], in region: LayoutRegion) {
+        switch region {
+        case .main: main = surfaces
+        case .bottom: bottom = surfaces
+        case .side: side = surfaces
+        }
+    }
+
+    public func region(of surface: Surface) -> LayoutRegion? {
+        LayoutRegion.allCases.first { surfaces(in: $0).contains(surface) }
+    }
+
+    /// Nil for `.main`, which takes whatever the other regions leave.
+    public func fraction(of region: LayoutRegion) -> Double? {
+        switch region {
+        case .main: nil
+        case .bottom: bottomFraction
+        case .side: sideFraction
+        }
+    }
+
+    public func isCollapsed(_ region: LayoutRegion) -> Bool {
+        switch region {
+        case .main: false
+        case .bottom: bottomCollapsed
+        case .side: sideCollapsed
+        }
+    }
+
+    /// This layout after the session changed from `old` to `new`: tabs for agents and terminals that no longer exist are
+    /// dropped, and ones that appeared (and that the layout doesn't already place) are appended to their default region.
+    /// Surfaces of other kinds are kept as they are.
+    public func reconciled(from old: Session, to new: Session) -> SessionLayout {
+        var result = self
+        let liveAgents = Set(new.agents.map(\.id))
+        let liveTerminals = Set(new.terminals.map(\.id))
+        for region in LayoutRegion.allCases {
+            result.setSurfaces(result.surfaces(in: region).filter { surface in
+                switch surface {
+                case .agent(let id): liveAgents.contains(id)
+                case .terminal(let id): liveTerminals.contains(id)
+                case .diff, .unknown: true
+                }
+            }, in: region)
+        }
+        let knownAgents = Set(old.agents.map(\.id))
+        for agent in new.agents where !knownAgents.contains(agent.id) && result.region(of: .agent(agent.id)) == nil {
+            result.main.append(.agent(agent.id))
+        }
+        let knownTerminals = Set(old.terminals.map(\.id))
+        for terminal in new.terminals where !knownTerminals.contains(terminal.id) && result.region(of: .terminal(terminal.id)) == nil {
+            result.bottom.append(.terminal(terminal.id))
+        }
+        return result
+    }
+}
+
+/// One change to a session's layout. The daemon validates and applies it, then publishes the session.
+public enum LayoutOp: Codable, Hashable, Sendable {
+    /// Opens `surface` in `region` (at `at`, or at the end). Moves it if it is already open elsewhere.
+    case openTab(Surface, in: LayoutRegion, at: Int?)
+    case closeTab(Surface)
+    case moveTab(Surface, to: LayoutRegion, at: Int?)
+    /// Sets a region's size as a fraction (clamped to `SessionLayout.fractionRange`). Not valid for `.main`.
+    case setFraction(LayoutRegion, Double)
+    /// Not valid for `.main`.
+    case setCollapsed(LayoutRegion, Bool)
+}
+
+public struct LayoutApplyParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var op: LayoutOp
+
+    public init(sessionID: SessionID, op: LayoutOp) {
+        self.sessionID = sessionID
+        self.op = op
+    }
+}

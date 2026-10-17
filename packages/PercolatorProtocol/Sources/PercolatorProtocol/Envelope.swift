@@ -7,6 +7,7 @@ public enum Request: Sendable, Equatable {
     case projectSetTrust(SetTrustParams)
     case sessionCreate(SessionCreateParams)
     case sessionArchive(SessionArchiveParams)
+    case layoutApply(LayoutApplyParams)
     case agentPrompt(AgentPromptParams)
     case agentInterrupt(AgentTarget)
     case agentRespond(AgentRespondParams)
@@ -27,6 +28,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetTrust: "project.setTrust"
         case .sessionCreate: "session.create"
         case .sessionArchive: "session.archive"
+        case .layoutApply: "layout.apply"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -49,6 +51,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionArchive(let params): try container.encode(params, forKey: key)
+        case .layoutApply(let params): try container.encode(params, forKey: key)
         case .agentPrompt(let params): try container.encode(params, forKey: key)
         case .agentInterrupt(let params): try container.encode(params, forKey: key)
         case .agentRespond(let params): try container.encode(params, forKey: key)
@@ -71,6 +74,7 @@ public enum Request: Sendable, Equatable {
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
+        case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
         case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))

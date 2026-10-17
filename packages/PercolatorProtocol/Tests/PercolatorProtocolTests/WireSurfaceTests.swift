@@ -24,6 +24,7 @@ import Testing
         case .projectSetTrust: "project.setTrust"
         case .sessionCreate: "session.create"
         case .sessionArchive: "session.archive"
+        case .layoutApply: "layout.apply"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -79,6 +80,7 @@ import Testing
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false)),
+            .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
             .agentPrompt(AgentPromptParams(agentID: agent, text: "")),
             .agentInterrupt(target),
             .agentRespond(AgentRespondParams(agentID: agent, requestID: "r", decision: .allow)),
@@ -130,30 +132,36 @@ import Testing
         4: ["hello", "project.add", "project.trust", "project.setTrust", "session.create", "session.archive", "agent.prompt",
             "agent.interrupt", "agent.respond", "agent.subscribe", "agent.unsubscribe", "terminal.open", "terminal.close",
             "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe"],
+        5: ["hello", "project.add", "project.trust", "project.setTrust", "session.create", "session.archive", "layout.apply",
+            "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe", "agent.unsubscribe", "terminal.open",
+            "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe"],
     ]
     static let responseSurfaces: [Int: [String]] = [
         1: ["welcome", "project", "session", "accepted", "failure"],
         2: ["welcome", "project", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
         3: ["welcome", "project", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
         4: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
+        5: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
         2: ["project.upserted", "session.upserted"],
         3: ["project.upserted", "session.upserted"],
         4: ["project.upserted", "session.upserted"],
+        5: ["project.upserted", "session.upserted"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
         2: ["req", "res", "evt", "stream", "tnote"],
         3: ["req", "res", "evt", "stream", "tnote"],
         4: ["req", "res", "evt", "stream", "tnote"],
+        5: ["req", "res", "evt", "stream", "tnote"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12]
+    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12]
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
-    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
+    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
 
     @Test func currentVersionMatchesItsPinnedRequests() {
         #expect(Self.requestSurfaces[ProtocolVersion.current] == Self.allRequests().map(Self.method))

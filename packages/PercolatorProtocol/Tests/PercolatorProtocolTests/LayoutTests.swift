@@ -1,0 +1,138 @@
+import Foundation
+import Testing
+@testable import PercolatorProtocol
+
+@Suite struct LayoutTests {
+    static let host = HostID(rawValue: "h")
+    static let agent = AgentID(host: host, local: "a")
+    static let terminalA = TerminalID(host: host, local: "t1")
+    static let terminalB = TerminalID(host: host, local: "t2")
+
+    static func info(_ id: TerminalID) -> TerminalInfo {
+        TerminalInfo(id: id, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
+    }
+
+    static func session(terminals: [TerminalID] = [], agents: [AgentID] = [agent], layout: SessionLayout? = nil) -> Session {
+        Session(
+            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n", workspace: .root,
+            status: .idle, agents: agents.map { Agent(id: $0, claudeSessionID: nil, previousClaudeSessionIDs: []) },
+            terminals: terminals.map(info), createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0),
+            layout: layout
+        )
+    }
+
+    private func roundTrip<T: Codable & Equatable>(_ value: T) throws -> T {
+        try PercolatorJSON.decoder().decode(T.self, from: PercolatorJSON.encoder().encode(value))
+    }
+
+    @Test func knownSurfacesRoundTrip() throws {
+        for surface in [Surface.agent(Self.agent), .diff, .terminal(Self.terminalA)] {
+            #expect(try roundTrip(surface) == surface)
+        }
+    }
+
+    @Test func unknownSurfaceKindsSurviveARoundTrip() throws {
+        let json = Data(#"{"id":"x","kind":"simulator"}"#.utf8)
+        let surface = try PercolatorJSON.decoder().decode(Surface.self, from: json)
+        #expect(surface == .unknown(kind: "simulator", id: "x"))
+        let encoded = try #require(String(data: PercolatorJSON.encoder().encode(surface), encoding: .utf8))
+        #expect(encoded == #"{"id":"x","kind":"simulator"}"#)
+    }
+
+    @Test func aKnownKindWithoutAUsableIDDecodesAsUnknownInsteadOfFailingTheLayout() throws {
+        let surface = try PercolatorJSON.decoder().decode(Surface.self, from: Data(#"{"kind":"agent"}"#.utf8))
+        #expect(surface == .unknown(kind: "agent", id: nil))
+    }
+
+    @Test func surfaceIDsAreStableAndDistinct() {
+        let ids = [Surface.agent(Self.agent), .diff, .terminal(Self.terminalA), .terminal(Self.terminalB), .unknown(kind: "simulator", id: "x")].map(\.id)
+        #expect(Set(ids).count == 5)
+        #expect(Surface.diff.id == "diff")
+        #expect(Surface.terminal(Self.terminalA).id == "terminal:h:t1")
+    }
+
+    @Test func aLayoutMissingEveryFieldDecodesAsDefaults() throws {
+        let layout = try PercolatorJSON.decoder().decode(SessionLayout.self, from: Data("{}".utf8))
+        #expect(layout == SessionLayout())
+        #expect(layout.bottomFraction == 0.3)
+        #expect(layout.sideCollapsed)
+        #expect(!layout.bottomCollapsed)
+    }
+
+    @Test func aRegionFromANewerPeerDecodesAsMain() throws {
+        let region = try PercolatorJSON.decoder().decode(LayoutRegion.self, from: Data(#""floating""#.utf8))
+        #expect(region == .main)
+    }
+
+    @Test func theDefaultLayoutPutsAgentsInMainAndTerminalsInBottom() {
+        let layout = SessionLayout.default(for: Self.session(terminals: [Self.terminalA]))
+        #expect(layout.main == [.agent(Self.agent)])
+        #expect(layout.bottom == [.terminal(Self.terminalA)])
+        #expect(layout.side.isEmpty)
+        #expect(!layout.bottomCollapsed)
+        #expect(SessionLayout.default(for: Self.session()).bottomCollapsed)
+    }
+
+    @Test func reconcilingDropsGoneSurfacesAndAppendsNewOnesToTheirDefaultRegion() {
+        let old = Self.session(terminals: [Self.terminalA])
+        let new = Self.session(terminals: [Self.terminalB])
+        let layout = SessionLayout(main: [.agent(Self.agent), .diff], bottom: [.terminal(Self.terminalA)], side: [.unknown(kind: "simulator", id: nil)])
+        let result = layout.reconciled(from: old, to: new)
+        #expect(result.main == [.agent(Self.agent), .diff])
+        #expect(result.bottom == [.terminal(Self.terminalB)])
+        #expect(result.side == [.unknown(kind: "simulator", id: nil)])
+    }
+
+    @Test func reconcilingDoesNotMoveATerminalTheUserAlreadyPlaced() {
+        let old = Self.session()
+        let new = Self.session(terminals: [Self.terminalA])
+        let layout = SessionLayout(main: [.terminal(Self.terminalA)])
+        let result = layout.reconciled(from: old, to: new)
+        #expect(result.main == [.terminal(Self.terminalA)])
+        #expect(result.bottom.isEmpty)
+    }
+
+    @Test func regionLookupsAndAccessors() {
+        var layout = SessionLayout(main: [.diff], bottom: [.terminal(Self.terminalA)])
+        #expect(layout.region(of: .diff) == .main)
+        #expect(layout.region(of: .terminal(Self.terminalA)) == .bottom)
+        #expect(layout.region(of: .terminal(Self.terminalB)) == nil)
+        layout.setSurfaces([.diff], in: .side)
+        #expect(layout.surfaces(in: .side) == [.diff])
+        #expect(layout.fraction(of: .main) == nil)
+        #expect(layout.fraction(of: .bottom) == 0.3)
+        #expect(!layout.isCollapsed(.main))
+        #expect(layout.isCollapsed(.side))
+    }
+
+    @Test func layoutOpsRoundTrip() throws {
+        let ops: [LayoutOp] = [
+            .openTab(.diff, in: .main, at: nil), .openTab(.terminal(Self.terminalA), in: .bottom, at: 0), .closeTab(.diff),
+            .moveTab(.diff, to: .side, at: 1), .setFraction(.bottom, 0.4), .setCollapsed(.side, false),
+        ]
+        for op in ops { #expect(try roundTrip(op) == op) }
+    }
+
+    @Test func layoutApplyIsAnOrdinaryRequestOnTheWire() throws {
+        let params = LayoutApplyParams(sessionID: Self.session().id, op: .closeTab(.diff))
+        let envelope = Envelope.request(id: 7, .layoutApply(params))
+        #expect(try Envelope(frame: envelope.frame()) == envelope)
+        #expect(Request.layoutApply(params).method == "layout.apply")
+    }
+
+    @Test func aSessionWithoutALayoutDecodesAndGetsTheDefault() throws {
+        let session = Self.session(terminals: [Self.terminalA])
+        var object = try #require(try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(session)) as? [String: Any])
+        #expect(object["layout"] == nil)
+        let decoded = try PercolatorJSON.decoder().decode(Session.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(decoded.layout == nil)
+        #expect(decoded.effectiveLayout == SessionLayout.default(for: decoded))
+    }
+
+    @Test func aStoredLayoutWinsOverTheDefault() throws {
+        let stored = SessionLayout(main: [.diff])
+        let session = Self.session(layout: stored)
+        #expect(session.effectiveLayout == stored)
+        #expect(try roundTrip(session) == session)
+    }
+}

@@ -2,6 +2,12 @@ import Foundation
 import os
 import PercolatorProtocol
 
+/// Supplies terminal streams for `terminal.subscribe` and takes input; implemented by `TerminalSupervisor`.
+protocol TerminalAttaching: Sendable {
+    func attach(_ id: TerminalID) async throws -> TerminalAttachment
+    func write(_ bytes: Data, to id: TerminalID) async -> Bool
+}
+
 /// What a client gets when it attaches: the terminal's state, size, replay of the scrollback and a subscriber for
 /// every later byte. `detach` stops the subscription and is safe to call more than once.
 struct TerminalAttachment: Sendable {
@@ -18,7 +24,7 @@ struct TerminalAttachment: Sendable {
 /// Owns every terminal's `PTYProcess`: opens them in a session's workspace, keeps the session's `terminals` in step
 /// with what the processes do, and stops them on close, archive and shutdown.
 /// Output goes to `hub`; session state goes through `StateStore`, which alone publishes state events.
-actor TerminalSupervisor {
+actor TerminalSupervisor: TerminalAttaching {
     typealias EnvironmentProvider = @Sendable () async -> [String: String]
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "terminals")
@@ -39,6 +45,7 @@ actor TerminalSupervisor {
     private let shell: URL
     private let registry: ProcessGroupRegistry
     private let scrollbackCapacity: Int
+    private let subscriberPendingLimit: Int
     private let now: @Sendable () -> Date
     private var entries: [TerminalID: Entry] = [:]
     private var shuttingDown = false
@@ -52,6 +59,7 @@ actor TerminalSupervisor {
         shell: URL = URL(filePath: ShellEnvironment.loginShell()),
         registry: ProcessGroupRegistry = .shared,
         scrollbackCapacity: Int = TerminalOutputHub.defaultScrollbackCapacity,
+        subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.store = store
@@ -60,6 +68,7 @@ actor TerminalSupervisor {
         self.shell = shell
         self.registry = registry
         self.scrollbackCapacity = scrollbackCapacity
+        self.subscriberPendingLimit = subscriberPendingLimit
         self.now = now
     }
 
@@ -283,7 +292,7 @@ actor TerminalSupervisor {
     }
 
     func attach(_ id: TerminalID) throws -> TerminalAttachment {
-        guard let entry = entries[id], !entry.closing, let replay = hub.subscribe(id) else { throw Self.noSuchTerminal(id) }
+        guard let entry = entries[id], !entry.closing, let replay = hub.subscribe(id, pendingLimit: subscriberPendingLimit) else { throw Self.noSuchTerminal(id) }
         let hub = hub, subscriber = replay.subscriber
         return TerminalAttachment(
             info: entry.info, cols: entry.size.cols, rows: entry.size.rows,

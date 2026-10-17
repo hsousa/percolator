@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 @Suite struct RequestHandlerTests {
     func handler(_ f: ManagerFixture) -> RequestHandler {
-        RequestHandler(manager: f.manager, store: f.store, agents: f.agents, hostID: ManagerFixture.host, daemonVersion: "test")
+        RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
     }
 
     @Test func helloReturnsWelcomeWithSnapshot() async throws {
@@ -72,5 +72,46 @@ import PercolatorProtocol
         }
         #expect(noAgent.code == .notFound)
         await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func routesTerminalRequests() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let h = handler(f)
+        var events = f.hub.subscribe().makeAsyncIterator()
+        guard case let .terminal(info) = await h.handle(.terminalOpen(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))) else {
+            Issue.record("expected terminal"); return
+        }
+        var published = false
+        while let event = await events.next() {
+            if case let .sessionUpserted(upserted) = event.event, upserted.terminals.contains(where: { $0.id == info.id }) { published = true; break }
+        }
+        #expect(published)
+        #expect(await h.handle(.terminalResize(TerminalResizeParams(terminalID: info.id, cols: 100, rows: 40))) == .accepted)
+        guard case let .failure(subscribe) = await h.handle(.terminalSubscribe(TerminalSubscribeParams(terminalID: info.id, streamID: 1))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(subscribe.code == .invalidRequest)
+        guard case .failure = await h.handle(.terminalUnsubscribe(TerminalTarget(terminalID: info.id))) else { Issue.record("expected failure"); return }
+        #expect(await h.handle(.terminalClose(TerminalTarget(terminalID: info.id))) == .accepted)
+        guard case let .failure(gone) = await h.handle(.terminalClose(TerminalTarget(terminalID: info.id))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(gone.code == .notFound)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func terminalOpenOnAnArchivedSessionFails() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let h = handler(f)
+        _ = await h.handle(.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false)))
+        guard case let .failure(error) = await h.handle(.terminalOpen(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.code == .invalidRequest)
     }
 }

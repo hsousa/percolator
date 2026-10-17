@@ -19,17 +19,20 @@ public final class DaemonServer: @unchecked Sendable {
     private let handler: any RequestHandling
     private let hub: EventHub
     private let conversations: (any ConversationSubscribing)?
+    private let terminals: (any TerminalAttaching)?
     private let queue = DispatchQueue(label: "percolator.daemon-server")
     private let lock = NSLock()
     private var listener: NWListener?
     private var stopped = false
     private var connections: [UUID: (connection: FramedConnection, task: Task<Void, Never>)] = [:]
 
-    public init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil) {
+    /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
+    init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil) {
         self.socketPath = socketPath
         self.handler = handler
         self.hub = hub
         self.conversations = conversations
+        self.terminals = terminals
     }
 
     public func start() async throws {
@@ -95,8 +98,8 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, weak self] in
-                await Self.serve(framed, handler: handler, hub: hub, conversations: conversations)
+            let task = Task { [handler, hub, conversations, terminals, weak self] in
+                await Self.serve(framed, handler: handler, hub: hub, conversations: conversations, terminals: terminals)
                 self?.lock.withLock { _ = self?.connections.removeValue(forKey: id) }
             }
             connections[id] = (framed, task)
@@ -116,10 +119,39 @@ public final class DaemonServer: @unchecked Sendable {
         try await connection.send(frame)
     }
 
+    /// Feeds one terminal stream to the client: the replay as contiguous data frames, then live output, then the end
+    /// notice. Always detaches. A transport failure drops the connection; a slow consumer only loses its own stream
+    /// (the hub ends it with an `.overflow` notice).
+    static func forward(_ attachment: TerminalAttachment, terminal: TerminalID, streamID: UInt32, on connection: FramedConnection) async {
+        defer { attachment.detach() }
+        do {
+            var offset = attachment.replayStart
+            var rest = attachment.replay[...]
+            while !rest.isEmpty {
+                try Task.checkCancellation()
+                let chunk = rest.prefix(TerminalData.maxChunk)
+                try await connection.send(TerminalData(streamID: streamID, offset: offset, bytes: Data(chunk)).frame())
+                offset += UInt64(chunk.count)
+                rest = rest.dropFirst(chunk.count)
+            }
+            try await attachment.subscriber.drain { delivery in
+                switch delivery {
+                case let .bytes(start, data):
+                    try await connection.send(TerminalData(streamID: streamID, offset: start, bytes: data).frame())
+                case let .ended(kind):
+                    try await connection.send(Envelope.terminalNotice(TerminalNotice(terminalID: terminal, streamID: streamID, kind: kind)).frame())
+                }
+            }
+        } catch {
+            // Cancellation (replaced, unsubscribed, teardown) is not a transport failure.
+            if !Task.isCancelled { connection.cancel() }
+        }
+    }
+
     /// `hello`, `agent.subscribe` and `agent.unsubscribe` are handled inline in the connection loop because the
     /// event feed and conversation subscriptions belong to the connection.
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
-    static func serve(_ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?) async {
+    static func serve(_ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?, terminals: (any TerminalAttaching)? = nil) async {
         do {
             try await connection.start()
         } catch {
@@ -128,16 +160,31 @@ public final class DaemonServer: @unchecked Sendable {
         }
         var forwarding: Task<Void, Never>?
         var streams: [AgentID: Task<Void, Never>] = [:]
+        // Keyed by the client's stream ID. A finished forwarder (its terminal ended) stays until replaced or unsubscribed,
+        // so input for it is still answered with `inputDropped`.
+        var terminalStreams: [UInt32: (terminal: TerminalID, task: Task<Void, Never>)] = [:]
         var welcomed = false
         defer {
             forwarding?.cancel()
             for task in streams.values { task.cancel() }
+            // Each forwarder detaches its subscriber as it exits.
+            for stream in terminalStreams.values { stream.task.cancel() }
             connection.cancel()
         }
         await withTaskGroup(of: Void.self) { group in
             var inFlight = 0
             do {
                 for try await frame in connection.frames {
+                    if frame.kind == .data {
+                        // Input stays in this loop so it is serial and ordered; `write` only queues, so it can't stall reads.
+                        // A client flooding input is disconnected by the receive-buffer bound, not slowed.
+                        guard welcomed, let input = TerminalData(frame: frame), let stream = terminalStreams[input.streamID], let terminals else { continue }
+                        if !(await terminals.write(input.bytes, to: stream.terminal)) {
+                            let notice = TerminalNotice(terminalID: stream.terminal, streamID: input.streamID, kind: .inputDropped)
+                            try await connection.send(Envelope.terminalNotice(notice).frame())
+                        }
+                        continue
+                    }
                     guard frame.kind == .control else { continue }
                     let envelope: Envelope
                     do {
@@ -222,6 +269,52 @@ public final class DaemonServer: @unchecked Sendable {
                             old.cancel()
                             await old.value
                         }
+                        try await send(.accepted, id: id, on: connection)
+                        continue
+                    case .terminalSubscribe(let target):
+                        guard let terminals else {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "Terminals aren't available")), id: id, on: connection)
+                            continue
+                        }
+                        if let bound = terminalStreams[target.streamID], bound.terminal != target.terminalID {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "Stream \(target.streamID) is in use by another terminal")), id: id, on: connection)
+                            continue
+                        }
+                        let attachment: TerminalAttachment
+                        do {
+                            attachment = try await terminals.attach(target.terminalID)
+                        } catch {
+                            let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
+                            try await send(.failure(failure), id: id, on: connection)
+                            continue
+                        }
+                        // Replaced streams must be fully done (no send in flight) before the new response goes out, or one
+                        // of their frames could land after it. They are replaced only once the new attach succeeded.
+                        let replaced = terminalStreams.filter { $0.key == target.streamID || $0.value.terminal == target.terminalID }
+                        for key in replaced.keys { terminalStreams[key] = nil }
+                        for stream in replaced.values { stream.task.cancel() }
+                        for stream in replaced.values { await stream.task.value }
+                        let subscription = TerminalSubscription(
+                            terminalID: target.terminalID, streamID: target.streamID,
+                            replayStart: attachment.replayStart, replayEnd: attachment.replayEnd,
+                            cols: attachment.cols, rows: attachment.rows, info: attachment.info
+                        )
+                        do {
+                            try await send(.terminalStream(subscription), id: id, on: connection)
+                        } catch {
+                            attachment.detach()
+                            throw error
+                        }
+                        // The response goes out before forwarding starts, so it always precedes the stream's frames.
+                        terminalStreams[target.streamID] = (target.terminalID, Task {
+                            await forward(attachment, terminal: target.terminalID, streamID: target.streamID, on: connection)
+                        })
+                        continue
+                    case .terminalUnsubscribe(let target):
+                        let removed = terminalStreams.filter { $0.value.terminal == target.terminalID }
+                        for key in removed.keys { terminalStreams[key] = nil }
+                        for stream in removed.values { stream.task.cancel() }
+                        for stream in removed.values { await stream.task.value }
                         try await send(.accepted, id: id, on: connection)
                         continue
                     default:

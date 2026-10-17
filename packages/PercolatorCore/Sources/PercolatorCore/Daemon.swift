@@ -76,7 +76,7 @@ public final class Daemon: Sendable {
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: environment ?? { await shell.environment() }
         )
-        // Wired to requests, archive and shutdown in Tasks 7 and 9.
+        // Archive and shutdown are wired in Task 9.
         let terminals = TerminalSupervisor(
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
@@ -86,13 +86,13 @@ public final class Daemon: Sendable {
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, paths: paths, hostID: hostID
         )
-        let handler = RequestHandler(manager: manager, store: store, agents: agents, hostID: hostID, daemonVersion: version)
+        let handler = RequestHandler(manager: manager, store: store, agents: agents, terminals: terminals, hostID: hostID, daemonVersion: version)
         self.instanceLock = instanceLock
         self.paths = paths
         self.hostID = hostID
         self.manager = manager
         self.agents = agents
-        self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub, conversations: agents)
+        self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals)
     }
 
     public func start() async throws {

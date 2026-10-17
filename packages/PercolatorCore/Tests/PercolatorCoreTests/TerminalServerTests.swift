@@ -1,0 +1,399 @@
+import Foundation
+import Network
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+/// A raw protocol client: reads frames itself so the server is tested independently of `DaemonClient`.
+final class RawClient: @unchecked Sendable {
+    enum Item: Equatable {
+        case response(id: UInt64, Response)
+        case data(TerminalData)
+        case notice(TerminalNotice)
+    }
+
+    private let connection: FramedConnection
+    private var iterator: AsyncThrowingStream<Frame, any Error>.Iterator
+    private var nextID: UInt64 = 1
+
+    static func connect(_ socket: URL) async throws -> RawClient {
+        let connection = try await FramedConnection.connect(unixPath: socket.path)
+        let client = RawClient(connection)
+        let (response, _) = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
+        guard case .welcome = response else { throw ProtocolError(code: .internalError, message: "no welcome: \(response)") }
+        return client
+    }
+
+    private init(_ connection: FramedConnection) {
+        self.connection = connection
+        iterator = connection.frames.makeAsyncIterator()
+    }
+
+    func close() { connection.cancel() }
+
+    /// The next response, data frame or notice (events are skipped); nil when the connection ends.
+    func next() async -> Item? {
+        while let frame = try? await iterator.next() {
+            if frame.kind == .data {
+                if let data = TerminalData(frame: frame) { return .data(data) }
+                continue
+            }
+            switch try? Envelope(frame: frame) {
+            case let .response(id, response): return .response(id: id, response)
+            case let .terminalNotice(notice): return .notice(notice)
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// Sends a request and returns its response plus every item that arrived before it.
+    func request(_ request: Request) async throws -> (Response, before: [Item]) {
+        let id = nextID
+        nextID += 1
+        try await connection.send(Envelope.request(id: id, request).frame())
+        var before: [Item] = []
+        while let item = await next() {
+            if case let .response(responseID, response) = item, responseID == id { return (response, before) }
+            before.append(item)
+        }
+        throw ProtocolError(code: .internalError, message: "connection ended before the response")
+    }
+
+    func subscribe(_ terminal: TerminalID, stream: UInt32) async throws -> TerminalSubscription {
+        let (response, _) = try await request(.terminalSubscribe(TerminalSubscribeParams(terminalID: terminal, streamID: stream)))
+        guard case let .terminalStream(subscription) = response else { throw ProtocolError(code: .internalError, message: "no stream: \(response)") }
+        return subscription
+    }
+
+    func input(_ text: String, stream: UInt32) async throws {
+        try await connection.send(TerminalData(streamID: stream, offset: 0, bytes: Data(text.utf8)).frame())
+    }
+
+    /// Waits for the shell's READY line, which comes after it turns echo off, so later input isn't echoed back.
+    func waitUntilReady(stream: UInt32) async { _ = await collect(stream: stream, until: "READY") }
+
+    func sendRaw(_ frame: Frame) async throws { try await connection.send(frame) }
+
+    /// Reads until the accumulated bytes of `stream` contain `text`; returns the data frames seen and any notice that ended the wait.
+    func collect(stream: UInt32, until text: String? = nil, untilNotice: Bool = false) async -> (frames: [TerminalData], notices: [TerminalNotice], text: String) {
+        var frames: [TerminalData] = [], notices: [TerminalNotice] = [], bytes = Data()
+        while let item = await next() {
+            switch item {
+            case let .data(data) where data.streamID == stream:
+                frames.append(data)
+                bytes.append(data.bytes)
+                // Only the newest bytes can complete a match; searching everything per frame would starve the reader.
+                if let text, String(decoding: bytes.suffix(data.bytes.count + text.utf8.count), as: UTF8.self).contains(text) {
+                    return (frames, notices, String(decoding: bytes, as: UTF8.self))
+                }
+            case let .notice(notice) where notice.streamID == stream:
+                notices.append(notice)
+                if untilNotice { return (frames, notices, String(decoding: bytes, as: UTF8.self)) }
+            default: continue
+            }
+        }
+        return (frames, notices, String(decoding: bytes, as: UTF8.self))
+    }
+}
+
+/// A client that sends requests but reads nothing until told to, so the daemon's sends to it back up.
+/// (`FramedConnection` always reads eagerly, which would hide the backpressure.)
+final class StalledClient: @unchecked Sendable {
+    private let connection: NWConnection
+
+    init(socket: URL) async throws {
+        connection = NWConnection(to: .unix(path: socket.path), using: .tcp)
+        let ready = ResumeOnce()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            connection.stateUpdateHandler = { [connection] state in
+                switch state {
+                case .ready: if ready.claim() { continuation.resume() }
+                case let .failed(error), let .waiting(error):
+                    if ready.claim() { continuation.resume(throwing: error) }
+                    connection.cancel()
+                default: break
+                }
+            }
+            connection.start(queue: DispatchQueue(label: "stalled-client"))
+        }
+    }
+
+    func send(_ id: UInt64, _ request: Request) async throws {
+        let data = try FrameCodec.encode(Envelope.request(id: id, request).frame())
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+            connection.send(content: data, completion: .contentProcessed { error in
+                if let error { done.resume(throwing: error) } else { done.resume() }
+            })
+        }
+    }
+
+    /// Starts reading and returns the notices and response ids seen, up to and including `stopAt`'s notice kind.
+    func readUntilNotice(responses: Set<UInt64>) async throws -> (notices: [TerminalNotice], responses: Set<UInt64>) {
+        var decoder = FrameDecoder()
+        var notices: [TerminalNotice] = [], seen: Set<UInt64> = []
+        while notices.isEmpty || !responses.isSubset(of: seen) {
+            let chunk: Data = try await withCheckedThrowingContinuation { continuation in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, _, error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: data ?? Data()) }
+                }
+            }
+            if chunk.isEmpty { break }
+            for frame in try decoder.append(chunk) where frame.kind == .control {
+                switch try? Envelope(frame: frame) {
+                case let .terminalNotice(notice): notices.append(notice)
+                case let .response(id, _): seen.insert(id)
+                default: break
+                }
+            }
+        }
+        return (notices, seen)
+    }
+
+    func close() { connection.cancel() }
+}
+
+private struct Rig {
+    let f: ManagerFixture
+    let server: DaemonServer
+    let socket: URL
+    let terminal: TerminalInfo
+
+    static func make(pendingLimit: Int = TerminalOutputHub.defaultPendingLimit) async throws -> Rig {
+        let f = try await ManagerFixture.make(subscriberPendingLimit: pendingLimit)
+        let session = try await f.rootSession()
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
+        let socket = f.temp.url.appending(path: "d.sock")
+        let server = DaemonServer(socketPath: socket, handler: handler, hub: f.hub, terminals: f.terminals)
+        try await server.start()
+        let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
+        return Rig(f: f, server: server, socket: socket, terminal: info)
+    }
+
+    func teardown() async {
+        await server.stop()
+        await f.terminals.shutdown()
+        f.temp.remove()
+    }
+}
+
+@Suite struct TerminalServerTests {
+    @Test(.timeLimit(.minutes(1)))
+    func subscribeReplaysContiguouslyAndLiveContinuesAtReplayEnd() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let first = try await RawClient.connect(rig.socket)
+        _ = try await first.subscribe(id, stream: 1)
+        await first.waitUntilReady(stream: 1)
+        try await first.input("spew 8000\necho MARK1\n", stream: 1)
+        _ = await first.collect(stream: 1, until: "MARK1")
+
+        let second = try await RawClient.connect(rig.socket)
+        let subscription = try await second.subscribe(id, stream: 7)
+        #expect(subscription.terminalID == id)
+        #expect(subscription.streamID == 7)
+        try await second.input("spew 4000\necho MARK2\n", stream: 7)
+        let seen = await second.collect(stream: 7, until: "MARK2")
+
+        var expected = subscription.replayStart
+        var replayBytes = 0
+        for frame in seen.frames {
+            #expect(frame.offset == expected)
+            #expect(frame.bytes.count <= TerminalData.maxChunk)
+            expected += UInt64(frame.bytes.count)
+            if frame.offset < subscription.replayEnd { replayBytes += frame.bytes.count }
+        }
+        #expect(UInt64(replayBytes) == subscription.replayEnd - subscription.replayStart)
+        #expect(subscription.replayEnd - subscription.replayStart > UInt64(2 * TerminalData.maxChunk))
+        #expect(seen.frames.contains { $0.offset == subscription.replayEnd })
+        first.close(); second.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func inputFramesReachTheShellInOrder() async throws {
+        let rig = try await Rig.make()
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(rig.terminal.id, stream: 3)
+        await client.waitUntilReady(stream: 3)
+        for n in 0 ..< 500 { try await client.input("echo n\(n)\n", stream: 3) }
+        let seen = await client.collect(stream: 3, until: "n499\r\n")
+        let lines = seen.text.split(whereSeparator: \.isNewline).map(String.init).filter { $0.hasPrefix("n") }
+        #expect(lines == (0 ..< 500).map { "n\($0)" })
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func aSlowSubscriberLosesOnlyItsOwnStream() async throws {
+        let rig = try await Rig.make(pendingLimit: 512 * 1024)
+        let id = rig.terminal.id
+        let hub = rig.f.terminals.hub
+        let healthy = try await RawClient.connect(rig.socket)
+        _ = try await healthy.subscribe(id, stream: 2)
+        await healthy.waitUntilReady(stream: 2)
+
+        let slow = try await StalledClient(socket: rig.socket)
+        try await slow.send(1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
+        try await slow.send(2, .terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 1)))
+        #expect(await TerminalProbe.eventually { hub.subscriberCount(id) == 2 })
+
+        // `slow` reads nothing while the shell floods the terminal.
+        try await healthy.input("spew 400000\necho MARK\n", stream: 2)
+        let seen = await healthy.collect(stream: 2, until: "MARK\r\n")
+        #expect(seen.text.hasSuffix("MARK\r\n"))
+        #expect(seen.notices.isEmpty)
+        // The hub dropped only the stalled subscriber.
+        #expect(await TerminalProbe.eventually { hub.subscriberCount(id) == 1 })
+
+        // The stalled stream ends with an overflow notice; its connection still answers requests.
+        try await slow.send(3, .terminalResize(TerminalResizeParams(terminalID: id, cols: 90, rows: 30)))
+        let slowSeen = try await slow.readUntilNotice(responses: [1, 2, 3])
+        #expect(slowSeen.notices == [TerminalNotice(terminalID: id, streamID: 1, kind: .overflow)])
+        #expect(slowSeen.responses == [1, 2, 3])
+        slow.close()
+        healthy.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func exitSendsDataThenExitedAndLaterSubscribersReplayThenExited() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        try await client.input("echo bye\nexit 3\n", stream: 1)
+        let seen = await client.collect(stream: 1, untilNotice: true)
+        #expect(seen.text.contains("bye"))
+        #expect(seen.notices == [TerminalNotice(terminalID: id, streamID: 1, kind: .exited)])
+
+        let late = try await RawClient.connect(rig.socket)
+        let subscription = try await late.subscribe(id, stream: 2)
+        #expect(subscription.info.state == .exited)
+        let replayed = await late.collect(stream: 2, untilNotice: true)
+        #expect(replayed.text.contains("bye"))
+        #expect(replayed.notices.map(\.kind) == [.exited])
+        client.close(); late.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closingFromAnotherConnectionNotifiesSubscribers() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let watcher = try await RawClient.connect(rig.socket)
+        _ = try await watcher.subscribe(id, stream: 4)
+        let closer = try await RawClient.connect(rig.socket)
+        let (response, _) = try await closer.request(.terminalClose(TerminalTarget(terminalID: id)))
+        #expect(response == .accepted)
+        let seen = await watcher.collect(stream: 4, untilNotice: true)
+        #expect(seen.notices == [TerminalNotice(terminalID: id, streamID: 4, kind: .closed)])
+        watcher.close(); closer.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func resubscribingReplacesTheStreamWithoutStaleFrames() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        try await client.input("spew 20000\n", stream: 1)
+        let (response, _) = try await client.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 2)))
+        guard case let .terminalStream(subscription) = response else { Issue.record("expected stream, got \(response)"); return }
+        #expect(subscription.streamID == 2)
+        try await client.input("echo END\n", stream: 2)
+        // Everything after the new response, up to END, belongs to the new stream.
+        var text = ""
+        while let item = await client.next() {
+            guard case let .data(frame) = item else { Issue.record("unexpected item \(item)"); break }
+            #expect(frame.streamID == 2)
+            text += String(decoding: frame.bytes, as: UTF8.self)
+            if text.hasSuffix("END\r\n") { break }
+        }
+        #expect(text.hasSuffix("END\r\n"))
+        #expect(rig.f.terminals.hub.subscriberCount(id) == 1)
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aStreamIDBoundToAnotherTerminalIsRejected() async throws {
+        let rig = try await Rig.make()
+        let other = try await rig.f.manager.openTerminal(TerminalOpenParams(
+            sessionID: rig.f.store.welcomeState().snapshot.sessions[0].id, preset: nil, cols: 80, rows: 24
+        ))
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(rig.terminal.id, stream: 1)
+        let (response, _) = try await client.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: other.id, streamID: 1)))
+        guard case let .failure(error) = response else { Issue.record("expected failure, got \(response)"); return }
+        #expect(error.code == .invalidRequest)
+        #expect(rig.f.terminals.hub.subscriberCount(other.id) == 0)
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unsubscribeStopsTheStreamAndDetaches() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        let (response, _) = try await client.request(.terminalUnsubscribe(TerminalTarget(terminalID: id)))
+        #expect(response == .accepted)
+        #expect(rig.f.terminals.hub.subscriberCount(id) == 0)
+        let (unknown, _) = try await client.request(.terminalUnsubscribe(TerminalTarget(terminalID: TerminalID(host: ManagerFixture.host))))
+        #expect(unknown == .accepted)
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unknownStreamsAndShortFramesAreIgnored() async throws {
+        let rig = try await Rig.make()
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(rig.terminal.id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        try await client.input("echo ghost\n", stream: 99)
+        try await client.sendRaw(Frame(kind: .data, payload: Data([1, 2, 3])))
+        let (response, _) = try await client.request(.terminalResize(TerminalResizeParams(terminalID: rig.terminal.id, cols: 90, rows: 30)))
+        #expect(response == .accepted)
+        try await client.input("echo real\n", stream: 1)
+        let seen = await client.collect(stream: 1, until: "real\r\n")
+        #expect(!seen.text.contains("ghost"))
+        #expect(seen.text.contains("real"))
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func inputToAnEndedTerminalSendsInputDropped() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        try await client.input("exit 0\n", stream: 1)
+        _ = await client.collect(stream: 1, untilNotice: true)
+        try await client.input("echo late\n", stream: 1)
+        let seen = await client.collect(stream: 1, untilNotice: true)
+        #expect(seen.notices == [TerminalNotice(terminalID: id, streamID: 1, kind: .inputDropped)])
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closingTheConnectionDetaches() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        #expect(rig.f.terminals.hub.subscriberCount(id) == 1)
+        client.close()
+        let hub = rig.f.terminals.hub
+        #expect(await TerminalProbe.eventually { hub.subscriberCount(id) == 0 })
+        await rig.teardown()
+    }
+}

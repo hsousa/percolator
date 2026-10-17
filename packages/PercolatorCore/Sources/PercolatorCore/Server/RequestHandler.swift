@@ -11,13 +11,15 @@ public struct RequestHandler: RequestHandling {
     let manager: SessionManager
     let store: StateStore
     let agents: AgentSupervisor
+    let terminals: TerminalSupervisor
     let hostID: HostID
     let daemonVersion: String
 
-    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, hostID: HostID, daemonVersion: String) {
+    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor, hostID: HostID, daemonVersion: String) {
         self.manager = manager
         self.store = store
         self.agents = agents
+        self.terminals = terminals
         self.hostID = hostID
         self.daemonVersion = daemonVersion
     }
@@ -58,8 +60,17 @@ public struct RequestHandler: RequestHandling {
             case .agentSubscribe, .agentUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself (Task 9).
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
-            case .terminalOpen, .terminalClose, .terminalResize, .terminalSubscribe, .terminalUnsubscribe:
-                return .failure(ProtocolError(code: .internalError, message: "terminals are not available yet"))
+            case .terminalOpen(let params):
+                return .terminal(try await manager.openTerminal(params))
+            case .terminalClose(let target):
+                try await terminals.close(target.terminalID)
+                return .accepted
+            case .terminalResize(let params):
+                try await terminals.resize(params.terminalID, cols: params.cols, rows: params.rows)
+                return .accepted
+            case .terminalSubscribe, .terminalUnsubscribe:
+                // Connection-scoped; DaemonServer handles these itself.
+                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             }
         } catch let error as ProtocolError {
             return .failure(error)

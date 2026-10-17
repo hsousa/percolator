@@ -581,6 +581,34 @@ final class Counter: @unchecked Sendable {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func projectTrustRoundTripsStatusAndApproval() async throws {
+        let path = "/tmp/percolator-term-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let project = ProjectID(host: Self.host, local: "p")
+        let (listener, peer) = try await TerminalPeer.start(path: path) { connection, id, request in
+            switch request {
+            case .projectTrust(let target):
+                let item = TrustItem(file: ".percolator.json", key: "env.A", value: "1")
+                try await TerminalPeer.reply(connection, id, .projectTrust(ProjectTrustStatus(projectID: target.projectID, state: .untrusted, hash: "h", items: [item])))
+            case .projectSetTrust(let params):
+                try await TerminalPeer.reply(connection, id, .project(Project(id: params.projectID, name: "p", path: "/", isGitRepository: true, trustedConfigHash: params.hash)))
+            default:
+                break
+            }
+        }
+        defer {
+            listener.cancel()
+            peer.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
+        defer { Task { await client.close() } }
+        let status = try await client.projectTrust(project)
+        #expect(status.state == .untrusted && status.hash == "h" && status.items.count == 1)
+        #expect(try await client.setProjectTrust(project, hash: "h").trustedConfigHash == "h")
+        #expect(try await client.setProjectTrust(project, hash: nil).trustedConfigHash == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func openCloseAndResizeRoundTrip() async throws {
         let (client, peer, cleanup) = try await Self.peer { _, _, _ in }
         let session = SessionID(host: Self.host, local: "s")

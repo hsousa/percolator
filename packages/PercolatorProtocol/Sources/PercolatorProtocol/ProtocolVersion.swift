@@ -2,5 +2,5 @@
 /// `versionMismatch`, and the app restarts its bundled daemon). Bump on ANY wire addition: a request method, result
 /// kind, event name, envelope type or data-frame layout. `WireSurfaceTests` pins each version's surface.
 public enum ProtocolVersion {
-    public static let current = 3
+    public static let current = 4
 }

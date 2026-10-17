@@ -3,6 +3,8 @@ import Foundation
 public enum Request: Sendable, Equatable {
     case hello(Hello)
     case projectAdd(ProjectAddParams)
+    case projectTrust(ProjectTarget)
+    case projectSetTrust(SetTrustParams)
     case sessionCreate(SessionCreateParams)
     case sessionArchive(SessionArchiveParams)
     case agentPrompt(AgentPromptParams)
@@ -21,6 +23,8 @@ public enum Request: Sendable, Equatable {
         switch self {
         case .hello: "hello"
         case .projectAdd: "project.add"
+        case .projectTrust: "project.trust"
+        case .projectSetTrust: "project.setTrust"
         case .sessionCreate: "session.create"
         case .sessionArchive: "session.archive"
         case .agentPrompt: "agent.prompt"
@@ -41,6 +45,8 @@ public enum Request: Sendable, Equatable {
         switch self {
         case .hello(let params): try container.encode(params, forKey: key)
         case .projectAdd(let params): try container.encode(params, forKey: key)
+        case .projectTrust(let params): try container.encode(params, forKey: key)
+        case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionArchive(let params): try container.encode(params, forKey: key)
         case .agentPrompt(let params): try container.encode(params, forKey: key)
@@ -61,6 +67,8 @@ public enum Request: Sendable, Equatable {
         switch method {
         case "hello": .hello(try container.decode(Hello.self, forKey: key))
         case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
+        case "project.trust": .projectTrust(try container.decode(ProjectTarget.self, forKey: key))
+        case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
@@ -82,6 +90,7 @@ public enum Request: Sendable, Equatable {
 public enum Response: Sendable, Equatable {
     case welcome(Welcome)
     case project(Project)
+    case projectTrust(ProjectTrustStatus)
     case session(Session)
     /// The request was accepted; its effects arrive as events.
     case accepted
@@ -97,6 +106,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .project(let value):
             try container.encode("project", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .projectTrust(let value):
+            try container.encode("projectTrust", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .session(let value):
             try container.encode("session", forKey: kindKey)
@@ -121,6 +133,7 @@ public enum Response: Sendable, Equatable {
         switch kind {
         case "welcome": .welcome(try container.decode(Welcome.self, forKey: key))
         case "project": .project(try container.decode(Project.self, forKey: key))
+        case "projectTrust": .projectTrust(try container.decode(ProjectTrustStatus.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))

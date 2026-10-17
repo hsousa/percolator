@@ -6,12 +6,16 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// Absolute, symlink-resolved path of the project root (repository top level for git projects).
     public var path: String
     public var isGitRepository: Bool
+    /// Hash (see `ProjectTrustStatus.hash`) of the repo-committed commands the person has approved; nil when none are.
+    /// Trust holds only while the repo's current commands still hash to this.
+    public var trustedConfigHash: String?
 
-    public init(id: ProjectID, name: String, path: String, isGitRepository: Bool) {
+    public init(id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil) {
         self.id = id
         self.name = name
         self.path = path
         self.isGitRepository = isGitRepository
+        self.trustedConfigHash = trustedConfigHash
     }
 }
 

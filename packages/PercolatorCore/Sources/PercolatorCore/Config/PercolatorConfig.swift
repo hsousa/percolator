@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 
 public enum WorkspaceKind: String, Codable, Sendable, Equatable {
     case root, worktree
@@ -94,6 +95,21 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             copy.terminals = kept.isEmpty && !terminals.isEmpty ? nil : kept
         }
         return copy
+    }
+
+    /// Everything `removingTrustedOnlyKeys` would drop, as the items a person is asked to approve. Sorted, so the same
+    /// config always lists (and hashes) the same.
+    func trustGatedItems(file: String) -> [TrustItem] {
+        var items: [TrustItem] = []
+        func add(_ key: String, _ value: String) { items.append(TrustItem(file: file, key: key, value: value)) }
+        for (name, value) in env ?? [:] { add("env.\(name)", value) }
+        if let mode = agent?.permissionMode { add("agent.permissionMode", mode) }
+        if let prompt = agent?.appendSystemPrompt { add("agent.appendSystemPrompt", prompt) }
+        for (name, value) in agent?.env ?? [:] { add("agent.env.\(name)", value) }
+        for terminal in terminals ?? [] {
+            if let command = terminal.command { add("terminals.\(terminal.name).command", command) }
+        }
+        return items.sorted { ($0.key, $0.value) < ($1.key, $1.value) }
     }
 
     /// Field-wise merge: values set in `overlay` win; dictionaries merge by key; arrays are replaced.

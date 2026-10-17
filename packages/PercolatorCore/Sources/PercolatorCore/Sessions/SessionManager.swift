@@ -53,6 +53,36 @@ public actor SessionManager {
         }
     }
 
+    // MARK: Trust
+
+    /// Evaluates now what the project's repo commits that needs approval, and where approval stands.
+    public func projectTrust(_ target: ProjectTarget) async throws -> ProjectTrustStatus {
+        guard let project = await store.project(target.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(target.projectID)")
+        }
+        return await configs.trustStatus(for: project)
+    }
+
+    /// Approves the commands the repo has right now (`hash` must be the one the person was shown), or revokes approval
+    /// (`hash` nil). Approving never applies anything the person hasn't seen: a repo that changed in between is refused.
+    public func setProjectTrust(_ params: SetTrustParams) async throws -> Project {
+        guard let project = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        if let hash = params.hash {
+            let status = await configs.trustStatus(for: project)
+            guard status.hash == hash else {
+                throw ProtocolError(code: .invalidRequest, message: "\(project.name)'s commands changed since they were shown; review them again")
+            }
+        }
+        let hash = params.hash
+        do {
+            return try await store.updateProject(project.id) { $0.trustedConfigHash = hash }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the project's trust: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: Sessions
 
     public func createSession(_ params: SessionCreateParams) async throws -> Session {

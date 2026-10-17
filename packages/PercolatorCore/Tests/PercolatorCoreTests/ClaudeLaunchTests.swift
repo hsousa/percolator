@@ -128,6 +128,42 @@ import Testing
         #expect(ClaudeTranscripts.configDirectory(environment: ["HOME": "/h"]).path == "/h/.claude")
     }
 
+    @Test func theScanOfEveryFolderCanBeSkipped() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
+        let workspace = temp.url.appending(path: "work", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let elsewhere = temp.url.appending(path: "projects/-somewhere-else", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let id = "00000000-0000-4000-8000-000000000001"
+        try Data().write(to: elsewhere.appending(path: "\(id).jsonl"))
+        // Only the workspace's own folder is looked at; the transcript in another folder is found only by the full scan.
+        #expect(ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment, searchAllFolders: false) == nil)
+        #expect(ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment, searchAllFolders: true) != nil)
+        let own = temp.url.appending(path: "projects/\(ClaudeTranscripts.folderName(forWorkspace: workspace))", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        try Data().write(to: own.appending(path: "\(id).jsonl"))
+        #expect(ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment, searchAllFolders: false) != nil)
+    }
+
+    @Test func theBinaryIsFoundOnAPATHSetInTrustedConfigEnv() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let bin = temp.url.appending(path: "bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let claude = bin.appending(path: "claude")
+        try "#!/bin/sh\n".write(to: claude, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createDirectories()
+        try #"{"env": {"PATH": "\#(bin.path)"}}"#.write(to: paths.configFile, atomically: true, encoding: .utf8)
+        let config = ConfigLoader(paths: paths).load(repositoryRoot: nil).config
+        // The shell's PATH has no claude; the one from config env is what the agent gets, so it is what is searched.
+        let environment = ClaudeLaunch.environment(base: ["PATH": "/nope"], config: config)
+        #expect(ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: environment)?.path == claude.path)
+    }
+
     @Test func findsTheWorkspaceFolderThenAnyFolder() throws {
         let temp = try TempDir()
         defer { temp.remove() }

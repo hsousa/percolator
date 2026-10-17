@@ -44,6 +44,10 @@ public struct RequestHandler: RequestHandling {
                 ))
             case .projectAdd(let params):
                 return .project(try await manager.addProject(path: params.path))
+            case .projectTrust(let target):
+                return .projectTrust(try await manager.projectTrust(target))
+            case .projectSetTrust(let params):
+                return .project(try await manager.setProjectTrust(params))
             case .sessionCreate(let params):
                 return .session(try await manager.createSession(params))
             case .sessionArchive(let params):

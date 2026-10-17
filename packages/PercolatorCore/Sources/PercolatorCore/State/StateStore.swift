@@ -185,6 +185,18 @@ public actor StateStore {
         return project
     }
 
+    /// Applies `mutate` to the stored project, then persists and publishes it unless nothing changed.
+    @discardableResult
+    public func updateProject(_ id: ProjectID, _ mutate: @Sendable (inout Project) -> Void) throws -> Project {
+        guard let current = projectsByID[id] else { throw StateError.unknownProject(id) }
+        var updated = current
+        mutate(&updated)
+        guard updated != current else { return current }
+        try save(updated)
+        hub.publish(.projectUpserted(updated))
+        return updated
+    }
+
     public func insert(_ session: Session) throws {
         try save(session)
         hub.publish(.sessionUpserted(session))

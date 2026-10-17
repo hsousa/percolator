@@ -57,7 +57,10 @@ actor AgentSupervisor {
             guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
                 throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
             }
-            let resume = ClaudeTranscripts.find(sessionID: claudeSessionID, workspace: workspace, environment: agentEnvironment) != nil
+            // An ID made just now has no transcript anywhere, so the scan of every project folder would only ever miss.
+            let resume = ClaudeTranscripts.find(
+                sessionID: claudeSessionID, workspace: workspace, environment: agentEnvironment, searchAllFolders: storedID != nil
+            ) != nil
             return ClaudeLaunch.configuration(
                 binary: binary, claudeSessionID: claudeSessionID, resume: resume, config: config,
                 projectPath: project.path, workspace: workspace, baseEnvironment: shell

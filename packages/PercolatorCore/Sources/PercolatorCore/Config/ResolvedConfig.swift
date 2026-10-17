@@ -38,14 +38,26 @@ public struct ResolvedConfig: Sendable, Equatable {
         claudeSettings = config.claude?.settings ?? [:]
     }
 
+    /// `path` with `~` expanded and `.`/`..` resolved, or nil when it isn't absolute: a relative path would resolve against
+    /// the daemon's working directory, which nobody controls.
+    static func absolutePath(_ path: String) -> String? {
+        let expanded = (path as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: expanded).standardizedFileURL.path
+    }
+
     /// The `claude.settings` file for a project rooted at `projectPath`: the longest folder prefix that contains it.
+    /// Entries whose folder or file isn't absolute are skipped. Two keys that normalize to the same folder (`~/code` and
+    /// `/Users/me/code/`) tie; the one that sorts last wins, so the answer never depends on dictionary order.
     public func claudeSettingsFile(forProjectAt projectPath: String) -> String? {
-        let normalize = { (path: String) in URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path }
-        let project = normalize(projectPath)
+        guard let project = Self.absolutePath(projectPath) else { return nil }
         return claudeSettings
-            .map { (prefix: normalize($0.key), file: normalize($0.value)) }
+            .compactMap { key, value -> (key: String, prefix: String, file: String)? in
+                guard let prefix = Self.absolutePath(key), let file = Self.absolutePath(value) else { return nil }
+                return (key, prefix, file)
+            }
             .filter { $0.prefix == "/" || project == $0.prefix || project.hasPrefix($0.prefix + "/") }
-            .max { $0.prefix.count < $1.prefix.count }?
+            .max { ($0.prefix.count, $0.key) < ($1.prefix.count, $1.key) }?
             .file
     }
 

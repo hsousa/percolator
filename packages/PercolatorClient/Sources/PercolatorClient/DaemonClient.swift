@@ -238,6 +238,29 @@ public actor DaemonClient {
         }
     }
 
+    // MARK: Projects
+
+    /// What the project's repo commits that needs approval before it runs, and where approval stands. Evaluated fresh
+    /// each call; the daemon ignores those commands until `setProjectTrust` approves exactly the `hash` shown.
+    public func projectTrust(_ id: ProjectID) async throws -> ProjectTrustStatus {
+        switch try await request(.projectTrust(ProjectTarget(projectID: id))) {
+        case .projectTrust(let status): return status
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    /// Approves the commands that hash to `hash` (from `projectTrust`), or revokes approval with nil. Refused if the
+    /// repo's commands no longer hash to `hash`.
+    @discardableResult
+    public func setProjectTrust(_ id: ProjectID, hash: String?) async throws -> Project {
+        switch try await request(.projectSetTrust(SetTrustParams(projectID: id, hash: hash))) {
+        case .project(let project): return project
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     // MARK: Terminals
 
     public func openTerminal(session: SessionID, preset: String? = nil, cols: UInt16, rows: UInt16) async throws -> TerminalInfo {

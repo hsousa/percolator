@@ -51,6 +51,34 @@ import Testing
         )
         #expect(try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session)) == session)
     }
+    @Test func projectTrustGoldenJSONAndOlderFilesDecode() throws {
+        let trusted = Project(id: ProjectID(host: Self.host, local: "p1"), name: "snout", path: "/s", isGitRepository: true, trustedConfigHash: "abc")
+        let json = String(decoding: try PercolatorJSON.encoder().encode(trusted), as: UTF8.self)
+        #expect(json == #"{"id":"studio:p1","isGitRepository":true,"name":"snout","path":"/s","trustedConfigHash":"abc"}"#)
+        // A project.json from before trust existed.
+        let old = try PercolatorJSON.decoder().decode(Project.self, from: Data(#"{"id":"studio:p1","isGitRepository":true,"name":"snout","path":"/s"}"#.utf8))
+        #expect(old.trustedConfigHash == nil)
+    }
+
+    @Test func trustMessagesRoundTripAndHaveAPinnedShape() throws {
+        let status = ProjectTrustStatus(
+            projectID: ProjectID(host: Self.host, local: "p1"), state: .changed, hash: "h",
+            items: [TrustItem(file: ".percolator.json", key: "terminals.build.command", value: "make")]
+        )
+        let encoder = PercolatorJSON.encoder()
+        #expect(String(decoding: try encoder.encode(status), as: UTF8.self)
+            == #"{"hash":"h","items":[{"file":".percolator.json","key":"terminals.build.command","value":"make"}],"projectID":"studio:p1","state":"changed"}"#)
+        for envelope in [
+            Envelope.request(id: 1, .projectTrust(ProjectTarget(projectID: status.projectID))),
+            .request(id: 2, .projectSetTrust(SetTrustParams(projectID: status.projectID, hash: "h"))),
+            .request(id: 3, .projectSetTrust(SetTrustParams(projectID: status.projectID, hash: nil))),
+            .response(id: 1, .projectTrust(status)),
+        ] {
+            let data = try encoder.encode(envelope)
+            #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: data) == envelope)
+        }
+        #expect(try PercolatorJSON.decoder().decode(TrustState.self, from: Data(#""from-the-future""#.utf8)) == .untrusted)
+    }
 }
 
 @Test func unknownErrorCodeDecodesAsInternalError() throws {
@@ -59,4 +87,5 @@ import Testing
     #expect(error == ProtocolError(code: .internalError, message: "m"))
     let known = try PercolatorJSON.encoder().encode(ProtocolError(code: .gitFailed, message: "m"))
     #expect(String(decoding: known, as: UTF8.self) == #"{"code":"gitFailed","message":"m"}"#)
+
 }

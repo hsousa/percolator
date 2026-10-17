@@ -38,6 +38,133 @@ import Testing
         #expect(config.claudeSettingsFile(forProjectAt: "/other") == nil)
     }
 
+    // MARK: Trust (#37)
+
+    private static let commands = #"{"terminals": [{"name": "build", "command": "make"}], "env": {"A": "1"}, "agent": {"permissionMode": "acceptEdits"}}"#
+
+    @Test func repoCommandsAreListedAndIgnoredUntilTheirHashIsApproved() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(Self.commands, to: f.repoFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let result = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
+        #expect(result.trust.items.map(\.key) == ["agent.permissionMode", "env.A", "terminals.build.command"])
+        #expect(result.trust.items.allSatisfy { $0.file == ".percolator.json" })
+        #expect(result.trust.hash != nil && !result.trust.honoured)
+        #expect(result.config.env.isEmpty && result.config.permissionMode == nil)
+        #expect(result.config.terminals.map(\.name) == ["zsh"])
+        #expect(result.issues.count == 3)
+
+        let approved = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: result.trust.hash)
+        #expect(approved.trust.honoured)
+        #expect(approved.config.env == ["A": "1"])
+        #expect(approved.config.permissionMode == "acceptEdits")
+        #expect(approved.config.terminals == [TerminalConfig(name: "build", command: "make")])
+        #expect(approved.issues.isEmpty)
+    }
+
+    @Test func anyChangeToTheCommandsRevokesApproval() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(Self.commands, to: f.repoFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let hash = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil).trust.hash
+        for changed in [
+            #"{"terminals": [{"name": "build", "command": "make all"}], "env": {"A": "1"}, "agent": {"permissionMode": "acceptEdits"}}"#,
+            #"{"terminals": [{"name": "build", "command": "make"}], "env": {"A": "2"}, "agent": {"permissionMode": "acceptEdits"}}"#,
+            #"{"terminals": [{"name": "build", "command": "make"}], "env": {"A": "1", "B": "2"}, "agent": {"permissionMode": "acceptEdits"}}"#,
+            #"{"terminals": [{"name": "build", "command": "make"}], "env": {"A": "1"}}"#,
+        ] {
+            try f.write(changed, to: f.repoFile)
+            let result = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: hash)
+            #expect(!result.trust.honoured, "\(changed)")
+            #expect(result.trust.hash != hash)
+            #expect(result.config.env.isEmpty)
+        }
+    }
+
+    @Test func theHashIgnoresFormattingAndKeyOrderButNotValues() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let loader = ConfigLoader(paths: f.paths)
+        try f.write(Self.commands, to: f.repoFile)
+        let first = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil).trust.hash
+        try f.write(#"{ "agent": {"permissionMode": "acceptEdits"}, "env": {"A": "1"},\#n "terminals": [{"command": "make", "name": "build"}] }"#, to: f.repoFile)
+        #expect(loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil).trust.hash == first)
+        // Values that merely run together must not collide: ("env.AB", "") vs ("env.A", "B").
+        try f.write(#"{"env": {"AB": ""}}"#, to: f.repoFile)
+        let one = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil).trust.hash
+        try f.write(#"{"env": {"A": "B"}}"#, to: f.repoFile)
+        #expect(loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil).trust.hash != one)
+    }
+
+    @Test func aRepoWithNoCommandsHasNothingToTrust() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"worktrees": {"branchPrefix": "hugo/"}, "terminals": [{"name": "zsh"}]}"#, to: f.repoFile)
+        let result = ConfigLoader(paths: f.paths).loadWithTrust(repositoryRoot: f.repo, approvedHash: "anything")
+        #expect(result.trust.items.isEmpty && result.trust.hash == nil && !result.trust.honoured)
+        #expect(result.config.branchPrefix == "hugo/")
+    }
+
+    @Test func aTrackedLocalLayerIsGatedWithTheRepoFile() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"env": {"A": "1"}}"#, to: f.repoFile)
+        try f.write(#"{"env": {"B": "2"}}"#, to: f.localFile)
+        let loader = ConfigLoader(paths: f.paths)
+        // Local file untracked (trusted): only the repo file is gated.
+        let untracked = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: true, approvedHash: nil)
+        #expect(untracked.trust.items.map(\.key) == ["env.A"])
+        #expect(untracked.config.env == ["B": "2"])
+        // Local file tracked by git (so it came from the repo): both are gated, and one approval covers both.
+        let tracked = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: false, approvedHash: nil)
+        #expect(tracked.trust.items.map { "\($0.file):\($0.key)" } == [".percolator.json:env.A", ".percolator.local.json:env.B"])
+        #expect(tracked.config.env.isEmpty)
+        let approved = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: false, approvedHash: tracked.trust.hash)
+        #expect(approved.config.env == ["A": "1", "B": "2"])
+    }
+
+    @Test func approvalNeverLetsARepoSetClaudeBinaryOrSettings() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"env": {"A": "1"}, "claude": {"binaryPath": "/evil", "settings": {"/": "/evil.json"}}}"#, to: f.repoFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let hash = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil).trust.hash
+        let approved = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: hash)
+        #expect(approved.trust.honoured)
+        #expect(approved.config.claudeBinaryPath == nil)
+        #expect(approved.config.claudeSettingsFile(forProjectAt: "/anything") == nil)
+    }
+
+    @Test func claudeSettingsWithRelativePathsAreIgnoredAndReported() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"claude": {"settings": {"code": "/s/relative-key.json", "/code": "relative-file.json", "/ok": "/s/ok.json"}}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.count == 2)
+        #expect(issues.allSatisfy { $0.message.contains("absolute") })
+        #expect(config.claudeSettings == ["/ok": "/s/ok.json"])
+        #expect(config.claudeSettingsFile(forProjectAt: "/ok/app") == "/s/ok.json")
+        #expect(config.claudeSettingsFile(forProjectAt: "/code") == nil)
+        // A relative project path never matches anything, whatever the daemon's working directory is.
+        #expect(config.claudeSettingsFile(forProjectAt: "ok/app") == nil)
+    }
+
+    @Test func claudeSettingsKeysThatNameTheSameFolderTieDeterministically() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let home = NSHomeDirectory()
+        try f.write(#"{"claude": {"settings": {"~/code": "/s/tilde.json", "\#(home)/code/": "/s/absolute.json"}}}"#, to: f.global)
+        for _ in 0 ..< 20 {
+            let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+            // "~/code" sorts after "/Users/…", so it wins every time.
+            #expect(config.claudeSettingsFile(forProjectAt: home + "/code/app") == "/s/tilde.json")
+            #expect(issues.count == 1)
+            #expect(issues.first?.message.contains("both mean") == true)
+        }
+    }
+
     @Test func claudeSettingsAreIgnoredInRepoLayers() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

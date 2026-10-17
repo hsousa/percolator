@@ -35,6 +35,7 @@ Debug and Release never share state: a Debug build (`swift run`, `swift test`, t
 | Home | `~/.percolator-dev` | `~/.percolator` |
 
 - Run: build, then `open` the built app from DerivedData (`.../Build/Products/Debug/Percolator Dev.app`). The app registers its own LaunchAgent for the embedded daemon; `Scripts/embed-daemon.sh` builds the daemon in the matching SwiftPM mode and writes the plist.
+- Install (Release): `scripts/build.sh --release`, copy `.../Build/Products/Release/Percolator.app` to `/Applications` and open it; it registers its own LaunchAgent (approve it in System Settings > General > Login Items if macOS asks). To replace the install, quit the app, copy over it and reopen: a protocol-version mismatch makes the new app replace the old daemon (live terminals and agents restart). Debug "Percolator Dev" is never installed: run it from DerivedData; it only ever uses `~/.percolator-dev` and the `.debug` label.
 
 ## Layout
 

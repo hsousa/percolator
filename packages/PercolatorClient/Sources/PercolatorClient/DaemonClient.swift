@@ -668,6 +668,7 @@ public actor DaemonClient {
             deliver(event, to: event.agentID)
         case let .terminalNotice(notice):
             receiveNotice(notice)
+        case .diff: break
         case .request:
             break
         }

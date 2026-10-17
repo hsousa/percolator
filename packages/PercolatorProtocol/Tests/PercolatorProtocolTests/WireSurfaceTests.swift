@@ -22,21 +22,28 @@ import Testing
         case .projectAdd: "project.add"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
+        case .projectSetTint: "project.setTint"
         case .sessionCreate: "session.create"
         case .sessionArchive: "session.archive"
         case .layoutApply: "layout.apply"
+        case .sessionMarkSeen: "session.markSeen"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
         case .agentSubscribe: "agent.subscribe"
         case .agentUnsubscribe: "agent.unsubscribe"
         case .agentHistory: "agent.history"
+        case .agentOpenInTerminal: "agent.openInTerminal"
+        case .agentReturnToRendered: "agent.returnToRendered"
         case .terminalOpen: "terminal.open"
         case .terminalClose: "terminal.close"
         case .terminalRestart: "terminal.restart"
         case .terminalResize: "terminal.resize"
         case .terminalSubscribe: "terminal.subscribe"
         case .terminalUnsubscribe: "terminal.unsubscribe"
+        case .diffSubscribe: "diff.subscribe"
+        case .diffUnsubscribe: "diff.unsubscribe"
+        case .diffFile: "diff.file"
         }
     }
 
@@ -51,6 +58,8 @@ import Testing
         case .history: "history"
         case .terminal: "terminal"
         case .terminalStream: "terminalStream"
+        case .diffSummary: "diffSummary"
+        case .diffFile: "diffFile"
         case .failure: "failure"
         }
     }
@@ -69,6 +78,7 @@ import Testing
         case .event: "evt"
         case .stream: "stream"
         case .terminalNotice: "tnote"
+        case .diff: "diff"
         }
     }
 
@@ -114,6 +124,8 @@ import Testing
     static let agentEventSurfaces: [Int: [String]] = [
         6: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
+        7: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+            "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -133,21 +145,28 @@ import Testing
             .projectAdd(ProjectAddParams(path: "/")),
             .projectTrust(ProjectTarget(projectID: project.id)),
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
+            .projectSetTint(SetTintParams(projectID: project.id, tint: nil)),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false)),
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
+            .sessionMarkSeen(SessionTarget(sessionID: session.id)),
             .agentPrompt(AgentPromptParams(agentID: agent, text: "")),
             .agentInterrupt(target),
             .agentRespond(AgentRespondParams(agentID: agent, requestID: "r", decision: .allow)),
             .agentSubscribe(target),
             .agentUnsubscribe(target),
             .agentHistory(AgentHistoryParams(agentID: agent, before: 0, limit: nil)),
+            .agentOpenInTerminal(OpenInTerminalParams(agentID: agent, interrupt: false, cols: 80, rows: 24)),
+            .agentReturnToRendered(target),
             .terminalOpen(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24)),
             .terminalClose(terminalTarget),
             .terminalRestart(TerminalRestartParams(terminalID: terminal, cols: 80, rows: 24)),
             .terminalResize(TerminalResizeParams(terminalID: terminal, cols: 80, rows: 24)),
             .terminalSubscribe(TerminalSubscribeParams(terminalID: terminal, streamID: 1)),
             .terminalUnsubscribe(terminalTarget),
+            .diffSubscribe(SessionTarget(sessionID: session.id)),
+            .diffUnsubscribe(SessionTarget(sessionID: session.id)),
+            .diffFile(DiffFileParams(sessionID: session.id, path: "a")),
         ]
     }
 
@@ -162,6 +181,8 @@ import Testing
             .history(AgentHistoryPage(agentID: agent, firstIndex: 0, items: [], toolResults: [:], hasMore: false)),
             .terminal(info),
             .terminalStream(TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: 0, cols: 80, rows: 24, info: info)),
+            .diffSummary(DiffSummary(sessionID: session.id, revision: 0, base: nil, files: [], truncated: false)),
+            .diffFile(DiffFile(sessionID: session.id, path: "a", hash: "h", isBinary: false, tooLarge: false, hunks: [])),
             .failure(ProtocolError(code: .internalError, message: "")),
         ]
     }
@@ -175,6 +196,7 @@ import Testing
             .event(SequencedEvent(seq: 1, event: .projectUpserted(project))),
             .stream(AgentStreamEvent(agentID: agent, seq: 1, event: .toolResult(ToolResult(toolUseID: "t", content: "", isError: false, truncated: false)))),
             .terminalNotice(TerminalNotice(terminalID: terminal, streamID: 1, kind: .exited)),
+            .diff(DiffSummary(sessionID: session.id, revision: 0, base: nil, files: [], truncated: false)),
         ]
     }
 
@@ -195,6 +217,11 @@ import Testing
         6: ["hello", "project.add", "project.trust", "project.setTrust", "session.create", "session.archive", "layout.apply",
             "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe", "agent.unsubscribe", "agent.history",
             "terminal.open", "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe"],
+        7: ["hello", "project.add", "project.trust", "project.setTrust", "project.setTint", "session.create", "session.archive",
+            "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+            "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "terminal.open",
+            "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+            "diff.subscribe", "diff.unsubscribe", "diff.file"],
     ]
     static let responseSurfaces: [Int: [String]] = [
         1: ["welcome", "project", "session", "accepted", "failure"],
@@ -203,6 +230,7 @@ import Testing
         4: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
         5: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
         6: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "failure"],
+        7: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -211,6 +239,7 @@ import Testing
         4: ["project.upserted", "session.upserted"],
         5: ["project.upserted", "session.upserted"],
         6: ["project.upserted", "session.upserted"],
+        7: ["project.upserted", "session.upserted"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -219,12 +248,13 @@ import Testing
         4: ["req", "res", "evt", "stream", "tnote"],
         5: ["req", "res", "evt", "stream", "tnote"],
         6: ["req", "res", "evt", "stream", "tnote"],
+        7: ["req", "res", "evt", "stream", "tnote", "diff"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12]
+    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12]
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
-    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 6: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
+    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 6: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 7: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
 
     @Test func currentVersionMatchesItsPinnedRequests() {
         #expect(Self.requestSurfaces[ProtocolVersion.current] == Self.allRequests().map(Self.method))

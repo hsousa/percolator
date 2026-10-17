@@ -92,6 +92,7 @@ public struct SessionArchiveParams: Codable, Hashable, Sendable {
 public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringConvertible {
     public enum Code: String, Codable, Hashable, Sendable {
         case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError, sessionBusy, launchFailed
+        case notAGitRepo, turnActive, inTerminal, invalidTint
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {
@@ -232,5 +233,48 @@ public struct AgentHistoryPage: Codable, Hashable, Sendable {
         items = try container.decodeIfPresent([ConversationItem].self, forKey: .items) ?? []
         toolResults = try container.decodeIfPresent([String: ToolResult].self, forKey: .toolResults) ?? [:]
         hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
+    }
+}
+
+/// Params for requests that only name a session (`session.markSeen`, `diff.subscribe`, `diff.unsubscribe`).
+public struct SessionTarget: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public init(sessionID: SessionID) { self.sessionID = sessionID }
+}
+
+public struct DiffFileParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var path: String
+
+    public init(sessionID: SessionID, path: String) {
+        self.sessionID = sessionID
+        self.path = path
+    }
+}
+
+/// `agent.openInTerminal`: moves the agent's conversation into a terminal tab running `claude --resume`.
+public struct OpenInTerminalParams: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    /// Stop a running turn to hand off. Without it a running turn is refused with `turnActive`.
+    public var interrupt: Bool
+    public var cols: UInt16
+    public var rows: UInt16
+
+    public init(agentID: AgentID, interrupt: Bool, cols: UInt16, rows: UInt16) {
+        self.agentID = agentID
+        self.interrupt = interrupt
+        self.cols = cols
+        self.rows = rows
+    }
+}
+
+/// `project.setTint`: `tint` is `#RRGGBB`, or nil to go back to the config default.
+public struct SetTintParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var tint: String?
+
+    public init(projectID: ProjectID, tint: String?) {
+        self.projectID = projectID
+        self.tint = tint
     }
 }

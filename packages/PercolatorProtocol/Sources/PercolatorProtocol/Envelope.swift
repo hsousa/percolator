@@ -5,21 +5,28 @@ public enum Request: Sendable, Equatable {
     case projectAdd(ProjectAddParams)
     case projectTrust(ProjectTarget)
     case projectSetTrust(SetTrustParams)
+    case projectSetTint(SetTintParams)
     case sessionCreate(SessionCreateParams)
     case sessionArchive(SessionArchiveParams)
     case layoutApply(LayoutApplyParams)
+    case sessionMarkSeen(SessionTarget)
     case agentPrompt(AgentPromptParams)
     case agentInterrupt(AgentTarget)
     case agentRespond(AgentRespondParams)
     case agentSubscribe(AgentTarget)
     case agentUnsubscribe(AgentTarget)
     case agentHistory(AgentHistoryParams)
+    case agentOpenInTerminal(OpenInTerminalParams)
+    case agentReturnToRendered(AgentTarget)
     case terminalOpen(TerminalOpenParams)
     case terminalClose(TerminalTarget)
     case terminalRestart(TerminalRestartParams)
     case terminalResize(TerminalResizeParams)
     case terminalSubscribe(TerminalSubscribeParams)
     case terminalUnsubscribe(TerminalTarget)
+    case diffSubscribe(SessionTarget)
+    case diffUnsubscribe(SessionTarget)
+    case diffFile(DiffFileParams)
 
     public var method: String {
         switch self {
@@ -27,21 +34,28 @@ public enum Request: Sendable, Equatable {
         case .projectAdd: "project.add"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
+        case .projectSetTint: "project.setTint"
         case .sessionCreate: "session.create"
         case .sessionArchive: "session.archive"
         case .layoutApply: "layout.apply"
+        case .sessionMarkSeen: "session.markSeen"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
         case .agentSubscribe: "agent.subscribe"
         case .agentUnsubscribe: "agent.unsubscribe"
         case .agentHistory: "agent.history"
+        case .agentOpenInTerminal: "agent.openInTerminal"
+        case .agentReturnToRendered: "agent.returnToRendered"
         case .terminalOpen: "terminal.open"
         case .terminalClose: "terminal.close"
         case .terminalRestart: "terminal.restart"
         case .terminalResize: "terminal.resize"
         case .terminalSubscribe: "terminal.subscribe"
         case .terminalUnsubscribe: "terminal.unsubscribe"
+        case .diffSubscribe: "diff.subscribe"
+        case .diffUnsubscribe: "diff.unsubscribe"
+        case .diffFile: "diff.file"
         }
     }
 
@@ -51,21 +65,28 @@ public enum Request: Sendable, Equatable {
         case .projectAdd(let params): try container.encode(params, forKey: key)
         case .projectTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
+        case .projectSetTint(let params): try container.encode(params, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionArchive(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
+        case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
         case .agentPrompt(let params): try container.encode(params, forKey: key)
         case .agentInterrupt(let params): try container.encode(params, forKey: key)
         case .agentRespond(let params): try container.encode(params, forKey: key)
         case .agentSubscribe(let params): try container.encode(params, forKey: key)
         case .agentUnsubscribe(let params): try container.encode(params, forKey: key)
         case .agentHistory(let params): try container.encode(params, forKey: key)
+        case .agentOpenInTerminal(let params): try container.encode(params, forKey: key)
+        case .agentReturnToRendered(let params): try container.encode(params, forKey: key)
         case .terminalOpen(let params): try container.encode(params, forKey: key)
         case .terminalClose(let params): try container.encode(params, forKey: key)
         case .terminalRestart(let params): try container.encode(params, forKey: key)
         case .terminalResize(let params): try container.encode(params, forKey: key)
         case .terminalSubscribe(let params): try container.encode(params, forKey: key)
         case .terminalUnsubscribe(let params): try container.encode(params, forKey: key)
+        case .diffSubscribe(let params): try container.encode(params, forKey: key)
+        case .diffUnsubscribe(let params): try container.encode(params, forKey: key)
+        case .diffFile(let params): try container.encode(params, forKey: key)
         }
     }
 
@@ -75,21 +96,28 @@ public enum Request: Sendable, Equatable {
         case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
         case "project.trust": .projectTrust(try container.decode(ProjectTarget.self, forKey: key))
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
+        case "project.setTint": .projectSetTint(try container.decode(SetTintParams.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
+        case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
         case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))
         case "agent.subscribe": .agentSubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.unsubscribe": .agentUnsubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.history": .agentHistory(try container.decode(AgentHistoryParams.self, forKey: key))
+        case "agent.openInTerminal": .agentOpenInTerminal(try container.decode(OpenInTerminalParams.self, forKey: key))
+        case "agent.returnToRendered": .agentReturnToRendered(try container.decode(AgentTarget.self, forKey: key))
         case "terminal.open": .terminalOpen(try container.decode(TerminalOpenParams.self, forKey: key))
         case "terminal.close": .terminalClose(try container.decode(TerminalTarget.self, forKey: key))
         case "terminal.restart": .terminalRestart(try container.decode(TerminalRestartParams.self, forKey: key))
         case "terminal.resize": .terminalResize(try container.decode(TerminalResizeParams.self, forKey: key))
         case "terminal.subscribe": .terminalSubscribe(try container.decode(TerminalSubscribeParams.self, forKey: key))
         case "terminal.unsubscribe": .terminalUnsubscribe(try container.decode(TerminalTarget.self, forKey: key))
+        case "diff.subscribe": .diffSubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "diff.unsubscribe": .diffUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "diff.file": .diffFile(try container.decode(DiffFileParams.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
         }
     }
@@ -106,6 +134,8 @@ public enum Response: Sendable, Equatable {
     case history(AgentHistoryPage)
     case terminal(TerminalInfo)
     case terminalStream(TerminalSubscription)
+    case diffSummary(DiffSummary)
+    case diffFile(DiffFile)
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -136,6 +166,12 @@ public enum Response: Sendable, Equatable {
         case .terminalStream(let value):
             try container.encode("terminalStream", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .diffSummary(let value):
+            try container.encode("diffSummary", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .diffFile(let value):
+            try container.encode("diffFile", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -152,6 +188,8 @@ public enum Response: Sendable, Equatable {
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
         case "terminal": .terminal(try container.decode(TerminalInfo.self, forKey: key))
         case "terminalStream": .terminalStream(try container.decode(TerminalSubscription.self, forKey: key))
+        case "diffSummary": .diffSummary(try container.decode(DiffSummary.self, forKey: key))
+        case "diffFile": .diffFile(try container.decode(DiffFile.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }
     }
@@ -203,6 +241,8 @@ public enum Envelope: Sendable, Equatable {
     case stream(AgentStreamEvent)
     /// A terminal stream's lifecycle notice (exit, close, overflow, dropped input), sent to subscribed connections.
     case terminalNotice(TerminalNotice)
+    /// A session's diff summary, pushed to connections subscribed with `diff.subscribe` whenever its content changes.
+    case diff(DiffSummary)
 }
 
 extension Envelope: Codable {
@@ -247,6 +287,8 @@ extension Envelope: Codable {
                 streamID: try container.decode(UInt32.self, forKey: .stream),
                 kind: try container.decode(TerminalNoticeKind.self, forKey: .payload)
             ))
+        case "diff":
+            self = .diff(try container.decode(DiffSummary.self, forKey: .payload))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown envelope type \(type)")
         }
@@ -286,6 +328,9 @@ extension Envelope: Codable {
             try container.encode(notice.terminalID, forKey: .terminal)
             try container.encode(notice.streamID, forKey: .stream)
             try container.encode(notice.kind, forKey: .payload)
+        case let .diff(summary):
+            try container.encode("diff", forKey: .type)
+            try container.encode(summary, forKey: .payload)
         }
     }
 }

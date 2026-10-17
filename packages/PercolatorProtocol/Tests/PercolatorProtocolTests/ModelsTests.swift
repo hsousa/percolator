@@ -79,6 +79,42 @@ import Testing
         }
         #expect(try PercolatorJSON.decoder().decode(TrustState.self, from: Data(#""from-the-future""#.utf8)) == .untrusted)
     }
+
+    @Test func olderStateDecodesWithDefaultsForV7Fields() throws {
+        // A sessions.json entry and a project.json from before unread, mode, tint and agentID existed.
+        let session = try PercolatorJSON.decoder().decode(Session.self, from: Data(
+            #"{"agents":[{"id":"studio:a1","previousClaudeSessionIDs":[]}],"createdAt":"2026-10-14T17:46:40Z","id":"studio:s1","lastActivityAt":"2026-10-14T17:46:40Z","name":"n","projectID":"studio:p1","status":"idle","terminals":[{"command":null,"createdAt":"2026-10-14T17:46:40Z","cwd":"/w","id":"studio:t1","name":"zsh","state":"running"}],"workspace":{"root":{}}}"#.utf8
+        ))
+        #expect(session.unread == false)
+        #expect(session.agents[0].mode == .rendered)
+        #expect(session.terminals[0].agentID == nil)
+        let project = try PercolatorJSON.decoder().decode(Project.self, from: Data(#"{"id":"studio:p1","isGitRepository":true,"name":"snout","path":"/s"}"#.utf8))
+        #expect(project.tint == nil)
+    }
+
+    @Test func v7FieldsRoundTrip() throws {
+        let agentID = AgentID(host: Self.host, local: "a1")
+        let terminal = TerminalInfo(
+            id: TerminalID(host: Self.host, local: "t1"), name: "claude", command: "claude --resume x", cwd: "/w",
+            createdAt: Self.date, agentID: agentID
+        )
+        var session = Session(
+            id: SessionID(host: Self.host, local: "s1"), projectID: ProjectID(host: Self.host, local: "p1"), name: "n",
+            workspace: .root, status: .idle,
+            agents: [Agent(id: agentID, claudeSessionID: "c1", previousClaudeSessionIDs: [], mode: .terminal)],
+            terminals: [terminal], createdAt: Self.date, lastActivityAt: Self.date, unread: true
+        )
+        #expect(try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session)) == session)
+        session.agents[0].mode = .rendered
+        #expect(session.agents[0].mode == .rendered)
+        let project = Project(id: ProjectID(host: Self.host, local: "p1"), name: "n", path: "/", isGitRepository: false, tint: "#112233")
+        #expect(try PercolatorJSON.decoder().decode(Project.self, from: PercolatorJSON.encoder().encode(project)) == project)
+    }
+
+    @Test func agentModeFromNewerPeerDecodesAsRendered() throws {
+        let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(#"{"id":"studio:a1","mode":"hologram","previousClaudeSessionIDs":[]}"#.utf8))
+        #expect(agent.mode == .rendered)
+    }
 }
 
 @Test func unknownErrorCodeDecodesAsInternalError() throws {

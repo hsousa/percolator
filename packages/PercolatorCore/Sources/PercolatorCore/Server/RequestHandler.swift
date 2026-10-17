@@ -81,6 +81,11 @@ public struct RequestHandler: RequestHandling {
             case .terminalSubscribe, .terminalUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
+            case .diffSubscribe, .diffUnsubscribe:
+                // Connection-scoped; DaemonServer handles these itself.
+                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
+            case .diffFile, .sessionMarkSeen, .agentOpenInTerminal, .agentReturnToRendered, .projectSetTint:
+                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not implemented yet"))
             }
         } catch let error as ProtocolError {
             return .failure(error)

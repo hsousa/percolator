@@ -9,13 +9,16 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// Hash (see `ProjectTrustStatus.hash`) of the repo-committed commands the person has approved; nil when none are.
     /// Trust holds only while the repo's current commands still hash to this.
     public var trustedConfigHash: String?
+    /// The person's chosen tint (`#RRGGBB`); nil falls back to the config's `appearance.tint`, then Percolator crimson.
+    public var tint: String?
 
-    public init(id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil) {
+    public init(id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil) {
         self.id = id
         self.name = name
         self.path = path
         self.isGitRepository = isGitRepository
         self.trustedConfigHash = trustedConfigHash
+        self.tint = tint
     }
 }
 
@@ -58,6 +61,16 @@ public struct AgentExit: Codable, Hashable, Sendable {
     }
 }
 
+/// Who runs an agent's conversation: the daemon's structured Claude process, or a Claude TUI in a terminal tab.
+public enum AgentMode: String, Codable, Hashable, Sendable {
+    case rendered, terminal
+
+    /// Tolerant: a mode from a newer peer decodes as `rendered`.
+    public init(from decoder: any Decoder) throws {
+        self = AgentMode(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .rendered
+    }
+}
+
 public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var id: AgentID
     /// The Claude Code session currently backing this agent (nil until the first prompt).
@@ -66,12 +79,27 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var previousClaudeSessionIDs: [String]
     /// Set when the last turn ended abnormally; nil after a normal turn.
     public var lastExit: AgentExit?
+    /// `.terminal` while the agent's conversation runs in a hand-off terminal; the rendered view is read-only then.
+    public var mode: AgentMode
 
-    public init(id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil) {
+    public init(id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered) {
         self.id = id
         self.claudeSessionID = claudeSessionID
         self.previousClaudeSessionIDs = previousClaudeSessionIDs
         self.lastExit = lastExit
+        self.mode = mode
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode }
+
+    /// Tolerant: state files and peers that predate `mode` decode it as `.rendered`.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(AgentID.self, forKey: .id)
+        claudeSessionID = try container.decodeIfPresent(String.self, forKey: .claudeSessionID)
+        previousClaudeSessionIDs = try container.decodeIfPresent([String].self, forKey: .previousClaudeSessionIDs) ?? []
+        lastExit = try container.decodeIfPresent(AgentExit.self, forKey: .lastExit)
+        mode = try container.decodeIfPresent(AgentMode.self, forKey: .mode) ?? .rendered
     }
 }
 
@@ -87,6 +115,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var lastActivityAt: Date
     /// Nil until the first layout change; read it through `effectiveLayout`.
     public var layout: SessionLayout?
+    /// A turn finished that no client has viewed yet; `session.markSeen` clears it.
+    public var unread: Bool
 
     public init(
         id: SessionID,
@@ -98,7 +128,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         terminals: [TerminalInfo] = [],
         createdAt: Date,
         lastActivityAt: Date,
-        layout: SessionLayout? = nil
+        layout: SessionLayout? = nil,
+        unread: Bool = false
     ) {
         self.id = id
         self.projectID = projectID
@@ -110,10 +141,11 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.lastActivityAt = lastActivityAt
         self.layout = layout
+        self.unread = unread
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout
+        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -129,6 +161,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         lastActivityAt = try container.decode(Date.self, forKey: .lastActivityAt)
         layout = try container.decodeIfPresent(SessionLayout.self, forKey: .layout)
+        unread = try container.decodeIfPresent(Bool.self, forKey: .unread) ?? false
     }
 }
 

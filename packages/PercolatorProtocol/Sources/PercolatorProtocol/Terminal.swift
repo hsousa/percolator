@@ -27,6 +27,8 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
     /// Set when the daemon brought this terminal back after a restart: a new shell in the same workspace, so the previous
     /// shell's working directory, environment and jobs are gone (the scrollback carries a marker line at that point).
     public var restoredAt: Date?
+    /// Set when this terminal runs an agent's Claude TUI (the hand-off): the agent whose conversation lives here.
+    public var agentID: AgentID?
 
     public init(
         id: TerminalID,
@@ -38,7 +40,8 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
         signal: Int32? = nil,
         createdAt: Date,
         preset: String? = nil,
-        restoredAt: Date? = nil
+        restoredAt: Date? = nil,
+        agentID: AgentID? = nil
     ) {
         self.id = id
         self.name = name
@@ -50,6 +53,7 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.preset = preset
         self.restoredAt = restoredAt
+        self.agentID = agentID
     }
 }
 

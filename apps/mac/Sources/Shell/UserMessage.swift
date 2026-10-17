@@ -12,15 +12,29 @@ enum UserMessage {
 
     private static func text(for error: ProtocolError) -> String {
         let detail = error.message.isEmpty ? "" : " (\(error.message))"
-        switch error.code {
-        case .invalidRequest: return String(localized: "The daemon rejected the request.") + detail
-        case .notFound: return String(localized: "The daemon could not find it.") + detail
-        case .gitFailed: return String(localized: "Git failed.") + detail
-        case .workspaceDirty: return String(localized: "The worktree has uncommitted changes.") + detail
-        case .versionMismatch: return String(localized: "The daemon runs a different version of Percolator.") + detail
-        case .internalError: return String(localized: "The daemon hit an internal error.") + detail
-        case .sessionBusy: return String(localized: "The session is busy.") + detail
-        case .launchFailed: return String(localized: "The process could not be started.") + detail
+        return summary(for: error.code) + detail
+    }
+
+    private static func summary(for code: ProtocolError.Code) -> String {
+        switch code {
+        case .invalidRequest: String(localized: "The daemon rejected the request.")
+        case .notFound: String(localized: "The daemon could not find it.")
+        case .gitFailed: String(localized: "Git failed.")
+        case .workspaceDirty: String(localized: "The worktree has uncommitted changes.")
+        case .versionMismatch: String(localized: "The daemon runs a different version of Percolator.")
+        case .internalError: String(localized: "The daemon hit an internal error.")
+        case .sessionBusy: String(localized: "The session is busy.")
+        case .launchFailed: String(localized: "The process could not be started.")
+        case .notAGitRepo, .turnActive, .inTerminal, .invalidTint: handOffSummary(for: code)
+        }
+    }
+
+    private static func handOffSummary(for code: ProtocolError.Code) -> String {
+        switch code {
+        case .notAGitRepo: String(localized: "This project isn't a git repository.")
+        case .turnActive: String(localized: "The agent is working.")
+        case .inTerminal: String(localized: "The agent's conversation is open in a terminal.")
+        default: String(localized: "That isn't a valid colour.")
         }
     }
 

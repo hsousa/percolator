@@ -42,6 +42,15 @@ public actor DaemonClient {
         var held: [AgentStreamEvent] = []
     }
     private var agentStreams: [AgentID: AgentSubscription] = [:]
+    /// One diff subscription. `revision` is the newest summary delivered; until the subscribe response is known (`confirmed`
+    /// false) pushes are held (only the newest matters) because only the response says what they follow.
+    private struct DiffSubscription {
+        let continuation: AsyncStream<DiffSummary>.Continuation
+        var revision: UInt64 = 0
+        var confirmed = false
+        var held: DiffSummary?
+    }
+    private var diffStreams: [SessionID: DiffSubscription] = [:]
     private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
@@ -327,6 +336,77 @@ public actor DaemonClient {
         case .failure(let error): throw error
         default: throw ClientError.unexpectedResponse
         }
+    }
+
+    // MARK: Diffs
+
+    /// Follows `session`'s diff: its current summary, then a new one each time its content changes. The stream keeps only
+    /// the newest unread summary, so a slow consumer never falls behind. It ends on `unsubscribe(diff:)`, when the
+    /// connection closes or when a newer subscribe replaces it.
+    public func subscribe(diff session: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
+        if closed { throw ClientError.connectionClosed }
+        let (stream, continuation) = AsyncStream.makeStream(of: DiffSummary.self, bufferingPolicy: .bufferingNewest(1))
+        // Registered before the request so a push right behind the response isn't missed.
+        diffStreams.updateValue(DiffSubscription(continuation: continuation), forKey: session)?.continuation.finish()
+        let response: Response
+        do {
+            response = try await request(.diffSubscribe(SessionTarget(sessionID: session)))
+        } catch {
+            dropDiff(session, continuation)
+            throw error
+        }
+        switch response {
+        case .diffSummary(let summary):
+            guard var current = diffStreams[session], current.continuation == continuation else {
+                continuation.finish() // replaced or ended while the response was in flight
+                return (summary, stream)
+            }
+            current.revision = summary.revision
+            current.confirmed = true
+            let held = current.held
+            current.held = nil
+            diffStreams[session] = current
+            if let held { deliverDiff(held) }
+            return (summary, stream)
+        case .failure(let error):
+            dropDiff(session, continuation)
+            throw error
+        default:
+            dropDiff(session, continuation)
+            throw ClientError.unexpectedResponse
+        }
+    }
+
+    public func unsubscribe(diff session: SessionID) async throws {
+        diffStreams.removeValue(forKey: session)?.continuation.finish()
+        try await expectAccepted(.diffUnsubscribe(SessionTarget(sessionID: session)))
+    }
+
+    /// One changed file's hunks. Fails with `notFound` once the file has no changes.
+    public func diffFile(session: SessionID, path: String) async throws -> DiffFile {
+        switch try await request(.diffFile(DiffFileParams(sessionID: session, path: path))) {
+        case .diffFile(let file): return file
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    private func dropDiff(_ session: SessionID, _ continuation: AsyncStream<DiffSummary>.Continuation) {
+        continuation.finish()
+        if let current = diffStreams[session], current.continuation == continuation { diffStreams[session] = nil }
+    }
+
+    private func deliverDiff(_ summary: DiffSummary) {
+        guard var subscription = diffStreams[summary.sessionID] else { return }
+        guard subscription.confirmed else {
+            if summary.revision > (subscription.held?.revision ?? 0) { subscription.held = summary }
+            diffStreams[summary.sessionID] = subscription
+            return
+        }
+        guard summary.revision > subscription.revision else { return }
+        subscription.revision = summary.revision
+        diffStreams[summary.sessionID] = subscription
+        subscription.continuation.yield(summary)
     }
 
     private func expectAccepted(_ request: Request) async throws {
@@ -668,7 +748,7 @@ public actor DaemonClient {
             deliver(event, to: event.agentID)
         case let .terminalNotice(notice):
             receiveNotice(notice)
-        case .diff: break
+        case let .diff(summary): deliverDiff(summary)
         case .request:
             break
         }
@@ -722,6 +802,9 @@ public actor DaemonClient {
         let gated = gateWaiters.values.joined()
         gateWaiters.removeAll()
         for waiter in gated { waiter.resume() }
+        let diffs = diffStreams.values
+        diffStreams.removeAll()
+        for subscription in diffs { subscription.continuation.finish() }
         let terminals = terminalStreams.values
         terminalStreams.removeAll()
         currentTerminalStream.removeAll()

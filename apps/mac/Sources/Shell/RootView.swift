@@ -15,7 +15,9 @@ struct RootView: View {
             DetailView(scene: scene)
         }
         .sheet(item: Binding(get: { scene.trustReview }, set: { scene.trustReview = $0 })) { review in
-            TrustReviewSheet(status: review.status, scene: scene)
+            TrustReviewSheet(
+                status: review.status, changedWhileReviewing: review.changedWhileReviewing, scene: scene
+            )
         }
         .focusedSceneValue(\.sceneActions, actions)
         .task {
@@ -83,7 +85,12 @@ private struct SceneSideEffects: View {
                     Task { await app.trust.refreshAll() }
                 }
             }
-            .onChange(of: scene.selectedSessionID, initial: true) { Task { await app.trust.refreshAll() } }
+            .onChange(of: scene.selectedSessionID) { _, id in
+                // The connection change covers the first read; here only the newly selected session's project.
+                if let project = id.flatMap({ app.store.session($0)?.projectID }) {
+                    Task { await app.trust.refresh(project) }
+                }
+            }
             .onChange(of: appearsActive) { _, active in if active { Task { await app.trust.refreshAll() } } }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
             .onChange(of: appearsActive) { consumePendingSelection() }

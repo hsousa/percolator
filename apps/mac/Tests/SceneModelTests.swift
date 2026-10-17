@@ -99,4 +99,16 @@ import Testing
         model.cycleMainTab(-1, in: session)
         #expect(model.state.selection(in: session).main == .diff)
     }
+
+    @Test func aTrustReviewKeepsTheStatusItWasOpenedWith() {
+        let status = ProjectTrustStatus(
+            projectID: Self.session.projectID, state: .untrusted, hash: "seen",
+            items: [TrustItem(file: ".percolator.json", key: "k", value: "v")]
+        )
+        let review = SceneModel.TrustReview(status: status)
+        #expect(review.id == Self.session.projectID)
+        #expect(review.status.hash == "seen")
+        #expect(!review.changedWhileReviewing)
+        #expect(SceneModel.TrustReview(status: status, changedWhileReviewing: true).changedWhileReviewing)
+    }
 }

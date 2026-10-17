@@ -20,6 +20,8 @@ public final class TrustCenter {
 
     public private(set) var statuses: [ProjectID: ProjectTrustStatus] = [:]
     @ObservationIgnored private let store: DaemonStore
+    /// The newest request per project; an answer from an older one is dropped.
+    @ObservationIgnored private var generations: [ProjectID: Int] = [:]
 
     public init(store: DaemonStore) {
         self.store = store
@@ -39,7 +41,9 @@ public final class TrustCenter {
 
     /// Asks the daemon and records its answer. A failure keeps the previous status.
     public func refresh(_ id: ProjectID) async {
-        if let status = try? await store.projectTrust(id), statuses[id] != status { statuses[id] = status }
+        let generation = supersede(id)
+        guard let status = try? await store.projectTrust(id), generations[id] == generation else { return }
+        if statuses[id] != status { statuses[id] = status }
     }
 
     public func refreshAll() async {
@@ -49,6 +53,7 @@ public final class TrustCenter {
     /// Approves exactly what `status` showed. The daemon refuses if the repo's commands changed since.
     public func approve(_ status: ProjectTrustStatus) async throws -> ApprovalOutcome {
         guard let hash = status.hash else { throw Failure.nothingToApprove }
+        supersede(status.projectID)
         do {
             try await store.setProjectTrust(status.projectID, hash: hash)
         } catch let error as ProtocolError where error.code == .invalidRequest {
@@ -60,7 +65,16 @@ public final class TrustCenter {
     }
 
     public func revoke(_ id: ProjectID) async throws {
+        supersede(id)
         try await store.setProjectTrust(id, hash: nil)
         await refresh(id)
+    }
+
+    /// Marks every request in flight for `id` as out of date and returns the new generation.
+    @discardableResult
+    private func supersede(_ id: ProjectID) -> Int {
+        let next = (generations[id] ?? 0) + 1
+        generations[id] = next
+        return next
     }
 }

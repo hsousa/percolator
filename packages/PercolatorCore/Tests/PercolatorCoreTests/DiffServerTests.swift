@@ -1,0 +1,81 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+import PercolatorClient
+@testable import PercolatorCore
+
+@Suite(.serialized) struct DiffServerTests {
+    private struct Rig {
+        let temp: TempDir
+        let paths: PercolatorPaths
+        let daemon: Daemon
+        let repo: URL
+
+        static func make() async throws -> Rig {
+            let temp = try TempDir()
+            let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
+            let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+            let home = temp.url.path
+            let daemon = try await Daemon(paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] })
+            try await daemon.start()
+            return Rig(temp: temp, paths: paths, daemon: daemon, repo: repo)
+        }
+
+        func session(_ client: DaemonClient, folder: URL? = nil) async throws -> Session {
+            guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: (folder ?? repo).path))),
+                  case let .session(session) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+                throw ClientError.unexpectedResponse
+            }
+            return session
+        }
+
+        func teardown() async {
+            await daemon.stop()
+            temp.remove()
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func subscribeAnswersWithTheSummaryAndFileAnswersWithHunks() async throws {
+        let rig = try await Rig.make()
+        defer { Task { await rig.teardown() } }
+        let (client, _) = try await DaemonClient.connect(socketPath: rig.paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        let session = try await rig.session(client)
+        try GitFixture.write("hello\nthere\n", to: "README.md", in: rig.repo)
+
+        guard case let .diffSummary(summary) = try await client.request(.diffSubscribe(SessionTarget(sessionID: session.id))) else {
+            Issue.record("expected diffSummary"); return
+        }
+        #expect(summary.files.map(\.path) == ["README.md"])
+
+        guard case let .diffFile(file) = try await client.request(.diffFile(DiffFileParams(sessionID: session.id, path: "README.md"))) else {
+            Issue.record("expected diffFile"); return
+        }
+        #expect(file.hunks.count == 1)
+
+        #expect(try await client.request(.diffUnsubscribe(SessionTarget(sessionID: session.id))) == .accepted)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPlainFolderAnswersNotAGitRepoAndAnUnknownFileNotFound() async throws {
+        let rig = try await Rig.make()
+        defer { Task { await rig.teardown() } }
+        let folder = rig.temp.url.appending(path: "notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (client, _) = try await DaemonClient.connect(socketPath: rig.paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        let plain = try await rig.session(client, folder: folder)
+
+        guard case let .failure(error) = try await client.request(.diffSubscribe(SessionTarget(sessionID: plain.id))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.code == .notAGitRepo)
+
+        let session = try await rig.session(client)
+        guard case let .failure(missing) = try await client.request(.diffFile(DiffFileParams(sessionID: session.id, path: "Nope.txt"))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(missing.code == .notFound)
+    }
+}

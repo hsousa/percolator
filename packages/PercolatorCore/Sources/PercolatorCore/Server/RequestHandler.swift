@@ -12,14 +12,16 @@ public struct RequestHandler: RequestHandling {
     let store: StateStore
     let agents: AgentSupervisor
     let terminals: TerminalSupervisor
+    let diffs: (any DiffSubscribing)?
     let hostID: HostID
     let daemonVersion: String
 
-    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor, hostID: HostID, daemonVersion: String) {
+    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor, diffs: (any DiffSubscribing)? = nil, hostID: HostID, daemonVersion: String) {
         self.manager = manager
         self.store = store
         self.agents = agents
         self.terminals = terminals
+        self.diffs = diffs
         self.hostID = hostID
         self.daemonVersion = daemonVersion
     }
@@ -84,7 +86,10 @@ public struct RequestHandler: RequestHandling {
             case .diffSubscribe, .diffUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
-            case .diffFile, .sessionMarkSeen, .agentOpenInTerminal, .agentReturnToRendered, .projectSetTint:
+            case .diffFile(let params):
+                guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
+                return .diffFile(try await diffs.file(params.sessionID, path: params.path))
+            case .sessionMarkSeen, .agentOpenInTerminal, .agentReturnToRendered, .projectSetTint:
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not implemented yet"))
             }
         } catch let error as ProtocolError {

@@ -27,6 +27,7 @@ public final class DaemonServer: @unchecked Sendable {
     private let hub: EventHub
     private let conversations: (any ConversationSubscribing)?
     private let terminals: (any TerminalAttaching)?
+    private let diffs: (any DiffSubscribing)?
     private let streamStopTimeout: Duration
     private let queue = DispatchQueue(label: "percolator.daemon-server")
     private let lock = NSLock()
@@ -36,12 +37,13 @@ public final class DaemonServer: @unchecked Sendable {
 
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
-         streamStopTimeout: Duration = DaemonServer.streamStopTimeout) {
+         diffs: (any DiffSubscribing)? = nil, streamStopTimeout: Duration = DaemonServer.streamStopTimeout) {
         self.socketPath = socketPath
         self.handler = handler
         self.hub = hub
         self.conversations = conversations
         self.terminals = terminals
+        self.diffs = diffs
         self.streamStopTimeout = streamStopTimeout
     }
 
@@ -119,9 +121,9 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, terminals, streamStopTimeout, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, streamStopTimeout, weak self] in
                 await Self.serve(
-                    framed, handler: handler, hub: hub, conversations: conversations, terminals: terminals,
+                    framed, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs,
                     streamStopTimeout: streamStopTimeout
                 )
                 self?.lock.withLock { _ = self?.connections.removeValue(forKey: id) }
@@ -276,6 +278,45 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
+    /// One `diff.subscribe`: waits for the stream it replaces, subscribes (off the read loop: the first summary runs git),
+    /// answers with the summary, then pushes every later summary until cancelled or the service ends the stream.
+    static func followDiff(
+        _ session: SessionID, requestID: UInt64, replacing previous: Task<Void, Never>?, diffs: any DiffSubscribing,
+        on connection: FramedConnection, stopTimeout: Duration
+    ) async {
+        // The replaced stream must be fully done before the answer goes out, or one of its pushes could land after it.
+        guard await settle(previous, within: stopTimeout, onTimeout: { connection.cancel() }) || Task.isCancelled else { return }
+        let subscription: (summary: DiffSummary, events: AsyncStream<DiffSummary>)
+        do {
+            subscription = try await diffs.subscribe(session)
+        } catch {
+            let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
+            do { try await send(.failure(failure), id: requestID, on: connection) } catch { connection.cancel() }
+            return
+        }
+        do {
+            guard try await send(.diffSummary(subscription.summary), id: requestID, on: connection) else { return }
+            for await summary in subscription.events {
+                try await connection.send(diffFrame(summary))
+            }
+        } catch {
+            // Cancellation (replaced, unsubscribed, teardown) is not a transport failure.
+            if !Task.isCancelled { connection.cancel() }
+        }
+    }
+
+    /// A pushed summary as a frame; one too big for a frame is cut to its first files and marked truncated.
+    static func diffFrame(_ summary: DiffSummary) throws -> Frame {
+        var summary = summary
+        var frame = try Envelope.diff(summary).frame()
+        while !FrameCodec.fits(frame), summary.files.count > 1 {
+            summary.files = Array(summary.files.prefix(summary.files.count / 2))
+            summary.truncated = true
+            frame = try Envelope.diff(summary).frame()
+        }
+        return frame
+    }
+
     /// `event` as a frame, or a `truncated` stand-in with the same seq when it wouldn't fit one.
     static func streamFrame(_ event: AgentStreamEvent) throws -> Frame {
         let frame = try Envelope.stream(event).frame()
@@ -313,7 +354,8 @@ public final class DaemonServer: @unchecked Sendable {
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
     static func serve(
         _ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
-        terminals: (any TerminalAttaching)? = nil, streamStopTimeout: Duration = DaemonServer.streamStopTimeout
+        terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil,
+        streamStopTimeout: Duration = DaemonServer.streamStopTimeout
     ) async {
         do {
             try await connection.start()
@@ -323,6 +365,7 @@ public final class DaemonServer: @unchecked Sendable {
         }
         var forwarding: Task<Void, Never>?
         var streams: [AgentID: AgentStream] = [:]
+        var diffStreams: [SessionID: Task<Void, Never>] = [:]
         // Keyed by the client's stream ID. A finished forwarder (its terminal ended) stays until replaced or unsubscribed,
         // so input for it is still answered with `inputDropped`.
         var terminalStreams: [UInt32: (terminal: TerminalID, task: Task<Void, Never>)] = [:]
@@ -339,6 +382,7 @@ public final class DaemonServer: @unchecked Sendable {
         defer {
             forwarding?.cancel()
             for stream in streams.values { stream.task.cancel() }
+            for task in diffStreams.values { task.cancel() }
             // Each forwarder detaches its subscriber as it exits.
             for stream in terminalStreams.values { stream.task.cancel() }
             connection.cancel()
@@ -503,6 +547,27 @@ public final class DaemonServer: @unchecked Sendable {
                         retired.removeAll { $0.terminal == target.terminalID }
                         for stream in removed.values { stream.task.cancel() }
                         for stream in removed.values { await stream.task.value }
+                        try await send(.accepted, id: id, on: connection)
+                        continue
+                    case .diffSubscribe(let target):
+                        guard let diffs else {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")), id: id, on: connection)
+                            continue
+                        }
+                        let previous = diffStreams[target.sessionID]
+                        previous?.cancel()
+                        diffStreams[target.sessionID] = Task {
+                            await followDiff(
+                                target.sessionID, requestID: id, replacing: previous, diffs: diffs, on: connection,
+                                stopTimeout: streamStopTimeout
+                            )
+                        }
+                        continue
+                    case .diffUnsubscribe(let target):
+                        let previous = diffStreams.removeValue(forKey: target.sessionID)
+                        previous?.cancel()
+                        // Answered once the stream is done, so no push follows the answer.
+                        _ = await settle(previous, within: streamStopTimeout, onTimeout: { connection.cancel() })
                         try await send(.accepted, id: id, on: connection)
                         continue
                     default:

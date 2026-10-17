@@ -75,6 +75,7 @@ public final class Daemon: Sendable {
     private let manager: SessionManager
     private let agents: AgentSupervisor
     private let terminals: TerminalSupervisor
+    private let diffs: DiffService
     private let server: DaemonServer
     private let instanceLock: SingleInstanceLock
     private let registry: ProcessGroupRegistry
@@ -133,11 +134,12 @@ public final class Daemon: Sendable {
             registry: registry,
             paths: paths
         )
+        let diffs = DiffService(store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()))
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, paths: paths, hostID: hostID
         )
-        let handler = RequestHandler(manager: manager, store: store, agents: agents, terminals: terminals, hostID: hostID, daemonVersion: version)
+        let handler = RequestHandler(manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, hostID: hostID, daemonVersion: version)
         self.instanceLock = instanceLock
         self.registry = registry
         self.ledger = ledger
@@ -147,7 +149,8 @@ public final class Daemon: Sendable {
         self.manager = manager
         self.agents = agents
         self.terminals = terminals
-        self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals)
+        self.diffs = diffs
+        self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs)
     }
 
     public func start() async throws {
@@ -208,7 +211,8 @@ public final class Daemon: Sendable {
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()
-        _ = await (agentsDone, terminalsDone)
+        async let diffsDone: Void = diffs.shutdown()
+        _ = await (agentsDone, terminalsDone, diffsDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }

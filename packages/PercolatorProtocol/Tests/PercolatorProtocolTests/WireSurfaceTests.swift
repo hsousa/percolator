@@ -131,6 +131,9 @@ import Testing
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
     static let dataHeaderLengths: [Int: Int] = [2: 12]
+    /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
+    /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
+    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
 
     @Test func currentVersionMatchesItsPinnedRequests() {
         #expect(Self.requestSurfaces[ProtocolVersion.current] == Self.allRequests().map(Self.method))
@@ -161,7 +164,27 @@ import Testing
         #expect(Self.dataHeaderLengths[ProtocolVersion.current] == TerminalData.headerLength)
     }
 
+    @Test func currentVersionMatchesItsPinnedDataHeaderBytes() {
+        let frame = TerminalData(streamID: 1, offset: 0x0102_0304_0506_0708, bytes: Data([0xAA])).frame()
+        #expect(Self.dataHeaderGolden[ProtocolVersion.current] == Array(frame.payload.prefix(TerminalData.headerLength)))
+        #expect(Self.dataHeaderGolden[ProtocolVersion.current]?.count == Self.dataHeaderLengths[ProtocolVersion.current])
+    }
+
     @Test func everyPinnedVersionIsAtMostCurrent() {
-        for version in Self.requestSurfaces.keys { #expect(version <= ProtocolVersion.current) }
+        let pinned: [Set<Int>] = [
+            Set(Self.requestSurfaces.keys), Set(Self.responseSurfaces.keys), Set(Self.eventSurfaces.keys),
+            Set(Self.envelopeSurfaces.keys), Set(Self.dataHeaderLengths.keys), Set(Self.dataHeaderGolden.keys),
+        ]
+        for versions in pinned {
+            for version in versions { #expect(version <= ProtocolVersion.current) }
+        }
+        // The current version is pinned in every table.
+        for versions in pinned { #expect(versions.contains(ProtocolVersion.current)) }
+    }
+
+    @Test func requestResponseEventAndEnvelopeSurfacesCoverTheSameVersions() {
+        #expect(Set(Self.requestSurfaces.keys) == Set(Self.responseSurfaces.keys))
+        #expect(Set(Self.requestSurfaces.keys) == Set(Self.eventSurfaces.keys))
+        #expect(Set(Self.requestSurfaces.keys) == Set(Self.envelopeSurfaces.keys))
     }
 }

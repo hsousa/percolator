@@ -84,13 +84,13 @@ import Testing
         defer { rig.temp.remove() }
         rig.ledger(startTime: Self.started).record([424_242])
         let signals = Signals()
-        let killed = rig.ledger(startTime: { _ in nil }).reapOrphans { pid, signal in
+        let killed = rig.ledger(startTime: Self.started).reapOrphans { pid, signal in
             _ = signals.send(pid, signal)
             errno = ESRCH
             return -1
         }
         #expect(killed.isEmpty)
-        #expect(signals.calls.withLock { $0 } == [[424_242, 0], [-424_242, 0]])
+        #expect(signals.calls.withLock { $0 } == [[-424_242, 0]])
         #expect(rig.recorded() == [])
     }
 
@@ -173,8 +173,8 @@ import Testing
         let rig = try Rig()
         defer { rig.temp.remove() }
         rig.ledger(startTime: Self.started).record([-5, 0, 1, 777])
-        let signals = Signals(processExists: false)
-        let killed = rig.ledger(startTime: { _ in nil }).reapOrphans(signal: signals.send)
+        let signals = Signals()
+        let killed = rig.ledger(startTime: Self.started).reapOrphans(signal: signals.send)
         #expect(killed == [777])
         #expect(signals.calls.withLock { $0 }.allSatisfy { abs($0[0]) == 777 })
     }
@@ -274,13 +274,15 @@ import Testing
         #expect(signals.calls.withLock { $0 }.isEmpty)
     }
 
-    @Test func aDeadLeaderWithSurvivingMembersIsKilled() throws {
+    @Test func aLeaderlessGroupIsNeverKilled() throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
         rig.ledger(startTime: Self.started).record([777])
         let signals = Signals(processExists: false)
-        #expect(rig.ledger(startTime: { _ in nil }).reapOrphans(signal: signals.send) == [777])
-        #expect(signals.calls.withLock { $0 } == [[777, 0], [-777, 0], [-777, SIGKILL]])
+        // The leader is gone but the group answers: it may be a stranger's look-alike group, so it is left alone.
+        #expect(rig.ledger(startTime: { _ in nil }).reapOrphans(signal: signals.send).isEmpty)
+        #expect(signals.calls.withLock { $0 }.isEmpty)
+        #expect(rig.recorded() == [])
     }
 
     @Test func aLeaderThatExistsButCannotBeReadIsLeftAlone() throws {
@@ -289,7 +291,7 @@ import Testing
         rig.ledger(startTime: Self.started).record([777])
         let signals = Signals(processExists: true)
         #expect(rig.ledger(startTime: { _ in nil }).reapOrphans(signal: signals.send).isEmpty)
-        #expect(signals.calls.withLock { $0 } == [[777, 0]])
+        #expect(signals.calls.withLock { $0 }.isEmpty)
     }
 
     @Test func theSameStartTimeIsKilled() throws {

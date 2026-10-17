@@ -39,6 +39,7 @@ public final class DaemonServer: @unchecked Sendable {
 
     public func start() async throws {
         // The daemon's instance lock is held, so any socket file left here is stale.
+        guard !lock.withLock({ stopped }) else { throw CancellationError() }
         try? FileManager.default.removeItem(at: socketPath)
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .unix(path: socketPath.path)
@@ -69,7 +70,17 @@ public final class DaemonServer: @unchecked Sendable {
             try? FileManager.default.removeItem(at: socketPath)
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EPERM)
         }
-        lock.withLock { self.listener = listener }
+        let late = lock.withLock { () -> Bool in
+            if stopped { return true }
+            self.listener = listener
+            return false
+        }
+        if late {
+            // stop() ran while the listener was starting: don't leave a socket behind.
+            listener.cancel()
+            try? FileManager.default.removeItem(at: socketPath)
+            throw CancellationError()
+        }
     }
 
     /// Stops listening, disconnects every client and waits for their in-flight requests to finish.
@@ -170,9 +181,11 @@ public final class DaemonServer: @unchecked Sendable {
         // resubscribe (it switches only when the response arrives), so it keeps reaching the terminal instead of vanishing.
         // At most `maxRetiredPerTerminal` per terminal; dropped on unsubscribe and with the connection.
         var retired: [(stream: UInt32, terminal: TerminalID)] = []
-        // Terminals whose input a refused write has cut off: once one frame is refused, every later frame is dropped until
-        // the client resubscribes or unsubscribes, so a split paste can't reach the shell with a chunk missing from the middle.
-        var latched: Set<TerminalID> = []
+        // Stream IDs whose input a refused write has cut off. A refusal latches the terminal's active stream and all its
+        // retired ones; every later frame on a latched ID is dropped, so a split paste can't reach the shell with a chunk
+        // missing from the middle. A resubscribe unlatches only its NEW stream ID: frames still queued on the old IDs
+        // belong to the refused paste and stay dropped. An ID's latch goes when it leaves `retired` or on unsubscribe.
+        var latched: Set<UInt32> = []
         var welcomed = false
         defer {
             forwarding?.cancel()
@@ -200,9 +213,11 @@ public final class DaemonServer: @unchecked Sendable {
                         } else {
                             continue
                         }
-                        guard !latched.contains(terminal) else { continue }
+                        guard !latched.contains(input.streamID) else { continue }
                         if !(await terminals.write(input.bytes, to: terminal)) {
-                            latched.insert(terminal)
+                            latched.insert(input.streamID)
+                            latched.insert(current)
+                            for old in retired where old.terminal == terminal { latched.insert(old.stream) }
                             let notice = TerminalNotice(terminalID: terminal, streamID: current, kind: .inputDropped)
                             try await connection.send(Envelope.terminalNotice(notice).frame())
                         }
@@ -315,13 +330,13 @@ public final class DaemonServer: @unchecked Sendable {
                         // of their frames could land after it. They are replaced only once the new attach succeeded.
                         let replaced = terminalStreams.filter { $0.key == target.streamID || $0.value.terminal == target.terminalID }
                         for key in replaced.keys { terminalStreams[key] = nil }
-                        latched.remove(target.terminalID)
+                        latched.remove(target.streamID)
                         retired.removeAll { $0.stream == target.streamID }
                         for key in replaced.keys.sorted() where key != target.streamID {
                             retired.append((key, target.terminalID))
                             if retired.filter({ $0.terminal == target.terminalID }).count > Self.maxRetiredPerTerminal,
                                let oldest = retired.firstIndex(where: { $0.terminal == target.terminalID }) {
-                                retired.remove(at: oldest)
+                                latched.remove(retired.remove(at: oldest).stream)
                             }
                         }
                         for stream in replaced.values { stream.task.cancel() }
@@ -345,8 +360,9 @@ public final class DaemonServer: @unchecked Sendable {
                     case .terminalUnsubscribe(let target):
                         let removed = terminalStreams.filter { $0.value.terminal == target.terminalID }
                         for key in removed.keys { terminalStreams[key] = nil }
+                        for id in removed.keys { latched.remove(id) }
+                        for old in retired where old.terminal == target.terminalID { latched.remove(old.stream) }
                         retired.removeAll { $0.terminal == target.terminalID }
-                        latched.remove(target.terminalID)
                         for stream in removed.values { stream.task.cancel() }
                         for stream in removed.values { await stream.task.value }
                         try await send(.accepted, id: id, on: connection)

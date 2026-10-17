@@ -517,4 +517,30 @@ private struct Rig {
         client.close()
         await rig.teardown()
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedPastesQueuedChunksOnTheOldStreamStayDroppedAfterAResubscribe() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        await rig.f.terminals.setWriterPausedForTesting(id, true)
+        try await client.input(String(repeating: "\n", count: 200 * 1024), stream: 1)
+        try await client.input(String(repeating: "\n", count: 100 * 1024), stream: 1)
+        let first = await client.collect(stream: 1, untilNotice: true)
+        #expect(first.notices == [TerminalNotice(terminalID: id, streamID: 1, kind: .inputDropped)])
+
+        // The client resubscribes; chunks of the refused paste are still queued carrying the old stream ID.
+        _ = try await client.subscribe(id, stream: 2)
+        try await client.input("echo OLDCHUNK\n", stream: 1)
+        // The new stream is unlatched: this one is written.
+        await rig.f.terminals.setWriterPausedForTesting(id, false)
+        try await client.input("echo NEWCHUNK\n", stream: 2)
+        let seen = await client.collect(stream: 2, until: "NEWCHUNK\r\n")
+        #expect(!seen.text.contains("OLDCHUNK"))
+        #expect(seen.text.contains("NEWCHUNK"))
+        client.close()
+        await rig.teardown()
+    }
 }

@@ -11,8 +11,10 @@ import Synchronization
 ///
 /// Within one boot a pid can still be reused (the counter wraps), so each entry also carries the start time of the
 /// group leader, captured when the group is first recorded. At reap: a live process `pgid` with a different start time
-/// is a reused pid and is skipped; no such process but a live group means the original leader died and its members
-/// survive (a pgid can't be reused while its group has members), so the group is killed. An entry without a start time
+/// is a reused pid and is skipped, and only a leader that exists with the SAME start time has its group killed. A group
+/// whose leader no longer exists is never reaped: a stranger that recycled the pid, called setsid() and exited would
+/// leave a look-alike leaderless group. Accepted leak: a HUP-ignoring background job whose leader died survives a crash
+/// (a follow-up under #49 can add member start-time checks with a `writtenAt` stamp). An entry without a start time
 /// (an old-shape file, or a start time that couldn't be read) is never reaped, only emptied.
 ///
 /// Locking: `io` serialises file access and guards the start-time cache within this ledger. The ledger never calls
@@ -67,7 +69,7 @@ public final class ProcessGroupLedger: Sendable {
         return Int(value.tv_sec)
     }
 
-    /// When `pid` started, or nil if there is no such process or it can't be read (a zombie still answers).
+    /// When `pid` started, or nil if there is no such process or it can't be read (an unreaped zombie doesn't answer here either, so a zombie leader is skipped, which is safe).
     static func processStartTime(_ pid: pid_t) -> (sec: Int, usec: Int)? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
@@ -109,13 +111,8 @@ public final class ProcessGroupLedger: Sendable {
                 for entry in contents.entries ?? [] where entry.pgid > 1 {
                     guard let sec = entry.startSec, let usec = entry.startUsec else { continue }
                     let group = entry.pgid
-                    if let live = startTime(group) {
-                        // The leader's pid exists: only the same process is the original leader.
-                        guard live.sec == sec, live.usec == usec else { continue }
-                    } else {
-                        // No readable process with this id. If one exists but can't be read, don't guess.
-                        if signal(group, 0) == 0 || errno != ESRCH { continue }
-                    }
+                    // Only a live leader with the recorded start time is the original one; anything else is skipped.
+                    guard let live = startTime(group), live.sec == sec, live.usec == usec else { continue }
                     guard signal(-group, 0) == 0 else { continue }
                     if signal(-group, SIGKILL) == 0 { killed.append(group) }
                 }

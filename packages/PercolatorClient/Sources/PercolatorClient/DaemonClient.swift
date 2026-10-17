@@ -14,7 +14,8 @@ public enum ClientError: Error, Equatable, Sendable {
 public enum TerminalEvent: Sendable, Equatable {
     /// Contiguous, deduplicated bytes: replay first, then live.
     case output(Data)
-    /// `.exited`, `.closed` and `.overflow` end the stream; `.inputDropped` does not.
+    /// `.exited`, `.closed` and `.overflow` end the stream; `.inputDropped` does not. After `.inputDropped` the daemon
+    /// discards all further input to that terminal until the client resubscribes (or unsubscribes): resubscribe to recover.
     case ended(TerminalNoticeKind)
 }
 

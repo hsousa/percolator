@@ -108,6 +108,8 @@ public struct TerminalSubscription: Codable, Hashable, Sendable {
     }
 }
 
+/// `inputDropped`: input was refused; the daemon then discards all further input to that terminal (on every stream
+/// the client has used for it) until the client resubscribes (or unsubscribes), so clients should resubscribe to recover.
 public enum TerminalNoticeKind: String, Codable, Hashable, Sendable {
     case exited, closed, overflow, inputDropped
 

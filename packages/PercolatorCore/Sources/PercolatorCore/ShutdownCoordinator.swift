@@ -20,7 +20,7 @@ public final class ShutdownCoordinator: Sendable {
     /// - Parameters:
     ///   - killGroups: Called just before a forced `exit(1)` (timeout or repeated signal); in production it
     ///     SIGKILLs every live agent process group, so none outlives the daemon.
-    init(
+    public init(
         timeout: TimeInterval,
         killGroups: @escaping @Sendable () -> Void,
         stop: @escaping @Sendable () async -> Void,

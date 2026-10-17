@@ -12,7 +12,7 @@ struct PercolatorDaemonMain {
         let paths = PercolatorPaths.default()
         let daemon: Daemon
         do {
-            daemon = try await Daemon(paths: paths, version: PercolatorCoreVersion.current)
+            daemon = try await Daemon(paths: paths, version: PercolatorCoreVersion.current, ledger: ProcessGroupLedger(url: paths.processGroupsFile))
             try await daemon.start()
         } catch {
             let reason = (error as? DaemonError)?.localizedDescription ?? "failed to start: \(error.localizedDescription)"
@@ -21,7 +21,7 @@ struct PercolatorDaemonMain {
         }
         FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))
 
-        let coordinator = ShutdownCoordinator(stop: { await daemon.stop() }, exit: { exit($0) })
+        let coordinator = ShutdownCoordinator(timeout: 10, killGroups: { daemon.killProcessGroups() }, stop: { await daemon.stop() }, exit: { exit($0) })
         for signalNumber in [SIGINT, SIGTERM] {
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())

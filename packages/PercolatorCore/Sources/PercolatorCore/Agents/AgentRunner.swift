@@ -35,6 +35,7 @@ actor AgentRunner {
     let agentID: AgentID
     private let hub: ConversationHub
     private let now: @Sendable () -> Date
+    private let registry: ProcessGroupRegistry
     private let deliveries: AsyncStream<Delivery>.Continuation
     private var process: ManagedProcess?
     private var reader: Task<Void, Never>?
@@ -55,10 +56,11 @@ actor AgentRunner {
     private var starting = false
     private var startSettledWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() }, report: @escaping Reporter) {
+    init(agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared, report: @escaping Reporter) {
         self.agentID = agentID
         self.hub = hub
         self.now = now
+        self.registry = registry
         let (stream, continuation) = AsyncStream.makeStream(of: Delivery.self)
         deliveries = continuation
         Task {
@@ -201,7 +203,7 @@ actor AgentRunner {
         guard generation == stopGeneration, process == nil else { throw stopped }
         let process: ManagedProcess
         do {
-            process = try ManagedProcess.launch(configuration)
+            process = try ManagedProcess.launch(configuration, registry: registry)
         } catch {
             throw ProtocolError(code: .launchFailed, message: "Couldn't start \(configuration.executable.path): \(error)")
         }

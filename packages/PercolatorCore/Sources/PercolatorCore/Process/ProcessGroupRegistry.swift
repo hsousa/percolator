@@ -9,27 +9,49 @@ import Synchronization
 final class ProcessGroupRegistry: Sendable {
     static let shared = ProcessGroupRegistry()
 
-    private let groups = Mutex<Set<pid_t>>([])
+    private struct State {
+        var groups: Set<pid_t> = []
+        var ledger: ProcessGroupLedger?
+    }
+
+    /// Ledger writes happen under this lock so the file never lags a spawn. The ledger only does file I/O and
+    /// never calls back into the registry, so this can't deadlock.
+    private let state = Mutex(State())
 
     init() {}
 
-    var live: Set<pid_t> { groups.withLock { $0 } }
+    var live: Set<pid_t> { state.withLock { $0.groups } }
 
     func register(_ group: pid_t) {
-        groups.withLock { _ = $0.insert(group) }
+        state.withLock { state in
+            guard state.groups.insert(group).inserted else { return }
+            state.ledger?.record(state.groups)
+        }
     }
 
     func unregister(_ group: pid_t) {
-        groups.withLock { _ = $0.remove(group) }
+        state.withLock { state in
+            guard state.groups.remove(group) != nil else { return }
+            state.ledger?.record(state.groups)
+        }
     }
 
-    /// SIGKILLs every registered group that still has members and returns the ones signalled.
+    func setObserver(_ ledger: ProcessGroupLedger?) {
+        state.withLock { state in
+            state.ledger = ledger
+            ledger?.record(state.groups)
+        }
+    }
+
+    /// SIGKILLs every registered group that still has members and returns the ones signalled. The ledger is left as
+    /// it was on purpose: the groups may take a moment to die, and the next start's sweep only signals groups that
+    /// still have members.
     /// `signal` is injectable for tests; it has `kill(2)`'s shape.
     @discardableResult
     func killAll(signal: (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) }) -> [pid_t] {
-        let registered = groups.withLock { groups -> [pid_t] in
-            defer { groups.removeAll() }
-            return Array(groups)
+        let registered = state.withLock { state -> [pid_t] in
+            defer { state.groups.removeAll() }
+            return Array(state.groups)
         }
         var killed: [pid_t] = []
         for group in registered where group > 1 {

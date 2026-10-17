@@ -15,10 +15,12 @@ actor AgentSupervisor {
     private let configs: ProjectConfigs
     private let environment: EnvironmentProvider
     private let now: @Sendable () -> Date
+    private let registry: ProcessGroupRegistry
     private var runners: [AgentID: AgentRunner] = [:]
     private var shuttingDown = false
 
-    init(store: StateStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }) {
+    init(store: StateStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared) {
+        self.registry = registry
         self.store = store
         self.configs = configs
         self.environment = environment
@@ -135,7 +137,7 @@ actor AgentSupervisor {
 
     private func runner(for agentID: AgentID, in sessionID: SessionID) -> AgentRunner {
         if let runner = runners[agentID] { return runner }
-        let runner = AgentRunner(agentID: agentID, hub: hub, now: now) { [weak self] update in
+        let runner = AgentRunner(agentID: agentID, hub: hub, now: now, registry: registry) { [weak self] update in
             await self?.record(update, agent: agentID, session: sessionID)
         }
         runners[agentID] = runner

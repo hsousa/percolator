@@ -61,18 +61,25 @@ public final class Daemon: Sendable {
     private let terminals: TerminalSupervisor
     private let server: DaemonServer
     private let instanceLock: SingleInstanceLock
+    private let registry: ProcessGroupRegistry
+    private let ledger: ProcessGroupLedger?
 
-    public convenience init(paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil) async throws {
-        try await self.init(paths: paths, version: version, environment: environment, terminalShell: nil, registry: .shared)
+    /// - Parameters:
+    ///   - ledger: Persists the live process groups so the next start can reap what a crash left behind.
+    public convenience init(
+        paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
+        ledger: ProcessGroupLedger? = nil
+    ) async throws {
+        try await self.init(paths: paths, version: version, environment: environment, terminalShell: nil, registry: .shared, ledger: ledger)
     }
 
     /// - Parameters:
     ///   - terminalShell: The shell terminals run; the user's login shell when nil (tests inject `FakeShell`).
-    ///   - registry: Where terminal process groups register, so a watchdog can kill them (tests pass a private one).
-    ///     Agents still register in `ProcessGroupRegistry.shared`; plumbing it through `AgentSupervisor` is a later task.
+    ///   - registry: Where agent and terminal process groups register, so a watchdog can kill them and the ledger can
+    ///     persist them. Tests pass a private one so parallel daemons never see each other's groups.
     init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
-        terminalShell: URL?, registry: ProcessGroupRegistry
+        terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil
     ) async throws {
         try paths.createRoot()
         // Before any state I/O: a second daemon must fail without touching anything.
@@ -86,7 +93,8 @@ public final class Daemon: Sendable {
         let agents = AgentSupervisor(
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: environment ?? { await shell.environment() }
+            environment: environment ?? { await shell.environment() },
+            registry: registry
         )
         let terminals = TerminalSupervisor(
             store: store,
@@ -101,6 +109,8 @@ public final class Daemon: Sendable {
         )
         let handler = RequestHandler(manager: manager, store: store, agents: agents, terminals: terminals, hostID: hostID, daemonVersion: version)
         self.instanceLock = instanceLock
+        self.registry = registry
+        self.ledger = ledger
         self.paths = paths
         self.hostID = hostID
         self.manager = manager
@@ -110,6 +120,10 @@ public final class Daemon: Sendable {
     }
 
     public func start() async throws {
+        // The instance lock is held, so no other daemon can own the groups in the ledger: they are orphans.
+        // Reap before observing, so the file then describes only this daemon's groups.
+        ledger?.reapOrphans()
+        registry.observe(ledger)
         try await manager.reconcile()
         try await server.start()
     }
@@ -129,7 +143,14 @@ public final class Daemon: Sendable {
         async let terminalsDone: Void = terminals.shutdown()
         _ = await (agentsDone, terminalsDone)
         await drained
+        registry.observe(nil)
+        if registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()
+    }
+
+    /// SIGKILLs every process group this daemon owns (the shutdown watchdog's last resort).
+    public func killProcessGroups() {
+        registry.killAll()
     }
 
     /// Whether `agent`'s Claude process is alive (for tests).

@@ -177,8 +177,8 @@ final class Counter: @unchecked Sendable {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func gapEndsTheStream() async throws {
-        let (client, _, cleanup) = try await Self.peer { connection, id, params in
+    func gapEndsTheStreamAndUnsubscribesTheDaemon() async throws {
+        let (client, peer, cleanup) = try await Self.peer { connection, id, params in
             try await TerminalPeer.reply(connection, id, .terminalStream(TerminalPeer.subscription(params, start: 0, end: 1)))
             try await TerminalPeer.send(connection, stream: params.streamID, offset: 0, "a")
             try await TerminalPeer.send(connection, stream: params.streamID, offset: 5, "late")
@@ -186,11 +186,17 @@ final class Counter: @unchecked Sendable {
         }
         let (_, events) = try await client.subscribe(terminal: Self.term)
         #expect(await Self.collect(events) == [Self.out("a")])
+        for await request in peer.requests.stream {
+            if case .terminalUnsubscribe(let target) = request {
+                #expect(target.terminalID == Self.term)
+                break
+            }
+        }
         await cleanup()
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func chunksHeldBeforeTheResponseAreDeliveredInOrderAfterIt() async throws {
+    func chunksHeldBeforeTheResponseAreDeliveredInOrderAfterItAsOneEvent() async throws {
         let (client, _, cleanup) = try await Self.peer { connection, id, params in
             try await TerminalPeer.send(connection, stream: params.streamID, offset: 0, "one")
             try await TerminalPeer.send(connection, stream: params.streamID, offset: 3, "two")
@@ -199,17 +205,61 @@ final class Counter: @unchecked Sendable {
             try await TerminalPeer.notice(connection, params.terminalID, stream: params.streamID, .exited)
         }
         let (_, events) = try await client.subscribe(terminal: Self.term)
-        #expect(await Self.collect(events) == [Self.out("one"), Self.out("two"), Self.out("three"), .ended(.exited)])
+        #expect(await Self.collect(events) == [Self.out("onetwothree"), .ended(.exited)])
         await cleanup()
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func heldChunksBeyondCapacityFinishTheStream() async throws {
+    func heldChunksAreCoalescedSoASmallCapacityStillHoldsThem() async throws {
         let (client, _, cleanup) = try await Self.peer { connection, id, params in
             for index in 0 ..< 5 { try await TerminalPeer.send(connection, stream: params.streamID, offset: UInt64(index), "x") }
             try await TerminalPeer.reply(connection, id, .terminalStream(TerminalPeer.subscription(params, start: 0, end: 5)))
+            try await TerminalPeer.notice(connection, params.terminalID, stream: params.streamID, .closed)
         }
         let (_, events) = try await client.subscribe(terminal: Self.term, capacity: 2)
+        #expect(await Self.collect(events) == [Self.out("xxxxx"), .ended(.closed)])
+        await cleanup()
+    }
+
+    /// A client whose held bounds are tiny, against a peer that sends five 1-byte chunks before answering.
+    static func heldBoundClient(frames: Int, bytes: Int) async throws -> (client: DaemonClient, peer: TerminalPeer, cleanup: @Sendable () async -> Void) {
+        let path = "/tmp/percolator-term-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        let (listener, peer) = try await TerminalPeer.start(path: path) { connection, id, request in
+            guard case .terminalSubscribe(let params) = request else {
+                try await TerminalPeer.reply(connection, id, .accepted)
+                return
+            }
+            for index in 0 ..< 5 { try await TerminalPeer.send(connection, stream: params.streamID, offset: UInt64(index), "x") }
+            try await TerminalPeer.reply(connection, id, .terminalStream(TerminalPeer.subscription(params, start: 0, end: 5)))
+        }
+        let client = DaemonClient(connection: try await FramedConnection.connect(unixPath: path), heldFrameCapacity: frames, heldByteCapacity: bytes)
+        await client.startReading()
+        return (client, peer, {
+            await client.close()
+            listener.cancel()
+            peer.cancelAll()
+            try? FileManager.default.removeItem(atPath: path)
+        })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func heldFramesBeyondTheHeldBoundFinishTheStreamAndUnsubscribe() async throws {
+        let (client, peer, cleanup) = try await Self.heldBoundClient(frames: 3, bytes: 1_000)
+        let (_, events) = try await client.subscribe(terminal: Self.term)
+        #expect(await Self.collect(events).isEmpty)
+        for await request in peer.requests.stream {
+            if case .terminalUnsubscribe(let target) = request {
+                #expect(target.terminalID == Self.term)
+                break
+            }
+        }
+        await cleanup()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func heldBytesBeyondTheHeldBoundFinishTheStream() async throws {
+        let (client, _, cleanup) = try await Self.heldBoundClient(frames: 100, bytes: 4)
+        let (_, events) = try await client.subscribe(terminal: Self.term)
         #expect(await Self.collect(events).isEmpty)
         await cleanup()
     }
@@ -414,6 +464,97 @@ final class Counter: @unchecked Sendable {
             try await client.sendInput(Data("x".utf8), to: Self.term)
         }
         await cleanup()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func sendInputIsAllOrNothingWhenTheFrameQueueCannotTakeEverything() async throws {
+        let (client, received, cleanup) = try await Self.recordingClient(inputCapacity: 2)
+        // Three chunks against room for two: nothing may be queued.
+        await #expect(throws: ClientError.inputBackpressure) {
+            try await client.sendInput(Data(count: TerminalData.maxChunk * 2 + 1), to: Self.term)
+        }
+        try await client.sendInput(Data("ok".utf8), to: Self.term)
+        var iterator = received.makeAsyncIterator()
+        #expect(await iterator.next()?.bytes == Data("ok".utf8))
+        await cleanup()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func sendInputIsBoundedByBytes() async throws {
+        let (client, received, cleanup) = try await Self.recordingClient(inputByteCapacity: 100)
+        await #expect(throws: ClientError.inputBackpressure) {
+            try await client.sendInput(Data(count: 101), to: Self.term)
+        }
+        try await client.sendInput(Data(count: 100), to: Self.term)
+        var iterator = received.makeAsyncIterator()
+        #expect(await iterator.next()?.bytes.count == 100)
+        await cleanup()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func splitInputArrivesWholeAndInOrder() async throws {
+        let (client, received, cleanup) = try await Self.recordingClient()
+        let payload = Data((0 ..< TerminalData.maxChunk * 2 + 10).map { UInt8($0 % 251) })
+        try await client.sendInput(payload, to: Self.term)
+        var iterator = received.makeAsyncIterator()
+        var joined = Data()
+        for _ in 0 ..< 3 { joined.append(await iterator.next()?.bytes ?? Data()) }
+        #expect(joined == payload)
+        await cleanup()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func concurrentSubscribesToOneTerminalReachTheDaemonOneAtATime() async throws {
+        let calls = Counter()
+        let release = AsyncStream.makeStream(of: Void.self)
+        let (client, peer, cleanup) = try await Self.peer { connection, id, params in
+            if calls.next() == 1 { for await _ in release.stream { break } }
+            try await TerminalPeer.reply(connection, id, .terminalStream(TerminalPeer.subscription(params, start: 0, end: 0)))
+        }
+        let first = Task { try await client.subscribe(terminal: Self.term) }
+        var requests = peer.requests.stream.makeAsyncIterator()
+        _ = await requests.next()
+        let second = Task { try await client.subscribe(terminal: Self.term) }
+        try await Task.sleep(for: .milliseconds(200))
+        // The second subscribe is still waiting behind the first.
+        #expect(calls.value == 1)
+        release.continuation.yield()
+        let (firstSubscription, _) = try await first.value
+        let (secondSubscription, _) = try await second.value
+        #expect(secondSubscription.streamID > firstSubscription.streamID)
+        try await client.sendInput(Data("x".utf8), to: Self.term)
+        for await data in peer.inputs.stream {
+            #expect(data.streamID == secondSubscription.streamID)
+            break
+        }
+        await cleanup()
+    }
+
+    /// A client against a daemon that accepts any subscribe; input frames go to the returned stream instead of the wire.
+    static func recordingClient(
+        inputCapacity: Int = DaemonClient.defaultInputCapacity,
+        inputByteCapacity: Int = DaemonClient.defaultInputByteCapacity
+    ) async throws -> (client: DaemonClient, received: AsyncStream<TerminalData>, cleanup: @Sendable () async -> Void) {
+        let path = "/tmp/percolator-term-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        let (listener, peer) = try await TerminalPeer.start(path: path) { connection, id, request in
+            guard case .terminalSubscribe(let params) = request else { return }
+            try await TerminalPeer.reply(connection, id, .terminalStream(TerminalPeer.subscription(params, start: 0, end: 0)))
+        }
+        let (received, continuation) = AsyncStream.makeStream(of: TerminalData.self)
+        let client = DaemonClient(
+            connection: try await FramedConnection.connect(unixPath: path), inputCapacity: inputCapacity, inputByteCapacity: inputByteCapacity
+        ) { frame in
+            if let data = TerminalData(frame: frame) { continuation.yield(data) }
+        }
+        await client.startReading()
+        _ = try await client.subscribe(terminal: term)
+        return (client, received, {
+            continuation.finish()
+            await client.close()
+            listener.cancel()
+            peer.cancelAll()
+            try? FileManager.default.removeItem(atPath: path)
+        })
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import PercolatorProtocol
+import Synchronization
 
 /// Supplies agent conversation streams for `agent.subscribe`.
 public protocol ConversationSubscribing: Sendable {
@@ -16,12 +17,17 @@ public final class DaemonServer: @unchecked Sendable {
     static let maxInFlightRequests = 32
     /// How many replaced stream IDs per terminal still route input (see `serve`).
     static let maxRetiredPerTerminal = 3
+    /// How long a resubscribe or unsubscribe waits for the agent stream it replaces. A forwarder still sending after this
+    /// is stuck on a peer that stopped reading (`FramedConnection.send` ignores cancellation), so the connection is
+    /// cancelled, which fails that send.
+    static let streamStopTimeout: Duration = .seconds(5)
 
     private let socketPath: URL
     private let handler: any RequestHandling
     private let hub: EventHub
     private let conversations: (any ConversationSubscribing)?
     private let terminals: (any TerminalAttaching)?
+    private let streamStopTimeout: Duration
     private let queue = DispatchQueue(label: "percolator.daemon-server")
     private let lock = NSLock()
     private var listener: NWListener?
@@ -29,12 +35,14 @@ public final class DaemonServer: @unchecked Sendable {
     private var connections: [UUID: (connection: FramedConnection, task: Task<Void, Never>)] = [:]
 
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
-    init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil) {
+    init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
+         streamStopTimeout: Duration = DaemonServer.streamStopTimeout) {
         self.socketPath = socketPath
         self.handler = handler
         self.hub = hub
         self.conversations = conversations
         self.terminals = terminals
+        self.streamStopTimeout = streamStopTimeout
     }
 
     public func start() async throws {
@@ -111,8 +119,11 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, terminals, weak self] in
-                await Self.serve(framed, handler: handler, hub: hub, conversations: conversations, terminals: terminals)
+            let task = Task { [handler, hub, conversations, terminals, streamStopTimeout, weak self] in
+                await Self.serve(
+                    framed, handler: handler, hub: hub, conversations: conversations, terminals: terminals,
+                    streamStopTimeout: streamStopTimeout
+                )
                 self?.lock.withLock { _ = self?.connections.removeValue(forKey: id) }
             }
             connections[id] = (framed, task)
@@ -123,13 +134,17 @@ public final class DaemonServer: @unchecked Sendable {
     }
 
     /// Sends a response, swapping in an error if it's too big for one frame so the requester isn't left waiting.
-    static func send(_ response: Response, id: UInt64, on connection: FramedConnection) async throws {
+    /// Returns false when it had to swap.
+    @discardableResult
+    static func send(_ response: Response, id: UInt64, on connection: FramedConnection) async throws -> Bool {
         var frame = try Envelope.response(id: id, response).frame()
-        if !FrameCodec.fits(frame) {
+        let fits = FrameCodec.fits(frame)
+        if !fits {
             let failure = ProtocolError(code: .internalError, message: "Response exceeds the maximum frame size")
             frame = try Envelope.response(id: id, .failure(failure)).frame()
         }
         try await connection.send(frame)
+        return fits
     }
 
     /// Feeds one terminal stream to the client: the replay as contiguous data frames, then live output, then the end
@@ -161,11 +176,144 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
-    /// `hello`, `agent.subscribe`/`agent.unsubscribe`, `terminal.subscribe`/`terminal.unsubscribe` and terminal input data
-    /// frames are handled inline in the connection loop because the event feed, conversation and terminal streams
-    /// (and their input ordering) belong to the connection.
+    /// One agent's stream task on a connection (a `follow`, or an unsubscribe's stand-in) and a latch that opens once the
+    /// task, and every stream it replaced, is past `conversations.subscribe`. A cold subscribe (store lookups, transcript
+    /// rebuild) ignores cancellation and may take long; after it a task only sends or waits on cancellation-aware work, so
+    /// only from then on can a stop timeout tell a peer that stopped reading: a replacing request waits for the latch
+    /// with no timeout (cancelling the task still passes down the chain), then `settle`s the task.
+    struct AgentStream: Sendable {
+        let task: Task<Void, Never>
+        let subscribed: Latch
+    }
+
+    /// A one-shot gate: `wait` returns once `open` has been called (at once if it already was). `wait` ignores
+    /// cancellation; an `AgentStream` always opens its latch, at the latest when its task ends.
+    final class Latch: Sendable {
+        private let state = Mutex<(open: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
+
+        func open() {
+            let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+                guard !state.open else { return [] }
+                state.open = true
+                defer { state.waiters = [] }
+                return state.waiters
+            }
+            for waiter in waiters { waiter.resume() }
+        }
+
+        func wait() async {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                let isOpen = state.withLock { state in
+                    if !state.open { state.waiters.append(waiter) }
+                    return state.open
+                }
+                if isOpen { waiter.resume() }
+            }
+        }
+    }
+
+    /// One `agent.subscribe`: subscribes (off the read loop), retires the stream it replaces, answers with the snapshot,
+    /// then forwards events. A failed subscribe answers with its error, leaves the previous stream running and stands in
+    /// for it: cancelling this task cancels that one, and this task ends when it does. Opens `subscribed` once past its
+    /// subscribe and the replaced stream's.
+    static func follow(
+        _ agent: AgentID, requestID: UInt64, replacing previous: AgentStream?, subscribed: Latch,
+        conversations: any ConversationSubscribing, on connection: FramedConnection, stopTimeout: Duration
+    ) async {
+        defer { subscribed.open() }
+        await withTaskCancellationHandler {
+            let subscription: (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
+            do {
+                subscription = try await conversations.subscribe(agent)
+            } catch {
+                await previous?.subscribed.wait()
+                subscribed.open()
+                let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
+                do { try await send(.failure(failure), id: requestID, on: connection) } catch { connection.cancel() }
+                // Repeated failing resubscribes chain stand-ins, each awaiting the one before, down to the live stream.
+                await previous?.task.value
+                return
+            }
+            await previous?.subscribed.wait()
+            subscribed.open()
+            // The replaced stream must be fully done (no send in flight) before the snapshot goes out, or one of its stale
+            // events could land after it. A waiter cancelled by a newer request still answers this one (the replaced
+            // stream has ended either way); a timeout has cancelled the connection.
+            previous?.task.cancel()
+            guard await settle(previous?.task, within: stopTimeout, onTimeout: { connection.cancel() }) || Task.isCancelled else { return }
+            do {
+                // A snapshot too big for a frame went out as an error: nothing to follow.
+                guard try await send(.conversation(subscription.snapshot), id: requestID, on: connection) else { return }
+            } catch {
+                connection.cancel()
+                return
+            }
+            // Superseded while subscribing: the snapshot answered the request, but a newer request owns the agent now.
+            guard !Task.isCancelled else { return }
+            await forward(subscription.events, of: agent, after: subscription.snapshot.seq, on: connection)
+        } onCancel: {
+            previous?.task.cancel()
+        }
+    }
+
+    /// Sends one agent's events until its stream ends. An event too big for a frame goes out as `truncated` (same seq).
+    /// A stream the hub ended (the client fell behind, or the agent was removed) ends with `streamDropped`, and only this
+    /// agent's stream ends. A transport failure drops the connection.
+    static func forward(_ events: AsyncStream<AgentStreamEvent>, of agent: AgentID, after seq: UInt64, on connection: FramedConnection) async {
+        var last = seq
+        do {
+            for await event in events {
+                try await connection.send(streamFrame(event))
+                last = event.seq
+            }
+            // Cancelled: replaced, unsubscribed or torn down; the request that did it answers for it.
+            guard !Task.isCancelled else { return }
+            let drop = StreamDrop(reason: "The daemon ended this conversation stream; resubscribe for a fresh snapshot")
+            try await connection.send(Envelope.stream(AgentStreamEvent(agentID: agent, seq: last, event: .streamDropped(drop))).frame())
+        } catch {
+            connection.cancel()
+        }
+    }
+
+    /// `event` as a frame, or a `truncated` stand-in with the same seq when it wouldn't fit one.
+    static func streamFrame(_ event: AgentStreamEvent) throws -> Frame {
+        let frame = try Envelope.stream(event).frame()
+        guard !FrameCodec.fits(frame) else { return frame }
+        let notice = TruncatedEvent(kind: event.event.kind, size: frame.payload.count)
+        return try Envelope.stream(AgentStreamEvent(agentID: event.agentID, seq: event.seq, event: .truncated(notice))).frame()
+    }
+
+    /// Waits for `task` (a replaced agent stream) to finish and returns true when it did within `timeout`. After `timeout`
+    /// it runs `onTimeout` (the server cancels the connection, which fails a send stuck on a peer that stopped reading) and
+    /// returns false. If the waiting task is cancelled, the timeout is abandoned (`onTimeout` doesn't run) and it returns
+    /// false, unless the task finished first. Either way it returns only once the task has ended.
+    static func settle(_ task: Task<Void, Never>?, within timeout: Duration, onTimeout: @escaping @Sendable () -> Void) async -> Bool {
+        guard let task else { return true }
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                await task.value
+                return true
+            }
+            group.addTask {
+                do { try await Task.sleep(for: timeout) } catch { return false }
+                onTimeout()
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// `hello`, `terminal.subscribe`/`terminal.unsubscribe` and terminal input data frames are handled inline in the
+    /// connection loop because the event feed and terminal streams (and their input ordering) belong to the connection.
+    /// `agent.subscribe`/`agent.unsubscribe` each start a per-agent task that takes over from the previous one (`follow`),
+    /// so a long rebuild never holds up the loop.
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
-    static func serve(_ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?, terminals: (any TerminalAttaching)? = nil) async {
+    static func serve(
+        _ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
+        terminals: (any TerminalAttaching)? = nil, streamStopTimeout: Duration = DaemonServer.streamStopTimeout
+    ) async {
         do {
             try await connection.start()
         } catch {
@@ -173,7 +321,7 @@ public final class DaemonServer: @unchecked Sendable {
             return
         }
         var forwarding: Task<Void, Never>?
-        var streams: [AgentID: Task<Void, Never>] = [:]
+        var streams: [AgentID: AgentStream] = [:]
         // Keyed by the client's stream ID. A finished forwarder (its terminal ended) stays until replaced or unsubscribed,
         // so input for it is still answered with `inputDropped`.
         var terminalStreams: [UInt32: (terminal: TerminalID, task: Task<Void, Never>)] = [:]
@@ -189,7 +337,7 @@ public final class DaemonServer: @unchecked Sendable {
         var welcomed = false
         defer {
             forwarding?.cancel()
-            for task in streams.values { task.cancel() }
+            for stream in streams.values { stream.task.cancel() }
             // Each forwarder detaches its subscriber as it exits.
             for stream in terminalStreams.values { stream.task.cancel() }
             connection.cancel()
@@ -273,41 +421,30 @@ public final class DaemonServer: @unchecked Sendable {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Conversations aren't available")), id: id, on: connection)
                             continue
                         }
-                        let subscription: (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
-                        do {
-                            subscription = try await conversations.subscribe(target.agentID)
-                        } catch {
-                            let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
-                            try await send(.failure(failure), id: id, on: connection)
-                            continue
-                        }
-                        // The replaced forwarder must be fully done (no send in flight) before the new snapshot goes out,
-                        // or one of its stale events could land after it. Only replaced once the new subscribe succeeded.
-                        if let old = streams.removeValue(forKey: target.agentID) {
-                            old.cancel()
-                            await old.value
-                        }
-                        // The snapshot goes out before forwarding starts, so it always precedes its events.
-                        try await send(.conversation(subscription.snapshot), id: id, on: connection)
-                        streams[target.agentID] = Task {
-                            for await event in subscription.events {
-                                do {
-                                    try await connection.send(Envelope.stream(event).frame())
-                                } catch {
-                                    connection.cancel()
-                                    return
-                                }
-                            }
-                            // Ended without being cancelled: the hub cut this subscriber off. Drop the client so it resyncs.
-                            if !Task.isCancelled { connection.cancel() }
-                        }
+                        // Off the read loop: rebuilding a long conversation must not hold up `respond` or `interrupt`. Each
+                        // request for an agent takes over from the previous one, so they still take effect in order.
+                        let previous = streams[target.agentID]
+                        let subscribed = Latch()
+                        streams[target.agentID] = AgentStream(task: Task {
+                            await follow(
+                                target.agentID, requestID: id, replacing: previous, subscribed: subscribed,
+                                conversations: conversations, on: connection, stopTimeout: streamStopTimeout
+                            )
+                        }, subscribed: subscribed)
                         continue
                     case .agentUnsubscribe(let target):
-                        if let old = streams.removeValue(forKey: target.agentID) {
-                            old.cancel()
-                            await old.value
-                        }
-                        try await send(.accepted, id: id, on: connection)
+                        let previous = streams[target.agentID]
+                        previous?.task.cancel()
+                        let subscribed = Latch()
+                        streams[target.agentID] = AgentStream(task: Task {
+                            defer { subscribed.open() }
+                            await previous?.subscribed.wait()
+                            subscribed.open()
+                            // Answered once the old stream is done, so none of its events follows the answer. A waiter cancelled
+                            // by a newer request still answers (the old stream has ended); a timeout has cancelled the connection.
+                            guard await settle(previous?.task, within: streamStopTimeout, onTimeout: { connection.cancel() }) || Task.isCancelled else { return }
+                            _ = try? await send(.accepted, id: id, on: connection)
+                        }, subscribed: subscribed)
                         continue
                     case .terminalSubscribe(let target):
                         guard let terminals else {
@@ -378,7 +515,7 @@ public final class DaemonServer: @unchecked Sendable {
                     inFlight += 1
                     group.addTask {
                         let response = await handler.handle(request)
-                        try? await send(response, id: id, on: connection)
+                        _ = try? await send(response, id: id, on: connection)
                     }
                 }
             } catch {

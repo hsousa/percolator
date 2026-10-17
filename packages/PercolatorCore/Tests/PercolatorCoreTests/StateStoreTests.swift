@@ -111,7 +111,7 @@ import PercolatorProtocol
 
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next()?.event == .sessionUpserted(updated))
-        #expect(await hub.lastSeq == 3)
+        #expect(hub.lastSeq == 3)
     }
 
     @Test func applyLayoutPropagatesEngineErrors() async throws {

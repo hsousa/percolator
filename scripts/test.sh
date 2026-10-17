@@ -19,12 +19,17 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
   (cd "$root/apps/mac" && xcodegen generate --spec project.yml --quiet)
   only=PercolatorMacTests
   [[ "$mode" == "--ui" ]] && only=PercolatorMacUITests
+  # xcodebuild unions every -only-testing, so the default target only applies when the caller scoped nothing.
+  scope=("-only-testing:$only")
+  for argument in "$@"; do
+    [[ "$argument" == -only-testing:* || "$argument" == -only-testing ]] && scope=()
+  done
   exec xcodebuild test \
     -project "$root/apps/mac/Percolator.xcodeproj" \
     -scheme Percolator \
     -destination 'platform=macOS' \
     -skipPackagePluginValidation \
-    -only-testing:"$only" \
+    ${scope[@]+"${scope[@]}"} \
     "$@"
 fi
 packages=(PercolatorProtocol PercolatorCore PercolatorClient PercolatorUI)

@@ -1,0 +1,170 @@
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SidebarView: View {
+    private struct PendingArchive {
+        let session: Session
+        let removeWorktree: Bool
+    }
+
+    @Environment(AppModel.self) private var app
+    let scene: SceneModel
+    @State private var showsFolderPicker = false
+    @State private var confirmingArchive: Session?
+    @State private var dirtyArchive: PendingArchive?
+
+    var body: some View {
+        let store = app.store
+        let model = SidebarModel(
+            projects: store.projects, sessions: store.sessions,
+            filter: scene.state.sidebarFilter, showArchived: scene.state.showArchived
+        )
+        List(selection: Binding(get: { scene.selectedSessionID }, set: { scene.selectedSessionID = $0 })) {
+            ForEach(model.sections) { section in
+                Section {
+                    header(section)
+                        .selectionDisabled()
+                    ForEach(section.rows) { row in
+                        SessionRow(
+                            name: row.name, kind: row.kind, badge: row.badge,
+                            sharedWorkspace: row.sharedWorkspace, isArchived: row.isArchived
+                        )
+                            .accessibilityIdentifier("session-row-\(row.name)")
+                            .tag(row.id)
+                            .contextMenu { rowMenu(row, store: store) }
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("sidebar")
+        .searchable(text: filterBinding, placement: .sidebar, prompt: "Filter")
+        .overlay {
+            if model.sections.isEmpty {
+                ContentUnavailableView(
+                    scene.state.sidebarFilter.isEmpty ? "No Projects" : "No Matches",
+                    systemImage: scene.state.sidebarFilter.isEmpty ? "folder.badge.plus" : "magnifyingglass",
+                    description: Text(
+                        scene.state.sidebarFilter.isEmpty ? "Add a folder to get started." : "Try another filter."
+                    )
+                )
+            }
+        }
+        .toolbar {
+            ToolbarItem {
+                Button("Add Project", systemImage: "folder.badge.plus") { showsFolderPicker = true }
+                    .help("Add a project folder")
+                    .accessibilityIdentifier("add-project")
+            }
+        }
+        .fileImporter(isPresented: $showsFolderPicker, allowedContentTypes: [.folder]) { result in
+            addProject(result)
+        }
+        .sheet(item: newSessionProjectBinding(in: store)) { project in
+            NewSessionSheet(project: project) { created in scene.selectedSessionID = created.id }
+        }
+        .confirmationDialog("Archive this session?", item: $confirmingArchive) { session in
+            Button("Archive") { archive(session, removeWorktree: false, force: false) }
+            if ownsWorktree(session) {
+                Button("Archive and Remove Worktree", role: .destructive) {
+                    archive(session, removeWorktree: true, force: false)
+                }
+            }
+        } message: { session in
+            Text("\(session.name) stops its agent and terminals.")
+        }
+        .alert("The worktree has uncommitted changes", item: $dirtyArchive) { pending in
+            Button("Archive Anyway", role: .destructive) {
+                archive(pending.session, removeWorktree: pending.removeWorktree, force: true)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text("Archiving \(pending.session.name) would discard them.")
+        }
+    }
+
+    // MARK: Pieces
+
+    private func header(_ section: SidebarModel.ProjectSection) -> some View {
+        HStack(spacing: Spacing.m) {
+            HStack(spacing: Spacing.m) {
+                Circle().fill(.tint).frame(width: 8, height: 8)
+                Text(section.name)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("project-header-\(section.name)")
+            Spacer()
+            Button("New Session", systemImage: "plus") { scene.newSessionProject = section.id }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("New session in \(section.name)")
+                .accessibilityIdentifier("new-session-\(section.name)")
+        }
+    }
+
+    @ViewBuilder
+    private func rowMenu(_ row: SidebarModel.Row, store: DaemonStore) -> some View {
+        if let session = store.session(row.id), !row.isArchived {
+            Button("New Session…") { scene.newSessionProject = session.projectID }
+            if case let .worktree(path, _, _, _) = session.workspace {
+                Button("Reveal Worktree in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }
+            }
+            Divider()
+            Button("Archive…", role: .destructive) { confirmingArchive = session }
+        }
+    }
+
+    // MARK: Actions
+
+    private var filterBinding: Binding<String> {
+        Binding(get: { scene.state.sidebarFilter }, set: { scene.state.sidebarFilter = $0 })
+    }
+
+    private func newSessionProjectBinding(in store: DaemonStore) -> Binding<Project?> {
+        Binding(
+            get: { project(scene.newSessionProject, in: store) },
+            set: { scene.newSessionProject = $0?.id }
+        )
+    }
+
+    private func project(_ id: ProjectID?, in store: DaemonStore) -> Project? {
+        id.flatMap { id in store.projects.first { $0.id == id } }
+    }
+
+    private func ownsWorktree(_ session: Session) -> Bool {
+        if case .worktree(_, _, _, true) = session.workspace { true } else { false }
+    }
+
+    private func addProject(_ result: Result<URL, any Error>) {
+        switch result {
+        case .success(let url):
+            Task {
+                do {
+                    try await app.store.addProject(path: url.path)
+                } catch {
+                    scene.errorMessage = String(describing: error)
+                }
+            }
+        case .failure(let error):
+            scene.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func archive(_ session: Session, removeWorktree: Bool, force: Bool) {
+        Task {
+            do {
+                try await app.store.archiveSession(session.id, removeWorktree: removeWorktree, force: force)
+            } catch let error as ProtocolError where error.code == .workspaceDirty {
+                dirtyArchive = PendingArchive(session: session, removeWorktree: removeWorktree)
+            } catch {
+                scene.errorMessage = String(describing: error)
+            }
+        }
+    }
+}

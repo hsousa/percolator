@@ -1,0 +1,44 @@
+import XCTest
+
+final class SidebarUITests: PercolatorUITestCase {
+    @MainActor func testSidebarListsProjectsAndSessionsAndSelectingOneShowsIt() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        launchApp()
+
+        XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
+        XCTAssertTrue(element("session-row-main").exists)
+        XCTAssertTrue(element("session-row-feature").exists)
+
+        element("session-row-feature").click()
+        XCTAssertTrue(element("detail-title").waitForExistence(timeout: 5))
+        XCTAssertEqual(element("detail-title").label, "feature")
+    }
+
+    @MainActor func testCreatingASessionFromTheProjectHeaderAddsAndSelectsIt() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+
+        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
+        element("new-session-demo").click()
+        let name = element("new-session-name")
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.click()
+        name.typeText("scratch")
+        element("new-session-create").click()
+
+        XCTAssertTrue(element("session-row-scratch").waitForExistence(timeout: 20))
+        XCTAssertEqual(element("detail-title").label, "scratch")
+    }
+
+    @MainActor func testTheSidebarFilterNarrowsTheList() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        launchApp()
+
+        XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
+        let search = app.searchFields.firstMatch
+        search.click()
+        search.typeText("feat")
+        XCTAssertTrue(element("session-row-feature").exists)
+        XCTAssertFalse(element("session-row-main").waitForExistence(timeout: 2))
+    }
+}

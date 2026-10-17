@@ -1,11 +1,17 @@
+import PercolatorUI
 import SwiftUI
 
 @main
 struct PercolatorApp: App {
+    @State private var model = AppModel()
+
     var body: some Scene {
-        WindowGroup {
-            Text("Percolator")
-                .frame(minWidth: 400, minHeight: 300)
+        WindowGroup(id: "main") {
+            RootView()
+                .environment(model)
+                .tint(.percolatorCrimson)
+                .task { model.start() }
         }
+        .defaultSize(width: 1100, height: 720)
     }
 }

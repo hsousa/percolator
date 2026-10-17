@@ -17,7 +17,8 @@ let package = Package(
             dependencies: [
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
-            ]
+            ],
+            resources: [.process("Resources")]
         ),
         .testTarget(name: "PercolatorUITests", dependencies: ["PercolatorUI"]),
     ]

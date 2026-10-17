@@ -16,7 +16,7 @@ public struct DiffSurfaceView: View {
         Group {
             switch session.phase {
             case .unavailable(let reason):
-                ContentUnavailableView("No Diff", systemImage: "plusminus.circle", description: Text(verbatim: reason))
+                DiffUnavailable(title: "No Diff", symbol: "plusminus.circle", description: Text(verbatim: reason))
                     .accessibilityIdentifier("diff-unavailable")
             case .loading where session.summary == nil:
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -32,14 +32,14 @@ public struct DiffSurfaceView: View {
     private var content: some View {
         let files = session.summary?.files ?? []
         if files.isEmpty {
-            ContentUnavailableView("No Changes", systemImage: "checkmark.circle", description: baseDescription)
+            DiffUnavailable(title: "No Changes", symbol: "checkmark.circle", description: baseDescription)
                 .accessibilityIdentifier("diff-empty")
         } else {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     DiffFileList(files: files, selection: $selection).frame(width: 260)
                     if session.summary?.truncated == true {
-                        Text("Showing the first files only.").font(.caption).foregroundStyle(.secondary)
+                        Text("Showing the first files only.", bundle: .module).font(.caption).foregroundStyle(.secondary)
                             .padding(Spacing.m).accessibilityIdentifier("diff-truncated")
                     }
                 }
@@ -57,18 +57,20 @@ public struct DiffSurfaceView: View {
         if let path = selection, let entry = files.first(where: { $0.path == path }) {
             Group {
                 if let file = session.files[path], file.hash == entry.hash {
-                    DiffFileView(file: file)
+                    DiffFileView(file: file).id(file.path)
+                } else if let failure = session.failure {
+                    DiffUnavailable(title: "Can't Load This Diff", symbol: "exclamationmark.triangle", description: Text(verbatim: failure))
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .task(id: "\(path)|\(entry.hash)") { await session.load(path) }
         } else {
-            ContentUnavailableView("Select a File", systemImage: "doc.text")
+            DiffUnavailable(title: "Select a File", symbol: "doc.text")
         }
     }
 
     private var baseDescription: Text? {
-        session.summary?.base.map { Text("Compared with \($0).") }
+        session.summary?.base.map { Text("Compared with \($0).", bundle: .module) }
     }
 }

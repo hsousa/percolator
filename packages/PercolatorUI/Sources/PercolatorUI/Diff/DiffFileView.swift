@@ -5,7 +5,8 @@ import SwiftUI
 /// text and word-level emphasis. A solid content surface (no glass).
 public struct DiffFileView: View {
     let file: DiffFile
-    @State private var highlighted: [String: AttributedString] = [:]
+    /// Highlighted lines by row id, valid only for the hash they were built from.
+    @State private var highlighted: (hash: String, lines: [String: AttributedString])?
 
     public init(file: DiffFile) {
         self.file = file
@@ -16,11 +17,11 @@ public struct DiffFileView: View {
         let width = Self.gutterWidth(for: file)
         Group {
             if file.isBinary {
-                ContentUnavailableView("Binary File", systemImage: "doc.zipper", description: Text("There's no text diff for this file."))
+                DiffUnavailable(title: "Binary File", symbol: "doc.zipper", description: Text("There's no text diff for this file.", bundle: .module))
             } else if file.tooLarge {
-                ContentUnavailableView("Diff Too Large", systemImage: "doc.text.magnifyingglass", description: Text("Open the file in an editor to review it."))
+                DiffUnavailable(title: "Diff Too Large", symbol: "doc.text.magnifyingglass", description: Text("Open the file in an editor to review it.", bundle: .module))
             } else if rows.isEmpty {
-                ContentUnavailableView("No Text Changes", systemImage: "equal.circle")
+                DiffUnavailable(title: "No Text Changes", symbol: "equal.circle")
             } else {
                 ScrollView([.vertical, .horizontal]) {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -69,7 +70,7 @@ public struct DiffFileView: View {
     }
 
     private func text(for line: DiffHunkLine, id: String, emphasis: Range<Int>?) -> Text {
-        var styled = highlighted[id] ?? AttributedString(line.text.isEmpty ? " " : line.text)
+        var styled = highlighted.flatMap { $0.hash == file.hash ? $0.lines[id] : nil } ?? AttributedString(line.text.isEmpty ? " " : line.text)
         if let emphasis, let range = Self.range(of: emphasis, in: styled) {
             styled[range].backgroundColor = (line.kind == .added ? Color.diffAdded : Color.diffRemoved).opacity(0.35)
         }
@@ -77,7 +78,8 @@ public struct DiffFileView: View {
     }
 
     private func highlight(_ rows: [DiffPresentation.Row]) async {
-        guard let language = DiffPresentation.language(forPath: file.path), rows.count <= 4_000 else { highlighted = [:]; return }
+        guard let language = DiffPresentation.language(forPath: file.path), rows.count <= 4_000 else { highlighted = nil; return }
+        let hash = file.hash
         let result: [String: AttributedString]? = await HighlightedText.cancellable {
             var styled: [String: AttributedString] = [:]
             for row in rows {
@@ -87,7 +89,7 @@ public struct DiffFileView: View {
             return styled
         }
         guard !Task.isCancelled, let result else { return }
-        highlighted = result
+        highlighted = (file.hash, result)
     }
 
     nonisolated static func marker(_ kind: DiffHunkLine.Kind) -> String {

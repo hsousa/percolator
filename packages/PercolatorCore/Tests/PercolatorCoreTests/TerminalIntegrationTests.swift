@@ -107,6 +107,7 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
     @Test(.timeLimit(.minutes(1)))
     func openSubscribeInputResizeAndClose() async throws {
         let rig = try await Rig.make()
+        defer { await rig.teardown() }
         let (client, _) = try await rig.connect()
         let session = try await rig.session(client)
 
@@ -129,12 +130,12 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         #expect(reader.ended == .closed)
         #expect(try await rig.stored(session.id)?.terminals.isEmpty == true)
         await client.close()
-        await rig.teardown()
     }
 
     @Test(.timeLimit(.minutes(1)))
     func aSecondClientReattachesAndGetsTheSameBytesFromReplayStart() async throws {
         let rig = try await Rig.make()
+        defer { await rig.teardown() }
         let (first, _) = try await rig.connect()
         let session = try await rig.session(first)
         let info = try await first.openTerminal(session: session.id, cols: 80, rows: 24)
@@ -142,7 +143,7 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         var one = StreamReader(firstEvents)
         #expect(await one.until("READY"))
         try await first.sendInput(Data("echo alpha\necho beta\n".utf8), to: info.id)
-        #expect(await one.until("beta"))
+        #expect(await one.until("beta\r\n"))
 
         let (second, _) = try await rig.connect()
         let (subscription, secondEvents) = try await second.subscribe(terminal: info.id)
@@ -156,12 +157,12 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         #expect(String(decoding: two.bytes.prefix(replayLength), as: UTF8.self).contains("alpha"))
 
         await first.close(); await second.close()
-        await rig.teardown()
     }
 
     @Test(.timeLimit(.minutes(1)))
     func twoClientsSeeLiveOutputAndASlowOneDoesNotAffectTheOther() async throws {
         let rig = try await Rig.make()
+        defer { await rig.teardown() }
         let (fast, _) = try await rig.connect()
         let (slow, _) = try await rig.connect()
         let session = try await rig.session(fast)
@@ -181,16 +182,19 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         // The slow client's stream ended on its own (it overflowed); the fast one is still live.
         var slowReader = StreamReader(slowEvents)
         await slowReader.drain()
+        // It ended by itself (client-side overflow sends no notice) and missed output the fast client got.
+        #expect(slowReader.ended == nil)
+        #expect(slowReader.bytes.count < reader.bytes.count)
         try await fast.sendInput(Data("echo STILL\n".utf8), to: info.id)
         #expect(await reader.until("STILL"))
 
         await fast.close(); await slow.close()
-        await rig.teardown()
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func archiveKillsEveryTerminalAndClearsThem(removeWorktree: Bool) async throws {
         let rig = try await Rig.make()
+        defer { await rig.teardown() }
         let (client, _) = try await rig.connect()
         let session = try await rig.session(client, workspace: removeWorktree ? .newWorktree(branch: nil, baseRef: nil) : .root)
         let one = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
@@ -220,12 +224,12 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         #expect(reader.ended == .closed)
         await #expect(throws: ProtocolError.self) { try await client.closeTerminal(two.id) }
         await client.close()
-        await rig.teardown()
     }
 
     @Test(.timeLimit(.minutes(1)))
     func daemonStopKillsEveryTerminalGroupAndLeavesThemRunningOnDisk() async throws {
         let rig = try await Rig.make()
+        defer { await rig.teardown() }
         let (client, _) = try await rig.connect()
         let session = try await rig.session(client)
         let one = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
@@ -249,12 +253,12 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         let stored = await store.session(session.id)
         #expect(Set(stored?.terminals.map(\.id) ?? []) == [one.id, two.id])
         #expect(stored?.terminals.allSatisfy { $0.state == .running && $0.exitCode == nil && $0.signal == nil } == true)
-        rig.temp.remove()
     }
 
     @Test(.timeLimit(.minutes(1)))
     func theShutdownWatchdogKillsALiveTerminalGroup() async throws {
         let rig = try await Rig.make()
+        defer { await rig.teardown() }
         let (client, _) = try await rig.connect()
         let session = try await rig.session(client)
         let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
@@ -278,12 +282,62 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         #expect(await TerminalProbe.eventually { groupIsGone(group) })
 
         await client.close()
-        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedArchiveKillsNothing() async throws {
+        let rig = try await Rig.make()
+        defer { await rig.teardown() }
+        let (client, _) = try await rig.connect()
+        defer { Task { await client.close() } }
+        let session = try await rig.session(client, workspace: .newWorktree(branch: nil, baseRef: nil))
+        guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
+        try "wip\n".write(toFile: path + "/wip.txt", atomically: true, encoding: .utf8)
+        let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        let (_, events) = try await client.subscribe(terminal: info.id)
+        var reader = StreamReader(events)
+        #expect(await reader.until("READY"))
+        let group = try #require(rig.registry.live.first)
+
+        let response = try await client.request(.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false)))
+        guard case let .failure(error) = response else { Issue.record("expected refusal, got \(response)"); return }
+        #expect(error.code == .workspaceDirty)
+        #expect(kill(-group, 0) == 0)
+        let stored = try await rig.stored(session.id)
+        #expect(stored?.status != .archived)
+        #expect(stored?.terminals.map(\.id) == [info.id])
+        // Still usable.
+        try await client.sendInput(Data("echo alive\n".utf8), to: info.id)
+        #expect(await reader.until("alive"))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func archivingASessionWithAnExitedTerminalClearsIt() async throws {
+        let rig = try await Rig.make()
+        defer { await rig.teardown() }
+        let (client, _) = try await rig.connect()
+        defer { Task { await client.close() } }
+        let session = try await rig.session(client)
+        let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        let (_, events) = try await client.subscribe(terminal: info.id)
+        var reader = StreamReader(events)
+        #expect(await reader.until("READY"))
+        try await client.sendInput(Data("exit 0\n".utf8), to: info.id)
+        await reader.drain()
+        #expect(reader.ended == .exited)
+        // recordExit persists before it finishes the stream, so the exit is already stored.
+        #expect(try await rig.stored(session.id)?.terminals.first?.state == .exited)
+
+        let response = try await client.request(.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false)))
+        guard case let .session(archived) = response else { Issue.record("expected session, got \(response)"); return }
+        #expect(archived.status == .archived)
+        #expect(archived.terminals.isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
     func aClientSpeakingProtocolVersionOneGetsVersionMismatch() async throws {
         let rig = try await Rig.make()
+        defer { await rig.teardown() }
         let connection = try await FramedConnection.connect(unixPath: rig.paths.socket.path)
         try await connection.send(Envelope.request(id: 1, .hello(Hello(protocolVersion: 1, clientKind: .test))).frame())
         var iterator = connection.frames.makeAsyncIterator()
@@ -293,6 +347,5 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         }
         #expect(failure?.code == .versionMismatch)
         connection.cancel()
-        await rig.teardown()
     }
 }

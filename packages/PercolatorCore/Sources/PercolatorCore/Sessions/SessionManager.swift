@@ -165,7 +165,8 @@ public actor SessionManager {
                 await stopTerminals(of: session.id)
                 if FileManager.default.fileExists(atPath: path) {
                     // An idle Claude's background shell may have written since the check above. If so the agents are
-                    // already stopped (acceptable: they resume on the next prompt), but nothing has been removed.
+                    // already stopped (acceptable: they resume on the next prompt) and the terminals are killed (their shells and
+                    // running commands are lost), but nothing has been removed.
                     if !params.force, try await worktrees.hasUncommittedChanges(worktree) {
                         throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
                     }

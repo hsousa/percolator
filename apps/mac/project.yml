@@ -1,0 +1,129 @@
+name: Percolator
+options:
+  bundleIdPrefix: com.butitworks.percolator
+  deploymentTarget:
+    macOS: "27.0"
+  xcodeVersion: "27.0"
+  generateEmptyDirectories: true
+
+packages:
+  PercolatorProtocol:
+    path: ../../packages/PercolatorProtocol
+  PercolatorClient:
+    path: ../../packages/PercolatorClient
+  PercolatorUI:
+    path: ../../packages/PercolatorUI
+  SwiftLintPlugins:
+    url: https://github.com/SimplyDanny/SwiftLintPlugins
+    from: "0.63.2"
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    GCC_TREAT_WARNINGS_AS_ERRORS: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # The app has no App Intents; skipping extraction silences "Metadata extraction skipped" (tool warning).
+    LM_SKIP_METADATA_EXTRACTION: YES
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: THP5S299RN
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  Percolator:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+      - path: ../../resources/Percolator.icon
+        buildPhase: resources
+      - path: ../../resources/Percolator-dev.icon
+        buildPhase: resources
+    dependencies:
+      - package: PercolatorProtocol
+      - package: PercolatorClient
+      - package: PercolatorUI
+    preBuildScripts:
+      - name: Build and embed percolatord
+        script: '"$SRCROOT/Scripts/embed-daemon.sh"'
+        basedOnDependencyAnalysis: false
+    buildToolPlugins:
+      - plugin: SwiftLintBuildToolPlugin
+        package: SwiftLintPlugins
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        ENABLE_HARDENED_RUNTIME: NO
+      configs:
+        Debug:
+          PRODUCT_NAME: Percolator Dev
+          PRODUCT_BUNDLE_IDENTIFIER: com.butitworks.percolator.debug
+          INFOPLIST_KEY_CFBundleDisplayName: Percolator Dev
+          ASSETCATALOG_COMPILER_APPICON_NAME: Percolator-dev
+          PERCOLATOR_DAEMON_LABEL: com.butitworks.percolator.daemon.debug
+        Release:
+          PRODUCT_NAME: Percolator
+          PRODUCT_BUNDLE_IDENTIFIER: com.butitworks.percolator
+          INFOPLIST_KEY_CFBundleDisplayName: Percolator
+          ASSETCATALOG_COMPILER_APPICON_NAME: Percolator
+          PERCOLATOR_DAEMON_LABEL: com.butitworks.percolator.daemon
+
+  PercolatorMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Percolator
+      - package: PercolatorProtocol
+      - package: PercolatorClient
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.butitworks.percolator.tests
+      configs:
+        Debug:
+          # XcodeGen derives the host from the target name; the Debug product is "Percolator Dev".
+          TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Percolator Dev.app/Contents/MacOS/Percolator Dev"
+          BUNDLE_LOADER: "$(TEST_HOST)"
+
+  PercolatorMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Percolator
+      - package: PercolatorProtocol
+      - package: PercolatorClient
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.butitworks.percolator.uitests
+        TEST_TARGET_NAME: Percolator
+        # XCTest's XCTestCase lifecycle is nonisolated in this SDK, so this target cannot adopt Swift 6
+        # complete checking. Production and unit-test targets keep Swift 6 + complete.
+        SWIFT_VERSION: "5"
+        SWIFT_STRICT_CONCURRENCY: minimal
+
+schemes:
+  Percolator:
+    build:
+      targets:
+        Percolator: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - PercolatorMacTests
+        - PercolatorMacUITests
+      environmentVariables:
+        # The UI-test harness starts this daemon (a Debug build embeds the Debug daemon).
+        PERCOLATORD_BINARY: "$(BUILT_PRODUCTS_DIR)/Percolator Dev.app/Contents/Helpers/percolatord"
+    archive:
+      config: Release

@@ -26,4 +26,11 @@ public enum PercolatorHome {
         }
         return homeDirectory.appending(path: debug ? debugDirectoryName : releaseDirectoryName, directoryHint: .isDirectory)
     }
+
+    public static let socketFileName = "daemon.sock"
+
+    /// The daemon socket under `root`, so a client reaches the daemon without depending on `PercolatorCore`.
+    public static func socket(root: URL = PercolatorHome.root()) -> URL {
+        root.appending(path: socketFileName)
+    }
 }

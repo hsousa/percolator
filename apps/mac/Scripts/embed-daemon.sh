@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Build percolatord for this Xcode configuration, embed it in the app bundle and write its LaunchAgent plist.
+# Debug builds percolatord in SwiftPM debug mode, so it defaults to ~/.percolator-dev like the Debug app.
+set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+case "$CONFIGURATION" in
+  Debug) swift_configuration=debug ;;
+  Release) swift_configuration=release ;;
+  *) echo "error: unsupported configuration $CONFIGURATION" >&2; exit 1 ;;
+esac
+
+package="$SRCROOT/../../packages/PercolatorCore"
+scratch="$DERIVED_FILE_DIR/percolatord-build"
+swift build -c "$swift_configuration" --product percolatord --package-path "$package" --scratch-path "$scratch"
+binary="$(swift build -c "$swift_configuration" --package-path "$package" --scratch-path "$scratch" --show-bin-path)/percolatord"
+
+contents="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"
+mkdir -p "$contents/Helpers" "$contents/Library/LaunchAgents"
+cp -f "$binary" "$contents/Helpers/percolatord"
+if [[ "${CODE_SIGNING_ALLOWED:-NO}" == "YES" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
+  codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$contents/Helpers/percolatord"
+fi
+
+plist="$contents/Library/LaunchAgents/$PERCOLATOR_DAEMON_LABEL.plist"
+cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$PERCOLATOR_DAEMON_LABEL</string>
+  <key>BundleProgram</key>
+  <string>Contents/Helpers/percolatord</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>$PRODUCT_BUNDLE_IDENTIFIER</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$plist"

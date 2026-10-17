@@ -18,7 +18,7 @@ public struct PercolatorPaths: Sendable, Equatable {
     public static let maxSocketPathBytes = 103
 
     public var configFile: URL { root.appending(path: "config.json") }
-    public var socket: URL { root.appending(path: "daemon.sock") }
+    public var socket: URL { root.appending(path: PercolatorHome.socketFileName) }
     public var lockFile: URL { root.appending(path: "daemon.lock") }
     public var processGroupsFile: URL { root.appending(path: "process-groups.json") }
     public var hostFile: URL { root.appending(path: "host.json") }

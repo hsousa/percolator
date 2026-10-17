@@ -1,0 +1,18 @@
+included:
+  - apps/mac
+excluded:
+  - apps/mac/Percolator.xcodeproj
+line_length:
+  warning: 150
+  error: 250
+type_body_length:
+  warning: 600
+  error: 900
+file_length:
+  warning: 800
+  error: 1200
+function_body_length:
+  warning: 60
+  error: 100
+disabled_rules:
+  - todo

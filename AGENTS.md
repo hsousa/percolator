@@ -15,7 +15,24 @@ scripts/test.sh PercolatorCore --filter Config 2>&1 | xcsift -f toon -E
 swift run --package-path packages/PercolatorCore percolatord          # run the daemon (debug: ~/.percolator-dev; release: ~/.percolator; PERCOLATOR_HOME overrides both)
 ```
 
-Debug and Release never share state: a Debug build (`swift run`, `swift test`, the Debug app) keeps its socket, lock, state and worktrees in `~/.percolator-dev`, a Release build in `~/.percolator` (`PercolatorHome` in PercolatorProtocol, so the daemon and its clients agree). The Mac app's XcodeGen Debug/Release configs (separate bundle ID, LaunchAgent label and embedded daemon, #41) build on this.
+Debug and Release never share state: a Debug build (`swift run`, `swift test`, the Debug app) keeps its socket, lock, state and worktrees in `~/.percolator-dev`, a Release build in `~/.percolator` (`PercolatorHome` in PercolatorProtocol, so the daemon and its clients agree).
+
+### Mac app
+
+- Layout: `apps/mac` (XcodeGen `project.yml`; the generated `Percolator.xcodeproj` is gitignored) over `packages/PercolatorUI`, `PercolatorClient` and `PercolatorProtocol`. The app never imports `PercolatorCore`; `LayeringGuardTests` (PercolatorProtocol tests) enforces it for the packages, the app sources and `project.yml`.
+- Commands: `scripts/build.sh` (Debug), `scripts/build.sh --release`, `scripts/test.sh --mac` (unit tests, hosted by the Debug app), `scripts/test.sh --ui` (UI tests). Pipe through `xcsift -f toon -E`.
+- Configurations never share state:
+
+| | Debug | Release |
+|---|---|---|
+| App name | Percolator Dev | Percolator |
+| Bundle ID | `com.butitworks.percolator.debug` | `com.butitworks.percolator` |
+| Icon | `resources/Percolator-dev.icon` | `resources/Percolator.icon` |
+| LaunchAgent label | `com.butitworks.percolator.daemon.debug` | `com.butitworks.percolator.daemon` |
+| Embedded daemon | `Contents/Helpers/percolatord` (SwiftPM debug) | same path (SwiftPM release) |
+| Home | `~/.percolator-dev` | `~/.percolator` |
+
+- Run: build, then `open` the built app from DerivedData (`.../Build/Products/Debug/Percolator Dev.app`). The app registers its own LaunchAgent for the embedded daemon (Task 12 of Plan 4); `Scripts/embed-daemon.sh` builds the daemon in the matching SwiftPM mode and writes the plist.
 
 ## Layout
 

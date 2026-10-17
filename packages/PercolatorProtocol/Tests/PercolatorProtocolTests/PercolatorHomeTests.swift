@@ -22,4 +22,10 @@ import Testing
         #expect(PercolatorHome.isDebugBuild)
         #expect(PercolatorHome.root(environment: [:]).lastPathComponent == ".percolator-dev")
     }
+
+    @Test func socketLivesDirectlyUnderTheRoot() {
+        let root = URL(fileURLWithPath: "/tmp/p", isDirectory: true)
+        #expect(PercolatorHome.socket(root: root).path == "/tmp/p/daemon.sock")
+        #expect(PercolatorHome.socketFileName == "daemon.sock")
+    }
 }

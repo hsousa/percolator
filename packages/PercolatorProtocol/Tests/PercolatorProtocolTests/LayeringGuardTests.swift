@@ -27,6 +27,8 @@ import Testing
         "PercolatorUI": ["PercolatorProtocol", "PercolatorClient"],
     ]
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
+    /// The app's own module in each configuration (`@testable import Percolator_Dev` in the unit tests).
+    static let appModuleNames: Set<String> = ["Percolator", "Percolator_Dev"]
 
     static func importedModules(in source: String) -> Set<String> {
         var modules: Set<String> = []
@@ -100,7 +102,7 @@ import Testing
         let app = Self.repo.appending(path: "apps/mac")
         for file in Self.swiftFiles(under: app) {
             let imported = Self.importedModules(in: try String(contentsOf: file, encoding: .utf8))
-            let extra = imported.subtracting(Self.allowedAppImports)
+            let extra = imported.subtracting(Self.allowedAppImports).subtracting(Self.appModuleNames)
             #expect(extra.isEmpty, "\(file.lastPathComponent) imports \(extra.sorted())")
         }
     }

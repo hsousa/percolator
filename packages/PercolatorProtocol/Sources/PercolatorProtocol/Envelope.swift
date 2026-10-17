@@ -13,6 +13,7 @@ public enum Request: Sendable, Equatable {
     case agentRespond(AgentRespondParams)
     case agentSubscribe(AgentTarget)
     case agentUnsubscribe(AgentTarget)
+    case agentHistory(AgentHistoryParams)
     case terminalOpen(TerminalOpenParams)
     case terminalClose(TerminalTarget)
     case terminalRestart(TerminalRestartParams)
@@ -34,6 +35,7 @@ public enum Request: Sendable, Equatable {
         case .agentRespond: "agent.respond"
         case .agentSubscribe: "agent.subscribe"
         case .agentUnsubscribe: "agent.unsubscribe"
+        case .agentHistory: "agent.history"
         case .terminalOpen: "terminal.open"
         case .terminalClose: "terminal.close"
         case .terminalRestart: "terminal.restart"
@@ -57,6 +59,7 @@ public enum Request: Sendable, Equatable {
         case .agentRespond(let params): try container.encode(params, forKey: key)
         case .agentSubscribe(let params): try container.encode(params, forKey: key)
         case .agentUnsubscribe(let params): try container.encode(params, forKey: key)
+        case .agentHistory(let params): try container.encode(params, forKey: key)
         case .terminalOpen(let params): try container.encode(params, forKey: key)
         case .terminalClose(let params): try container.encode(params, forKey: key)
         case .terminalRestart(let params): try container.encode(params, forKey: key)
@@ -80,6 +83,7 @@ public enum Request: Sendable, Equatable {
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))
         case "agent.subscribe": .agentSubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.unsubscribe": .agentUnsubscribe(try container.decode(AgentTarget.self, forKey: key))
+        case "agent.history": .agentHistory(try container.decode(AgentHistoryParams.self, forKey: key))
         case "terminal.open": .terminalOpen(try container.decode(TerminalOpenParams.self, forKey: key))
         case "terminal.close": .terminalClose(try container.decode(TerminalTarget.self, forKey: key))
         case "terminal.restart": .terminalRestart(try container.decode(TerminalRestartParams.self, forKey: key))
@@ -99,6 +103,7 @@ public enum Response: Sendable, Equatable {
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
+    case history(AgentHistoryPage)
     case terminal(TerminalInfo)
     case terminalStream(TerminalSubscription)
     case failure(ProtocolError)
@@ -122,6 +127,9 @@ public enum Response: Sendable, Equatable {
         case .conversation(let value):
             try container.encode("conversation", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .history(let value):
+            try container.encode("history", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .terminal(let value):
             try container.encode("terminal", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
@@ -141,6 +149,7 @@ public enum Response: Sendable, Equatable {
         case "session": .session(try container.decode(Session.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
+        case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
         case "terminal": .terminal(try container.decode(TerminalInfo.self, forKey: key))
         case "terminalStream": .terminalStream(try container.decode(TerminalSubscription.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")

@@ -30,6 +30,12 @@ public enum AgentEvent: Hashable, Sendable {
     case processExited(ProcessExit)
     /// Output the adapter doesn't understand, kept verbatim so it can still be shown.
     case unrecognized(JSONValue)
+    /// Stands in, on one connection, for a stream event whose frame would exceed `FrameCodec.maxFrameLength`. Created by
+    /// the daemon's server, never published to the hub; carries the original event's `kind` and encoded size.
+    case truncated(TruncatedEvent)
+    /// The daemon ended this agent's stream on this connection (the client fell behind, or the agent was removed); the
+    /// connection stays up. `DaemonClient` ends the agent's stream instead of yielding it; resubscribe for a fresh snapshot.
+    case streamDropped(StreamDrop)
 }
 
 public struct AgentSessionInfo: Codable, Hashable, Sendable {
@@ -256,6 +262,46 @@ public struct ProcessExit: Codable, Hashable, Sendable {
     }
 }
 
+public struct TruncatedEvent: Codable, Hashable, Sendable {
+    /// The replaced event's wire type (`AgentEvent.kind`).
+    public var kind: String
+    /// The replaced event's encoded size in bytes.
+    public var size: Int
+
+    public init(kind: String, size: Int) {
+        self.kind = kind
+        self.size = size
+    }
+}
+
+public struct StreamDrop: Codable, Hashable, Sendable {
+    public var reason: String
+
+    public init(reason: String) { self.reason = reason }
+}
+
+extension AgentEvent {
+    /// The event's wire `type`.
+    public var kind: String {
+        switch self {
+        case .sessionStarted: "sessionStarted"
+        case .userMessage: "userMessage"
+        case .messageStarted: "messageStarted"
+        case .blockStarted: "blockStarted"
+        case .blockDelta: "blockDelta"
+        case .assistantBlocks: "assistantBlocks"
+        case .toolResult: "toolResult"
+        case .permissionRequested: "permissionRequested"
+        case .permissionResolved: "permissionResolved"
+        case .turnCompleted: "turnCompleted"
+        case .processExited: "processExited"
+        case .unrecognized: "unrecognized"
+        case .truncated: "truncated"
+        case .streamDropped: "streamDropped"
+        }
+    }
+}
+
 /// An agent event with its position in that agent's stream (a per-agent, monotonically increasing `seq`).
 public struct AgentStreamEvent: Hashable, Sendable {
     public var agentID: AgentID
@@ -298,6 +344,8 @@ extension AgentEvent: Codable {
         case "permissionResolved": .permissionResolved(try container.decode(PermissionResolution.self, forKey: .value))
         case "turnCompleted": .turnCompleted(try container.decode(TurnResult.self, forKey: .value))
         case "processExited": .processExited(try container.decode(ProcessExit.self, forKey: .value))
+        case "truncated": .truncated(try container.decode(TruncatedEvent.self, forKey: .value))
+        case "streamDropped": .streamDropped(try container.decode(StreamDrop.self, forKey: .value))
         case "unrecognized": .unrecognized(try container.decode(JSONValue.self, forKey: .value))
         default: throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown agent event \(type)")
         }
@@ -305,21 +353,25 @@ extension AgentEvent: Codable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: TypedKeys.self)
+        try container.encode(kind, forKey: .type)
         switch self {
-        case .sessionStarted(let value): try container.encode("sessionStarted", forKey: .type); try container.encode(value, forKey: .value)
-        case .userMessage(let value): try container.encode("userMessage", forKey: .type); try container.encode(value, forKey: .value)
-        case .messageStarted(let value): try container.encode("messageStarted", forKey: .type); try container.encode(value, forKey: .value)
-        case .blockStarted(let value): try container.encode("blockStarted", forKey: .type); try container.encode(value, forKey: .value)
-        case .blockDelta(let value): try container.encode("blockDelta", forKey: .type); try container.encode(value, forKey: .value)
-        case .assistantBlocks(let value): try container.encode("assistantBlocks", forKey: .type); try container.encode(value, forKey: .value)
-        case .toolResult(let value): try container.encode("toolResult", forKey: .type); try container.encode(value, forKey: .value)
-        case .permissionRequested(let value): try container.encode("permissionRequested", forKey: .type); try container.encode(value, forKey: .value)
-        case .permissionResolved(let value): try container.encode("permissionResolved", forKey: .type); try container.encode(value, forKey: .value)
-        case .turnCompleted(let value): try container.encode("turnCompleted", forKey: .type); try container.encode(value, forKey: .value)
-        case .processExited(let value): try container.encode("processExited", forKey: .type); try container.encode(value, forKey: .value)
-        case .unrecognized(let value): try container.encode("unrecognized", forKey: .type); try container.encode(value, forKey: .value)
+        case .sessionStarted(let value): try container.encode(value, forKey: .value)
+        case .userMessage(let value): try container.encode(value, forKey: .value)
+        case .messageStarted(let value): try container.encode(value, forKey: .value)
+        case .blockStarted(let value): try container.encode(value, forKey: .value)
+        case .blockDelta(let value): try container.encode(value, forKey: .value)
+        case .assistantBlocks(let value): try container.encode(value, forKey: .value)
+        case .toolResult(let value): try container.encode(value, forKey: .value)
+        case .permissionRequested(let value): try container.encode(value, forKey: .value)
+        case .permissionResolved(let value): try container.encode(value, forKey: .value)
+        case .turnCompleted(let value): try container.encode(value, forKey: .value)
+        case .processExited(let value): try container.encode(value, forKey: .value)
+        case .unrecognized(let value): try container.encode(value, forKey: .value)
+        case .truncated(let value): try container.encode(value, forKey: .value)
+        case .streamDropped(let value): try container.encode(value, forKey: .value)
         }
     }
+
 }
 
 extension ContentBlock: Codable {

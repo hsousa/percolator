@@ -95,4 +95,11 @@ import Testing
         #expect(rows[0] == .notice(id: "m#0", .string("Unsupported content: redacted_thinking")))
         #expect(rows[1] == .notice(id: "item-1", .string("?")))
     }
+
+    @Test func itemIDsStayStableWhenOlderItemsArePrepended() {
+        var conversation = Conversation(items: [Self.done], baseIndex: 2)
+        #expect(TranscriptBuilder.rows(from: conversation).map(\.id) == ["item-2"])
+        conversation.prepend([Self.user("u0", "a"), Self.done], toolResults: [:])
+        #expect(TranscriptBuilder.rows(from: conversation).map(\.id) == ["u0", "item-1", "item-2"])
+    }
 }

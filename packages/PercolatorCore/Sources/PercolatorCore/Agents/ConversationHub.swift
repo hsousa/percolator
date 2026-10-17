@@ -10,6 +10,9 @@ import Synchronization
 ///
 /// Seq assignment, fold and fan-out, and a subscribe's snapshot plus registration, all happen under `channels`' lock.
 /// A stream's `onTermination` can fire inside a yield made under that lock, so it only flags its `HubSubscriber`; see there.
+///
+/// Bounds: a snapshot or history page carries at most `ConversationWindow.byteBudget` of items, and a channel nobody
+/// follows is dropped (`evict`) and rebuilt from the transcript on its next use.
 final class ConversationHub: Sendable {
     /// Events a subscriber may have queued before it is considered too slow and cut off.
     static let defaultCapacity = 4096
@@ -20,12 +23,22 @@ final class ConversationHub: Sendable {
         /// Set once an event is published or a transcript seeded; a bare subscription doesn't count.
         var loaded = false
         var subscribers: [UUID: HubSubscriber<AgentStreamEvent>] = [:]
+        /// Last publish, seed, subscribe, page or touch; eviction waits for it to age.
+        var lastUsed = ContinuousClock.now
+
+        /// Nobody follows the channel and it hasn't been used since `deadline`. Prunes ended subscribers first, so a
+        /// follower whose stream went away doesn't keep the channel.
+        mutating func isIdle(since deadline: ContinuousClock.Instant) -> Bool {
+            pruneEnded()
+            return lastUsed <= deadline && subscribers.isEmpty
+        }
 
         /// Folds and fans out `event`; returns the subscribers that overflowed (already removed).
         mutating func append(_ event: AgentEvent, agent: AgentID) -> [HubSubscriber<AgentStreamEvent>] {
             conversation.apply(event)
             seq += 1
             loaded = true
+            lastUsed = .now
             let streamed = AgentStreamEvent(agentID: agent, seq: seq, event: event)
             var overflowed: [HubSubscriber<AgentStreamEvent>] = []
             for (id, subscriber) in subscribers {
@@ -59,6 +72,7 @@ final class ConversationHub: Sendable {
             guard !(channels[agent]?.loaded ?? false) else { return }
             channels[agent, default: Channel()].conversation = conversation
             channels[agent, default: Channel()].loaded = true
+            channels[agent, default: Channel()].lastUsed = .now
         }
     }
 
@@ -75,24 +89,74 @@ final class ConversationHub: Sendable {
         }
     }
 
-    /// The conversation so far and a stream of every later event. The stream ends if the subscriber falls
-    /// more than `capacity` events behind; it should then resubscribe for a fresh snapshot.
+    /// The newest part of the conversation (`ConversationWindow.latest`) and a stream of every later event. The stream
+    /// ends if the subscriber falls more than `capacity` events behind; it should then resubscribe for a fresh snapshot.
     func subscribe(_ agent: AgentID, capacity: Int = ConversationHub.defaultCapacity) -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
         precondition(capacity > 0, "capacity must be positive")
         let (subscriber, stream) = HubSubscriber<AgentStreamEvent>.make(capacity: capacity)
-        let snapshot = channels.withLock { channels in
+        let (conversation, seq) = channels.withLock { channels in
             channels[agent, default: Channel()].pruneEnded()
             channels[agent, default: Channel()].subscribers[UUID()] = subscriber
+            channels[agent, default: Channel()].lastUsed = .now
             let channel = channels[agent, default: Channel()]
-            return ConversationSnapshot(agentID: agent, conversation: channel.conversation, seq: channel.seq)
+            return (channel.conversation, channel.seq)
         }
-        return (snapshot, stream)
+        // Cut outside the lock: `conversation` is a value copy taken at `seq`, so it matches the stream exactly.
+        let window = ConversationWindow.latest(of: conversation)
+        return (ConversationSnapshot(agentID: agent, conversation: window.conversation, seq: seq, hasMore: window.hasMore), stream)
     }
 
     func subscriberCount(_ agent: AgentID) -> Int {
         channels.withLock { channels in
             channels[agent]?.pruneEnded()
             return channels[agent]?.subscribers.count ?? 0
+        }
+    }
+
+    /// The page of items just before absolute index `before` (`ConversationWindow.page`).
+    func page(_ agent: AgentID, before: Int, limit: Int?) -> AgentHistoryPage {
+        let conversation = channels.withLock { channels -> Conversation in
+            channels[agent]?.lastUsed = .now
+            return channels[agent]?.conversation ?? Conversation()
+        }
+        return ConversationWindow.page(of: conversation, agent: agent, before: before, limit: limit)
+    }
+
+    /// Marks the channel as used now, so eviction leaves it alone for another timeout.
+    func touch(_ agent: AgentID) {
+        channels.withLock { $0[agent]?.lastUsed = .now }
+    }
+
+    /// Agents whose channel nobody follows and nobody has used for `timeout`.
+    func idleAgents(idleFor timeout: Duration) -> [AgentID] {
+        let deadline = ContinuousClock.now - timeout
+        return channels.withLock { channels in
+            var idle: [AgentID] = []
+            for agent in Array(channels.keys) where channels[agent]?.isIdle(since: deadline) == true {
+                idle.append(agent)
+            }
+            return idle
+        }
+    }
+
+    /// Drops the agent's channel if it is still idle for `timeout` (re-checked under the lock). The next subscribe or
+    /// history call rebuilds it from the transcript. True if dropped.
+    @discardableResult
+    func evict(_ agent: AgentID, idleFor timeout: Duration) -> Bool {
+        let deadline = ContinuousClock.now - timeout
+        return channels.withLock { channels in
+            guard channels[agent]?.isIdle(since: deadline) == true else { return false }
+            channels[agent] = nil
+            return true
+        }
+    }
+
+    /// Drops the agent's channel and ends its subscribers' streams (archive).
+    func remove(_ agent: AgentID) {
+        let removed = channels.withLock { $0.removeValue(forKey: agent) }
+        // Outside the lock: finishing runs onTermination.
+        for subscriber in (removed?.subscribers ?? [:]).values {
+            subscriber.continuation.finish()
         }
     }
 }

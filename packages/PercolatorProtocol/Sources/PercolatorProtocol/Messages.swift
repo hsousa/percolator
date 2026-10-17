@@ -148,15 +148,89 @@ public struct AgentRespondParams: Codable, Hashable, Sendable {
     }
 }
 
-/// An agent's conversation as of stream position `seq`; the stream continues with `seq + 1`.
+/// An agent's conversation as of stream position `seq`; the stream continues with `seq + 1`. The daemon sends the newest
+/// items that fit its byte budget: `firstIndex` is their absolute position and `hasMore` says older items exist
+/// (`agent.history` pages them in).
 public struct ConversationSnapshot: Codable, Hashable, Sendable {
     public var agentID: AgentID
     public var conversation: Conversation
     public var seq: UInt64
+    public var hasMore: Bool
 
-    public init(agentID: AgentID, conversation: Conversation, seq: UInt64) {
+    /// Absolute index of `conversation.items[0]`; on the wire as `firstIndex`, in memory as `conversation.baseIndex`.
+    public var firstIndex: Int { conversation.baseIndex }
+
+    public init(agentID: AgentID, conversation: Conversation, seq: UInt64, hasMore: Bool = false) {
         self.agentID = agentID
         self.conversation = conversation
         self.seq = seq
+        self.hasMore = hasMore
+    }
+
+    private enum CodingKeys: String, CodingKey { case agentID, conversation, seq, firstIndex, hasMore }
+
+    /// Tolerant: a snapshot without `firstIndex`/`hasMore` is the whole conversation.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agentID = try container.decode(AgentID.self, forKey: .agentID)
+        conversation = try container.decode(Conversation.self, forKey: .conversation)
+        seq = try container.decode(UInt64.self, forKey: .seq)
+        conversation.baseIndex = try container.decodeIfPresent(Int.self, forKey: .firstIndex) ?? 0
+        hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(agentID, forKey: .agentID)
+        try container.encode(conversation, forKey: .conversation)
+        try container.encode(seq, forKey: .seq)
+        try container.encode(firstIndex, forKey: .firstIndex)
+        try container.encode(hasMore, forKey: .hasMore)
+    }
+}
+
+/// `agent.history`: the items just before absolute index `before` (a client passes its `Conversation.baseIndex`).
+public struct AgentHistoryParams: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var before: Int
+    /// Most items to return; nil means the daemon's default. Pages are also cut to the daemon's byte budget.
+    public var limit: Int?
+
+    public init(agentID: AgentID, before: Int, limit: Int?) {
+        self.agentID = agentID
+        self.before = before
+        self.limit = limit
+    }
+}
+
+/// One page of older conversation items: `items[0]` is at absolute index `firstIndex`, and the page ends just before
+/// the requested `before`.
+public struct AgentHistoryPage: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var firstIndex: Int
+    public var items: [ConversationItem]
+    /// Results of the tool calls in `items` (results live beside items, keyed by tool-use ID).
+    public var toolResults: [String: ToolResult]
+    /// Items older than `firstIndex` exist.
+    public var hasMore: Bool
+
+    public init(agentID: AgentID, firstIndex: Int, items: [ConversationItem], toolResults: [String: ToolResult], hasMore: Bool) {
+        self.agentID = agentID
+        self.firstIndex = firstIndex
+        self.items = items
+        self.toolResults = toolResults
+        self.hasMore = hasMore
+    }
+
+    private enum CodingKeys: String, CodingKey { case agentID, firstIndex, items, toolResults, hasMore }
+
+    /// Tolerant: missing results or `hasMore` decode as none and false.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agentID = try container.decode(AgentID.self, forKey: .agentID)
+        firstIndex = try container.decode(Int.self, forKey: .firstIndex)
+        items = try container.decodeIfPresent([ConversationItem].self, forKey: .items) ?? []
+        toolResults = try container.decodeIfPresent([String: ToolResult].self, forKey: .toolResults) ?? [:]
+        hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
     }
 }

@@ -204,4 +204,20 @@ import PercolatorProtocol
         let answer = String(decoding: ClaudeAdapter.permissionResponse(requestID: "r1", decision: .allow, input: fullInput), as: UTF8.self)
         #expect(answer.contains(command))
     }
+
+    @Test func finalBlockCountsAreKeptOnlyForRecentMessages() {
+        var adapter = ClaudeAdapter()
+        for index in 0 ..< 500 {
+            let line = #"{"type":"assistant","message":{"id":"msg_\#(index)","content":[{"type":"text","text":"x"}]},"parent_tool_use_id":null}"#
+            _ = adapter.decode(Data(line.utf8))
+        }
+        #expect(adapter.trackedMessageCount == ClaudeAdapter.finalBlockMemory)
+
+        // A message still streaming its final blocks keeps counting from where it was.
+        let next = #"{"type":"assistant","message":{"id":"msg_499","content":[{"type":"text","text":"y"}]},"parent_tool_use_id":null}"#
+        guard case let .event(.assistantBlocks(blocks))? = adapter.decode(Data(next.utf8)).first else {
+            Issue.record("expected final blocks"); return
+        }
+        #expect(blocks.startIndex == 1)
+    }
 }

@@ -20,7 +20,10 @@ public struct AgentSurfaceView: View {
             TranscriptView(
                 rows: TranscriptBuilder.rows(from: conversation, activity: activity),
                 isTurnActive: activity.isTurnActive,
-                retry: retry(for: conversation)
+                retry: retry(for: conversation),
+                hasMore: session.hasMore,
+                isLoadingOlder: session.isLoadingOlder,
+                loadOlder: { [session] in await session.loadOlder() }
             )
             TodoStrip(items: TodoState.current(in: conversation))
             ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in

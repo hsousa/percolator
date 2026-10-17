@@ -276,6 +276,8 @@ public actor SessionManager {
         }
         // Only now that the archive is committed do the terminals go: a refusal or failure above leaves them listed.
         await stopTerminals(of: session.id)
+        // Only once committed: a refused or failed archive keeps the agents' conversations and runners.
+        await agents.forget(agentIDs)
         return try await store.updateSession(archived.id) { _ in }
     }
 

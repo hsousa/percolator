@@ -81,6 +81,9 @@ public final class Daemon: Sendable {
     private let ledger: ProcessGroupLedger?
     private let heartbeatInterval: Duration
     private let heartbeat = Mutex<Task<Void, Never>?>(nil)
+    /// How often idle agent conversations are evicted.
+    static let conversationSweepInterval: Duration = .seconds(60)
+    private let sweeper = Mutex<Task<Void, Never>?>(nil)
 
     /// - Parameters:
     ///   - ledger: Persists the live process groups so the next start can reap what a crash left behind.
@@ -153,6 +156,7 @@ public final class Daemon: Sendable {
         ledger?.reapOrphans()
         registry.observe(ledger)
         startHeartbeat()
+        startConversationSweep()
         do {
             try await manager.reconcile()
             await terminals.restoreAll()
@@ -178,6 +182,19 @@ public final class Daemon: Sendable {
         heartbeat.withLock { $0?.cancel(); $0 = task }
     }
 
+    /// Evicts idle agent conversations every `conversationSweepInterval` (see `AgentSupervisor.evictIdleConversations`).
+    private func startConversationSweep() {
+        let agents = agents
+        let task = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.conversationSweepInterval)
+                if Task.isCancelled { return }
+                await agents.evictIdleConversations()
+            }
+        }
+        sweeper.withLock { $0?.cancel(); $0 = task }
+    }
+
     /// Conversation streams the server currently feeds for `agent` (for tests of subscription cleanup).
     func conversationSubscriberCount(_ agent: AgentID) -> Int {
         agents.hub.subscriberCount(agent)
@@ -194,6 +211,7 @@ public final class Daemon: Sendable {
         _ = await (agentsDone, terminalsDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
+        sweeper.withLock { $0?.cancel(); $0 = nil }
         registry.observe(nil)
         if registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()

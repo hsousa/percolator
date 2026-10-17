@@ -30,9 +30,12 @@ import PercolatorProtocol
     @Test(.timeLimit(.minutes(1))) func conversationHubUnsubscribeUnderContentionDrains() async {
         let hub = ConversationHub()
         let agent = Self.agent
+        // An event that adds no items: a subscribe cuts a byte-budgeted window, so a conversation growing by thousands of
+        // items would make this about windowing cost rather than the lock race.
+        let info = AgentSessionInfo(claudeSessionID: "s", model: nil, cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil)
         let publisher = Task.detached {
             while !Task.isCancelled {
-                hub.publish(.userMessage(UserMessage(id: "u", text: "x", parentToolUseID: nil)), for: agent)
+                hub.publish(.sessionStarted(info), for: agent)
                 await Task.yield()
             }
         }

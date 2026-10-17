@@ -15,6 +15,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         var responses: [String] = []
         /// `follow` and `unsubscribe` calls in order.
         var calls: [String] = []
+        var historyBefores: [Int] = []
     }
     private let steps = Mutex<[Step]>([])
     private let state = Mutex(Recorded())
@@ -22,6 +23,8 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     private let followCount = Mutex(0)
     private let respondError = Mutex<(any Error)?>(nil)
     private let holdResponds = Mutex(false)
+    private let pages = Mutex<[Result<AgentHistoryPage, any Error>]>([])
+    private let holdHistory = Mutex(false)
 
     var recorded: Recorded { state.withLock { $0 } }
     var follows: Int { followCount.withLock { $0 } }
@@ -30,6 +33,11 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     func failResponds(with error: (any Error)?) { respondError.withLock { $0 = error } }
     /// While true, `respond` doesn't return (to test a respond in flight).
     func holdResponds(_ hold: Bool) { holdResponds.withLock { $0 = hold } }
+
+    func enqueuePage(_ page: AgentHistoryPage) { pages.withLock { $0.append(.success(page)) } }
+    func enqueuePage(failure error: any Error) { pages.withLock { $0.append(.failure(error)) } }
+    /// While true, `history` doesn't return (to test a page load in flight); cancelling the caller throws `CancellationError`.
+    func holdHistory(_ hold: Bool) { holdHistory.withLock { $0 = hold } }
 
     /// A stream the test feeds by hand.
     static func makeStream() -> (AsyncStream<AgentStreamEvent>, AsyncStream<AgentStreamEvent>.Continuation) {
@@ -63,6 +71,13 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         state.withLock { $0.responses.append(requestID) }
         while holdResponds.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
         if let error = sendError.withLock({ $0 }) ?? respondError.withLock({ $0 }) { throw error }
+    }
+
+    func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {
+        state.withLock { $0.historyBefores.append(before) }
+        while holdHistory.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
+        guard let next = pages.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw ClientError.unexpectedResponse }
+        return try next.get()
     }
 
     func unsubscribe(agent: AgentID) async throws {

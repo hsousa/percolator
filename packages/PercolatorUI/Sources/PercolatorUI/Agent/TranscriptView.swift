@@ -6,18 +6,37 @@ public struct TranscriptView: View {
     let rows: [TranscriptRow]
     let isTurnActive: Bool
     let retry: (() -> Void)?
+    let hasMore: Bool
+    let isLoadingOlder: Bool
+    let loadOlder: (@MainActor @Sendable () async -> Void)?
     @State private var pinned = true
 
-    public init(rows: [TranscriptRow], isTurnActive: Bool, retry: (() -> Void)?) {
+    public init(
+        rows: [TranscriptRow], isTurnActive: Bool, retry: (() -> Void)?,
+        hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Void)? = nil
+    ) {
         self.rows = rows
         self.isTurnActive = isTurnActive
         self.retry = retry
+        self.hasMore = hasMore
+        self.isLoadingOlder = isLoadingOlder
+        self.loadOlder = loadOlder
     }
 
     public var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Spacing.l) {
+                    if hasMore, let loadOlder {
+                        LoadEarlierButton(isLoading: isLoadingOlder) {
+                            // Older rows land above the viewport; scroll back to the row that was on top so nothing jumps.
+                            let anchor = rows.first?.id
+                            Task {
+                                await loadOlder()
+                                if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+                            }
+                        }
+                    }
                     ForEach(rows) { row in
                         TranscriptRowView(row: row, retry: retry).id(row.id)
                     }

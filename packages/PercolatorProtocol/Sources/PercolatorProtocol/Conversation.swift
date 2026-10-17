@@ -8,12 +8,20 @@ public struct Conversation: Codable, Hashable, Sendable {
     /// Tool results by tool-use ID; renderers attach them to the matching `ToolUse` block.
     public var toolResults: [String: ToolResult]
     public var pendingRequests: [PermissionRequest]
+    /// Absolute index of `items[0]` in the agent's whole conversation. A client holding only the newest items (a snapshot
+    /// window) has a positive base, and prepending an older page lowers it. Not encoded: the wire carries it as
+    /// `ConversationSnapshot.firstIndex` and `AgentHistoryPage.firstIndex`.
+    public var baseIndex: Int
 
-    public init(info: AgentSessionInfo? = nil, items: [ConversationItem] = [], toolResults: [String: ToolResult] = [:], pendingRequests: [PermissionRequest] = []) {
+    public init(
+        info: AgentSessionInfo? = nil, items: [ConversationItem] = [], toolResults: [String: ToolResult] = [:],
+        pendingRequests: [PermissionRequest] = [], baseIndex: Int = 0
+    ) {
         self.info = info
         self.items = items
         self.toolResults = toolResults
         self.pendingRequests = pendingRequests
+        self.baseIndex = baseIndex
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -27,6 +35,18 @@ public struct Conversation: Codable, Hashable, Sendable {
         items = try container.decodeIfPresent([ConversationItem].self, forKey: .items) ?? []
         toolResults = try container.decodeIfPresent([String: ToolResult].self, forKey: .toolResults) ?? [:]
         pendingRequests = try container.decodeIfPresent([PermissionRequest].self, forKey: .pendingRequests) ?? []
+        baseIndex = 0
+    }
+
+    /// Puts an older page in front of the items. `toolResults` only fills in results this conversation doesn't have.
+    /// Refuses (false, nothing changed) a page longer than `baseIndex`: nothing comes before index 0.
+    @discardableResult
+    public mutating func prepend(_ older: [ConversationItem], toolResults olderResults: [String: ToolResult]) -> Bool {
+        guard older.count <= baseIndex else { return false }
+        items.insert(contentsOf: older, at: 0)
+        baseIndex -= older.count
+        toolResults.merge(olderResults) { current, _ in current }
+        return true
     }
 
     public mutating func apply(_ event: AgentEvent) {
@@ -63,6 +83,15 @@ public struct Conversation: Codable, Hashable, Sendable {
             pendingRequests.removeAll()
         case .unrecognized(let value):
             items.append(.unrecognized(value))
+        case .truncated(let notice):
+            // The daemon couldn't send this event; keep a visible marker where it would have gone. A resubscribe
+            // (fresh snapshot) shows the real content.
+            items.append(.unrecognized(.object([
+                "type": .string("truncated"), "kind": .string(notice.kind), "size": .number(Double(notice.size)),
+            ])))
+        case .streamDropped:
+            // A stream notice, not conversation content.
+            break
         }
     }
 
@@ -77,32 +106,55 @@ public struct Conversation: Codable, Hashable, Sendable {
     }
 
     private mutating func setBlock(_ block: ContentBlock, at blockIndex: Int, inItemAt itemIndex: Int) {
-        guard case var .assistant(message) = items[itemIndex] else { return }
-        while message.blocks.count < blockIndex {
-            message.blocks.append(.text(""))
+        modifyAssistant(at: itemIndex) { message in
+            while message.blocks.count < blockIndex {
+                message.blocks.append(.text(""))
+            }
+            if blockIndex < message.blocks.count {
+                message.blocks[blockIndex] = block
+            } else {
+                message.blocks.append(block)
+            }
         }
-        if blockIndex < message.blocks.count {
-            message.blocks[blockIndex] = block
-        } else {
-            message.blocks.append(block)
-        }
-        items[itemIndex] = .assistant(message)
     }
 
     private mutating func appendDelta(_ delta: BlockDelta, inItemAt itemIndex: Int) {
-        guard case var .assistant(message) = items[itemIndex] else { return }
-        while message.blocks.count <= delta.index {
-            message.blocks.append(delta.kind == .text ? .text("") : .thinking(""))
+        // A kind from a newer peer is ignored (it used to leave the message untouched too).
+        guard delta.kind == .text || delta.kind == .thinking else { return }
+        modifyAssistant(at: itemIndex) { message in
+            while message.blocks.count <= delta.index {
+                message.blocks.append(delta.kind == .text ? .text("") : .thinking(""))
+            }
+            // Take the block out so its string is referenced once, then grow it in place.
+            var block = message.blocks[delta.index]
+            message.blocks[delta.index] = .other("")
+            switch delta.kind {
+            case .text:
+                if case var .text(text) = block {
+                    block = .other("")
+                    text += delta.text
+                    block = .text(text)
+                }
+            case .thinking:
+                if case var .thinking(text) = block {
+                    block = .other("")
+                    text += delta.text
+                    block = .thinking(text)
+                }
+            case .unknown:
+                break
+            }
+            message.blocks[delta.index] = block
         }
-        switch (message.blocks[delta.index], delta.kind) {
-        case let (.text(text), .text):
-            message.blocks[delta.index] = .text(text + delta.text)
-        case let (.thinking(text), .thinking):
-            message.blocks[delta.index] = .thinking(text + delta.text)
-        default:
-            return
-        }
-        items[itemIndex] = .assistant(message)
+    }
+
+    /// Edits the assistant message at `index` in place: the slot is emptied first, so the message's blocks array isn't
+    /// shared with `items` and Swift mutates it without copying.
+    private mutating func modifyAssistant(at index: Int, _ body: (inout AssistantMessage) -> Void) {
+        guard case var .assistant(message) = items[index] else { return }
+        items[index] = .unrecognized(.null)
+        body(&message)
+        items[index] = .assistant(message)
     }
 }
 

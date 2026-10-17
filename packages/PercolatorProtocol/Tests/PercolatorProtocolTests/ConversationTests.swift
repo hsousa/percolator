@@ -92,4 +92,27 @@ import Testing
         let item = try PercolatorJSON.decoder().decode(ConversationItem.self, from: Data(#"{"type":"poll","value":1}"#.utf8))
         #expect(item == .unrecognized(.object(["type": .string("poll"), "value": .number(1)])))
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func longStreamsAppendInPlace() {
+        var conversation = Conversation()
+        conversation.apply(.messageStarted(MessageStart(messageID: "m", parentToolUseID: nil)))
+        conversation.apply(.blockStarted(BlockStart(messageID: "m", index: 0, block: .text(""))))
+        conversation.apply(.blockStarted(BlockStart(messageID: "m", index: 1, block: .thinking(""))))
+        let chunk = String(repeating: "a", count: 100)
+        let elapsed = ContinuousClock().measure {
+            for _ in 0 ..< 40_000 {
+                conversation.apply(.blockDelta(BlockDelta(messageID: "m", index: 0, kind: .text, text: chunk)))
+            }
+        }
+        conversation.apply(.blockDelta(BlockDelta(messageID: "m", index: 1, kind: .thinking, text: "hm")))
+        conversation.apply(.blockDelta(BlockDelta(messageID: "m", index: 1, kind: .unknown, text: "ignored")))
+        guard case let .assistant(message) = conversation.items.first, case let .text(text) = message.blocks[0] else {
+            Issue.record("expected streamed text"); return
+        }
+        #expect(text.utf8.count == 4_000_000)
+        #expect(message.blocks[1] == .thinking("hm"))
+        // Copying the text per delta is quadratic (1.8 s in a debug build here); appending in place takes milliseconds.
+        #expect(elapsed < .milliseconds(500))
+    }
 }

@@ -9,6 +9,7 @@ public protocol AgentConversationSource: Sendable {
     func interrupt(_ agent: AgentID) async throws
     func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws
     func unsubscribe(agent: AgentID) async throws
+    func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage
 }
 
 extension DaemonClient: AgentConversationSource {
@@ -19,6 +20,8 @@ extension DaemonClient: AgentConversationSource {
 
 /// One agent's conversation as a view model: follows the daemon's stream, keeps the folded `Conversation`, resubscribes
 /// from a fresh snapshot after a gap or a lost connection, and publishes streamed text at most once per `flushInterval`.
+/// A snapshot holds only the newest items (`hasMore` says older ones exist); `loadOlder()` prepends older pages. A
+/// resubscribe starts again from the newest window.
 ///
 /// A connection holds one subscription per agent, so share one session per agent (`AgentSessionRegistry`): two sessions
 /// following the same agent over one connection would replace each other's subscription.
@@ -37,6 +40,10 @@ public final class AgentSession {
     public private(set) var failure: String?
     /// Requests with a `respond` in flight: the UI disables their buttons, and a second respond is dropped.
     public private(set) var respondingTo: Set<String> = []
+    /// The daemon holds items older than the conversation's first one; `loadOlder()` fetches them.
+    public private(set) var hasMore = false
+    /// A `loadOlder()` is in flight.
+    public private(set) var isLoadingOlder = false
 
     @ObservationIgnored private let provider: @MainActor () -> (any AgentConversationSource)?
     @ObservationIgnored private let flushInterval: Duration
@@ -104,6 +111,29 @@ public final class AgentSession {
         return await perform(ignoring: .notFound) { try await $0.respond(to: requestID, decision: decision, agent: self.agentID) }
     }
 
+    /// Fetches the page just before the oldest item held and prepends it. Does nothing while a page is loading, when the
+    /// daemon has nothing older, or without a connection. A page that no longer joins the conversation (a resubscribe
+    /// replaced the window meanwhile) is dropped; the person can ask again.
+    public func loadOlder() async {
+        guard hasMore, !isLoadingOlder, let source = provider() else { return }
+        isLoadingOlder = true
+        defer { isLoadingOlder = false }
+        let before = working.baseIndex
+        do {
+            let page = try await source.history(agent: agentID, before: before, limit: nil)
+            guard working.baseIndex == before, page.firstIndex + page.items.count == before,
+                working.prepend(page.items, toolResults: page.toolResults)
+            else { return }
+            hasMore = page.hasMore
+            failure = nil
+            publish()
+        } catch is CancellationError {
+            // The view that asked went away (a `.task` or `onAppear` cancelled); nothing failed.
+        } catch {
+            failure = (error as? ProtocolError)?.message ?? String(describing: error)
+        }
+    }
+
     private func perform(
         ignoring ignored: ProtocolError.Code? = nil, _ operation: (any AgentConversationSource) async throws -> Void
     ) async -> Bool {
@@ -134,6 +164,7 @@ public final class AgentSession {
                     let (snapshot, events) = try await source.follow(agent: agentID)
                     attempt = 0
                     working = snapshot.conversation
+                    hasMore = snapshot.hasMore
                     publish()
                     phase = .live
                     for await event in events {

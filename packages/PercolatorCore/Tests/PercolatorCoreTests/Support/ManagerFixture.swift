@@ -21,7 +21,7 @@ struct ManagerFixture {
     static let host = HostID(rawValue: "test")
     static let now = Date(timeIntervalSince1970: 1_792_000_000)
 
-    static func make(environment: (@Sendable () async -> [String: String])? = nil, subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit, flushInterval: Duration = TerminalSupervisor.flushInterval) async throws -> ManagerFixture {
+    static func make(environment: (@Sendable () async -> [String: String])? = nil, subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit, flushInterval: Duration = TerminalSupervisor.flushInterval, conversationIdleTimeout: Duration = .seconds(600)) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
@@ -35,7 +35,8 @@ struct ManagerFixture {
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: environment ?? { ["PATH": "/usr/bin:/bin", "HOME": home] },
-            now: { now }
+            now: { now },
+            conversationIdleTimeout: conversationIdleTimeout
         )
         let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)

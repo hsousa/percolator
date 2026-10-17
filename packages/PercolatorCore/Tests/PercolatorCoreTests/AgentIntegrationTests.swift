@@ -285,4 +285,30 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         await stopping.value
         _ = await slow.value
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func historyPagesThroughTheDaemon() async throws {
+        let setup = try AgentDaemon()
+        defer { setup.temp.remove() }
+        let daemon = try await setup.start()
+        defer { await daemon.stop() }
+        let (client, session) = try await setup.connectWithSession()
+        defer { Task { await client.close() } }
+        let agent = session.agents[0].id
+        try setup.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
+
+        let (_, stream) = try await client.subscribe(agent: agent)
+        var events = stream.makeAsyncIterator()
+        #expect(try await client.request(.agentPrompt(AgentPromptParams(agentID: agent, text: "hello"))) == .accepted)
+        _ = await events.collect { if case .turnCompleted = $0 { true } else { false } }
+
+        let (snapshot, _) = try await client.subscribe(agent: agent)
+        #expect(snapshot.firstIndex == 0)
+        #expect(!snapshot.hasMore)
+        let end = snapshot.conversation.items.count
+        let page = try await client.history(agent: agent, before: end, limit: 1)
+        #expect(page.firstIndex == end - 1)
+        #expect(page.items == [snapshot.conversation.items[end - 1]])
+        #expect(page.hasMore == (end > 1))
+    }
 }

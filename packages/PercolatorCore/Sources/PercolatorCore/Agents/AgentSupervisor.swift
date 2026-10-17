@@ -10,17 +10,22 @@ actor AgentSupervisor {
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
 
-    let hub = ConversationHub()
+    nonisolated let hub = ConversationHub()
     private let store: StateStore
     private let configs: ProjectConfigs
     private let environment: EnvironmentProvider
     private let now: @Sendable () -> Date
     private let registry: ProcessGroupRegistry
+    private let conversationIdleTimeout: Duration
     private var runners: [AgentID: AgentRunner] = [:]
     private var shuttingDown = false
 
-    init(store: StateStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared) {
+    init(
+        store: StateStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
+        conversationIdleTimeout: Duration = .seconds(600)
+    ) {
         self.registry = registry
+        self.conversationIdleTimeout = conversationIdleTimeout
         self.store = store
         self.configs = configs
         self.environment = environment
@@ -113,20 +118,45 @@ actor AgentSupervisor {
         }
     }
 
-    /// The agent's conversation so far (rebuilt from Claude's transcript after a restart) and every later event.
+    /// The agent's newest conversation items (rebuilt from Claude's transcript after a restart or an eviction) and every
+    /// later event.
     func subscribe(_ agentID: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
-        guard let session = await store.session(containingAgent: agentID), let project = await store.project(session.projectID),
-              let agent = session.agents.first(where: { $0.id == agentID }) else {
-            throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
-        }
-        if !hub.isLoaded(agentID) {
-            let config = await configs.config(for: project)
-            let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
-            await loadConversation(of: agent, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment)
-        }
-        // Nothing suspends between the seed above and this, so the snapshot always includes the seeded history.
+        try await ensureLoaded(agentID)
+        // Nothing suspends between the load above and this, so the snapshot always includes the loaded history.
         return hub.subscribe(agentID)
     }
+
+    /// The page of the agent's conversation just before absolute index `before`.
+    func history(_ agentID: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {
+        try await ensureLoaded(agentID)
+        return hub.page(agentID, before: before, limit: limit)
+    }
+
+    /// Drops the conversations nobody follows: no subscriber, no running process, unused for `conversationIdleTimeout`.
+    /// Their next subscribe or history call rebuilds them from the transcript. Returns the agents evicted.
+    @discardableResult
+    func evictIdleConversations() async -> [AgentID] {
+        var evicted: [AgentID] = []
+        for agent in hub.idleAgents(idleFor: conversationIdleTimeout) {
+            if await runners[agent]?.isProcessRunning == true { continue }
+            // Re-checked under the hub lock: a subscribe or turn during the await above keeps the channel.
+            if hub.evict(agent, idleFor: conversationIdleTimeout) { evicted.append(agent) }
+        }
+        return evicted
+    }
+
+    /// Forgets archived agents: their runners (stopped again, harmlessly) and their conversations, whose followers'
+    /// streams end. Call once the archive is committed.
+    func forget(_ agentIDs: [AgentID]) async {
+        for id in agentIDs {
+            await runners[id]?.stop()
+            runners[id] = nil
+            hub.remove(id)
+        }
+    }
+
+    /// Runners alive (for tests).
+    var runnerCount: Int { runners.count }
 
     func conversation(of agentID: AgentID) -> Conversation {
         hub.conversation(agentID)
@@ -137,6 +167,17 @@ actor AgentSupervisor {
     }
 
     // MARK: Internals
+
+    /// Finds the agent and makes sure the hub holds its conversation.
+    private func ensureLoaded(_ agentID: AgentID) async throws {
+        guard let session = await store.session(containingAgent: agentID), let project = await store.project(session.projectID),
+              let agent = session.agents.first(where: { $0.id == agentID }) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
+        }
+        let config = await configs.config(for: project)
+        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
+        await loadConversation(of: agent, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment)
+    }
 
     private func runner(for agentID: AgentID, in sessionID: SessionID) -> AgentRunner {
         if let runner = runners[agentID] { return runner }
@@ -186,7 +227,11 @@ actor AgentSupervisor {
     /// Rebuilds the conversation from Claude's transcript off the actor (the read and decode can be large), then seeds the hub.
     /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other.
     private func loadConversation(of agent: Agent, workspace: URL, environment: [String: String]) async {
-        guard !hub.isLoaded(agent.id) else { return }
+        guard !hub.isLoaded(agent.id) else {
+            // A turn or subscribe is about to use it: keep eviction away until then.
+            hub.touch(agent.id)
+            return
+        }
         let conversation = await Self.rebuildConversation(claudeSessionID: agent.claudeSessionID, workspace: workspace, environment: environment)
         hub.seed(agent.id, with: conversation)
     }

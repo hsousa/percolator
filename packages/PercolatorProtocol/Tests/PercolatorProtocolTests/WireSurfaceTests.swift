@@ -30,6 +30,7 @@ import Testing
         case .agentRespond: "agent.respond"
         case .agentSubscribe: "agent.subscribe"
         case .agentUnsubscribe: "agent.unsubscribe"
+        case .agentHistory: "agent.history"
         case .terminalOpen: "terminal.open"
         case .terminalClose: "terminal.close"
         case .terminalRestart: "terminal.restart"
@@ -47,6 +48,7 @@ import Testing
         case .session: "session"
         case .accepted: "accepted"
         case .conversation: "conversation"
+        case .history: "history"
         case .terminal: "terminal"
         case .terminalStream: "terminalStream"
         case .failure: "failure"
@@ -70,6 +72,59 @@ import Testing
         }
     }
 
+    static func agentEventType(_ event: AgentEvent) -> String {
+        switch event {
+        case .sessionStarted: "sessionStarted"
+        case .userMessage: "userMessage"
+        case .messageStarted: "messageStarted"
+        case .blockStarted: "blockStarted"
+        case .blockDelta: "blockDelta"
+        case .assistantBlocks: "assistantBlocks"
+        case .toolResult: "toolResult"
+        case .permissionRequested: "permissionRequested"
+        case .permissionResolved: "permissionResolved"
+        case .turnCompleted: "turnCompleted"
+        case .processExited: "processExited"
+        case .unrecognized: "unrecognized"
+        case .truncated: "truncated"
+        case .streamDropped: "streamDropped"
+        }
+    }
+
+    static func allAgentEvents() -> [AgentEvent] {
+        [
+            .sessionStarted(AgentSessionInfo(claudeSessionID: "c", model: nil, cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil)),
+            .userMessage(UserMessage(id: "u", text: "", parentToolUseID: nil)),
+            .messageStarted(MessageStart(messageID: "m", parentToolUseID: nil)),
+            .blockStarted(BlockStart(messageID: "m", index: 0, block: .text(""))),
+            .blockDelta(BlockDelta(messageID: "m", index: 0, kind: .text, text: "")),
+            .assistantBlocks(AssistantBlocks(messageID: "m", parentToolUseID: nil, startIndex: 0, blocks: [])),
+            .toolResult(ToolResult(toolUseID: "t", content: "", isError: false, truncated: false)),
+            .permissionRequested(PermissionRequest(id: "r", toolName: "Bash", toolUseID: nil, input: .null, description: nil, questions: nil)),
+            .permissionResolved(PermissionResolution(requestID: "r", outcome: .allowed)),
+            .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: nil, costUSD: nil)),
+            .processExited(ProcessExit(status: 0, signaled: false, message: nil)),
+            .unrecognized(.null),
+            .truncated(TruncatedEvent(kind: "blockDelta", size: 0)),
+            .streamDropped(StreamDrop(reason: "")),
+        ]
+    }
+
+    /// Agent event types carried in `stream` envelopes; pinned from version 6.
+    static let agentEventSurfaces: [Int: [String]] = [
+        6: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+            "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
+        #expect(Self.agentEventSurfaces[ProtocolVersion.current] == Self.allAgentEvents().map(Self.agentEventType))
+        for event in Self.allAgentEvents() {
+            #expect(event.kind == Self.agentEventType(event))
+            let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(event)) as? [String: Any]
+            #expect(json?["type"] as? String == Self.agentEventType(event))
+        }
+    }
+
     static func allRequests() -> [Request] {
         let target = AgentTarget(agentID: agent)
         let terminalTarget = TerminalTarget(terminalID: terminal)
@@ -86,6 +141,7 @@ import Testing
             .agentRespond(AgentRespondParams(agentID: agent, requestID: "r", decision: .allow)),
             .agentSubscribe(target),
             .agentUnsubscribe(target),
+            .agentHistory(AgentHistoryParams(agentID: agent, before: 0, limit: nil)),
             .terminalOpen(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24)),
             .terminalClose(terminalTarget),
             .terminalRestart(TerminalRestartParams(terminalID: terminal, cols: 80, rows: 24)),
@@ -103,6 +159,7 @@ import Testing
             .session(session),
             .accepted,
             .conversation(ConversationSnapshot(agentID: agent, conversation: Conversation(), seq: 0)),
+            .history(AgentHistoryPage(agentID: agent, firstIndex: 0, items: [], toolResults: [:], hasMore: false)),
             .terminal(info),
             .terminalStream(TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: 0, cols: 80, rows: 24, info: info)),
             .failure(ProtocolError(code: .internalError, message: "")),
@@ -135,6 +192,9 @@ import Testing
         5: ["hello", "project.add", "project.trust", "project.setTrust", "session.create", "session.archive", "layout.apply",
             "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe", "agent.unsubscribe", "terminal.open",
             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe"],
+        6: ["hello", "project.add", "project.trust", "project.setTrust", "session.create", "session.archive", "layout.apply",
+            "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe", "agent.unsubscribe", "agent.history",
+            "terminal.open", "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe"],
     ]
     static let responseSurfaces: [Int: [String]] = [
         1: ["welcome", "project", "session", "accepted", "failure"],
@@ -142,6 +202,7 @@ import Testing
         3: ["welcome", "project", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
         4: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
         5: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
+        6: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -149,6 +210,7 @@ import Testing
         3: ["project.upserted", "session.upserted"],
         4: ["project.upserted", "session.upserted"],
         5: ["project.upserted", "session.upserted"],
+        6: ["project.upserted", "session.upserted"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -156,12 +218,13 @@ import Testing
         3: ["req", "res", "evt", "stream", "tnote"],
         4: ["req", "res", "evt", "stream", "tnote"],
         5: ["req", "res", "evt", "stream", "tnote"],
+        6: ["req", "res", "evt", "stream", "tnote"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12]
+    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12]
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
-    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
+    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 6: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
 
     @Test func currentVersionMatchesItsPinnedRequests() {
         #expect(Self.requestSurfaces[ProtocolVersion.current] == Self.allRequests().map(Self.method))
@@ -202,6 +265,7 @@ import Testing
         let pinned: [Set<Int>] = [
             Set(Self.requestSurfaces.keys), Set(Self.responseSurfaces.keys), Set(Self.eventSurfaces.keys),
             Set(Self.envelopeSurfaces.keys), Set(Self.dataHeaderLengths.keys), Set(Self.dataHeaderGolden.keys),
+            Set(Self.agentEventSurfaces.keys),
         ]
         for versions in pinned {
             for version in versions { #expect(version <= ProtocolVersion.current) }

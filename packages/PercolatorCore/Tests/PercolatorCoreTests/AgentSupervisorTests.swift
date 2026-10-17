@@ -223,15 +223,17 @@ import PercolatorProtocol
         let agent = session.agents[0].id
         try f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
         var events = f.hub.subscribe().makeAsyncIterator()
+        let (_, conversation) = try await f.agents.subscribe(agent)
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "long"))
         _ = await events.statuses(of: session.id, from: .idle, until: .running)
 
         let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true))
         #expect(archived.status == .archived)
         #expect(await !f.agents.isProcessRunning(agent))
-        guard case .turnResult? = await f.agents.conversation(of: agent).items.last else {
-            Issue.record("expected a terminal item"); return
-        }
+        // The archive forgets the conversation; its follower saw the turn close before the stream ended.
+        var streamed = conversation.makeAsyncIterator()
+        let seen = await streamed.collect { if case .turnCompleted = $0 { true } else { false } }
+        guard case .turnCompleted? = seen.last else { Issue.record("expected a terminal item"); return }
     }
 
     @Test(.timeLimit(.minutes(1)))

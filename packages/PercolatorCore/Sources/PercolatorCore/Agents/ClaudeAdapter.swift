@@ -32,8 +32,16 @@ struct ClaudeAdapter {
     static let ignoredTypes: Set<String> = ["control_response", "rate_limit_event", "keep_alive"]
 
     private let mode: Mode
+    /// Messages whose final-block counts are kept. Claude sends a message's final blocks before moving far on, so only
+    /// the latest few (parallel subagents included) can still receive one.
+    static let finalBlockMemory = 64
     /// Final blocks already seen per assistant message; Claude sends them one line at a time.
     private var finalBlockCounts: [String: Int] = [:]
+    /// `finalBlockCounts` keys, oldest first.
+    private var finalBlockOrder: [String] = []
+
+    /// Messages with a final-block count (for tests).
+    var trackedMessageCount: Int { finalBlockCounts.count }
     /// The message currently streaming, per parent tool use ("" for the main thread).
     private var streamingMessage: [String: String] = [:]
 
@@ -126,6 +134,12 @@ struct ClaudeAdapter {
     private mutating func assistant(_ message: JSONValue, parent: String?) -> [AgentEvent] {
         guard let id = message["id"]?.stringValue, let content = message["content"]?.arrayValue else { return [] }
         let start = finalBlockCounts[id, default: 0]
+        if finalBlockCounts[id] == nil {
+            finalBlockOrder.append(id)
+            if finalBlockOrder.count > Self.finalBlockMemory {
+                finalBlockCounts[finalBlockOrder.removeFirst()] = nil
+            }
+        }
         finalBlockCounts[id] = start + content.count
         return [.assistantBlocks(AssistantBlocks(messageID: id, parentToolUseID: parent, startIndex: start, blocks: content.map(Self.contentBlock)))]
     }

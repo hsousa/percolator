@@ -203,4 +203,94 @@ import Testing
         conversation.apply(Self.request("r"))
         #expect(conversation.isWaiting)
     }
+
+    static func window(_ ids: [String], from base: Int, hasMore: Bool) -> ConversationSnapshot {
+        let items = ids.map { ConversationItem.user(UserMessage(id: $0, text: $0, parentToolUseID: nil)) }
+        return ConversationSnapshot(agentID: agent, conversation: Conversation(items: items, baseIndex: base), seq: 1, hasMore: hasMore)
+    }
+    static func page(_ ids: [String], from first: Int, hasMore: Bool) -> AgentHistoryPage {
+        let items = ids.map { ConversationItem.user(UserMessage(id: $0, text: $0, parentToolUseID: nil)) }
+        return AgentHistoryPage(agentID: agent, firstIndex: first, items: items, toolResults: [:], hasMore: hasMore)
+    }
+    static func ids(_ conversation: Conversation) -> [String] {
+        conversation.items.compactMap { if case let .user(message) = $0 { message.id } else { nil } }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func loadOlderPrependsAPageAndTracksWhetherMoreRemain() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.window(["u2", "u3"], from: 2, hasMore: true), stream))
+        source.enqueuePage(Self.page(["u0", "u1"], from: 0, hasMore: false))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+        #expect(session.hasMore)
+
+        await session.loadOlder()
+        #expect(Self.ids(session.conversation) == ["u0", "u1", "u2", "u3"])
+        #expect(session.conversation.baseIndex == 0)
+        #expect(!session.hasMore)
+        #expect(!session.isLoadingOlder)
+        #expect(source.recorded.historyBefores == [2])
+
+        await session.loadOlder()
+        #expect(source.recorded.historyBefores == [2])
+        await session.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPageThatNoLongerJoinsTheWindowIsDropped() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.window(["u5"], from: 5, hasMore: true), stream))
+        source.enqueuePage(Self.page(["u1"], from: 1, hasMore: true))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+
+        await session.loadOlder()
+        #expect(Self.ids(session.conversation) == ["u5"])
+        #expect(session.conversation.baseIndex == 5)
+        #expect(session.hasMore)
+        await session.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedPageReportsTheFailureAndKeepsTheWindow() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.window(["u3"], from: 3, hasMore: true), stream))
+        source.enqueuePage(failure: ProtocolError(code: .notFound, message: "gone"))
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+
+        await session.loadOlder()
+        #expect(session.failure == "gone")
+        #expect(Self.ids(session.conversation) == ["u3"])
+        #expect(session.hasMore)
+        await session.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledPageLoadIsNotAFailure() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.window(["u3"], from: 3, hasMore: true), stream))
+        source.holdHistory(true)
+        let session = makeSession(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+
+        let load = Task { await session.loadOlder() }
+        await waitUntil { session.isLoadingOlder && source.recorded.historyBefores == [3] }
+        load.cancel()
+        await load.value
+        #expect(session.failure == nil)
+        #expect(!session.isLoadingOlder)
+        #expect(Self.ids(session.conversation) == ["u3"])
+        #expect(session.hasMore)
+        await session.stop()
+    }
 }

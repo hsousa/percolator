@@ -174,8 +174,8 @@ public actor DaemonClient {
     }
 
     /// Starts following `agent`'s conversation: its current state, then every later event in order.
-    /// The stream ends on `unsubscribe`, when the connection closes, or when the consumer falls more than
-    /// `capacity` events behind (resubscribe to resync).
+    /// The stream ends on `unsubscribe`, when the connection closes, when the daemon drops it (`streamDropped`), or when the
+    /// consumer falls more than `capacity` events behind (resubscribe to resync).
     ///
     /// Subscribing again replaces the previous stream once the daemon accepts; a failed second subscribe leaves the first
     /// untouched. If a newer subscribe (or an unsubscribe) supersedes this one while its response is in flight, the call
@@ -316,6 +316,17 @@ public actor DaemonClient {
     /// Answers a pending approval or question.
     public func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws {
         try await expectAccepted(.agentRespond(AgentRespondParams(agentID: agent, requestID: requestID, decision: decision)))
+    }
+
+    /// One page of `agent`'s older conversation: up to `limit` items (nil: the daemon's default) ending just before absolute
+    /// index `before` (pass `Conversation.baseIndex`). The daemon also cuts pages to its byte budget; `hasMore` says older
+    /// items remain.
+    public func history(agent: AgentID, before: Int, limit: Int? = nil) async throws -> AgentHistoryPage {
+        switch try await request(.agentHistory(AgentHistoryParams(agentID: agent, before: before, limit: limit))) {
+        case .history(let page): return page
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
     }
 
     private func expectAccepted(_ request: Request) async throws {
@@ -665,6 +676,13 @@ public actor DaemonClient {
     /// Yields `event` to the confirmed subscription, dropping anything the snapshot (or an earlier event) covers,
     /// and holds it for a subscribe still awaiting its response.
     private func deliver(_ event: AgentStreamEvent, to agent: AgentID) {
+        if case .streamDropped = event.event {
+            // The daemon ended this agent's stream on purpose, connection intact. While a subscribe is pending the drop can
+            // only be the old stream's (the daemon answers before forwarding a new one): end the confirmed stream either
+            // way, so its consumer resubscribes from a fresh snapshot.
+            if let subscription = agentStreams[agent] { finishStream(agent, subscription.continuation) }
+            return
+        }
         if var pending = pendingAgentStreams[agent] {
             pending.held.append(event)
             pendingAgentStreams[agent] = pending

@@ -37,6 +37,22 @@ import PercolatorProtocol
         #expect(error.code == .notFound)
     }
 
+    @Test func agentHistoryAnswersWithAPage() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        let response = await handler(f).handle(.agentHistory(AgentHistoryParams(agentID: agent, before: 0, limit: nil)))
+        guard case let .history(page) = response else { Issue.record("expected history, got \(response)"); return }
+        #expect(page.agentID == agent)
+        #expect(page.items.isEmpty)
+        #expect(!page.hasMore)
+
+        let missing = await handler(f).handle(.agentHistory(AgentHistoryParams(agentID: AgentID(host: ManagerFixture.host, local: "nope"), before: 0, limit: nil)))
+        guard case let .failure(error) = missing else { Issue.record("expected failure"); return }
+        #expect(error.code == .notFound)
+    }
+
     @Test func layoutApplyReturnsTheUpdatedSession() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

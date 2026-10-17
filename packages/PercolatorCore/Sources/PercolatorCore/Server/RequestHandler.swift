@@ -63,6 +63,8 @@ public struct RequestHandler: RequestHandling {
             case .agentRespond(let params):
                 try await agents.respond(to: params.requestID, from: params.agentID, with: params.decision)
                 return .accepted
+            case .agentHistory(let params):
+                return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
             case .agentSubscribe, .agentUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself (Task 9).
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))

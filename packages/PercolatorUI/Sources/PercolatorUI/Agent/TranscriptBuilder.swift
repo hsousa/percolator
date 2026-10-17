@@ -5,6 +5,7 @@ import PercolatorProtocol
 public enum TranscriptBuilder {
     /// `activity` comes from the daemon: only a running turn streams, and an abnormal end the transcript doesn't show
     /// (launch failure, daemon restart) gets an exit row with Retry.
+    /// Item rows are keyed by absolute index (`Conversation.baseIndex` + offset), so prepending an older page keeps every row's id.
     public static func rows(from conversation: Conversation, activity: AgentActivity = AgentActivity()) -> [TranscriptRow] {
         var toolIDs = Set<String>()
         for case let .assistant(message) in conversation.items {
@@ -22,7 +23,7 @@ public enum TranscriptBuilder {
         let last = conversation.lastRecognizedItem
         var streamingOffset: Int?
         if activity.isTurnActive, let last, case .assistant = last.item { streamingOffset = last.offset }
-        let context = Context(results: conversation.toolResults, children: children, streamingOffset: streamingOffset)
+        let context = Context(results: conversation.toolResults, children: children, streamingOffset: streamingOffset, base: conversation.baseIndex)
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
         if !activity.isTurnActive, let exit = activity.lastExit {
@@ -36,6 +37,7 @@ public enum TranscriptBuilder {
         let results: [String: ToolResult]
         let children: [String: [(offset: Int, item: ConversationItem)]]
         let streamingOffset: Int?
+        let base: Int
     }
 
     private static func parentToolUseID(of item: ConversationItem) -> String? {
@@ -70,9 +72,9 @@ public enum TranscriptBuilder {
                     case .other(let name): rows.append(.notice(id: id, .string(String(localized: "Unsupported content: \(name)", bundle: #bundle))))
                     }
                 }
-            case .turnResult(let result): rows.append(.turn(id: "item-\(offset)", result))
-            case .processExit(let exit): rows.append(.exit(id: "item-\(offset)", exit))
-            case .unrecognized(let value): rows.append(.notice(id: "item-\(offset)", value))
+            case .turnResult(let result): rows.append(.turn(id: "item-\(context.base + offset)", result))
+            case .processExit(let exit): rows.append(.exit(id: "item-\(context.base + offset)", exit))
+            case .unrecognized(let value): rows.append(.notice(id: "item-\(context.base + offset)", value))
             }
         }
         return rows

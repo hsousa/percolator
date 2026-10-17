@@ -93,11 +93,83 @@ import PercolatorProtocol
         }
         #expect(finished <= 1)
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func eventsAtOrBelowTheWatermarkAreDroppedAndAStreamDropEndsTheStream() async throws {
+        let path = "/tmp/percolator-stream-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (listener, server) = try await StreamingServer.start(path: path, duplicatesThenDrop: true)
+        defer {
+            listener.cancel()
+            server.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
+        defer { Task { await client.close() } }
+
+        let (_, events) = try await client.subscribe(agent: Self.alpha)
+        var seqs: [UInt64] = []
+        for await event in events { seqs.append(event.seq) }
+        #expect(seqs == [2, 3])
+        // The connection is still up.
+        await #expect(throws: ProtocolError(code: .notFound, message: "No such agent")) {
+            _ = try await client.subscribe(agent: Self.beta)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aResubscribeTakesTheNewSnapshotsSeqAsItsWatermark() async throws {
+        let path = "/tmp/percolator-stream-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (listener, server) = try await StreamingServer.start(path: path, seqResetOnResubscribe: true)
+        defer {
+            listener.cancel()
+            server.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
+        defer { Task { await client.close() } }
+
+        let (first, firstEvents) = try await client.subscribe(agent: Self.alpha)
+        #expect(first.seq == 4)
+        var iterator = firstEvents.makeAsyncIterator()
+        #expect(await iterator.next()?.seq == 5)
+
+        // The daemon evicted and rebuilt the conversation: its seq starts again below the old stream's last event.
+        let (second, secondEvents) = try await client.subscribe(agent: Self.alpha)
+        #expect(second.seq == 1)
+        var seqs: [UInt64] = []
+        for await event in secondEvents { seqs.append(event.seq) }
+        #expect(seqs == [2])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func historyReturnsTheDaemonsPage() async throws {
+        let path = "/tmp/percolator-stream-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (listener, server) = try await StreamingServer.start(path: path)
+        defer {
+            listener.cancel()
+            server.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
+        defer { Task { await client.close() } }
+
+        let page = try await client.history(agent: Self.alpha, before: 5, limit: 2)
+        #expect(page.firstIndex == 3)
+        #expect(page.items.count == 2)
+        #expect(page.hasMore)
+        await #expect(throws: ProtocolError(code: .notFound, message: "No such agent")) {
+            _ = try await client.history(agent: Self.beta, before: 1)
+        }
+    }
 }
 
 /// Answers hello; answers `agent.subscribe` for `alpha` with a snapshot at seq 1, then streams alpha's
 /// seq 2 and 3 with a beta event in between; fails any other subscription with `notFound`. With
-/// `failAlphaSubscribesAfterFirst`, later alpha subscribes send alpha seq 4, then fail.
+/// `failAlphaSubscribesAfterFirst`, later alpha subscribes send alpha seq 4, then fail. With `duplicatesThenDrop`, a
+/// successful alpha subscribe streams seq 1, 2, 2, 3 (repeats at or below the watermark) and then `streamDropped`.
+/// With `seqResetOnResubscribe`, the first alpha subscribe answers a snapshot at seq 4 and streams seq 5; later ones (as
+/// after the daemon evicted and rebuilt the conversation) answer a snapshot at seq 1, stream seq 2, then `streamDropped`.
+/// `agent.history` for alpha answers with the `limit` (default 2) items before `before`.
 final class StreamingServer: @unchecked Sendable {
     private let lock = NSLock()
     private var connections: [FramedConnection] = []
@@ -107,7 +179,9 @@ final class StreamingServer: @unchecked Sendable {
         lock.withLock { connections }.forEach { $0.cancel() }
     }
 
-    static func start(path: String, failAlphaSubscribesAfterFirst: Bool = false) async throws -> (NWListener, StreamingServer) {
+    static func start(
+        path: String, failAlphaSubscribesAfterFirst: Bool = false, duplicatesThenDrop: Bool = false, seqResetOnResubscribe: Bool = false
+    ) async throws -> (NWListener, StreamingServer) {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .unix(path: path)
         let listener = try NWListener(using: parameters)
@@ -135,12 +209,38 @@ final class StreamingServer: @unchecked Sendable {
                             try await framed.send(Envelope.response(id: id, .failure(failure)).frame())
                             continue
                         }
+                        if seqResetOnResubscribe {
+                            let (snapshotSeq, eventSeq): (UInt64, UInt64) = count == 1 ? (4, 5) : (1, 2)
+                            let snapshot = ConversationSnapshot(agentID: alpha, conversation: Conversation(), seq: snapshotSeq)
+                            try await framed.send(Envelope.response(id: id, .conversation(snapshot)).frame())
+                            let text = AgentEvent.userMessage(UserMessage(id: "u", text: "x", parentToolUseID: nil))
+                            try await framed.send(Envelope.stream(AgentStreamEvent(agentID: alpha, seq: eventSeq, event: text)).frame())
+                            if count > 1 {
+                                let dropped = AgentEvent.streamDropped(StreamDrop(reason: "test"))
+                                try await framed.send(Envelope.stream(AgentStreamEvent(agentID: alpha, seq: eventSeq, event: dropped)).frame())
+                            }
+                            continue
+                        }
                         let snapshot = ConversationSnapshot(agentID: alpha, conversation: Conversation(), seq: 1)
                         try await framed.send(Envelope.response(id: id, .conversation(snapshot)).frame())
+                        if duplicatesThenDrop {
+                            let text = AgentEvent.userMessage(UserMessage(id: "u", text: "x", parentToolUseID: nil))
+                            for seq: UInt64 in [1, 2, 2, 3] {
+                                try await framed.send(Envelope.stream(AgentStreamEvent(agentID: alpha, seq: seq, event: text)).frame())
+                            }
+                            let dropped = AgentEvent.streamDropped(StreamDrop(reason: "test"))
+                            try await framed.send(Envelope.stream(AgentStreamEvent(agentID: alpha, seq: 3, event: dropped)).frame())
+                            continue
+                        }
                         let text = AgentEvent.userMessage(UserMessage(id: "u", text: "x", parentToolUseID: nil))
                         try await framed.send(Envelope.stream(AgentStreamEvent(agentID: alpha, seq: 2, event: text)).frame())
                         try await framed.send(Envelope.stream(AgentStreamEvent(agentID: beta, seq: 9, event: text)).frame())
                         try await framed.send(Envelope.stream(AgentStreamEvent(agentID: alpha, seq: 3, event: text)).frame())
+                    case .agentHistory(let params) where params.agentID == alpha:
+                        let start = max(0, params.before - (params.limit ?? 2))
+                        let items = (start ..< params.before).map { ConversationItem.user(UserMessage(id: "u\($0)", text: "old", parentToolUseID: nil)) }
+                        let page = AgentHistoryPage(agentID: alpha, firstIndex: start, items: items, toolResults: [:], hasMore: start > 0)
+                        try await framed.send(Envelope.response(id: id, .history(page)).frame())
                     default:
                         let failure = ProtocolError(code: .notFound, message: "No such agent")
                         try await framed.send(Envelope.response(id: id, .failure(failure)).frame())

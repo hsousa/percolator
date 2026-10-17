@@ -1,0 +1,149 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+private func eventually(timeout: Duration = .seconds(5), _ condition: @Sendable () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return await condition()
+}
+
+private struct Rig {
+    let f: ManagerFixture
+    let watching: FakeWatching
+    let service: DiffService
+
+    static func make() async throws -> Rig {
+        let f = try await ManagerFixture.make()
+        let watching = FakeWatching()
+        let service = DiffService(
+            store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+            watching: watching, debounce: .milliseconds(20)
+        )
+        return Rig(f: f, watching: watching, service: service)
+    }
+}
+
+@Suite struct DiffServiceTests {
+    @Test(.timeLimit(.minutes(1)))
+    func subscribeReturnsTheCurrentSummary() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        try GitFixture.write("new\n", to: "New.txt", in: rig.f.repo)
+
+        let (summary, _) = try await rig.service.subscribe(session.id)
+        #expect(summary.sessionID == session.id)
+        #expect(summary.revision == 1)
+        #expect(summary.base == "HEAD")
+        #expect(summary.files.map(\.path) == ["New.txt"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aChangeIsPushedOnceWithAHigherRevisionAndUnchangedContentIsNot() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        let (_, events) = try await rig.service.subscribe(session.id)
+        var iterator = events.makeAsyncIterator()
+
+        rig.watching.fire() // nothing changed: no push
+        try await Task.sleep(for: .milliseconds(150))
+        try GitFixture.write("changed\n", to: "README.md", in: rig.f.repo)
+        rig.watching.fire()
+
+        let update = try #require(await iterator.next())
+        #expect(update.revision == 2)
+        #expect(update.files.map(\.path) == ["README.md"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func subscribersShareOneWatcherAndTheLastOneToLeaveStopsIt() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        let (_, first) = try await rig.service.subscribe(session.id)
+        let (_, second) = try await rig.service.subscribe(session.id)
+        #expect(rig.watching.started == 1)
+        #expect(await rig.service.watchCount() == 1)
+
+        let firstTask = Task { for await _ in first {} }
+        firstTask.cancel()
+        await firstTask.value
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.watching.stopped == 0)
+
+        let secondTask = Task { for await _ in second {} }
+        secondTask.cancel()
+        await secondTask.value
+        #expect(await eventually { rig.watching.stopped == 1 })
+        #expect(await rig.service.watchCount() == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func filesComeBackAsHunksAndUnknownOrUnsafePathsAreRefused() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        try GitFixture.write("hello\nthere\n", to: "README.md", in: rig.f.repo)
+
+        let file = try await rig.service.file(session.id, path: "README.md")
+        #expect(file.path == "README.md")
+        #expect(file.hunks.count == 1)
+        #expect(!file.hash.isEmpty)
+
+        for bad in ["", "/etc/passwd", "../outside", "a/../../b"] {
+            do {
+                _ = try await rig.service.file(session.id, path: bad)
+                Issue.record("expected \(bad) to be refused")
+            } catch let error as ProtocolError {
+                #expect(error.code == .invalidRequest)
+            }
+        }
+        do {
+            _ = try await rig.service.file(session.id, path: "Untouched.txt")
+            Issue.record("expected notFound")
+        } catch let error as ProtocolError {
+            #expect(error.code == .notFound)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPlainFolderHasNoDiffAndAnUnknownSessionIsNotFound() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let folder = rig.f.temp.url.appending(path: "notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let project = try await rig.f.manager.addProject(path: folder.path)
+        let session = try await rig.f.manager.createSession(SessionCreateParams(projectID: project.id, name: "n", workspace: .root))
+
+        do {
+            _ = try await rig.service.subscribe(session.id)
+            Issue.record("expected notAGitRepo")
+        } catch let error as ProtocolError {
+            #expect(error.code == .notAGitRepo)
+        }
+        do {
+            _ = try await rig.service.subscribe(SessionID(host: ManagerFixture.host, local: "nope"))
+            Issue.record("expected notFound")
+        } catch let error as ProtocolError {
+            #expect(error.code == .notFound)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func shutdownEndsEveryStreamAndStopsEveryWatcher() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        let (_, events) = try await rig.service.subscribe(session.id)
+        await rig.service.shutdown()
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next() == nil)
+        #expect(rig.watching.stopped == 1)
+    }
+}

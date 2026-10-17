@@ -255,4 +255,108 @@ import PercolatorClient
         }
         #expect(error.code == .invalidRequest)
     }
+
+    // MARK: Process group ledger at the daemon level
+
+    private func ledgerPIDs(_ paths: PercolatorPaths) -> [Int]? {
+        guard let data = try? Data(contentsOf: paths.processGroupsFile),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = object["entries"] as? [[String: Any]] else { return nil }
+        return entries.compactMap { $0["pgid"] as? Int }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anAgentGroupRegistersThroughTheDaemonRegistryAndLeavesTheLedgerOnStop() async throws {
+        let setup = try AgentDaemon()
+        defer { setup.temp.remove() }
+        let registry = ProcessGroupRegistry()
+        let home = setup.temp.url.path
+        let daemon = try await Daemon(
+            paths: setup.paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, terminalShell: nil,
+            registry: registry, ledger: ProcessGroupLedger(url: setup.paths.processGroupsFile)
+        )
+        try await daemon.start()
+        let (client, session) = try await setup.connectWithSession()
+        defer { Task { await client.close() } }
+        try setup.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        #expect(try await client.request(.agentPrompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))) == .accepted)
+
+        let groups = registry.live
+        #expect(groups.count == 1)
+        #expect(ledgerPIDs(setup.paths) == groups.map(Int.init))
+
+        await daemon.stop()
+        #expect(registry.live.isEmpty)
+        #expect(ledgerPIDs(setup.paths) == [])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stopWithAGroupStillLiveKeepsItInTheLedger() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let registry = ProcessGroupRegistry()
+        let daemon = try await Daemon(
+            paths: paths, version: "test", terminalShell: nil, registry: registry, ledger: ProcessGroupLedger(url: paths.processGroupsFile)
+        )
+        try await daemon.start()
+        // Something the daemon doesn't supervise (and so can't stop) is in the registry when it shuts down.
+        let stray = try ManagedProcess.launch(ProcessConfiguration(
+            executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["60"], environment: [:], currentDirectory: URL(fileURLWithPath: "/")
+        ), registry: registry)
+        #expect(ledgerPIDs(paths) == [Int(stray.pid)])
+
+        await daemon.stop()
+        // The next start must still be able to reap it.
+        #expect(ledgerPIDs(paths) == [Int(stray.pid)])
+        // (Not observing any more, so cleaning up the stray leaves the file as the next daemon will find it.)
+        #expect(registry.killAll() == [stray.pid])
+        _ = await stray.waitForExit()
+        #expect(ledgerPIDs(paths) == [Int(stray.pid)])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theHeartbeatDropsAGroupThatEmptiedUnnoticed() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let registry = ProcessGroupRegistry()
+        let daemon = try await Daemon(
+            paths: paths, version: "test", terminalShell: nil, registry: registry,
+            ledger: ProcessGroupLedger(url: paths.processGroupsFile), heartbeatInterval: .milliseconds(20)
+        )
+        try await daemon.start()
+        // A group id nobody has (a group that emptied without anything noticing).
+        registry.register(2_000_000_000)
+        #expect(await TerminalProbe.eventually { registry.live.isEmpty })
+        #expect(ledgerPIDs(paths) == [])
+        await daemon.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func forceStopKillsGroupsAndRemovesTheSocketFile() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let registry = ProcessGroupRegistry()
+        let daemon = try await Daemon(paths: paths, version: "test", terminalShell: nil, registry: registry)
+        try await daemon.start()
+        let stray = try ManagedProcess.launch(ProcessConfiguration(
+            executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["60"], environment: [:], currentDirectory: URL(fileURLWithPath: "/")
+        ), registry: registry)
+        #expect(FileManager.default.fileExists(atPath: paths.socket.path))
+
+        daemon.forceStop()
+        #expect(!FileManager.default.fileExists(atPath: paths.socket.path))
+        #expect(await stray.waitForExit() == .signaled(SIGKILL))
+        await daemon.stop()
+    }
+
+    @Test func startupErrorsReadAsSentencesNotEnumDumps() {
+        #expect(DaemonError.startupMessage(for: DaemonError.alreadyRunning(lockPath: "/x/daemon.lock")) == "already running (lock held: /x/daemon.lock)")
+        #expect(DaemonError.startupMessage(for: ProtocolError(code: .internalError, message: "boom")) == "failed to start: boom")
+        enum Odd: Error { case thing(Int) }
+        #expect(DaemonError.startupMessage(for: Odd.thing(3)).hasPrefix("failed to start: "))
+        #expect(!DaemonError.startupMessage(for: DaemonError.alreadyRunning(lockPath: "/x")).contains("alreadyRunning("))
+    }
 }

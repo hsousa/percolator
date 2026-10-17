@@ -418,6 +418,24 @@ final class OrderedLog: Sendable {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aPromptDuringAnIdleRetirementDoesNotWaitOutTheFullGrace() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let runner = AgentRunner(agentID: Self.agent, hub: ConversationHub(), report: { _ in })
+        // Finishes its turn at once, then ignores SIGTERM, so a retirement only ends at the SIGKILL.
+        let script = #"echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; trap '' TERM; while :; do sleep 0.1; done"#
+        let launch: AgentRunner.Launcher = {
+            ProcessConfiguration(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: ["PATH": "/usr/bin:/bin"], currentDirectory: temp.url)
+        }
+        try await runner.startTurn("one", idleTimeout: .milliseconds(50), launch: launch)
+        await waitUntil { await !runner.isProcessRunning }
+        let start = ContinuousClock.now
+        try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
+        #expect(ContinuousClock.now - start < .seconds(2))
+        await runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func stopDuringALaunchLeavesNoProcess() async throws {
         let log = OrderedLog()
         let (temp, fake, runner, _) = try make(log)
@@ -511,5 +529,71 @@ final class OrderedLog: Sendable {
         #expect(String(decoding: data, as: UTF8.self).contains(#""session_id":"abc""#))
         #expect(fake.launches() == [["-p", "--resume", "abc"]])
         await process.terminate()
+    }
+}
+
+@Suite struct DeliveryQueueTests {
+    func drain(_ queue: DeliveryQueue) async -> [AgentRunnerUpdate] {
+        queue.finish()
+        var updates: [AgentRunnerUpdate] = []
+        while let item = await queue.next() {
+            if case let .update(update) = item { updates.append(update) }
+        }
+        return updates
+    }
+
+    @Test func identicalUndeliveredUpdatesCoalesce() async {
+        let queue = DeliveryQueue()
+        for _ in 0 ..< 1000 { queue.push(.waitingForUser) }
+        #expect(queue.count == 1)
+        #expect(await drain(queue) == [.waitingForUser])
+    }
+
+    @Test func aResumedCancelsTheUndeliveredWaitingBeforeIt() async {
+        let queue = DeliveryQueue()
+        queue.push(.turnStarted)
+        for _ in 0 ..< 1000 {
+            queue.push(.waitingForUser)
+            queue.push(.resumed)
+        }
+        #expect(queue.count == 1)
+        #expect(await drain(queue) == [.turnStarted])
+    }
+
+    @Test func differentUpdatesKeepTheirOrder() async {
+        let queue = DeliveryQueue()
+        let updates: [AgentRunnerUpdate] = [.turnStarted, .sessionIdentified("a"), .waitingForUser, .sessionIdentified("a"), .turnEnded, .exited(nil)]
+        for update in updates { queue.push(update) }
+        #expect(await drain(queue) == updates)
+    }
+
+    @Test func aBarrierSeparatesOtherwiseIdenticalUpdates() async {
+        let queue = DeliveryQueue()
+        queue.push(.turnStarted)
+        await withCheckedContinuation { (reached: CheckedContinuation<Void, Never>) in
+            Task {
+                // The consumer: takes the first update, then the barrier, then resumes the waiting pusher.
+                _ = await queue.next()
+                if case let .barrier(waiter)? = await queue.next() { waiter.resume() }
+                reached.resume()
+            }
+            Task {
+                await withCheckedContinuation { queue.pushBarrier($0) }
+            }
+        }
+        queue.push(.turnStarted)
+        #expect(queue.count == 1)
+    }
+
+    @Test func nextWaitsForAPushAndFinishEndsIt() async {
+        let queue = DeliveryQueue()
+        let waiting = Task { await queue.next() }
+        try? await Task.sleep(for: .milliseconds(50))
+        queue.push(.turnEnded)
+        guard case .update(.turnEnded)? = await waiting.value else { Issue.record("expected the pushed update"); return }
+        let ending = Task { await queue.next() }
+        try? await Task.sleep(for: .milliseconds(50))
+        queue.finish()
+        #expect(await ending.value == nil)
     }
 }

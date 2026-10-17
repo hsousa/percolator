@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 import Synchronization
 
 /// The process groups of every live `ManagedProcess` and `PTYProcess` (agents and terminals), so a shutdown that is out of time can still kill them all
@@ -11,6 +12,10 @@ final class ProcessGroupRegistry: Sendable {
 
     private struct State {
         var groups: Set<pid_t> = []
+        /// Controlling-terminal device of the groups that are PTY sessions.
+        var ttys: [pid_t: dev_t] = [:]
+        /// When each group was last seen non-empty (see `ProcessGroupLedger`).
+        var aliveAt: [pid_t: Date] = [:]
         var ledger: ProcessGroupLedger?
     }
 
@@ -18,28 +23,57 @@ final class ProcessGroupRegistry: Sendable {
     /// never calls back into the registry, so this can't deadlock.
     private let state = Mutex(State())
 
-    init() {}
+    private let now: @Sendable () -> Date
+
+    init(now: @escaping @Sendable () -> Date = { Date() }) {
+        self.now = now
+    }
 
     var live: Set<pid_t> { state.withLock { $0.groups } }
 
-    func register(_ group: pid_t) {
+    /// `tty` is the PTY slave's device number for a terminal's shell, so a crash's job-control children can be found.
+    func register(_ group: pid_t, tty: dev_t? = nil) {
         state.withLock { state in
             guard state.groups.insert(group).inserted else { return }
-            state.ledger?.record(state.groups)
+            if let tty { state.ttys[group] = tty }
+            state.aliveAt[group] = now()
+            state.ledger?.record(state.groups, ttys: state.ttys, aliveAt: state.aliveAt)
         }
     }
 
     func unregister(_ group: pid_t) {
         state.withLock { state in
             guard state.groups.remove(group) != nil else { return }
-            state.ledger?.record(state.groups)
+            state.ttys[group] = nil
+            state.aliveAt[group] = nil
+            state.ledger?.record(state.groups, ttys: state.ttys, aliveAt: state.aliveAt)
         }
     }
 
     func setObserver(_ ledger: ProcessGroupLedger?) {
         state.withLock { state in
             state.ledger = ledger
-            ledger?.record(state.groups)
+            ledger?.record(state.groups, ttys: state.ttys, aliveAt: state.aliveAt)
+        }
+    }
+
+    /// Re-checks every registered group: one that has emptied is unregistered (its id may be reused from now on), and the
+    /// rest are stamped as seen alive, which is what lets the ledger tell a crash's survivors from a stranger that recycled
+    /// a group id. `isEmpty` has `kill(-pgid, 0)`'s meaning and is injectable for tests. Only needs to run when a ledger is observing.
+    func heartbeat(isEmpty: (pid_t) -> Bool = { kill(-$0, 0) != 0 && errno == ESRCH }) {
+        state.withLock { state in
+            guard state.ledger != nil else { return }
+            let stamp = now()
+            for group in state.groups {
+                if isEmpty(group) {
+                    state.groups.remove(group)
+                    state.ttys[group] = nil
+                    state.aliveAt[group] = nil
+                } else {
+                    state.aliveAt[group] = stamp
+                }
+            }
+            state.ledger?.record(state.groups, ttys: state.ttys, aliveAt: state.aliveAt)
         }
     }
 
@@ -50,7 +84,11 @@ final class ProcessGroupRegistry: Sendable {
     @discardableResult
     func killAll(signal: (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) }) -> [pid_t] {
         let registered = state.withLock { state -> [pid_t] in
-            defer { state.groups.removeAll() }
+            defer {
+                state.groups.removeAll()
+                state.ttys.removeAll()
+                state.aliveAt.removeAll()
+            }
             return Array(state.groups)
         }
         var killed: [pid_t] = []
@@ -59,7 +97,7 @@ final class ProcessGroupRegistry: Sendable {
             guard signal(-group, 0) == 0 else { continue }
             if signal(-group, SIGKILL) == 0 { killed.append(group) }
         }
-        state.withLock { $0.ledger?.record($0.groups) }
+        state.withLock { $0.ledger?.record($0.groups, ttys: $0.ttys, aliveAt: $0.aliveAt) }
         return killed
     }
 }

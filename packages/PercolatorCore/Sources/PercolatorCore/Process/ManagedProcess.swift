@@ -83,6 +83,113 @@ struct LineSplitter {
     }
 }
 
+/// The queue between a child's stdout reader thread and the consumer of `ManagedProcess.output`. The reader blocks in
+/// `push` once `highWater` bytes are waiting, so it stops reading the pipe and the child itself blocks on write: a consumer
+/// that falls behind costs the child some speed instead of the daemon unbounded memory. One line may overshoot the mark.
+/// `cancel` (the consumer went away) drops what is queued and lets the reader drain the pipe without blocking.
+final class OutputBuffer: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var items: [ProcessOutput] = []
+    private var head = 0
+    private var bytes = 0
+    private var finished = false
+    private var cancelled = false
+    private var waiter: CheckedContinuation<ProcessOutput?, Never>?
+    let highWater: Int
+
+    init(highWater: Int) {
+        precondition(highWater > 0, "highWater must be positive")
+        self.highWater = highWater
+    }
+
+    private static func size(_ output: ProcessOutput) -> Int {
+        if case let .line(data) = output { data.count } else { 0 }
+    }
+
+    /// Bytes queued and not yet consumed.
+    var bufferedBytes: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return bytes
+    }
+
+    /// Reader thread only: queues `output`, first waiting for room.
+    func push(_ output: ProcessOutput) {
+        condition.lock()
+        while bytes >= highWater, !cancelled { condition.wait() }
+        guard !cancelled else {
+            condition.unlock()
+            return
+        }
+        if let waiter {
+            self.waiter = nil
+            condition.unlock()
+            waiter.resume(returning: output)
+            return
+        }
+        items.append(output)
+        bytes += Self.size(output)
+        condition.unlock()
+    }
+
+    /// Reader thread only: no more output will come.
+    func finish() {
+        condition.lock()
+        finished = true
+        let waiter = self.waiter
+        self.waiter = nil
+        condition.unlock()
+        waiter?.resume(returning: nil)
+    }
+
+    func cancel() {
+        condition.lock()
+        cancelled = true
+        items.removeAll()
+        head = 0
+        bytes = 0
+        let waiter = self.waiter
+        self.waiter = nil
+        condition.broadcast()
+        condition.unlock()
+        waiter?.resume(returning: nil)
+    }
+
+    func next() async -> ProcessOutput? {
+        await withCheckedContinuation { take($0) }
+    }
+
+    private func take(_ continuation: CheckedContinuation<ProcessOutput?, Never>) {
+        condition.lock()
+        if head < items.count {
+            let item = items[head]
+            head += 1
+            bytes -= Self.size(item)
+            if head == items.count {
+                items.removeAll(keepingCapacity: true)
+                head = 0
+            } else if head >= 64, head * 2 >= items.count {
+                items.removeFirst(head)
+                head = 0
+            }
+            condition.broadcast()
+            condition.unlock()
+            continuation.resume(returning: item)
+        } else if finished || cancelled {
+            condition.unlock()
+            continuation.resume(returning: nil)
+        } else {
+            waiter = continuation
+            condition.unlock()
+        }
+    }
+
+    /// The consumer's view: ends with the child's stdout; cancelling the consuming task cancels the buffer.
+    var stream: AsyncStream<ProcessOutput> {
+        AsyncStream(unfolding: { await self.next() }, onCancel: { self.cancel() })
+    }
+}
+
 /// A long-lived child process (an agent) in its own process group, with line-framed stdout, a bounded
 /// stderr tail and TERM→KILL shutdown. Short-lived commands such as git use `ProcessRunner` instead.
 ///
@@ -91,28 +198,37 @@ struct LineSplitter {
 /// SIGTERM, which children would otherwise inherit), and no descriptors beyond stdio.
 final class ManagedProcess: Sendable {
     static let defaultMaxLineLength = 64 * 1024 * 1024
+    /// Output bytes that may wait unread before the child is made to wait (see `OutputBuffer`).
+    static let defaultOutputHighWater = 32 * 1024 * 1024
     static let stderrTailLength = 8 * 1024
     /// Signals reset to their default action in the child.
     static let resetSignals: [Int32] = [SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGCHLD, SIGUSR1, SIGUSR2]
 
     let group: ProcessGroup
     var pid: pid_t { group.pid }
-    /// stdout, one element per line. Finishes when the child (and anything it spawned) closes stdout.
+    /// stdout, one element per line. Finishes when the child (and anything it spawned) closes stdout. Bounded: a consumer
+    /// that stops reading makes the child block on write once `defaultOutputHighWater` bytes are waiting.
     let output: AsyncStream<ProcessOutput>
+    private let outputBuffer: OutputBuffer
+    /// Bytes of stdout waiting for the consumer.
+    var bufferedOutputBytes: Int { outputBuffer.bufferedBytes }
     private let input: Mutex<Int32>
     private let stderrTail = Mutex(Data())
     private let stderrDrained = Mutex(false)
     /// Serialises writers; held for a whole write but never by `closeInput`, so closing can't wait on a stuck writer.
     private let writeGate = Mutex(())
 
-    private init(group: ProcessGroup, input: Int32, output: AsyncStream<ProcessOutput>) {
+    private init(group: ProcessGroup, input: Int32, outputBuffer: OutputBuffer) {
         self.group = group
         self.input = Mutex(input)
-        self.output = output
+        self.outputBuffer = outputBuffer
+        self.output = outputBuffer.stream
     }
 
     deinit {
         closeInput()
+        // Nobody can read the output any more; don't leave the reader thread waiting for room.
+        outputBuffer.cancel()
     }
 
     /// The six descriptors of the three stdio pipes. The child gets `inRead`, `outWrite` and `errWrite`.
@@ -208,7 +324,7 @@ final class ManagedProcess: Sendable {
         return pid
     }
 
-    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, registry: ProcessGroupRegistry = .shared, onPipes: (([Int32]) throws -> Void)? = nil) throws -> ManagedProcess {
+    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, outputHighWater: Int = defaultOutputHighWater, registry: ProcessGroupRegistry = .shared, onPipes: (([Int32]) throws -> Void)? = nil) throws -> ManagedProcess {
         let pipes = try makePipes(onPipes: onPipes)
         let childPID: pid_t
         do {
@@ -219,13 +335,13 @@ final class ManagedProcess: Sendable {
         }
         pipes.childEnds.forEach { close($0) }
 
-        let (output, continuation) = AsyncStream.makeStream(of: ProcessOutput.self)
-        let process = ManagedProcess(group: ProcessGroup(pid: childPID, registry: registry), input: pipes.inWrite, output: output)
+        let buffer = OutputBuffer(highWater: outputHighWater)
+        let process = ManagedProcess(group: ProcessGroup(pid: childPID, registry: registry), input: pipes.inWrite, outputBuffer: buffer)
         let stdout = pipes.outRead
         let stderr = pipes.errRead
         // Dedicated threads: these block in read(2)/waitpid(2) for the process's whole life.
         Thread.detachNewThread {
-            readLines(from: stdout, maxLineLength: maxLineLength, into: continuation)
+            readLines(from: stdout, maxLineLength: maxLineLength, into: buffer)
         }
         Thread.detachNewThread {
             process.readStderr(from: stderr)
@@ -308,20 +424,20 @@ final class ManagedProcess: Sendable {
         return await waitForExit()
     }
 
-    private static func readLines(from fd: Int32, maxLineLength: Int, into continuation: AsyncStream<ProcessOutput>.Continuation) {
+    private static func readLines(from fd: Int32, maxLineLength: Int, into buffer: OutputBuffer) {
         var splitter = LineSplitter(maxLineLength: maxLineLength)
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
-            let count = read(fd, &buffer, buffer.count)
+            let count = read(fd, &chunk, chunk.count)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { break }
-            for output in splitter.append(Data(buffer[0 ..< count])) {
-                continuation.yield(output)
+            for output in splitter.append(Data(chunk[0 ..< count])) {
+                buffer.push(output)
             }
         }
-        if let last = splitter.finish() { continuation.yield(last) }
+        if let last = splitter.finish() { buffer.push(last) }
         close(fd)
-        continuation.finish()
+        buffer.finish()
     }
 
     private func readStderr(from fd: Int32) {

@@ -8,6 +8,8 @@ import Testing
 final class TerminalProbe: Sendable {
     private struct State {
         var unread = ""
+        /// Everything ever received, for tests that need to look back.
+        var transcript = ""
         var finished = false
         var expired = false
         /// Bumped on every change a waiter cares about, so a wake-up that lands before it suspends isn't lost.
@@ -20,9 +22,16 @@ final class TerminalProbe: Sendable {
     /// Pass as the terminal's output callback.
     var sink: @Sendable (Data) -> Void {
         { [self] data in
-            change { $0.unread += String(decoding: data, as: UTF8.self) }
+            change {
+                let text = String(decoding: data, as: UTF8.self)
+                $0.unread += text
+                $0.transcript += text
+            }
         }
     }
+
+    /// Everything received so far, whether or not a wait has consumed it.
+    var transcript: String { state.withLock { $0.transcript } }
 
     /// Ends the stream; pending and later waits fail instead of hanging.
     func finish() { change { $0.finished = true } }

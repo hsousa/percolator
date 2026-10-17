@@ -27,12 +27,12 @@ final class ProcessGroup: Sendable {
     private let registry: ProcessGroupRegistry
     private let kill: @Sendable (pid_t, Int32) -> Int32
 
-    /// Registers the group. `kill` has `kill(2)`'s shape and is injectable for tests.
-    init(pid: pid_t, registry: ProcessGroupRegistry, kill: @escaping @Sendable (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) }) {
+    /// Registers the group (with the PTY's device when it is a terminal's). `kill` has `kill(2)`'s shape and is injectable for tests.
+    init(pid: pid_t, registry: ProcessGroupRegistry, tty: dev_t? = nil, kill: @escaping @Sendable (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) }) {
         self.pid = pid
         self.registry = registry
         self.kill = kill
-        registry.register(pid)
+        registry.register(pid, tty: tty)
     }
 
     var termination: Termination? {

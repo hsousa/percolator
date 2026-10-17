@@ -95,6 +95,45 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aConsumerThatStopsReadingMakesTheChildWaitInsteadOfBufferingWithoutLimit() async throws {
+        let highWater = 4096
+        let process = try ManagedProcess.launch(
+            ProcessConfiguration(executable: URL(fileURLWithPath: "/usr/bin/yes"), arguments: ["0123456789abcdef"], environment: [:], currentDirectory: URL(fileURLWithPath: "/")),
+            outputHighWater: highWater
+        )
+        // Nothing reads; `yes` would produce gigabytes in this time if nothing pushed back.
+        try await Task.sleep(for: .milliseconds(500))
+        // The mark, plus the line that crossed it and the chunk being split when it was reached.
+        #expect(process.bufferedOutputBytes < highWater + 128 * 1024)
+
+        // Reading resumes the flow, losslessly and in order.
+        var count = 0
+        for await output in process.output {
+            guard case let .line(data) = output else { continue }
+            #expect(data == Data("0123456789abcdef".utf8))
+            count += 1
+            if count == 20_000 { break }
+        }
+        #expect(count == 20_000)
+        await process.terminate(grace: .seconds(2))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingTheConsumerLetsTheChildFinishWithoutAReader() async throws {
+        let process = try ManagedProcess.launch(
+            ProcessConfiguration(executable: Self.shell, arguments: ["-c", "yes | head -c 5000000; echo done"], environment: ["PATH": "/usr/bin:/bin"], currentDirectory: URL(fileURLWithPath: "/")),
+            outputHighWater: 1024
+        )
+        // A consumer that reads one line, then is cancelled while waiting for more (as a runner's reader is when it gives up).
+        let consumer = Task { for await _ in process.output { try? await Task.sleep(for: .seconds(60)) } }
+        try await Task.sleep(for: .milliseconds(200))
+        consumer.cancel()
+        await consumer.value
+        // Cancelling the stream dropped what was queued and unblocked the reader, which now drains the pipe; the child can finish.
+        #expect(await process.waitForExit() == .exited(0))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func terminateReachesTheWholeProcessGroup() async throws {
         let process = try launch("sleep 60 & echo $!; wait")
         var lines = process.output.makeAsyncIterator()

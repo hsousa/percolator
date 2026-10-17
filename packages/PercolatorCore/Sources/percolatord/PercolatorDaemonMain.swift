@@ -7,8 +7,7 @@ nonisolated(unsafe) private var signalSources: [any DispatchSourceSignal] = []
 @main
 struct PercolatorDaemonMain {
     private static func fail(_ error: any Error) -> Never {
-        let reason = (error as? DaemonError)?.localizedDescription ?? "failed to start: \(error.localizedDescription)"
-        FileHandle.standardError.write(Data("percolatord: \(reason)\n".utf8))
+        FileHandle.standardError.write(Data("percolatord: \(DaemonError.startupMessage(for: error))\n".utf8))
         exit(1)
     }
 
@@ -25,7 +24,7 @@ struct PercolatorDaemonMain {
 
         // Installed before `start`, so a signal during a slow restore shuts down cleanly instead of killing the process
         // with restored shells still running.
-        let coordinator = ShutdownCoordinator(timeout: 10, killGroups: { daemon.killProcessGroups() }, stop: { await daemon.stop() }, exit: { exit($0) })
+        let coordinator = ShutdownCoordinator(timeout: 10, killGroups: { daemon.forceStop() }, stop: { await daemon.stop() }, exit: { exit($0) })
         for signalNumber in [SIGINT, SIGTERM] {
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())

@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import Synchronization
 
 /// What a runner tells its owner, in order, so the owner can keep session state in step.
 enum AgentRunnerUpdate: Equatable, Sendable {
@@ -15,6 +16,89 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case exited(AgentExit?)
 }
 
+/// Updates (and barriers) waiting for the pump, in order. Bounded by coalescing instead of by dropping: an update identical
+/// to the undelivered tail is redundant, and a `.resumed` right after an undelivered `.waitingForUser` cancels it, so a
+/// runaway agent flooding permission requests and cancellations can't grow the queue while the reporter lags.
+final class DeliveryQueue: Sendable {
+    enum Item: Sendable {
+        case update(AgentRunnerUpdate)
+        /// Resumed once everything queued before it has been reported.
+        case barrier(CheckedContinuation<Void, Never>)
+    }
+
+    private struct State {
+        var items: [Item] = []
+        var head = 0
+        var waiter: CheckedContinuation<Item?, Never>?
+        var finished = false
+    }
+
+    private let state = Mutex(State())
+
+    /// Updates not yet taken by the pump.
+    var count: Int { state.withLock { $0.items.count - $0.head } }
+
+    func push(_ update: AgentRunnerUpdate) {
+        enqueue(.update(update))
+    }
+
+    func pushBarrier(_ continuation: CheckedContinuation<Void, Never>) {
+        enqueue(.barrier(continuation))
+    }
+
+    private func enqueue(_ item: Item) {
+        let (waiter, rejected) = state.withLock { state -> (CheckedContinuation<Item?, Never>?, Bool) in
+            if state.finished { return (nil, true) }
+            if case let .update(update) = item, state.head < state.items.count, case let .update(last) = state.items[state.items.count - 1] {
+                if last == update { return (nil, false) }
+                if last == .waitingForUser, update == .resumed {
+                    state.items.removeLast()
+                    return (nil, false)
+                }
+            }
+            if let waiter = state.waiter {
+                state.waiter = nil
+                return (waiter, false)
+            }
+            state.items.append(item)
+            return (nil, false)
+        }
+        if let waiter { waiter.resume(returning: item) }
+        // A barrier pushed after `finish` has nothing left to wait for.
+        if rejected, case let .barrier(continuation) = item { continuation.resume() }
+    }
+
+    /// No more pushes; `next` returns what is queued, then nil.
+    func finish() {
+        let waiter = state.withLock { state -> CheckedContinuation<Item?, Never>? in
+            state.finished = true
+            defer { state.waiter = nil }
+            return state.waiter
+        }
+        waiter?.resume(returning: nil)
+    }
+
+    func next() async -> Item? {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state -> (Item?, Bool) in
+                if state.head < state.items.count {
+                    let item = state.items[state.head]
+                    state.head += 1
+                    if state.head == state.items.count {
+                        state.items.removeAll(keepingCapacity: true)
+                        state.head = 0
+                    }
+                    return (item, true)
+                }
+                if state.finished { return (nil, true) }
+                state.waiter = continuation
+                return (nil, false)
+            }
+            if ready.1 { continuation.resume(returning: ready.0) }
+        }
+    }
+}
+
 /// Drives one agent's Claude process: launches it on demand, feeds it prompts and permission answers,
 /// publishes what it says to the `ConversationHub`, and retires it after `idleTimeout` without a turn.
 /// One process serves many turns; the next prompt after an exit launches (and resumes) a new one.
@@ -26,17 +110,11 @@ actor AgentRunner {
     typealias Launcher = @Sendable () async throws -> ProcessConfiguration
     typealias Reporter = @Sendable (AgentRunnerUpdate) async -> Void
 
-    private enum Delivery: Sendable {
-        case update(AgentRunnerUpdate)
-        /// Resumed once everything queued before it has been reported.
-        case barrier(CheckedContinuation<Void, Never>)
-    }
-
     let agentID: AgentID
     private let hub: ConversationHub
     private let now: @Sendable () -> Date
     private let registry: ProcessGroupRegistry
-    private let deliveries: AsyncStream<Delivery>.Continuation
+    private let deliveries = DeliveryQueue()
     private var process: ManagedProcess?
     private var reader: Task<Void, Never>?
     /// An idle process being terminated. A new launch (and `stop()`) waits for it, so two processes never
@@ -61,10 +139,9 @@ actor AgentRunner {
         self.hub = hub
         self.now = now
         self.registry = registry
-        let (stream, continuation) = AsyncStream.makeStream(of: Delivery.self)
-        deliveries = continuation
+        let queue = deliveries
         Task {
-            for await delivery in stream {
+            while let delivery = await queue.next() {
                 switch delivery {
                 case .update(let update): await report(update)
                 case .barrier(let waiter): waiter.resume()
@@ -80,12 +157,12 @@ actor AgentRunner {
     var isBusy: Bool { inTurn || !pending.isEmpty }
 
     private func enqueue(_ update: AgentRunnerUpdate) {
-        deliveries.yield(.update(update))
+        deliveries.push(update)
     }
 
     /// Returns once every update queued so far has been reported.
     private func flushReports() async {
-        await withCheckedContinuation { deliveries.yield(.barrier($0)) }
+        await withCheckedContinuation { deliveries.pushBarrier($0) }
     }
 
     /// Sends `text` as a new turn, launching the process with `launch` first if none is running.
@@ -195,7 +272,16 @@ actor AgentRunner {
     // MARK: Process lifecycle
 
     private func spawn(_ launch: Launcher, generation: Int) async throws {
-        while let retiring { await retiring.value }
+        while let retiring {
+            // The process being retired was idle, so it has nothing to finish: after a short courtesy wait, a prompt that
+            // needs its session back escalates the retirement to SIGKILL (cancelling `terminate` skips its grace).
+            let expedite = Task {
+                try? await Task.sleep(for: Self.retireCourtesy)
+                retiring.cancel()
+            }
+            await retiring.value
+            expedite.cancel()
+        }
         let stopped = ProtocolError(code: .launchFailed, message: "The agent was stopped while Claude was starting")
         guard generation == stopGeneration else { throw stopped }
         let configuration = try await launch()
@@ -232,6 +318,9 @@ actor AgentRunner {
             await self?.ended(process, with: termination)
         }
     }
+
+    /// How long a prompt waits for an idle process's retirement to finish on its own before forcing it.
+    static let retireCourtesy: Duration = .milliseconds(500)
 
     /// How long output may keep arriving after the process exited (a descendant holding stdout open).
     static let outputDrainGrace: Duration = .seconds(2)

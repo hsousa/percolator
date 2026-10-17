@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import Synchronization
 
 public enum DaemonError: Error, Equatable, Sendable, LocalizedError {
     case alreadyRunning(lockPath: String)
@@ -16,6 +17,17 @@ public enum DaemonError: Error, Equatable, Sendable, LocalizedError {
         case .socketPathTooLong(let path, let bytes, let limit):
             "socket path is too long (\(bytes) bytes, the limit is \(limit)): \(path); use a shorter PERCOLATOR_HOME"
         }
+    }
+}
+
+extension DaemonError {
+    /// One line for a failure to start, for the daemon's stderr: the error's own description when it has one, never a raw
+    /// enum dump like `alreadyRunning(lockPath: "...")`.
+    public static func startupMessage(for error: any Error) -> String {
+        if let described = (error as? any LocalizedError)?.errorDescription { return described }
+        if let error = error as? ProtocolError { return "failed to start: \(error.message)" }
+        if let error = error as? CocoaError { return "failed to start: \(error.localizedDescription)" }
+        return "failed to start: \(error)"
     }
 }
 
@@ -67,6 +79,8 @@ public final class Daemon: Sendable {
     private let instanceLock: SingleInstanceLock
     private let registry: ProcessGroupRegistry
     private let ledger: ProcessGroupLedger?
+    private let heartbeatInterval: Duration
+    private let heartbeat = Mutex<Task<Void, Never>?>(nil)
 
     /// - Parameters:
     ///   - ledger: Persists the live process groups so the next start can reap what a crash left behind.
@@ -83,7 +97,8 @@ public final class Daemon: Sendable {
     ///     persist them. Tests pass a private one so parallel daemons never see each other's groups.
     init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
-        terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil
+        terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
+        heartbeatInterval: Duration = .seconds(2)
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -122,6 +137,7 @@ public final class Daemon: Sendable {
         self.instanceLock = instanceLock
         self.registry = registry
         self.ledger = ledger
+        self.heartbeatInterval = heartbeatInterval
         self.paths = paths
         self.hostID = hostID
         self.manager = manager
@@ -135,6 +151,7 @@ public final class Daemon: Sendable {
         // Reap before observing, so the file then describes only this daemon's groups.
         ledger?.reapOrphans()
         registry.observe(ledger)
+        startHeartbeat()
         do {
             try await manager.reconcile()
             await terminals.restoreAll()
@@ -144,6 +161,20 @@ public final class Daemon: Sendable {
             await stop()
             throw error
         }
+    }
+
+    /// Re-checks the registered process groups every `heartbeatInterval` while a ledger is recording them.
+    private func startHeartbeat() {
+        guard ledger != nil else { return }
+        let registry = registry, interval = heartbeatInterval
+        let task = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                if Task.isCancelled { return }
+                registry.heartbeat()
+            }
+        }
+        heartbeat.withLock { $0?.cancel(); $0 = task }
     }
 
     /// Conversation streams the server currently feeds for `agent` (for tests of subscription cleanup).
@@ -161,6 +192,7 @@ public final class Daemon: Sendable {
         async let terminalsDone: Void = terminals.shutdown()
         _ = await (agentsDone, terminalsDone)
         await drained
+        heartbeat.withLock { $0?.cancel(); $0 = nil }
         registry.observe(nil)
         if registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()
@@ -169,6 +201,13 @@ public final class Daemon: Sendable {
     /// SIGKILLs every process group this daemon owns (the shutdown watchdog's last resort).
     public func killProcessGroups() {
         registry.killAll()
+    }
+
+    /// What the shutdown watchdog does before it forces the process to exit: kills every process group and removes the
+    /// socket file, so a client finds no daemon instead of a dead socket that refuses connections.
+    public func forceStop() {
+        killProcessGroups()
+        try? FileManager.default.removeItem(at: paths.socket)
     }
 
     /// Whether `agent`'s Claude process is alive (for tests).

@@ -147,9 +147,12 @@ final class PTYProcess: Sendable {
             descriptors.all.forEach { close($0) }
             throw error
         }
+        // The slave's device number identifies the terminal even after its session leader is gone (see ProcessGroupLedger).
+        var slaveStat = stat()
+        let tty: dev_t? = fstat(descriptors.slave, &slaveStat) == 0 ? slaveStat.st_rdev : nil
         close(descriptors.slave)
 
-        let process = PTYProcess(group: ProcessGroup(pid: childPID, registry: registry), master: descriptors.master)
+        let process = PTYProcess(group: ProcessGroup(pid: childPID, registry: registry, tty: tty), master: descriptors.master)
         Thread.detachNewThread { process.readLoop(onOutput) }
         Thread.detachNewThread { process.writeLoop() }
         process.group.startReaper { [process] _ in process.closeInput() }

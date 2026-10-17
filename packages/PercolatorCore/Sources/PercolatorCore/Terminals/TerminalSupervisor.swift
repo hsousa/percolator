@@ -30,12 +30,13 @@ actor TerminalSupervisor: TerminalAttaching {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "terminals")
 
     private struct Entry {
-        let process: PTYProcess
+        let process: PTYProcess?
         let sessionID: SessionID
         var info: TerminalInfo
         var size: PTYSize
         var closing = false
         var watcher: Task<Void, Never>?
+        let scrollback: ScrollbackStore?
     }
 
     nonisolated let hub = TerminalOutputHub()
@@ -44,11 +45,17 @@ actor TerminalSupervisor: TerminalAttaching {
     private let environment: EnvironmentProvider
     private let shell: URL
     private let registry: ProcessGroupRegistry
+    private let paths: PercolatorPaths?
     private let scrollbackCapacity: Int
+    private let flushInterval: Duration
     private let subscriberPendingLimit: Int
     private let now: @Sendable () -> Date
     private var entries: [TerminalID: Entry] = [:]
     private var shuttingDown = false
+    /// Terminals `restoreAll` has yet to start. A close that gets there first removes the id, so the restore skips it.
+    private var pendingRestore: Set<TerminalID> = []
+    private var flushed: [TerminalID: UInt64] = [:]
+    private var flushTask: Task<Void, Never>?
     /// Test seam: runs after a terminal is persisted and before the shutdown re-check, where `open` can be overtaken.
     var afterPersist: (@Sendable () async -> Void)?
 
@@ -58,6 +65,8 @@ actor TerminalSupervisor: TerminalAttaching {
         environment: @escaping EnvironmentProvider,
         shell: URL = URL(filePath: ShellEnvironment.loginShell()),
         registry: ProcessGroupRegistry = .shared,
+        paths: PercolatorPaths? = nil,
+        flushInterval: Duration = TerminalSupervisor.flushInterval,
         scrollbackCapacity: Int = TerminalOutputHub.defaultScrollbackCapacity,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         now: @escaping @Sendable () -> Date = { Date() }
@@ -67,6 +76,8 @@ actor TerminalSupervisor: TerminalAttaching {
         self.environment = environment
         self.shell = shell
         self.registry = registry
+        self.paths = paths
+        self.flushInterval = flushInterval
         self.scrollbackCapacity = scrollbackCapacity
         self.subscriberPendingLimit = subscriberPendingLimit
         self.now = now
@@ -136,17 +147,24 @@ actor TerminalSupervisor: TerminalAttaching {
             throw Self.shuttingDownError
         }
         hub.open(id, capacity: scrollbackCapacity)
-        let process: PTYProcess
         do {
-            process = try PTYProcess.launch(configuration, registry: registry) { [hub] data in hub.append(data, to: id) }
+            try launch(info, in: session.id, projectID: session.projectID, configuration)
         } catch {
             hub.remove(id)
             await unpersist(id, from: session.id)
             throw ProtocolError(code: .launchFailed, message: "Couldn't start \(shell.lastPathComponent): \(error)")
         }
-        entries[id] = Entry(process: process, sessionID: session.id, info: info, size: configuration.size)
-        entries[id]?.watcher = Task { await self.watch(id, process) }
+        startFlushing()
         return info
+    }
+
+    /// Starts the shell and registers the terminal (entry, watcher, output into the hub). Never suspends; the hub channel
+    /// must already be open.
+    private func launch(_ info: TerminalInfo, in sessionID: SessionID, projectID: ProjectID, _ configuration: PTYConfiguration) throws {
+        let id = info.id
+        let process = try PTYProcess.launch(configuration, registry: registry) { [hub] data in hub.append(data, to: id) }
+        entries[id] = Entry(process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: scrollbackStore(projectID))
+        entries[id]?.watcher = Task { await self.watch(id, process) }
     }
 
     /// Clients only ever see typed errors: a store failure (a session that vanished, a failed write) becomes one.
@@ -198,6 +216,7 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         entry.info.state = .exited
         entries[id] = entry
+        flushDirty()
         let exitCode = entry.info.exitCode, signal = entry.info.signal
         do {
             try await store.updateSession(entry.sessionID) { session in
@@ -217,11 +236,14 @@ actor TerminalSupervisor: TerminalAttaching {
     func close(_ id: TerminalID) async throws {
         guard entries[id]?.closing == false else {
             // Not running here (never opened by this daemon run, or already being closed): drop a stale stored entry.
+            // First, synchronously: a restore that hasn't started this terminal yet must skip it.
+            if entries[id] == nil { pendingRestore.remove(id) }
             guard entries[id] == nil, let session = await store.session(containingTerminal: id) else {
                 throw ProtocolError(code: .notFound, message: "No such terminal \(id)")
             }
             try await typed { try await store.updateSession(session.id) { $0.terminals.removeAll { $0.id == id } } }
             hub.remove(id)
+            scrollbackStore(session.projectID)?.remove(id)
             return
         }
         try await teardown(id)
@@ -252,10 +274,13 @@ actor TerminalSupervisor: TerminalAttaching {
         } catch {
             failure = error
         }
-        await entry.process.terminate()
+        await entry.process?.terminate()
         await entry.watcher?.value
+        // No suspension from here: a flush can't run between the entry going and the file going, so removal wins.
         hub.remove(id)
         entries[id] = nil
+        flushed[id] = nil
+        entry.scrollback?.remove(id)
         if let failure { throw Self.protocolError(failure) }
     }
 
@@ -263,11 +288,16 @@ actor TerminalSupervisor: TerminalAttaching {
     /// The hub is left alone; the daemon is exiting.
     func shutdown() async {
         shuttingDown = true
+        flushTask?.cancel()
+        flushTask = nil
+        pendingRestore.removeAll()
+        // A local file write per terminal, bounded in total so it can't eat the shutdown deadline.
+        flushDirty(deadline: ContinuousClock.now + Self.shutdownFlushBudget)
         let all = Array(entries.values)
         await withTaskGroup(of: Void.self) { group in
             for entry in all {
                 group.addTask {
-                    await entry.process.terminate()
+                    await entry.process?.terminate()
                     await entry.watcher?.value
                 }
             }
@@ -279,12 +309,12 @@ actor TerminalSupervisor: TerminalAttaching {
     func resize(_ id: TerminalID, cols: UInt16, rows: UInt16) throws {
         guard let entry = entries[id], !entry.closing else { throw Self.noSuchTerminal(id) }
         guard cols > 0, rows > 0 else { throw ProtocolError(code: .invalidRequest, message: "Terminal size must be at least 1x1") }
-        guard entry.info.state == .running, entry.process.termination == nil else {
+        guard entry.info.state == .running, let process = entry.process, process.termination == nil else {
             throw ProtocolError(code: .invalidRequest, message: "\(entry.info.name) has exited")
         }
         let size = PTYSize(cols: cols, rows: rows)
         do {
-            try entry.process.resize(size)
+            try process.resize(size)
         } catch {
             throw ProtocolError(code: .invalidRequest, message: "Couldn't resize \(entry.info.name): \(error)")
         }
@@ -304,7 +334,7 @@ actor TerminalSupervisor: TerminalAttaching {
     /// Queues `bytes` as the terminal's input. False when the terminal is gone, has exited, or its input buffer is full.
     func write(_ bytes: Data, to id: TerminalID) -> Bool {
         guard let entry = entries[id], !entry.closing, entry.info.state == .running else { return false }
-        return entry.process.send(bytes)
+        return entry.process?.send(bytes) ?? false
     }
 
     private static func noSuchTerminal(_ id: TerminalID) -> ProtocolError {
@@ -314,4 +344,130 @@ actor TerminalSupervisor: TerminalAttaching {
 
 extension TerminalSupervisor {
     func setAfterPersistForTesting(_ hook: (@Sendable () async -> Void)?) { afterPersist = hook }
+    func flushForTesting() { flushDirty() }
+}
+
+// MARK: Scrollback persistence and restore
+
+extension TerminalSupervisor {
+    static let flushInterval: Duration = .seconds(5)
+    static let shutdownFlushBudget: Duration = .seconds(2)
+    static let restoredMarker = "\r\n\u{1B}[2m[percolator: daemon restarted, terminal restored]\u{1B}[0m\r\n"
+
+    fileprivate func scrollbackStore(_ projectID: ProjectID) -> ScrollbackStore? {
+        paths.map { ScrollbackStore(directory: $0.projectDirectory(projectID).appending(path: "terminals", directoryHint: .isDirectory)) }
+    }
+
+    /// Writes the scrollback of every terminal whose stream moved since its last flush. Synchronous (one actor turn), so
+    /// it can't interleave with a close; terminals being closed are skipped. A failed write is logged and retried next time.
+    fileprivate func flushDirty(deadline: ContinuousClock.Instant? = nil) {
+        for (id, entry) in entries where !entry.closing {
+            if let deadline, ContinuousClock.now >= deadline { return }
+            guard let store = entry.scrollback, let snapshot = hub.snapshot(id), flushed[id] != snapshot.endOffset else { continue }
+            do {
+                try store.write(id, endOffset: snapshot.endOffset, data: snapshot.data)
+                flushed[id] = snapshot.endOffset
+            } catch {
+                Self.logger.error("Couldn't save scrollback of \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    fileprivate func startFlushing() {
+        guard flushTask == nil, !shuttingDown, paths != nil else { return }
+        let interval = flushInterval
+        flushTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                if Task.isCancelled { return }
+                await self?.flushDirty()
+            }
+        }
+    }
+
+    /// For every non-archived session's terminal: reload its scrollback, mark the restart, and start a new shell for the
+    /// ones that were `running` (same id, command and workspace, 80x24 until a client resizes). A terminal whose
+    /// workspace is gone (a missing session's, say) or whose shell won't start becomes `exited(127)` with the reason in
+    /// its scrollback. Exited terminals keep their scrollback and aren't respawned. Run it before clients can connect.
+    func restoreAll() async {
+        guard !shuttingDown else { return }
+        var work: [(session: SessionID, terminal: TerminalID)] = []
+        for session in await store.snapshot.sessions where session.status != .archived {
+            for terminal in session.terminals where entries[terminal.id] == nil { work.append((session.id, terminal.id)) }
+        }
+        pendingRestore.formUnion(work.map(\.terminal))
+        for item in work { await restore(item.terminal, in: item.session) }
+        startFlushing()
+    }
+
+    private func restore(_ id: TerminalID, in sessionID: SessionID) async {
+        guard pendingRestore.contains(id) else { return }
+        // Everything that suspends comes first; from the `pendingRestore` check to the entry being registered nothing does,
+        // so a close or shutdown either happened already (and the check fails) or finds the entry.
+        guard let session = await store.session(sessionID), session.status != .archived,
+              let info = session.terminals.first(where: { $0.id == id }) else {
+            pendingRestore.remove(id)
+            return
+        }
+        let project = await store.project(session.projectID)
+        var configuration: PTYConfiguration?
+        var failure: String?
+        let workspace = project.map { AgentSupervisor.workspace(of: session, in: $0) }
+        if info.state == .running {
+            var isDirectory: ObjCBool = false
+            if let project, let workspace, FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                let config = await configs.config(for: project)
+                let base = await environment()
+                configuration = PTYConfiguration(
+                    executable: shell, arguments: TerminalLaunch.arguments(command: info.command),
+                    environment: TerminalLaunch.environment(base: base, config: config),
+                    currentDirectory: workspace, size: PTYSize(cols: 80, rows: 24)
+                )
+            } else {
+                failure = "the workspace \(workspace?.path ?? info.cwd) doesn't exist"
+            }
+        }
+
+        guard pendingRestore.remove(id) != nil, !shuttingDown else { return }
+        let scrollback = scrollbackStore(session.projectID)
+        if let persisted = scrollback?.read(id) {
+            // `open` takes the offset of the first seed byte; the persisted one is the end.
+            hub.open(id, capacity: scrollbackCapacity, endOffset: persisted.endOffset - UInt64(persisted.data.count), seed: persisted.data)
+        } else {
+            hub.open(id, capacity: scrollbackCapacity)
+        }
+        hub.append(Data(Self.restoredMarker.utf8), to: id)
+
+        if let configuration {
+            do {
+                try launch(info, in: session.id, projectID: session.projectID, configuration)
+                return
+            } catch {
+                failure = "couldn't start \(shell.lastPathComponent): \(error)"
+            }
+        }
+        guard info.state == .running, let failure else {
+            // Exited before the restart: keep the scrollback, run nothing.
+            entries[id] = Entry(process: nil, sessionID: session.id, info: info, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback)
+            hub.finish(id, .exited)
+            return
+        }
+        var exited = info
+        exited.state = .exited
+        exited.exitCode = 127
+        exited.signal = nil
+        hub.append(Data("[percolator: terminal not restored: \(failure)]\r\n".utf8), to: id)
+        entries[id] = Entry(process: nil, sessionID: session.id, info: exited, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback)
+        hub.finish(id, .exited)
+        do {
+            try await store.updateSession(session.id) { session in
+                guard let index = session.terminals.firstIndex(where: { $0.id == id }), session.terminals[index].state == .running else { return }
+                session.terminals[index].state = .exited
+                session.terminals[index].exitCode = 127
+                session.terminals[index].signal = nil
+            }
+        } catch {
+            Self.logger.error("Couldn't record failed restore of \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
 }

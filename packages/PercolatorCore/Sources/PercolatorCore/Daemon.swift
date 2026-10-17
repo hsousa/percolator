@@ -101,7 +101,8 @@ public final class Daemon: Sendable {
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: environment ?? { await shell.environment() },
             shell: terminalShell ?? URL(filePath: ShellEnvironment.loginShell()),
-            registry: registry
+            registry: registry,
+            paths: paths
         )
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
@@ -125,6 +126,7 @@ public final class Daemon: Sendable {
         ledger?.reapOrphans()
         registry.observe(ledger)
         try await manager.reconcile()
+        await terminals.restoreAll()
         try await server.start()
     }
 

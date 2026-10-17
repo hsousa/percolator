@@ -270,6 +270,58 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func closingAStoredTerminalWithNoLiveProcessRemovesItFromTheSession() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        // As after a daemon restart: the session says running, but this run never opened it.
+        let stale = TerminalInfo(id: TerminalID(host: ManagerFixture.host), name: "shell", command: nil, cwd: f.repo.path, createdAt: ManagerFixture.now)
+        try await f.store.updateSession(session.id) { $0.terminals = [stale] }
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.terminals.close(stale.id)
+        #expect(await f.store.session(session.id)?.terminals == [])
+        let event = try #require(await events.next())
+        guard case let .sessionUpserted(published) = event.event else { Issue.record("expected session.upserted"); return }
+        #expect(published.id == session.id && published.terminals.isEmpty)
+        await expectProtocolError(.notFound) { try await f.terminals.close(stale.id) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theStoreRecheckRejectsACallerCopyThatIsStale() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let project = try #require(await f.store.project(session.projectID))
+        let stale = session // the caller read it with no terminals and room to spare
+
+        // The store has meanwhile filled up.
+        let existing = (0 ..< TerminalLaunch.maxTerminalsPerSession).map {
+            TerminalInfo(id: TerminalID(host: ManagerFixture.host), name: "t\($0)", command: nil, cwd: f.repo.path, createdAt: ManagerFixture.now)
+        }
+        try await f.store.updateSession(session.id) { $0.terminals = existing }
+        await expectProtocolError(.invalidRequest) { try await f.terminals.open(openParams(session), session: stale, project: project) }
+        #expect(await f.store.session(session.id)?.terminals == existing)
+
+        // And then it was archived.
+        try await f.store.updateSession(session.id) { $0.terminals = []; $0.status = .archived }
+        await expectProtocolError(.invalidRequest) { try await f.terminals.open(openParams(session), session: stale, project: project) }
+        #expect(await f.store.session(session.id)?.terminals == [])
+        #expect(f.registry.live.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSessionThatVanishedFromTheStoreIsNotFound() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let project = try #require(await f.store.project(session.projectID))
+        var ghost = session
+        ghost.id = SessionID(host: ManagerFixture.host)
+        await expectProtocolError(.notFound) { try await f.terminals.open(openParams(ghost), session: ghost, project: project) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func resizeReachesTheChild() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

@@ -108,9 +108,11 @@ actor TerminalSupervisor {
 
         // On disk before the shell starts, so a crash right after the spawn still knows about it. The limit and the
         // session's state are checked again inside the store: `session` is the caller's copy.
-        let stored = try await store.updateSession(session.id) { session in
-            guard session.status != .archived, session.terminals.count < TerminalLaunch.maxTerminalsPerSession else { return }
-            session.terminals.append(info)
+        let stored = try await typed {
+            try await store.updateSession(session.id) { session in
+                guard session.status != .archived, session.terminals.count < TerminalLaunch.maxTerminalsPerSession else { return }
+                session.terminals.append(info)
+            }
         }
         guard stored.terminals.contains(where: { $0.id == id }) else {
             if stored.status == .archived { throw ProtocolError(code: .invalidRequest, message: "\(stored.name) is archived") }
@@ -136,6 +138,17 @@ actor TerminalSupervisor {
         entries[id] = Entry(process: process, sessionID: session.id, info: info, size: configuration.size)
         entries[id]?.watcher = Task { await self.watch(id, process) }
         return info
+    }
+
+    /// Clients only ever see typed errors: a store failure (a session that vanished, a failed write) becomes one.
+    @discardableResult private func typed<T>(_ body: () async throws -> T) async throws -> T {
+        do { return try await body() } catch { throw Self.protocolError(error) }
+    }
+
+    private static func protocolError(_ error: any Error) -> ProtocolError {
+        if let error = error as? ProtocolError { return error }
+        if case StateError.unknownSession = error { return ProtocolError(code: .notFound, message: "No such session") }
+        return ProtocolError(code: .internalError, message: "Couldn't save terminal state: \(error.localizedDescription)")
     }
 
     private static func tooMany(_ session: Session) -> ProtocolError {
@@ -198,7 +211,7 @@ actor TerminalSupervisor {
             guard entries[id] == nil, let session = await store.session(containingTerminal: id) else {
                 throw ProtocolError(code: .notFound, message: "No such terminal \(id)")
             }
-            try await store.updateSession(session.id) { $0.terminals.removeAll { $0.id == id } }
+            try await typed { try await store.updateSession(session.id) { $0.terminals.removeAll { $0.id == id } } }
             hub.remove(id)
             return
         }
@@ -234,7 +247,7 @@ actor TerminalSupervisor {
         await entry.watcher?.value
         hub.remove(id)
         entries[id] = nil
-        if let failure { throw failure }
+        if let failure { throw Self.protocolError(failure) }
     }
 
     /// Stops every terminal's process without recording anything: sessions keep saying `running` on disk, as after a crash.

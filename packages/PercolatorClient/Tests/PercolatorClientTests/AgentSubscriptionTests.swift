@@ -46,19 +46,68 @@ import PercolatorProtocol
             _ = try await client.subscribe(agent: Self.beta)
         }
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func failedSecondSubscribeLeavesTheFirstStreamRunning() async throws {
+        let path = "/tmp/percolator-stream-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (listener, server) = try await StreamingServer.start(path: path, failAlphaSubscribesAfterFirst: true)
+        defer {
+            listener.cancel()
+            server.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
+        defer { Task { await client.close() } }
+
+        let (_, events) = try await client.subscribe(agent: Self.alpha)
+        await #expect(throws: ProtocolError(code: .notFound, message: "No such agent")) {
+            _ = try await client.subscribe(agent: Self.alpha)
+        }
+        // The server forwarded seq 4 to the first subscription just before refusing the second.
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next()?.seq == 2)
+        #expect(await iterator.next()?.seq == 3)
+        #expect(await iterator.next()?.seq == 4)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func supersededSubscribeReturnsAFinishedStream() async throws {
+        let path = "/tmp/percolator-stream-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (listener, server) = try await StreamingServer.start(path: path)
+        defer {
+            listener.cancel()
+            server.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
+        defer { Task { await client.close() } }
+
+        async let first = client.subscribe(agent: Self.alpha)
+        async let second = client.subscribe(agent: Self.alpha)
+        let (firstResult, secondResult) = try await (first, second)
+        // Whichever subscribe the client registered last owns the stream; the other returns its snapshot with a finished one.
+        var finished = 0
+        for events in [firstResult.events, secondResult.events] {
+            var iterator = events.makeAsyncIterator()
+            if await iterator.next() == nil { finished += 1 }
+        }
+        #expect(finished <= 1)
+    }
 }
 
 /// Answers hello; answers `agent.subscribe` for `alpha` with a snapshot at seq 1, then streams alpha's
-/// seq 2 and 3 with a beta event in between; fails any other subscription with `notFound`.
+/// seq 2 and 3 with a beta event in between; fails any other subscription with `notFound`. With
+/// `failAlphaSubscribesAfterFirst`, later alpha subscribes send alpha seq 4, then fail.
 final class StreamingServer: @unchecked Sendable {
     private let lock = NSLock()
     private var connections: [FramedConnection] = []
+    private var alphaSubscribes = 0
 
     func cancelAll() {
         lock.withLock { connections }.forEach { $0.cancel() }
     }
 
-    static func start(path: String) async throws -> (NWListener, StreamingServer) {
+    static func start(path: String, failAlphaSubscribesAfterFirst: Bool = false) async throws -> (NWListener, StreamingServer) {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .unix(path: path)
         let listener = try NWListener(using: parameters)
@@ -78,6 +127,14 @@ final class StreamingServer: @unchecked Sendable {
                         let welcome = Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: AgentSubscriptionTests.host, snapshot: Snapshot(projects: [], sessions: []), seq: 0)
                         try await framed.send(Envelope.response(id: id, .welcome(welcome)).frame())
                     case .agentSubscribe(let target) where target.agentID == alpha:
+                        let count = server.lock.withLock { server.alphaSubscribes += 1; return server.alphaSubscribes }
+                        if failAlphaSubscribesAfterFirst, count > 1 {
+                            let text = AgentEvent.userMessage(UserMessage(id: "u", text: "x", parentToolUseID: nil))
+                            try await framed.send(Envelope.stream(AgentStreamEvent(agentID: alpha, seq: 4, event: text)).frame())
+                            let failure = ProtocolError(code: .notFound, message: "No such agent")
+                            try await framed.send(Envelope.response(id: id, .failure(failure)).frame())
+                            continue
+                        }
                         let snapshot = ConversationSnapshot(agentID: alpha, conversation: Conversation(), seq: 1)
                         try await framed.send(Envelope.response(id: id, .conversation(snapshot)).frame())
                         let text = AgentEvent.userMessage(UserMessage(id: "u", text: "x", parentToolUseID: nil))

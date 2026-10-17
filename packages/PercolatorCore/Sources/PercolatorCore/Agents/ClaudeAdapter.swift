@@ -73,6 +73,8 @@ struct ClaudeAdapter {
                 costUSD: json["total_cost_usd"]?.doubleValue
             )))]
         case "control_request":
+            // Without an id there is nothing to answer, so surface it as unrecognized instead of a request nobody can resolve.
+            guard json["request_id"]?.stringValue != nil else { return [.event(.unrecognized(Self.capped(json)))] }
             return [controlRequest(json)]
         case "control_cancel_request":
             guard let id = json["request_id"]?.stringValue else { return [] }

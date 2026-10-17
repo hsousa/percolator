@@ -126,6 +126,17 @@ import PercolatorProtocol
         #expect(adapter.decode(Data(#"{"type":"control_cancel_request","request_id":"r1"}"#.utf8)) == [.controlCancelled(requestID: "r1")])
     }
 
+    @Test func controlRequestWithoutAnIDIsUnrecognizedNotAnEmptyIDRequest() {
+        var adapter = ClaudeAdapter()
+        let line = #"{"type":"control_request","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#
+        let output = adapter.decode(Data(line.utf8))
+        #expect(output.count == 1)
+        guard case .event(.unrecognized) = output[0] else {
+            Issue.record("expected an unrecognized event, got \(output)")
+            return
+        }
+    }
+
     @Test func longToolResultsAreTruncated() {
         var adapter = ClaudeAdapter()
         let long = String(repeating: "x", count: ToolResult.maxContentLength + 10)

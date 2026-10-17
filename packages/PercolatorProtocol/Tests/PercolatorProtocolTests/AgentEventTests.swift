@@ -67,3 +67,44 @@ import Testing
         #expect(resolution.outcome == .cancelled)
     }
 }
+
+@Suite struct TolerantDecodingTests {
+    static func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try PercolatorJSON.decoder().decode(type, from: Data(json.utf8))
+    }
+
+    static func encode<T: Encodable>(_ value: T) throws -> String {
+        String(decoding: try PercolatorJSON.encoder().encode(value), as: UTF8.self)
+    }
+
+    @Test func unknownBlockDeltaKindDecodesStandalone() throws {
+        let delta = try Self.decode(BlockDelta.self, #"{"messageID":"m","index":0,"kind":"signature","text":"x"}"#)
+        #expect(delta.kind == .unknown)
+        var conversation = Conversation()
+        conversation.apply(.blockDelta(delta))
+        #expect(conversation.items == [.assistant(AssistantMessage(id: "m", parentToolUseID: nil, blocks: []))])
+    }
+
+    @Test func conversationDecodesWithoutLaterAddedFields() throws {
+        let conversation = try Self.decode(Conversation.self, #"{"items":[]}"#)
+        #expect(conversation == Conversation())
+        #expect(try Self.decode(Conversation.self, "{}") == Conversation())
+    }
+
+    @Test func permissionDecisionHasAPinnedShape() throws {
+        #expect(try Self.encode(PermissionDecision.allow) == #"{"allow":{}}"#)
+        #expect(try Self.encode(PermissionDecision.deny(message: "no")) == #"{"deny":{"message":"no"}}"#)
+        #expect(try Self.encode(PermissionDecision.deny(message: nil)) == #"{"deny":{}}"#)
+        #expect(try Self.encode(PermissionDecision.answer(["q": "a"])) == #"{"answer":{"_0":{"q":"a"}}}"#)
+        for decision in [PermissionDecision.allow, .deny(message: "no"), .deny(message: nil), .answer(["q": "a"])] {
+            #expect(try Self.decode(PermissionDecision.self, Self.encode(decision)) == decision)
+        }
+    }
+
+    @Test func agentExitHasAPinnedShape() throws {
+        let exit = AgentExit(reason: .daemonRestart, message: "m", at: Date(timeIntervalSince1970: 0))
+        #expect(try Self.encode(exit) == #"{"at":"1970-01-01T00:00:00Z","message":"m","reason":"daemonRestart"}"#)
+        #expect(try Self.decode(AgentExit.self, Self.encode(exit)) == exit)
+        #expect(try Self.decode(AgentExit.self, #"{"at":"1970-01-01T00:00:00Z","reason":"gremlins"}"#).reason == .crashed)
+    }
+}

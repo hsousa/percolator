@@ -16,6 +16,19 @@ public struct Conversation: Codable, Hashable, Sendable {
         self.pendingRequests = pendingRequests
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case info, items, toolResults, pendingRequests
+    }
+
+    /// Tolerant: an older peer's snapshot may lack the maps and lists added since.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        info = try container.decodeIfPresent(AgentSessionInfo.self, forKey: .info)
+        items = try container.decodeIfPresent([ConversationItem].self, forKey: .items) ?? []
+        toolResults = try container.decodeIfPresent([String: ToolResult].self, forKey: .toolResults) ?? [:]
+        pendingRequests = try container.decodeIfPresent([PermissionRequest].self, forKey: .pendingRequests) ?? []
+    }
+
     public mutating func apply(_ event: AgentEvent) {
         switch event {
         case .sessionStarted(let info):

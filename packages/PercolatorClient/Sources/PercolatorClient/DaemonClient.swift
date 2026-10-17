@@ -27,16 +27,22 @@ public actor DaemonClient {
     private var readerTask: Task<Void, Never>?
     private var closed = false
     private let eventsContinuation: AsyncStream<SequencedEvent>.Continuation
-    /// One conversation subscription. Until the subscribe response is known, events are held: the server sends the
-    /// snapshot before any event of the new subscription, so whatever arrives first is a replaced subscription's
-    /// stale tail or is only meaningful relative to the snapshot's seq.
+    /// One conversation subscription. `watermark` is the seq of the last event the consumer has (the snapshot's, to begin with).
     private struct AgentSubscription {
         let continuation: AsyncStream<AgentStreamEvent>.Continuation
         let capacity: Int
-        var watermark: UInt64?
+        var watermark: UInt64
+    }
+    /// A subscribe whose response isn't known yet. Events are held: the server sends the snapshot before any event of the
+    /// new subscription, so whatever arrives first is a replaced subscription's stale tail or is only meaningful relative
+    /// to the snapshot's seq. The agent's confirmed subscription (if any) keeps receiving until this one is accepted.
+    private struct PendingAgentSubscription {
+        let continuation: AsyncStream<AgentStreamEvent>.Continuation
+        let capacity: Int
         var held: [AgentStreamEvent] = []
     }
     private var agentStreams: [AgentID: AgentSubscription] = [:]
+    private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
     private struct TerminalStreamState {
@@ -137,45 +143,48 @@ public actor DaemonClient {
 
     /// Starts following `agent`'s conversation: its current state, then every later event in order.
     /// The stream ends on `unsubscribe`, when the connection closes, or when the consumer falls more than
-    /// `capacity` events behind (resubscribe to resync). Subscribing again replaces the previous stream.
+    /// `capacity` events behind (resubscribe to resync).
+    ///
+    /// Subscribing again replaces the previous stream once the daemon accepts; a failed second subscribe leaves the first
+    /// untouched. If a newer subscribe (or an unsubscribe) supersedes this one while its response is in flight, the call
+    /// still returns the snapshot, but with an already-finished stream.
     public func subscribe(agent: AgentID, capacity: Int = DaemonClient.defaultEventCapacity) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
         precondition(capacity > 0, "capacity must be positive")
         if closed { throw ClientError.connectionClosed }
         let (stream, continuation) = AsyncStream.makeStream(of: AgentStreamEvent.self, bufferingPolicy: .bufferingOldest(capacity))
         // Registered before the request so events sent right after the response are never missed.
-        agentStreams.updateValue(AgentSubscription(continuation: continuation, capacity: capacity), forKey: agent)?.continuation.finish()
+        pendingAgentStreams.updateValue(PendingAgentSubscription(continuation: continuation, capacity: capacity), forKey: agent)?.continuation.finish()
         let response: Response
         do {
             response = try await request(.agentSubscribe(AgentTarget(agentID: agent)))
         } catch {
-            finishStream(agent, continuation)
+            dropPending(agent, continuation)
             throw error
         }
         switch response {
         case .conversation(let snapshot):
-            guard var subscription = agentStreams[agent], subscription.continuation == continuation else {
+            guard let pending = pendingAgentStreams[agent], pending.continuation == continuation else {
                 // Replaced or ended while the response was in flight.
                 continuation.finish()
                 return (snapshot, stream)
             }
+            pendingAgentStreams[agent] = nil
             // Events at or below the snapshot's seq are already in it; later ones held meanwhile are delivered now, in order.
-            subscription.watermark = snapshot.seq
-            let held = subscription.held
-            subscription.held = []
-            agentStreams[agent] = subscription
-            for event in held { deliver(event, to: agent) }
+            agentStreams.updateValue(AgentSubscription(continuation: continuation, capacity: capacity, watermark: snapshot.seq), forKey: agent)?.continuation.finish()
+            for event in pending.held { deliver(event, to: agent) }
             return (snapshot, stream)
         case .failure(let error):
-            finishStream(agent, continuation)
+            dropPending(agent, continuation)
             throw error
         default:
-            finishStream(agent, continuation)
+            dropPending(agent, continuation)
             throw ClientError.unexpectedResponse
         }
     }
 
     public func unsubscribe(agent: AgentID) async throws {
         agentStreams.removeValue(forKey: agent)?.continuation.finish()
+        pendingAgentStreams.removeValue(forKey: agent)?.continuation.finish()
         if case let .failure(error) = try await request(.agentUnsubscribe(AgentTarget(agentID: agent))) {
             throw error
         }
@@ -186,6 +195,14 @@ public actor DaemonClient {
         continuation.finish()
         if let current = agentStreams[agent], current.continuation == continuation {
             agentStreams[agent] = nil
+        }
+    }
+
+    /// Ends a subscribe that didn't take effect, forgetting it unless a newer pending subscribe has replaced it.
+    private func dropPending(_ agent: AgentID, _ continuation: AsyncStream<AgentStreamEvent>.Continuation) {
+        continuation.finish()
+        if let current = pendingAgentStreams[agent], current.continuation == continuation {
+            pendingAgentStreams[agent] = nil
         }
     }
 
@@ -419,16 +436,15 @@ public actor DaemonClient {
         }
     }
 
-    /// Yields `event` once the subscription's watermark is known, dropping anything the snapshot (or an earlier event) covers.
+    /// Yields `event` to the confirmed subscription, dropping anything the snapshot (or an earlier event) covers,
+    /// and holds it for a subscribe still awaiting its response.
     private func deliver(_ event: AgentStreamEvent, to agent: AgentID) {
-        guard var subscription = agentStreams[agent] else { return }
-        guard let watermark = subscription.watermark else {
-            subscription.held.append(event)
-            agentStreams[agent] = subscription
-            if subscription.held.count > subscription.capacity { finishStream(agent, subscription.continuation) }
-            return
+        if var pending = pendingAgentStreams[agent] {
+            pending.held.append(event)
+            pendingAgentStreams[agent] = pending
+            if pending.held.count > pending.capacity { dropPending(agent, pending.continuation) }
         }
-        guard event.seq > watermark else { return }
+        guard var subscription = agentStreams[agent], event.seq > subscription.watermark else { return }
         subscription.watermark = event.seq
         agentStreams[agent] = subscription
         if case .dropped = subscription.continuation.yield(event) {
@@ -463,6 +479,11 @@ public actor DaemonClient {
         let streams = agentStreams.values
         agentStreams.removeAll()
         for subscription in streams {
+            subscription.continuation.finish()
+        }
+        let pendingStreams = pendingAgentStreams.values
+        pendingAgentStreams.removeAll()
+        for subscription in pendingStreams {
             subscription.continuation.finish()
         }
     }

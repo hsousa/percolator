@@ -88,6 +88,12 @@ public struct BlockStart: Codable, Hashable, Sendable {
 public struct BlockDelta: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Hashable, Sendable {
         case text, thinking
+        /// A kind from a newer peer; `Conversation.apply` ignores deltas of this kind.
+        case unknown
+
+        public init(from decoder: any Decoder) throws {
+            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
     }
 
     public var messageID: String
@@ -135,7 +141,8 @@ public enum ContentBlock: Hashable, Sendable {
     case text(String)
     case thinking(String)
     case toolUse(ToolUse)
-    /// A block type this build doesn't render (e.g. `redacted_thinking`), by its type name.
+    /// A block type this build doesn't render (e.g. `redacted_thinking`), by its type name. Only the name is kept:
+    /// the payload of a block that can't be rendered isn't worth the wire bytes, and a client can still show a placeholder.
     case other(String)
 }
 

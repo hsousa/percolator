@@ -220,7 +220,9 @@ import Testing
 
     @Test func appSourcesAndTestsNeverImportCore() throws {
         let app = Self.repo.appending(path: "apps/mac")
-        for file in Self.swiftFiles(under: app) {
+        let files = Self.swiftFiles(under: app)
+        #expect(!files.isEmpty, "apps/mac has no Swift files")
+        for file in files {
             let imported = Self.importedModules(in: try String(contentsOf: file, encoding: .utf8))
             let extra = imported.subtracting(Self.allowedAppImports).subtracting(Self.appModuleNames)
             #expect(extra.isEmpty, "\(file.lastPathComponent) imports \(extra.sorted())")
@@ -229,7 +231,7 @@ import Testing
 
     @Test func appProjectDependsOnlyOnAllowedPackages() throws {
         let manifest = Self.repo.appending(path: "apps/mac/project.yml")
-        guard FileManager.default.fileExists(atPath: manifest.path) else { return } // before Task 2
+        #expect(FileManager.default.fileExists(atPath: manifest.path), "apps/mac/project.yml is missing")
         let text = try String(contentsOf: manifest, encoding: .utf8)
         var found: Set<String> = []
         for line in text.split(separator: "\n") where line.contains("path: ../../packages/") {

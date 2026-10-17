@@ -12,7 +12,7 @@ set -euo pipefail
 # swiftc colors diagnostics even when piped; xcsift can't parse colored warnings and reports 0.
 export NO_COLOR=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
-packages=(PercolatorProtocol PercolatorCore PercolatorClient)
+packages=(PercolatorProtocol PercolatorCore PercolatorClient PercolatorUI)
 if [[ $# -gt 0 && "$1" != -* ]]; then
   packages=("$1")
   shift

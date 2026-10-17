@@ -34,6 +34,16 @@ import PercolatorProtocol
         #expect(FileManager.default.fileExists(atPath: paths.projectDirectory(project.id).appending(path: "sessions.json").path))
     }
 
+    @Test func projectsWithTheSameNameAreOrderedByID() async throws {
+        let (temp, _, _, store) = try makeStore()
+        defer { temp.remove() }
+        for local in ["z", "m", "a", "q"] {
+            let project = Project(id: ProjectID(host: Self.host, local: local), name: "same", path: "/x/\(local)", isGitRepository: true)
+            try await store.addProject(at: project.path) { project }
+        }
+        #expect(await store.projects.map(\.id.local) == ["a", "m", "q", "z"])
+    }
+
     @Test func updatingASessionReplacesItAndPublishes() async throws {
         let (temp, _, hub, store) = try makeStore()
         defer { temp.remove() }

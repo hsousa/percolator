@@ -93,6 +93,21 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func anInvalidRequestWithTheSameHashIsSurfacedAsAnError() async {
+        let (trust, store, _) = await make { request in
+            switch request {
+            case .projectSetTrust:
+                .failure(ProtocolError(code: .invalidRequest, message: "bad request"))
+            default: .projectTrust(Self.status(.untrusted, hash: "seen"))
+            }
+        }
+        await #expect(throws: ProtocolError.self) {
+            _ = try await trust.approve(Self.status(.untrusted, hash: "seen"))
+        }
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func approvingNothingThrowsWithoutAskingTheDaemon() async {
         let (trust, store, link) = await make { _ in .accepted }
         await #expect(throws: TrustCenter.Failure.nothingToApprove) {

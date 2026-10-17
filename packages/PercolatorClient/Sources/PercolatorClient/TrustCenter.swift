@@ -58,6 +58,8 @@ public final class TrustCenter {
             try await store.setProjectTrust(status.projectID, hash: hash)
         } catch let error as ProtocolError where error.code == .invalidRequest {
             await refresh(status.projectID)
+            // Only a different hash explains the refusal as "changed since shown"; any other refusal is the error.
+            guard let current = statuses[status.projectID], current.hash != hash else { throw error }
             return .changedSinceShown
         }
         await refresh(status.projectID)

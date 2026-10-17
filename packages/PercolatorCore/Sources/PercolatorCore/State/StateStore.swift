@@ -132,7 +132,13 @@ public actor StateStore {
     }
 
     public var projects: [Project] {
-        projectsByID.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        projectsByID.values.sorted {
+            switch $0.name.localizedStandardCompare($1.name) {
+            case .orderedAscending: true
+            case .orderedDescending: false
+            case .orderedSame: $0.id.description < $1.id.description
+            }
+        }
     }
 
     public func project(_ id: ProjectID) -> Project? {

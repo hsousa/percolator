@@ -34,4 +34,11 @@ import Testing
         #expect(preview.isTruncated)
         #expect(!preview.text.contains("\u{202E}"))
     }
+
+    @Test func spaceSeparatorsOtherThanAsciiSpaceAreMadeVisible() {
+        #expect(TrustDisplay.visible("make\u{A0}all") == "make\\u{A0}all")
+        #expect(TrustDisplay.visible("a\u{2003}b") == "a\\u{2003}b")
+        #expect(TrustDisplay.visible("a\u{3000}b") == "a\\u{3000}b")
+        #expect(TrustDisplay.visible("make all") == "make all")
+    }
 }

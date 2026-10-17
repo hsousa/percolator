@@ -19,7 +19,26 @@ import PercolatorProtocol
 
     @Test func movingToTheEndAppendsInOrder() {
         let ops = TabReorder.ops(moving: [Self.t1.id, Self.t2.id], before: nil, in: .bottom, surfaces: Self.all)
-        #expect(ops == [.moveTab(Self.t1, to: .bottom, at: 1), .moveTab(Self.t2, to: .bottom, at: 2)])
+        #expect(ops == [.moveTab(Self.t1, to: .bottom, at: 2), .moveTab(Self.t2, to: .bottom, at: 2)])
+    }
+
+    /// The daemon removes the moved tab, then inserts it at the index in what remains (`LayoutEngine`).
+    private static func run(_ ops: [LayoutOp], on start: [Surface]) -> [Surface] {
+        var list = start
+        for case .moveTab(let surface, _, let index) in ops {
+            list.removeAll { $0 == surface }
+            list.insert(surface, at: min(max(index ?? list.count, 0), list.count))
+        }
+        return list
+    }
+
+    @Test func applyingTheOpsOneByOneProducesTheDroppedOrder() {
+        let toEnd = TabReorder.ops(moving: [Self.t1.id, Self.t2.id], before: nil, in: .bottom, surfaces: Self.all)
+        #expect(Self.run(toEnd, on: Self.all) == [Self.t3, Self.t1, Self.t2])
+        let before = TabReorder.ops(moving: [Self.t2.id, Self.t3.id], before: Self.t1.id, in: .bottom, surfaces: Self.all)
+        #expect(Self.run(before, on: Self.all) == [Self.t2, Self.t3, Self.t1])
+        let reversed = TabReorder.ops(moving: [Self.t3.id, Self.t1.id], before: Self.t2.id, in: .bottom, surfaces: Self.all)
+        #expect(Self.run(reversed, on: Self.all) == [Self.t3, Self.t1, Self.t2])
     }
 
     @Test func movingSeveralTabsKeepsTheirOrderAtTheDestination() {

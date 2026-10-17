@@ -1,7 +1,7 @@
 import Foundation
 
 /// How a repo-supplied command string is shown for approval. The repo controls these strings, so anything that could
-/// make a command look different from what runs (newlines, control and bidi characters, zero-width characters) is
+/// make a command look different from what runs (newlines, control and bidi characters, zero-width characters, non-ASCII spaces) is
 /// shown as a `\u{…}` escape, and long values are capped.
 public enum TrustDisplay {
     public struct Preview: Equatable, Sendable {
@@ -32,6 +32,7 @@ public enum TrustDisplay {
     private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned, .surrogate: true
+        case .spaceSeparator: scalar != " "
         default: false
         }
     }

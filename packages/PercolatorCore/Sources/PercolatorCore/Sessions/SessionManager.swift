@@ -162,6 +162,7 @@ public actor SessionManager {
                 }
                 // Nothing may keep editing the workspace while it is removed. Idle agents lose nothing here.
                 await agents.stop(agentIDs)
+                await stopTerminals(of: session.id)
                 if FileManager.default.fileExists(atPath: path) {
                     // An idle Claude's background shell may have written since the check above. If so the agents are
                     // already stopped (acceptable: they resume on the next prompt), but nothing has been removed.
@@ -175,6 +176,7 @@ public actor SessionManager {
             }
         } else {
             await agents.stop(agentIDs)
+            await stopTerminals(of: session.id)
         }
         let timestamp = now()
         // Re-read inside the store: the git work above awaited, so `session` may be stale.
@@ -182,6 +184,13 @@ public actor SessionManager {
             $0.status = .archived
             $0.lastActivityAt = timestamp
         }
+    }
+
+    /// Kills the session's terminals (running or not). Reads the list now, under the operation guard: `open` takes the same
+    /// guard, so nothing can be added between this read and the archive, and the caller's earlier copy may be stale.
+    private func stopTerminals(of id: SessionID) async {
+        guard let current = await store.session(id) else { return }
+        await terminals.stop(current.terminals.map(\.id))
     }
 
     /// Starts a turn on `params.agentID`. Returns once Claude has the prompt; progress arrives as events.

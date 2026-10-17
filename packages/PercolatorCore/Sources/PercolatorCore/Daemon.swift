@@ -58,10 +58,22 @@ public final class Daemon: Sendable {
     public let hostID: HostID
     private let manager: SessionManager
     private let agents: AgentSupervisor
+    private let terminals: TerminalSupervisor
     private let server: DaemonServer
     private let instanceLock: SingleInstanceLock
 
-    public init(paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil) async throws {
+    public convenience init(paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil) async throws {
+        try await self.init(paths: paths, version: version, environment: environment, terminalShell: nil, registry: .shared)
+    }
+
+    /// - Parameters:
+    ///   - terminalShell: The shell terminals run; the user's login shell when nil (tests inject `FakeShell`).
+    ///   - registry: Where terminal process groups register, so a watchdog can kill them (tests pass a private one).
+    ///     Agents still register in `ProcessGroupRegistry.shared`; plumbing it through `AgentSupervisor` is a later task.
+    init(
+        paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
+        terminalShell: URL?, registry: ProcessGroupRegistry
+    ) async throws {
         try paths.createRoot()
         // Before any state I/O: a second daemon must fail without touching anything.
         let instanceLock = try SingleInstanceLock(path: paths.lockFile.path)
@@ -76,11 +88,12 @@ public final class Daemon: Sendable {
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: environment ?? { await shell.environment() }
         )
-        // Archive and shutdown are wired in Task 9.
         let terminals = TerminalSupervisor(
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: environment ?? { await shell.environment() }
+            environment: environment ?? { await shell.environment() },
+            shell: terminalShell ?? URL(filePath: ShellEnvironment.loginShell()),
+            registry: registry
         )
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
@@ -92,6 +105,7 @@ public final class Daemon: Sendable {
         self.hostID = hostID
         self.manager = manager
         self.agents = agents
+        self.terminals = terminals
         self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals)
     }
 
@@ -105,12 +119,15 @@ public final class Daemon: Sendable {
         agents.hub.subscriberCount(agent)
     }
 
-    /// Stops serving (waiting for in-flight requests) and stops every agent, then releases the instance lock.
-    /// Agents stop concurrently with the drain, not after it: a slow in-flight request must not use up the
-    /// shutdown deadline while Claude processes keep running. Safe to call more than once.
+    /// Stops serving (waiting for in-flight requests), stops every agent and kills every terminal, then releases the
+    /// instance lock. Agents and terminals stop concurrently with the drain, not after it: a slow in-flight request
+    /// must not use up the shutdown deadline while child processes keep running. Terminals record nothing, so sessions
+    /// still list them as running on disk (as after a crash). Safe to call more than once.
     public func stop() async {
         async let drained: Void = server.stop()
-        await agents.shutdown()
+        async let agentsDone: Void = agents.shutdown()
+        async let terminalsDone: Void = terminals.shutdown()
+        _ = await (agentsDone, terminalsDone)
         await drained
         instanceLock.release()
     }

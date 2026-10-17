@@ -8,12 +8,13 @@ public struct TranscriptView: View {
     let retry: (() -> Void)?
     let hasMore: Bool
     let isLoadingOlder: Bool
-    let loadOlder: (@MainActor @Sendable () async -> Void)?
+    /// Prepends older rows; true only if any were.
+    let loadOlder: (@MainActor @Sendable () async -> Bool)?
     @State private var pinned = true
 
     public init(
         rows: [TranscriptRow], isTurnActive: Bool, retry: (() -> Void)?,
-        hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Void)? = nil
+        hasMore: Bool = false, isLoadingOlder: Bool = false, loadOlder: (@MainActor @Sendable () async -> Bool)? = nil
     ) {
         self.rows = rows
         self.isTurnActive = isTurnActive
@@ -30,10 +31,10 @@ public struct TranscriptView: View {
                     if hasMore, let loadOlder {
                         LoadEarlierButton(isLoading: isLoadingOlder) {
                             // Older rows land above the viewport; scroll back to the row that was on top so nothing jumps.
+                            // Nothing prepended (failure, stale page, cancellation): leave the scroll position alone.
                             let anchor = rows.first?.id
                             Task {
-                                await loadOlder()
-                                if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+                                if await loadOlder(), let anchor { proxy.scrollTo(anchor, anchor: .top) }
                             }
                         }
                     }

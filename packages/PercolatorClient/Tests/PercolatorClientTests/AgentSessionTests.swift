@@ -227,14 +227,15 @@ import Testing
         await waitUntil { session.phase == .live }
         #expect(session.hasMore)
 
-        await session.loadOlder()
+        #expect(await session.loadOlder())
         #expect(Self.ids(session.conversation) == ["u0", "u1", "u2", "u3"])
         #expect(session.conversation.baseIndex == 0)
         #expect(!session.hasMore)
         #expect(!session.isLoadingOlder)
         #expect(source.recorded.historyBefores == [2])
 
-        await session.loadOlder()
+        // Nothing more to load: no request, nothing prepended.
+        #expect(await !session.loadOlder())
         #expect(source.recorded.historyBefores == [2])
         await session.stop()
     }
@@ -249,7 +250,7 @@ import Testing
         session.start()
         await waitUntil { session.phase == .live }
 
-        await session.loadOlder()
+        #expect(await !session.loadOlder())
         #expect(Self.ids(session.conversation) == ["u5"])
         #expect(session.conversation.baseIndex == 5)
         #expect(session.hasMore)
@@ -266,7 +267,7 @@ import Testing
         session.start()
         await waitUntil { session.phase == .live }
 
-        await session.loadOlder()
+        #expect(await !session.loadOlder())
         #expect(session.failure == "gone")
         #expect(Self.ids(session.conversation) == ["u3"])
         #expect(session.hasMore)
@@ -286,7 +287,7 @@ import Testing
         let load = Task { await session.loadOlder() }
         await waitUntil { session.isLoadingOlder && source.recorded.historyBefores == [3] }
         load.cancel()
-        await load.value
+        #expect(await !load.value)
         #expect(session.failure == nil)
         #expect(!session.isLoadingOlder)
         #expect(Self.ids(session.conversation) == ["u3"])

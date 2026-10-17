@@ -147,6 +147,10 @@ actor AgentSupervisor {
 
     /// Forgets archived agents: their runners (stopped again, harmlessly) and their conversations, whose followers'
     /// streams end. Call once the archive is committed.
+    ///
+    /// Archived agents stay readable: `ensureLoaded` doesn't check `.archived`, so a later subscribe or history call
+    /// rebuilds the conversation read-only from the transcript and the idle sweep drops it again. That is why an open
+    /// `AgentSession` resubscribes after `streamDropped`.
     func forget(_ agentIDs: [AgentID]) async {
         for id in agentIDs {
             await runners[id]?.stop()
@@ -223,7 +227,7 @@ actor AgentSupervisor {
         }
     }
 
-    /// Seeds the hub with the agent's conversation from Claude's transcript, once per daemon run.
+    /// Seeds the hub with the agent's conversation from Claude's transcript, once until evicted (`evictIdleConversations`).
     /// Rebuilds the conversation from Claude's transcript off the actor (the read and decode can be large), then seeds the hub.
     /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other.
     private func loadConversation(of agent: Agent, workspace: URL, environment: [String: String]) async {

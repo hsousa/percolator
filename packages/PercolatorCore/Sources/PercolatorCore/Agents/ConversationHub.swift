@@ -23,7 +23,7 @@ final class ConversationHub: Sendable {
         /// Set once an event is published or a transcript seeded; a bare subscription doesn't count.
         var loaded = false
         var subscribers: [UUID: HubSubscriber<AgentStreamEvent>] = [:]
-        /// Last publish, seed, subscribe, page or touch; eviction waits for it to age.
+        /// Last publish, seed, subscribe, page, touch or follower leaving; eviction waits for it to age.
         var lastUsed = ContinuousClock.now
 
         /// Nobody follows the channel and it hasn't been used since `deadline`. Prunes ended subscribers first, so a
@@ -53,14 +53,18 @@ final class ConversationHub: Sendable {
             return overflowed
         }
 
+        /// Drops ended subscribers. Losing a follower counts as a use, so the idle clock restarts when the last one
+        /// leaves: an agent watched for longer than the timeout isn't evicted the moment its view closes.
         mutating func pruneEnded() {
+            let before = subscribers.count
             subscribers = subscribers.filter { !$0.value.isEnded }
+            if subscribers.count < before { lastUsed = .now }
         }
     }
 
     private let channels = Mutex<[AgentID: Channel]>([:])
 
-    /// Whether `agent` has state this daemon run (an event was published or a transcript seeded).
+    /// Whether `agent` has state (an event was published or a transcript seeded) until evicted (`evictIdleConversations`).
     func isLoaded(_ agent: AgentID) -> Bool {
         channels.withLock { $0[agent]?.loaded ?? false }
     }

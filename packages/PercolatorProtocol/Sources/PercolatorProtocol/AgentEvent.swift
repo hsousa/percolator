@@ -371,7 +371,6 @@ extension AgentEvent: Codable {
         case .streamDropped(let value): try container.encode(value, forKey: .value)
         }
     }
-
 }
 
 extension ContentBlock: Codable {

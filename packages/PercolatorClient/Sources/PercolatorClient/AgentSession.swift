@@ -113,9 +113,10 @@ public final class AgentSession {
 
     /// Fetches the page just before the oldest item held and prepends it. Does nothing while a page is loading, when the
     /// daemon has nothing older, or without a connection. A page that no longer joins the conversation (a resubscribe
-    /// replaced the window meanwhile) is dropped; the person can ask again.
-    public func loadOlder() async {
-        guard hasMore, !isLoadingOlder, let source = provider() else { return }
+    /// replaced the window meanwhile) is dropped; the person can ask again. True only if a page was prepended.
+    @discardableResult
+    public func loadOlder() async -> Bool {
+        guard hasMore, !isLoadingOlder, let source = provider() else { return false }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
         let before = working.baseIndex
@@ -123,14 +124,17 @@ public final class AgentSession {
             let page = try await source.history(agent: agentID, before: before, limit: nil)
             guard working.baseIndex == before, page.firstIndex + page.items.count == before,
                 working.prepend(page.items, toolResults: page.toolResults)
-            else { return }
+            else { return false }
             hasMore = page.hasMore
             failure = nil
             publish()
+            return true
         } catch is CancellationError {
             // The view that asked went away (a `.task` or `onAppear` cancelled); nothing failed.
+            return false
         } catch {
             failure = (error as? ProtocolError)?.message ?? String(describing: error)
+            return false
         }
     }
 

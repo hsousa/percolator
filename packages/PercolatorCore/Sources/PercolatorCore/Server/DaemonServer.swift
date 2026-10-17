@@ -180,7 +180,8 @@ public final class DaemonServer: @unchecked Sendable {
     /// task, and every stream it replaced, is past `conversations.subscribe`. A cold subscribe (store lookups, transcript
     /// rebuild) ignores cancellation and may take long; after it a task only sends or waits on cancellation-aware work, so
     /// only from then on can a stop timeout tell a peer that stopped reading: a replacing request waits for the latch
-    /// with no timeout (cancelling the task still passes down the chain), then `settle`s the task.
+    /// with no timeout (cancelling the task still passes down the chain), then `settle`s the task. Connection teardown
+    /// cancels these unstructured tasks but never awaits them, so the latch's unbounded wait cannot hold teardown.
     struct AgentStream: Sendable {
         let task: Task<Void, Never>
         let subscribed: Latch

@@ -99,6 +99,8 @@ import PercolatorProtocol
         #expect(await f.agents.evictIdleConversations().isEmpty)
         #expect(follower != nil)
         follower = nil
+        // The follower leaving restarts the idle clock, so the sweep that notices it keeps the channel; the next drops it.
+        #expect(await f.agents.evictIdleConversations().isEmpty)
         #expect(await f.agents.evictIdleConversations() == [agent])
         #expect(!f.agents.hub.isLoaded(agent))
 
@@ -160,5 +162,23 @@ import PercolatorProtocol
         #expect(!hub.evict(agent, idleFor: .seconds(600)))
         #expect(hub.evict(agent, idleFor: .zero))
         #expect(!hub.isLoaded(agent))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theIdleClockRestartsWhenTheLastFollowerLeaves() async throws {
+        let hub = ConversationHub()
+        let agent = AgentID(host: ManagerFixture.host, local: "a")
+        let timeout = Duration.milliseconds(200)
+        hub.seed(agent, with: Conversation())
+        var follower: AsyncStream<AgentStreamEvent>? = hub.subscribe(agent).events
+        // Watched for longer than the timeout without a turn.
+        try await Task.sleep(for: timeout * 2)
+        #expect(follower != nil)
+        follower = nil
+        // The view just closed: the channel gets a full timeout before it goes.
+        #expect(hub.idleAgents(idleFor: timeout).isEmpty)
+        #expect(!hub.evict(agent, idleFor: timeout))
+        try await Task.sleep(for: timeout * 2)
+        #expect(hub.evict(agent, idleFor: timeout))
     }
 }

@@ -142,6 +142,7 @@ public struct Conversation: Codable, Hashable, Sendable {
                     block = .thinking(text)
                 }
             case .unknown:
+                // Unreachable (the guard above returns for `.unknown`); here for exhaustiveness.
                 break
             }
             message.blocks[delta.index] = block

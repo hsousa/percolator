@@ -14,6 +14,7 @@ final class AppModel {
     let trust: TrustCenter
     /// One `AgentSession` per agent, shared by every window showing it.
     let agentSessions: AgentSessionRegistry
+    let diffSessions: DiffSessionRegistry
     /// nil under `-SkipDaemonRegistration`.
     let launcher: DaemonLauncher?
     var launchState: DaemonLauncher.State? { launcher?.state }
@@ -33,6 +34,7 @@ final class AppModel {
         )
         trust = TrustCenter(store: store)
         agentSessions = AgentSessionRegistry(store: store)
+        diffSessions = DiffSessionRegistry(store: store)
     }
 
     /// Set once `start()` has registered and connected; every window asks, only the first one acts.

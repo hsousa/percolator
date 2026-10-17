@@ -3,8 +3,8 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The content of the selected tab. The agent body is the real conversation surface; the diff and terminal bodies
-/// are placeholders until their surfaces land (Plan 6 and the SwiftTerm terminal view); the shell around them is real.
+/// The content of the selected tab. The agent and diff bodies are the real surfaces; the terminal body is a
+/// placeholder until the SwiftTerm surface lands; the shell around them is real.
 struct SurfaceBody: View {
     @Environment(AppModel.self) private var app
     let surface: Surface?
@@ -21,9 +21,7 @@ struct SurfaceBody: View {
         case .agent(let id)?:
             AgentTab(agentID: id, activity: AgentActivity(agent: id, in: session)).id(id)
         case .diff?:
-            ContentUnavailableView(
-                "Diff", systemImage: "plusminus", description: Text("The diff surface arrives in Plan 6.")
-            )
+            DiffTab(sessionID: session.id).id(session.id)
         case .terminal(let id)?:
             terminal(id)
         case .unknown(let kind, _)?:

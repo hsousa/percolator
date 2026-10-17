@@ -1,0 +1,94 @@
+import Foundation
+import PercolatorProtocol
+
+/// What the diff surface shows, derived from the wire models. Pure, so the glyphs, counts and emphasis are tested.
+public enum DiffPresentation {
+    public struct Row: Equatable, Identifiable, Sendable {
+        public enum Kind: Equatable, Sendable {
+            case hunkHeader(String)
+            /// A line plus, for a changed line paired with its counterpart, the UTF-16 range that differs.
+            case line(DiffHunkLine, emphasis: Range<Int>?)
+        }
+
+        public let id: String
+        public let kind: Kind
+    }
+
+    public static func symbol(for status: DiffFileStatus) -> String {
+        switch status {
+        case .added: "plus.circle"
+        case .modified: "pencil.circle"
+        case .deleted: "minus.circle"
+        case .renamed: "arrow.right.circle"
+        case .untracked: "questionmark.circle"
+        }
+    }
+
+    public static func label(for status: DiffFileStatus) -> LocalizedStringResource {
+        switch status {
+        case .added: LocalizedStringResource("Added", bundle: #bundle)
+        case .modified: LocalizedStringResource("Modified", bundle: #bundle)
+        case .deleted: LocalizedStringResource("Deleted", bundle: #bundle)
+        case .renamed: LocalizedStringResource("Renamed", bundle: #bundle)
+        case .untracked: LocalizedStringResource("Untracked", bundle: #bundle)
+        }
+    }
+
+    /// `+12 −3`, or `binary` for a binary file.
+    public static func counts(_ file: DiffFileSummary) -> String {
+        file.isBinary ? String(localized: "binary", bundle: #bundle) : "+\(file.additions) −\(file.deletions)"
+    }
+
+    /// The highlighter's language name for the file's extension (nil: shown plain).
+    public static func language(forPath path: String) -> String? {
+        let ext = (path as NSString).pathExtension.lowercased()
+        return ext.isEmpty ? nil : ext
+    }
+
+    /// The part of each line that differs, as the middle between their common prefix and suffix (UTF-16 offsets). nil when a
+    /// line has nothing different (identical lines have no emphasis).
+    public static func emphasis(old: String, new: String) -> (old: Range<Int>?, new: Range<Int>?) {
+        let before = Array(old.utf16)
+        let after = Array(new.utf16)
+        var prefix = 0
+        while prefix < before.count, prefix < after.count, before[prefix] == after[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < before.count - prefix, suffix < after.count - prefix,
+              before[before.count - 1 - suffix] == after[after.count - 1 - suffix] { suffix += 1 }
+        let oldRange = prefix ..< (before.count - suffix)
+        let newRange = prefix ..< (after.count - suffix)
+        return (oldRange.isEmpty ? nil : oldRange, newRange.isEmpty ? nil : newRange)
+    }
+
+    /// The file as flat rows: each hunk's header, then its lines, with a removed line and the added line that follows it
+    /// (one-to-one runs) carrying word-level emphasis.
+    public static func rows(for file: DiffFile) -> [Row] {
+        var rows: [Row] = []
+        for (hunkIndex, hunk) in file.hunks.enumerated() {
+            rows.append(Row(id: "h\(hunkIndex)", kind: .hunkHeader(hunk.header)))
+            let lines = hunk.lines
+            var index = 0
+            while index < lines.count {
+                var removed: [Int] = []
+                while index < lines.count, lines[index].kind == .removed { removed.append(index); index += 1 }
+                var added: [Int] = []
+                while index < lines.count, lines[index].kind == .added { added.append(index); index += 1 }
+                if !removed.isEmpty || !added.isEmpty {
+                    let paired = removed.count == added.count
+                    for (offset, position) in removed.enumerated() {
+                        let range = paired ? emphasis(old: lines[position].text, new: lines[added[offset]].text).old : nil
+                        rows.append(Row(id: "h\(hunkIndex)l\(position)", kind: .line(lines[position], emphasis: range)))
+                    }
+                    for (offset, position) in added.enumerated() {
+                        let range = paired ? emphasis(old: lines[removed[offset]].text, new: lines[position].text).new : nil
+                        rows.append(Row(id: "h\(hunkIndex)l\(position)", kind: .line(lines[position], emphasis: range)))
+                    }
+                    continue
+                }
+                rows.append(Row(id: "h\(hunkIndex)l\(index)", kind: .line(lines[index], emphasis: nil)))
+                index += 1
+            }
+        }
+        return rows
+    }
+}

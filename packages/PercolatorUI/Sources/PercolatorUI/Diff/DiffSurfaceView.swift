@@ -1,0 +1,74 @@
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// The diff tab: the changed files on the left, the selected file's diff on the right. Read-only. The caller hands it the
+/// shared `DiffSession` (`DiffSessionRegistry`).
+public struct DiffSurfaceView: View {
+    let session: DiffSession
+    @State private var selection: String?
+
+    public init(session: DiffSession) {
+        self.session = session
+    }
+
+    public var body: some View {
+        Group {
+            switch session.phase {
+            case .unavailable(let reason):
+                ContentUnavailableView("No Diff", systemImage: "plusminus.circle", description: Text(verbatim: reason))
+                    .accessibilityIdentifier("diff-unavailable")
+            case .loading where session.summary == nil:
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            default:
+                content
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("diff-surface")
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        let files = session.summary?.files ?? []
+        if files.isEmpty {
+            ContentUnavailableView("No Changes", systemImage: "checkmark.circle", description: baseDescription)
+                .accessibilityIdentifier("diff-empty")
+        } else {
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    DiffFileList(files: files, selection: $selection).frame(width: 260)
+                    if session.summary?.truncated == true {
+                        Text("Showing the first files only.").font(.caption).foregroundStyle(.secondary)
+                            .padding(Spacing.m).accessibilityIdentifier("diff-truncated")
+                    }
+                }
+                Divider()
+                detail(files: files)
+            }
+            .onChange(of: files.map(\.path), initial: true) { _, paths in
+                if selection == nil || !paths.contains(selection ?? "") { selection = paths.first }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func detail(files: [DiffFileSummary]) -> some View {
+        if let path = selection, let entry = files.first(where: { $0.path == path }) {
+            Group {
+                if let file = session.files[path], file.hash == entry.hash {
+                    DiffFileView(file: file)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .task(id: "\(path)|\(entry.hash)") { await session.load(path) }
+        } else {
+            ContentUnavailableView("Select a File", systemImage: "doc.text")
+        }
+    }
+
+    private var baseDescription: Text? {
+        session.summary?.base.map { Text("Compared with \($0).") }
+    }
+}

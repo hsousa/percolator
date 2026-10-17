@@ -9,6 +9,7 @@ final class ScriptedLink: DaemonLink, Sendable {
     let events: AsyncStream<SequencedEvent>
     private let continuation: AsyncStream<SequencedEvent>.Continuation
     private let recorded = Mutex<[Request]>([])
+    private let closedFlag = Mutex(false)
     private let responder: @Sendable (Request) -> Response
 
     init(welcome: Welcome, responder: @escaping @Sendable (Request) -> Response = { _ in .accepted }) {
@@ -17,6 +18,7 @@ final class ScriptedLink: DaemonLink, Sendable {
         (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
     }
 
+    var closed: Bool { closedFlag.withLock { $0 } }
     var requests: [Request] { recorded.withLock { $0 } }
 
     func emit(_ seq: UInt64, _ event: Event) { continuation.yield(SequencedEvent(seq: seq, event: event)) }
@@ -29,7 +31,10 @@ final class ScriptedLink: DaemonLink, Sendable {
         return responder(request)
     }
 
-    func close() async { continuation.finish() }
+    func close() async {
+        closedFlag.withLock { $0 = true }
+        continuation.finish()
+    }
 }
 
 /// Hands out queued links (or failures) one per `connect`; with nothing queued it waits until cancelled.

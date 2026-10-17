@@ -168,13 +168,78 @@ import PercolatorProtocol
 
     @Test(.timeLimit(.minutes(1)))
     func stoppingClosesTheLinkAndLeavesTheStoreIdle() async {
+        let link = ScriptedLink(welcome: Fixtures.welcome())
         let connector = ScriptedConnector()
-        connector.enqueue(ScriptedLink(welcome: Fixtures.welcome()))
+        connector.enqueue(link)
         let store = makeStore(connector)
         store.start()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
         await store.stop()
         #expect(store.link == nil)
+        #expect(link.closed)
+    }
+}
+
+/// Records the store's `connection` each time the store is about to connect.
+struct SpyConnector: DaemonConnecting {
+    let inner: ScriptedConnector
+    let onConnect: @Sendable () async -> Void
+    func connect() async throws -> any DaemonLink {
+        await onConnect()
+        return try await inner.connect()
+    }
+}
+
+extension DaemonStoreTests {
+    @Test(.timeLimit(.minutes(1)))
+    func aPersistingVersionMismatchNeverShowsReconnecting() async {
+        let inner = ScriptedConnector()
+        for _ in 0 ..< 3 { inner.enqueue(failure: ProtocolError(code: .versionMismatch, message: "old")) }
+        inner.enqueue(ScriptedLink(welcome: Fixtures.welcome()))
+        let gate = SleepGate()
+        let seen = Mutex<[DaemonStore.Connection]>([])
+        let box = Mutex<DaemonStore?>(nil)
+        let spy = SpyConnector(inner: inner) {
+            let connection = await MainActor.run { box.withLock { $0 }?.connection }
+            if let connection { seen.withLock { $0.append(connection) } }
+        }
+        let store = DaemonStore(connector: spy, sleep: gate.sleeper)
+        box.withLock { $0 = store }
+        store.start()
+        await waitUntil { store.connection == .versionMismatch }
+        gate.release()
+        gate.release()
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        // The 2nd to 4th connects start after a mismatch; the state must still read versionMismatch.
+        #expect(seen.withLock { $0 }.dropFirst().allSatisfy { $0 == .versionMismatch || $0 == .connected(daemonVersion: "test") })
+        #expect(seen.withLock { $0 }.count == 4)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aConnectThenDropLoopKeepsBackingOffUntilAnEventArrives() async {
+        let links = (0 ..< 3).map { _ in ScriptedLink(welcome: Fixtures.welcome()) }
+        let connector = ScriptedConnector()
+        for link in links { connector.enqueue(link) }
+        let gate = SleepGate()
+        let store = makeStore(connector, gate: gate)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        links[0].drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        links[1].drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 2) }
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        links[2].emit(1, .projectUpserted(Self.project))
+        await waitUntil { store.lastSeq == 1 }
+        links[2].drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        #expect(gate.durations.prefix(2) == [.milliseconds(500), .seconds(1)])
+        await store.stop()
     }
 }
 

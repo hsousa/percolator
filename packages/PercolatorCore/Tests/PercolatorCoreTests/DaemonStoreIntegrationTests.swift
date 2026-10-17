@@ -15,6 +15,7 @@ import PercolatorProtocol
         try await first.start()
 
         let store = DaemonStore(connector: SocketConnector(socket: paths.socket, clientKind: .test), backoff: Backoff(initial: .milliseconds(20), maximum: .milliseconds(100)))
+        defer { await store.stop() }
         store.start()
         await waitUntil { if case .connected = store.connection { true } else { false } }
 
@@ -34,6 +35,5 @@ import PercolatorProtocol
         await waitUntil { if case .connected = store.connection { true } else { false } }
         #expect(store.session(session.id)?.layout?.main.last == .diff)
         #expect(store.projects.map(\.id) == [project.id])
-        await store.stop()
     }
 }

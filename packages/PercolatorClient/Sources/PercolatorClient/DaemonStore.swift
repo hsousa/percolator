@@ -43,7 +43,9 @@ public final class DaemonStore {
     }
 
     /// Sessions by creation time (the daemon's order).
-    public var sessions: [Session] { sessionsByID.values.sorted { $0.createdAt < $1.createdAt } }
+    public var sessions: [Session] { sessionsByID.values.sorted {
+            $0.createdAt == $1.createdAt ? $0.id.description < $1.id.description : $0.createdAt < $1.createdAt
+        } }
 
     public func session(_ id: SessionID) -> Session? { sessionsByID[id] }
 
@@ -66,10 +68,12 @@ public final class DaemonStore {
         await current?.close()
     }
 
+    /// `attempt` resets only once a link delivered at least one event, so a daemon that accepts connections and then
+    /// drops them keeps backing off instead of retrying at the initial delay forever.
     private func run() async {
         var attempt = 0
         while !Task.isCancelled {
-            connection = attempt == 0 ? .connecting : .reconnecting(attempt: attempt)
+            if connection != .versionMismatch { connection = attempt == 0 ? .connecting : .reconnecting(attempt: attempt) }
             do {
                 let link = try await connector.connect()
                 guard !Task.isCancelled else {
@@ -77,10 +81,16 @@ public final class DaemonStore {
                     return
                 }
                 adopt(link)
-                for await sequenced in link.events { apply(sequenced) }
+                var sawEvent = false
+                for await sequenced in link.events {
+                    sawEvent = true
+                    apply(sequenced)
+                }
                 self.link = nil
+                await link.close()
                 guard !Task.isCancelled else { return }
-                attempt = 1
+                attempt = sawEvent ? 1 : attempt + 1
+                connection = .reconnecting(attempt: attempt)
             } catch let error as ProtocolError where error.code == .versionMismatch {
                 guard !Task.isCancelled else { return }
                 attempt += 1
@@ -89,8 +99,8 @@ public final class DaemonStore {
             } catch {
                 guard !Task.isCancelled else { return }
                 attempt += 1
+                connection = .reconnecting(attempt: attempt)
             }
-            if connection != .versionMismatch { connection = .reconnecting(attempt: attempt) }
             do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
         }
     }

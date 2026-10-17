@@ -11,6 +11,12 @@ struct SessionWorkspaceView: View {
     let scene: SceneModel
     @State private var dragFraction: Double?
 
+    /// Whether a dragged size still overrides the daemon's: until the daemon's value catches up with it.
+    static func localFraction(drag: Double?, daemon: Double) -> Double? {
+        guard let drag, abs(drag - daemon) > 0.001 else { return nil }
+        return drag
+    }
+
     var body: some View {
         let layout = session.effectiveLayout
         let selection = scene.state.selection(in: session)
@@ -29,6 +35,9 @@ struct SessionWorkspaceView: View {
                 }
             }
             .coordinateSpace(.named("workspace"))
+        }
+        .onChange(of: layout.bottomFraction) { _, daemon in
+            dragFraction = Self.localFraction(drag: dragFraction, daemon: daemon)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace")
@@ -71,7 +80,8 @@ struct SessionWorkspaceView: View {
     }
 
     private func bottomHeight(layout: SessionLayout, total: CGFloat) -> CGFloat {
-        max(80, total * (dragFraction ?? layout.bottomFraction))
+        let daemon = layout.bottomFraction
+        return max(80, total * (Self.localFraction(drag: dragFraction, daemon: daemon) ?? daemon))
     }
 
     /// A thin drag handle between the main surface and the bottom panel. The size follows the drag locally and is
@@ -83,16 +93,21 @@ struct SessionWorkspaceView: View {
                     .fill(.clear)
                     .frame(height: 8)
                     .contentShape(Rectangle())
-                    .onHover { inside in
-                        if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
-                    }
+                    .pointerStyle(.rowResize)
                     .gesture(
                         DragGesture(coordinateSpace: .named("workspace"))
                             .onChanged { value in dragFraction = fraction(forDragY: value.location.y, height: height) }
                             .onEnded { value in
                                 let fraction = fraction(forDragY: value.location.y, height: height)
-                                dragFraction = nil
-                                Task { await actions.setFraction(.bottom, fraction, in: session) }
+                                dragFraction = fraction
+                                Task {
+                                    let updated = await actions.setFraction(.bottom, fraction, in: session)
+                                    // Keep the dragged size until the daemon's agrees; drop it if the change failed.
+                                    dragFraction = Self.localFraction(
+                                        drag: updated == nil ? nil : fraction,
+                                        daemon: updated?.effectiveLayout.bottomFraction ?? fraction
+                                    )
+                                }
                             }
                     )
                     .accessibilityIdentifier("bottom-divider")

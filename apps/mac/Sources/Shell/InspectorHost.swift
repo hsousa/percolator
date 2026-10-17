@@ -41,7 +41,7 @@ struct InspectorHost: ViewModifier {
                 // Only a change the person made (it disagrees with the daemon) is sent; the daemon's echo agrees.
                 guard isShown == sideCollapsed else { return }
                 let actions = WorkspaceActions(store: app.store, scene: scene)
-                Task { await actions.setCollapsed(.side, !isShown, in: session) }
+                Task { if await !actions.setCollapsed(.side, !isShown, in: session) { shown = !isShown } }
             }
     }
 }

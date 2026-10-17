@@ -1,9 +1,15 @@
+import AppKit
 import PercolatorUI
 import SwiftUI
 
 @main
 struct PercolatorApp: App {
     @State private var model = AppModel()
+
+    init() {
+        // Automatic window tabbing would claim ⇧⌘[ / ⇧⌘] for "Show Previous/Next Tab".
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
 
     var body: some Scene {
         WindowGroup(id: "main") {

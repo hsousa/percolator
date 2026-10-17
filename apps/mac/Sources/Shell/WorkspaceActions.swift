@@ -23,11 +23,14 @@ struct WorkspaceActions {
         await apply(.openTab(.diff, in: .main, at: nil), to: session, selecting: .diff)
     }
 
-    func setCollapsed(_ region: LayoutRegion, _ collapsed: Bool, in session: Session) async {
-        await apply(.setCollapsed(region, collapsed), to: session, selecting: nil)
+    /// True when the daemon accepted the change.
+    @discardableResult
+    func setCollapsed(_ region: LayoutRegion, _ collapsed: Bool, in session: Session) async -> Bool {
+        await apply(.setCollapsed(region, collapsed), to: session, selecting: nil) != nil
     }
 
-    func setFraction(_ region: LayoutRegion, _ fraction: Double, in session: Session) async {
+    /// The daemon's updated session, or nil when it refused (the error is already shown).
+    func setFraction(_ region: LayoutRegion, _ fraction: Double, in session: Session) async -> Session? {
         await apply(.setFraction(region, fraction), to: session, selecting: nil)
     }
 
@@ -55,12 +58,15 @@ struct WorkspaceActions {
         do { _ = try await store.restartTerminal(terminal) } catch { scene.errorMessage = UserMessage.text(for: error) }
     }
 
-    private func apply(_ operation: LayoutOp, to session: Session, selecting surface: Surface?) async {
+    @discardableResult
+    private func apply(_ operation: LayoutOp, to session: Session, selecting surface: Surface?) async -> Session? {
         do {
             let updated = try await store.applyLayout(operation, to: session.id)
             if let surface { scene.state.select(surface, in: updated) }
+            return updated
         } catch {
             scene.errorMessage = UserMessage.text(for: error)
+            return nil
         }
     }
 }

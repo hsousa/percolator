@@ -79,6 +79,13 @@ import Testing
         #expect(!UserMessage.text(for: ClientError.connectionClosed).contains("connectionClosed"))
     }
 
+    @Test func aDraggedFractionAppliesUntilTheDaemonAgrees() {
+        #expect(SessionWorkspaceView.localFraction(drag: nil, daemon: 0.3) == nil)
+        #expect(SessionWorkspaceView.localFraction(drag: 0.5, daemon: 0.3) == 0.5)
+        #expect(SessionWorkspaceView.localFraction(drag: 0.5, daemon: 0.5) == nil)
+        #expect(SessionWorkspaceView.localFraction(drag: 0.5, daemon: 0.5004) == nil)
+    }
+
     @Test func cyclingMainTabsWrapsAroundBothWays() {
         let host = Self.host
         var session = Self.session

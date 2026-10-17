@@ -1,0 +1,162 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+@Suite struct DiffComputerTests {
+    private func rootDiff(_ computer: DiffComputer = DiffComputer(), in repo: URL) async throws -> (files: [DiffFileSummary], truncated: Bool) {
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        return try await computer.summary(workspace: repo, base: base)
+    }
+
+    @Test func aCleanRepositoryHasNoChanges() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        #expect(try await rootDiff(in: repo).files.isEmpty)
+    }
+
+    @Test func modifiedAddedDeletedRenamedAndUntrackedFiles() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try GitFixture.write("one\ntwo\nthree\nfour\nfive\n", to: "Keep.txt", in: repo)
+        try GitFixture.write("gone\n", to: "Gone.txt", in: repo)
+        try GitFixture.write("moved line 1\nmoved line 2\nmoved line 3\nmoved line 4\n", to: "Old.txt", in: repo)
+        try await GitFixture.commitAll("seed", in: repo)
+
+        try GitFixture.write("one\nTWO\nthree\nfour\nfive\nsix\n", to: "Keep.txt", in: repo)       // +2 -1
+        try FileManager.default.removeItem(at: repo.appending(path: "Gone.txt"))                   // deleted
+        try await GitFixture.git(["mv", "Old.txt", "New.txt"], in: repo)                           // renamed
+        try GitFixture.write("staged\n", to: "Staged.txt", in: repo)
+        try await GitFixture.git(["add", "Staged.txt"], in: repo)                                  // added
+        try GitFixture.write("a\nb\n", to: "Untracked.txt", in: repo)                              // untracked
+
+        let files = try await rootDiff(in: repo).files
+        let byPath = Dictionary(uniqueKeysWithValues: files.map { ($0.path, $0) })
+        #expect(files.map(\.path) == files.map(\.path).sorted())
+        #expect(byPath["Keep.txt"]?.status == .modified)
+        #expect(byPath["Keep.txt"]?.additions == 2 && byPath["Keep.txt"]?.deletions == 1)
+        #expect(byPath["Gone.txt"]?.status == .deleted)
+        #expect(byPath["New.txt"]?.status == .renamed)
+        #expect(byPath["New.txt"]?.oldPath == "Old.txt")
+        #expect(byPath["Staged.txt"]?.status == .added)
+        #expect(byPath["Untracked.txt"]?.status == .untracked)
+        #expect(byPath["Untracked.txt"]?.additions == 2)
+        #expect(byPath["Untracked.txt"]?.deletions == 0)
+        #expect(files.allSatisfy { !$0.hash.isEmpty })
+    }
+
+    @Test func theHashChangesWhenAFileChangesAgain() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try GitFixture.write("hello\nworld\n", to: "README.md", in: repo)
+        let first = try await rootDiff(in: repo).files[0].hash
+        try await Task.sleep(for: .milliseconds(20))
+        try GitFixture.write("hello\nWORLD\n", to: "README.md", in: repo) // same counts, different content
+        let second = try await rootDiff(in: repo).files[0].hash
+        #expect(first != second)
+    }
+
+    @Test func binaryFilesAreFlaggedWithoutHunks() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try Data([0, 1, 2, 0, 255]).write(to: repo.appending(path: "blob.bin"))
+        let computer = DiffComputer()
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        let entry = try #require(try await computer.summary(workspace: repo, base: base).files.first)
+        #expect(entry.isBinary)
+        let file = try await computer.file(entry, workspace: repo, base: base)
+        #expect(file.isBinary && file.hunks.isEmpty)
+    }
+
+    @Test func aWorktreeSessionComparesAgainstTheMergeBaseAndARootSessionAgainstHead() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try await GitFixture.git(["checkout", "-b", "feature"], in: repo)
+        try GitFixture.write("committed\n", to: "Feature.txt", in: repo)
+        try await GitFixture.commitAll("work", in: repo)
+        try GitFixture.write("dirty\n", to: "README.md", in: repo)
+
+        let computer = DiffComputer()
+        let worktreeBase = await computer.base(workspace: repo, isWorktree: true, baseRef: "main")
+        #expect(worktreeBase.revision != "HEAD")
+        let worktree = try await computer.summary(workspace: repo, base: worktreeBase).files.map(\.path)
+        #expect(worktree == ["Feature.txt", "README.md"])
+
+        let rootBase = await computer.base(workspace: repo, isWorktree: false, baseRef: "main")
+        #expect(rootBase == DiffBase(revision: "HEAD", label: "HEAD"))
+        #expect(try await computer.summary(workspace: repo, base: rootBase).files.map(\.path) == ["README.md"])
+    }
+
+    @Test func anUnknownOrOptionLikeBaseRefFallsBackToHead() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        let computer = DiffComputer()
+        #expect(await computer.base(workspace: repo, isWorktree: true, baseRef: "origin/nope").revision == "HEAD")
+        #expect(await computer.base(workspace: repo, isWorktree: true, baseRef: "--output=/tmp/x").revision == "HEAD")
+    }
+
+    @Test func aRepositoryWithoutCommitsDiffsAgainstTheEmptyTree() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = temp.url.appending(path: "fresh", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try await GitFixture.git(["init", "-b", "main"], in: repo)
+        try GitFixture.write("x\n", to: "a.txt", in: repo)
+        let computer = DiffComputer()
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        #expect(base.revision == DiffComputer.emptyTree)
+        #expect(try await computer.summary(workspace: repo, base: base).files.map(\.path) == ["a.txt"])
+    }
+
+    @Test func fileHunksForTrackedAndUntrackedFiles() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try GitFixture.write("hello\nthere\n", to: "README.md", in: repo)
+        try GitFixture.write("n1\nn2\n", to: "New.txt", in: repo)
+        let computer = DiffComputer()
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        let files = try await computer.summary(workspace: repo, base: base).files
+
+        let readme = try await computer.file(try #require(files.first { $0.path == "README.md" }), workspace: repo, base: base)
+        #expect(readme.hunks.count == 1)
+        #expect(readme.hunks[0].lines.map(\.kind) == [.context, .added])
+        #expect(readme.hunks[0].lines.last?.text == "there")
+        #expect(readme.hunks[0].lines.last?.newNumber == 2)
+
+        let new = try await computer.file(try #require(files.first { $0.path == "New.txt" }), workspace: repo, base: base)
+        #expect(new.hunks.count == 1)
+        #expect(new.hunks[0].header == "@@ -0,0 +1,2 @@")
+        #expect(new.hunks[0].lines.map(\.text) == ["n1", "n2"])
+        #expect(new.hunks[0].lines.allSatisfy { $0.kind == .added && $0.oldNumber == nil })
+    }
+
+    @Test func aFileOverTheByteBudgetIsTooLargeAndHasNoHunks() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try GitFixture.write(String(repeating: "0123456789\n", count: 200), to: "big.txt", in: repo)
+        let computer = DiffComputer(maxFileBytes: 1_000)
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        let entry = try #require(try await computer.summary(workspace: repo, base: base).files.first)
+        #expect(entry.tooLarge)
+        let file = try await computer.file(entry, workspace: repo, base: base)
+        #expect(file.tooLarge && file.hunks.isEmpty)
+    }
+
+    @Test func theFileListIsCutAtTheCap() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        for index in 0 ..< 5 { try GitFixture.write("x\n", to: "f\(index).txt", in: repo) }
+        let (files, truncated) = try await rootDiff(DiffComputer(maxFiles: 3), in: repo)
+        #expect(files.map(\.path) == ["f0.txt", "f1.txt", "f2.txt"])
+        #expect(truncated)
+    }
+}

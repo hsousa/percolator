@@ -1,0 +1,130 @@
+import CryptoKit
+import Foundation
+import PercolatorProtocol
+
+/// What a diff is measured against: a revision git understands and a short label for the person.
+struct DiffBase: Equatable, Sendable {
+    let revision: String
+    let label: String
+}
+
+/// Runs git for a session's diff. Stateless: `DiffService` decides when to ask.
+struct DiffComputer: Sendable {
+    /// git's built-in empty tree: the base of a repository with no commits yet.
+    static let emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+    let git: Git
+    let maxFiles: Int
+    let maxFileBytes: Int
+
+    init(git: Git = Git(), maxFiles: Int = 500, maxFileBytes: Int = 512 * 1024) {
+        self.git = git
+        self.maxFiles = maxFiles
+        self.maxFileBytes = maxFileBytes
+    }
+
+    // MARK: Base
+
+    /// A worktree session compares against the merge-base of `HEAD` and `baseRef` (so its committed work shows as well as
+    /// its uncommitted work); a root session against `HEAD`. Never throws: anything unresolvable falls back to `HEAD`,
+    /// and a repository without commits to the empty tree.
+    func base(workspace: URL, isWorktree: Bool, baseRef: String) async -> DiffBase {
+        guard (try? await git.run(["rev-parse", "--verify", "--quiet", "HEAD"], in: workspace)) != nil else {
+            return DiffBase(revision: Self.emptyTree, label: "empty")
+        }
+        let head = DiffBase(revision: "HEAD", label: "HEAD")
+        // baseRef comes from config and branch names: never let it be read as an option.
+        guard isWorktree, !baseRef.isEmpty, !baseRef.hasPrefix("-"),
+              let output = try? await git.run(["merge-base", "HEAD", baseRef], in: workspace) else { return head }
+        let id = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, id.allSatisfy(\.isHexDigit) else { return head }
+        return DiffBase(revision: id, label: String(id.prefix(7)))
+    }
+
+    // MARK: Summary
+
+    func summary(workspace: URL, base: DiffBase) async throws -> (files: [DiffFileSummary], truncated: Bool) {
+        let common = ["diff", "-z", "-M", "--no-color", "--no-ext-diff"]
+        async let numstat = git.run(common + ["--numstat", base.revision, "--"], in: workspace)
+        async let nameStatus = git.run(common + ["--name-status", base.revision, "--"], in: workspace)
+        async let untracked = git.run(["ls-files", "--others", "--exclude-standard", "-z"], in: workspace)
+        let (counts, statuses, others) = try await (numstat, nameStatus, untracked)
+
+        let statusByPath = Dictionary(
+            DiffParser.parseNameStatus(statuses).map { ($0.path, $0.status) }, uniquingKeysWith: { first, _ in first }
+        )
+        var files: [DiffFileSummary] = DiffParser.parseNumstat(counts).map { entry in
+            let status = statusByPath[entry.path] ?? .modified
+            return DiffFileSummary(
+                path: entry.path, oldPath: entry.oldPath, status: status, additions: entry.additions, deletions: entry.deletions,
+                isBinary: entry.isBinary, tooLarge: entry.additions + entry.deletions > maxFileBytes / 40,
+                hash: Self.token(entry.path, status, entry.additions, entry.deletions, workspace.appending(path: entry.path))
+            )
+        }
+        for path in others.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) {
+            files.append(untrackedSummary(path, in: workspace))
+        }
+        files.sort { $0.path < $1.path }
+        guard files.count > maxFiles else { return (files, false) }
+        return (Array(files.prefix(maxFiles)), true)
+    }
+
+    private func untrackedSummary(_ path: String, in workspace: URL) -> DiffFileSummary {
+        let url = workspace.appending(path: path)
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        let tooLarge = size > maxFileBytes
+        var additions = 0
+        var isBinary = false
+        if !tooLarge, let data = try? Data(contentsOf: url) {
+            isBinary = data.prefix(8000).contains(0)
+            if !isBinary { additions = Self.lineCount(data) }
+        }
+        return DiffFileSummary(
+            path: path, status: .untracked, additions: additions, deletions: 0, isBinary: isBinary, tooLarge: tooLarge,
+            hash: Self.token(path, .untracked, additions, 0, url)
+        )
+    }
+
+    private static func lineCount(_ data: Data) -> Int {
+        guard !data.isEmpty else { return 0 }
+        let newlines = data.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
+        return data.last == 0x0A ? newlines : newlines + 1
+    }
+
+    /// A change token for one file: stable while the file is, different once its size, modification time or counts change.
+    private static func token(_ path: String, _ status: DiffFileStatus, _ additions: Int, _ deletions: Int, _ url: URL) -> String {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+        let size = attributes?[.size] as? Int ?? 0
+        let text = "\(path)|\(status.rawValue)|\(additions)|\(deletions)|\(modified)|\(size)"
+        return SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: One file
+
+    func file(_ entry: DiffFileSummary, workspace: URL, base: DiffBase) async throws -> (hunks: [DiffHunk], isBinary: Bool, tooLarge: Bool) {
+        if entry.isBinary { return ([], true, false) }
+        if entry.tooLarge { return ([], false, true) }
+        if entry.status == .untracked { return try untrackedHunks(entry, in: workspace) }
+        var paths = [entry.path]
+        if let old = entry.oldPath { paths.insert(old, at: 0) }
+        let text = try await git.run(
+            ["diff", "-M", "-U3", "--no-color", "--no-ext-diff", base.revision, "--"] + paths, in: workspace
+        )
+        guard text.utf8.count <= maxFileBytes else { return ([], false, true) }
+        let parsed = DiffParser.parse(text)
+        return (parsed.hunks, parsed.isBinary, false)
+    }
+
+    /// An untracked file has no diff in git's eyes: its lines are all additions.
+    private func untrackedHunks(_ entry: DiffFileSummary, in workspace: URL) throws -> (hunks: [DiffHunk], isBinary: Bool, tooLarge: Bool) {
+        let data = try Data(contentsOf: workspace.appending(path: entry.path))
+        if data.prefix(8000).contains(0) { return ([], true, false) }
+        var lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if lines.last == "" { lines.removeLast() }
+        guard !lines.isEmpty else { return ([], false, false) }
+        let rows = lines.enumerated().map { DiffHunkLine(kind: .added, oldNumber: nil, newNumber: $0.offset + 1, text: $0.element) }
+        let hunk = DiffHunk(header: "@@ -0,0 +1,\(lines.count) @@", oldStart: 0, oldCount: 0, newStart: 1, newCount: lines.count, lines: rows)
+        return ([hunk], false, false)
+    }
+}

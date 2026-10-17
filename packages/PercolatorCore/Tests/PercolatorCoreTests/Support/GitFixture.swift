@@ -19,3 +19,25 @@ enum GitFixture {
         return repo.canonicalized
     }
 }
+
+extension GitFixture {
+    /// Runs git with an identity and without signing or hooks, so a developer's global config can't interfere.
+    @discardableResult
+    static func git(_ arguments: [String], in repo: URL) async throws -> String {
+        try await Git().run([
+            "-c", "user.name=Percolator", "-c", "user.email=percolator@example.com",
+            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+        ] + arguments, in: repo)
+    }
+
+    static func write(_ text: String, to name: String, in repo: URL) throws {
+        let url = repo.appending(path: name)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    static func commitAll(_ message: String, in repo: URL) async throws {
+        try await git(["add", "-A"], in: repo)
+        try await git(["commit", "-m", message], in: repo)
+    }
+}

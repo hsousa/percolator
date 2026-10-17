@@ -81,4 +81,21 @@ import PercolatorProtocol
             DiffParser.NameStatusEntry(status: .modified, path: "D.swift", oldPath: nil),
         ])
     }
+
+    @Test func crlfFilesKeepSeparateLinesAndNumbers() {
+        let text = "@@ -1,2 +1,3 @@\r\n keep\r\n-old\r\n+foo\r\n+bar\r\n"
+        let hunk = DiffParser.parse(text).hunks[0]
+        #expect(hunk.header == "@@ -1,2 +1,3 @@\r")
+        #expect(hunk.lines.map(\.kind) == [.context, .removed, .added, .added])
+        #expect(hunk.lines.map(\.text) == ["keep\r", "old\r", "foo\r", "bar\r"])
+        #expect(hunk.lines.map(\.newNumber) == [1, nil, 2, 3])
+        #expect(hunk.lines.map(\.oldNumber) == [1, 2, nil, nil])
+    }
+
+    @Test func detectsGitBinaryPatch() {
+        let text = "diff --git a/x.bin b/x.bin\nindex 1..2 100644\nGIT binary patch\nliteral 3\nabc\n"
+        let parsed = DiffParser.parse(text)
+        #expect(parsed.isBinary)
+        #expect(parsed.hunks.isEmpty)
+    }
 }

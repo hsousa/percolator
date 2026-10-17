@@ -39,7 +39,8 @@ enum DiffParser {
             ))
         }
 
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        // Split on scalars: as Characters "\r\n" is one grapheme and would never match "\n"; a trailing "\r" stays in the text.
+        for raw in text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = String(raw)
             if line.hasPrefix("@@") {
                 flush()
@@ -58,8 +59,8 @@ enum DiffParser {
                 continue
             }
             // Git never emits a fully empty line inside a hunk (an empty context line is a single space).
-            guard let marker = line.first else { continue }
-            let body = String(line.dropFirst())
+            guard let marker = line.unicodeScalars.first else { continue }
+            let body = String(line.unicodeScalars.dropFirst())
             switch marker {
             case " ":
                 lines.append(DiffHunkLine(kind: .context, oldNumber: oldNumber, newNumber: newNumber, text: body))
@@ -121,6 +122,7 @@ enum DiffParser {
     }
 
     /// `git diff --name-status -z -M`: `X<NUL>path<NUL>`, or `Rnn<NUL>old<NUL>new<NUL>` for renames and copies.
+    /// A rename keeps its old path; a copy (`C`) maps to `.added` (no old path); any other code (`T`, `U`, ...) to `.modified`.
     static func parseNameStatus(_ text: String) -> [NameStatusEntry] {
         let fields = text.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
         var entries: [NameStatusEntry] = []

@@ -453,4 +453,67 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         #expect(!store.exists(info.id))
         await terminals.shutdown()
     }
+
+    /// Opens a terminal on a daemon over `rig` and stops it, leaving a running terminal on disk for the next start to restore.
+    private func leaveARunningTerminal(_ rig: Rig) async throws {
+        let first = try await rig.start()
+        let (client, _) = try await rig.connect()
+        let session = try await rig.session(client)
+        _ = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        await client.close()
+        await first.daemon.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSocketPathThatIsTooLongFailsBeforeAnyTerminalIsRestored() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        try await leaveARunningTerminal(rig)
+
+        // The same home through a long symlinked path, so its socket path no longer fits sockaddr_un.
+        let long = rig.temp.url.appending(path: String(repeating: "d", count: 90))
+        try FileManager.default.createSymbolicLink(at: long, withDestinationURL: rig.paths.root)
+        let paths = PercolatorPaths(root: long)
+        let registry = ProcessGroupRegistry()
+        let limit = PercolatorPaths.maxSocketPathBytes
+        let bytes = paths.socket.path.utf8.count
+        #expect(bytes > limit)
+        await #expect(throws: DaemonError.socketPathTooLong(path: paths.socket.path, bytes: bytes, limit: limit)) {
+            let daemon = try await Daemon(paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin"] }, terminalShell: rig.shell.executable, registry: registry)
+            try await daemon.start()
+        }
+        #expect(registry.live.isEmpty, "no shell was spawned")
+        #expect(DaemonError.socketPathTooLong(path: "/x", bytes: 200, limit: 103).localizedDescription.contains("PERCOLATOR_HOME"))
+        // The home is untouched: a daemon over the short path still starts (so the lock wasn't taken either).
+        let ok = try await rig.start()
+        await ok.daemon.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aServerThatFailsToStartLeavesNoShellAndReleasesTheLock() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        try await leaveARunningTerminal(rig)
+
+        // An immutable file where the socket goes: it can't be replaced, so the bind fails after terminals were restored.
+        try Data().write(to: rig.paths.socket)
+        #expect(chflags(rig.paths.socket.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { _ = chflags(rig.paths.socket.path, 0) }
+
+        let registry = ProcessGroupRegistry()
+        let home = rig.temp.url.path
+        let daemon = try await Daemon(
+            paths: rig.paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },
+            terminalShell: rig.shell.executable, registry: registry
+        )
+        var failed = false
+        do { try await daemon.start() } catch { failed = true }
+        #expect(failed)
+        #expect(registry.live.isEmpty, "the restored shell was stopped")
+
+        // The lock is free again: a second daemon over the same home starts.
+        _ = chflags(rig.paths.socket.path, 0)
+        let again = try await rig.start()
+        await again.daemon.stop()
+    }
 }

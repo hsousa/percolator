@@ -4,6 +4,8 @@ import PercolatorProtocol
 public enum DaemonError: Error, Equatable, Sendable, LocalizedError {
     case alreadyRunning(lockPath: String)
     case lockFailed(lockPath: String, errno: Int32)
+    /// The socket path doesn't fit `sockaddr_un.sun_path`, so binding would fail with a misleading "No such file or directory".
+    case socketPathTooLong(path: String, bytes: Int, limit: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -11,6 +13,8 @@ public enum DaemonError: Error, Equatable, Sendable, LocalizedError {
             "already running (lock held: \(lockPath))"
         case .lockFailed(let lockPath, let code):
             "cannot lock \(lockPath): \(String(cString: strerror(code)))"
+        case .socketPathTooLong(let path, let bytes, let limit):
+            "socket path is too long (\(bytes) bytes, the limit is \(limit)): \(path); use a shorter PERCOLATOR_HOME"
         }
     }
 }
@@ -81,6 +85,12 @@ public final class Daemon: Sendable {
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil
     ) async throws {
+        // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
+        let socketPath = paths.socket.path
+        let socketBytes = socketPath.utf8.count
+        guard socketBytes <= PercolatorPaths.maxSocketPathBytes else {
+            throw DaemonError.socketPathTooLong(path: socketPath, bytes: socketBytes, limit: PercolatorPaths.maxSocketPathBytes)
+        }
         try paths.createRoot()
         // Before any state I/O: a second daemon must fail without touching anything.
         let instanceLock = try SingleInstanceLock(path: paths.lockFile.path)
@@ -125,9 +135,15 @@ public final class Daemon: Sendable {
         // Reap before observing, so the file then describes only this daemon's groups.
         ledger?.reapOrphans()
         registry.observe(ledger)
-        try await manager.reconcile()
-        await terminals.restoreAll()
-        try await server.start()
+        do {
+            try await manager.reconcile()
+            await terminals.restoreAll()
+            try await server.start()
+        } catch {
+            // A failed start must not leave restored shells running (or rerun preset commands on every retry) or the lock held.
+            await stop()
+            throw error
+        }
     }
 
     /// Conversation streams the server currently feeds for `agent` (for tests of subscription cleanup).

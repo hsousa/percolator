@@ -62,7 +62,8 @@ final class TestDaemon {
         process.environment = [
             "PERCOLATOR_HOME": home.path,
             "PERCOLATOR_TERMINAL_SHELL": shell.path,
-            "HOME": NSHomeDirectory(),
+            // The throwaway home too: the first terminal's login-shell capture then reads no dotfiles of the real user.
+            "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
         ]
         let output = try FileHandle(forWritingTo: log)

@@ -51,6 +51,11 @@ final class TrustUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
         element("session-row-main").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
-        XCTAssertFalse(element("trust-banner").waitForExistence(timeout: 2))
+        // The workspace reports "trust-loaded" once the daemon has answered; only then is absence meaningful.
+        let loaded = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "trust-loaded"), object: element("workspace")
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [loaded], timeout: 10), .completed)
+        XCTAssertFalse(element("trust-banner").exists)
     }
 }

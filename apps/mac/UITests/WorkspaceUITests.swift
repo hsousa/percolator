@@ -32,7 +32,7 @@ final class WorkspaceUITests: PercolatorUITestCase {
         app.typeKey("t", modifierFlags: .command)
         let terminalTab = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
-        XCTAssertTrue(terminalTab.waitForExistence(timeout: 60)) // the first terminal captures the shell environment
+        XCTAssertTrue(terminalTab.waitForExistence(timeout: 20)) // the first terminal captures the shell environment (HOME is the temp home)
         XCTAssertTrue(element("bottom-panel").exists)
         app.typeKey("j", modifierFlags: .command)
         waitUntilGone("bottom-panel")

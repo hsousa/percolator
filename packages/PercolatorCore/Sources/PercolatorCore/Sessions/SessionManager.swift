@@ -203,6 +203,18 @@ public actor SessionManager {
         return try await store.applyLayout(params.op, to: params.sessionID)
     }
 
+    /// A client is showing the session: clears its unread flag. Idempotent (no change publishes nothing).
+    public func markSeen(_ target: SessionTarget) async throws -> Session {
+        guard await store.session(target.sessionID) != nil else {
+            throw ProtocolError(code: .notFound, message: "No such session \(target.sessionID)")
+        }
+        do {
+            return try await store.updateSession(target.sessionID) { $0.unread = false }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the session: \(error.localizedDescription)")
+        }
+    }
+
     public func archiveSession(_ params: SessionArchiveParams) async throws -> Session {
         guard let session = await store.session(params.sessionID),
               let project = await store.project(session.projectID) else {

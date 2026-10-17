@@ -86,10 +86,12 @@ public struct RequestHandler: RequestHandling {
             case .diffSubscribe, .diffUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
+            case .sessionMarkSeen(let target):
+                return .session(try await manager.markSeen(target))
             case .diffFile(let params):
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
                 return .diffFile(try await diffs.file(params.sessionID, path: params.path))
-            case .sessionMarkSeen, .agentOpenInTerminal, .agentReturnToRendered, .projectSetTint:
+            case .agentOpenInTerminal, .agentReturnToRendered, .projectSetTint:
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not implemented yet"))
             }
         } catch let error as ProtocolError {

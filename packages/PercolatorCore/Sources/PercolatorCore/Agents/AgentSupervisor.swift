@@ -203,6 +203,7 @@ actor AgentSupervisor {
                     session.status = .running
                     session.agents[index].lastExit = nil
                     session.lastActivityAt = timestamp
+                    session.unread = false
                 case .waitingForUser:
                     session.status = .waiting
                 case .resumed:
@@ -210,6 +211,7 @@ actor AgentSupervisor {
                 case .turnEnded:
                     session.status = .idle
                     session.lastActivityAt = timestamp
+                    session.unread = true
                 case .sessionIdentified(let id):
                     let current = session.agents[index].claudeSessionID
                     guard current != id else { return }

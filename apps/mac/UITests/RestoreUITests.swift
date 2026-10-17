@@ -3,7 +3,8 @@ import XCTest
 
 final class RestoreUITests: PercolatorUITestCase {
     /// Quits with Cmd-Q rather than `terminate()`: a window's `@SceneStorage` is written when the app quits normally,
-    /// so a force-killed app restores nothing. Restoring after a force kill is out of scope (tracked as a follow-up).
+    /// so a force-killed app restores nothing. The app registers `NSQuitAlwaysKeepsWindows` itself, so these cover the
+    /// macOS default ("Close windows when quitting an app" on). Restoring after a force kill is out of scope (tracked as a follow-up).
     @MainActor private func quitGracefully() {
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 20))
@@ -19,7 +20,7 @@ final class RestoreUITests: PercolatorUITestCase {
 
     @MainActor func testRelaunchRestoresTheSelectedSessionAndItsTabs() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
-        launchApp(extraArguments: ["-NSQuitAlwaysKeepsWindows", "YES"])
+        launchApp()
         XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
         element("session-row-feature").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
@@ -28,7 +29,7 @@ final class RestoreUITests: PercolatorUITestCase {
         element("tab-diff").click()
 
         quitGracefully()
-        launchApp(extraArguments: ["-NSQuitAlwaysKeepsWindows", "YES"])
+        launchApp()
 
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 20), "a session is selected again")
         waitForWindowTitle("feature")
@@ -38,7 +39,7 @@ final class RestoreUITests: PercolatorUITestCase {
 
     @MainActor func testRelaunchAfterTheDaemonWasKilledBringsEverythingBack() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        launchApp(extraArguments: ["-NSQuitAlwaysKeepsWindows", "YES"])
+        launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
         element("session-row-main").click()
         app.typeKey("d", modifierFlags: .command)
@@ -47,7 +48,7 @@ final class RestoreUITests: PercolatorUITestCase {
         quitGracefully()
         daemon.kill()
         try await daemon.start()
-        launchApp(extraArguments: ["-NSQuitAlwaysKeepsWindows", "YES"])
+        launchApp()
 
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 30))
         waitForWindowTitle("main")

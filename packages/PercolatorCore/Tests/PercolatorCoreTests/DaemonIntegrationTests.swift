@@ -352,6 +352,46 @@ import PercolatorClient
         await daemon.stop()
     }
 
+    private static func createRootSession(_ client: DaemonClient, project: Project) async throws -> Session {
+        guard case let .session(session) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+            throw ProtocolError(code: .internalError, message: "expected session")
+        }
+        return session
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func layoutOperationsReachEveryClientAndSurviveARestart() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let first = try await Daemon(paths: paths, version: "test")
+        try await first.start()
+
+        let (alice, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        let (bob, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        var bobEvents = bob.events.makeAsyncIterator()
+        guard case let .project(project) = try await alice.request(.projectAdd(ProjectAddParams(path: repo.path))) else { Issue.record("expected project"); return }
+        let session = try await Self.createRootSession(alice, project: project)
+        _ = await bobEvents.next() // project.upserted
+        _ = await bobEvents.next() // session.upserted
+
+        let updated = try await alice.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)
+        #expect(updated.layout?.main.last == .diff)
+        guard case let .sessionUpserted(seen)? = await bobEvents.next()?.event else { Issue.record("expected session.upserted"); return }
+        #expect(seen.layout == updated.layout)
+
+        await alice.close()
+        await bob.close()
+        await first.stop()
+        let second = try await Daemon(paths: paths, version: "test")
+        try await second.start()
+        defer { await second.stop() }
+        let (carol, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await carol.close() } }
+        #expect(welcome.snapshot.sessions.first?.layout == updated.layout)
+    }
+
     @Test func startupErrorsReadAsSentencesNotEnumDumps() {
         #expect(DaemonError.startupMessage(for: DaemonError.alreadyRunning(lockPath: "/x/daemon.lock")) == "already running (lock held: /x/daemon.lock)")
         #expect(DaemonError.startupMessage(for: ProtocolError(code: .internalError, message: "boom")) == "failed to start: boom")

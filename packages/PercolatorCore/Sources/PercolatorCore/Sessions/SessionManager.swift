@@ -196,6 +196,13 @@ public actor SessionManager {
         return ProtocolError(code: .sessionBusy, message: "\(name) is busy with another operation")
     }
 
+    public func applyLayout(_ params: LayoutApplyParams) async throws -> Session {
+        guard await store.session(params.sessionID) != nil else {
+            throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
+        return try await store.applyLayout(params.op, to: params.sessionID)
+    }
+
     public func archiveSession(_ params: SessionArchiveParams) async throws -> Session {
         guard let session = await store.session(params.sessionID),
               let project = await store.project(session.projectID) else {

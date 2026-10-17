@@ -1,0 +1,80 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+@Suite struct LayoutEngineTests {
+    static let host = HostID(rawValue: "h")
+    static let agent = AgentID(host: host, local: "a")
+    static let t1 = TerminalID(host: host, local: "t1")
+    static let t2 = TerminalID(host: host, local: "t2")
+    static let ghost = TerminalID(host: host, local: "ghost")
+
+    static func session() -> Session {
+        Session(
+            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n", workspace: .root, status: .idle,
+            agents: [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])],
+            terminals: [t1, t2].map { TerminalInfo(id: $0, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0)) },
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+    }
+
+    static func layout() -> SessionLayout { SessionLayout.default(for: session()) }
+
+    private func code(_ op: LayoutOp, on layout: SessionLayout = LayoutEngineTests.layout()) -> ProtocolError.Code? {
+        do { _ = try LayoutEngine.apply(op, to: layout, in: Self.session()); return nil } catch let error as ProtocolError { return error.code } catch { return .internalError }
+    }
+
+    @Test func opensADiffTabAtTheEndOfMain() throws {
+        let result = try LayoutEngine.apply(.openTab(.diff, in: .main, at: nil), to: Self.layout(), in: Self.session())
+        #expect(result.main == [.agent(Self.agent), .diff])
+    }
+
+    @Test func opensATabAtAnIndexClampedToTheList() throws {
+        let first = try LayoutEngine.apply(.openTab(.diff, in: .main, at: 0), to: Self.layout(), in: Self.session())
+        #expect(first.main == [.diff, .agent(Self.agent)])
+        let last = try LayoutEngine.apply(.openTab(.diff, in: .main, at: 99), to: Self.layout(), in: Self.session())
+        #expect(last.main == [.agent(Self.agent), .diff])
+        let negative = try LayoutEngine.apply(.openTab(.diff, in: .main, at: -3), to: Self.layout(), in: Self.session())
+        #expect(negative.main == [.diff, .agent(Self.agent)])
+    }
+
+    @Test func openingAnOpenTabMovesItInsteadOfDuplicatingIt() throws {
+        let result = try LayoutEngine.apply(.openTab(.terminal(Self.t1), in: .side, at: nil), to: Self.layout(), in: Self.session())
+        #expect(result.side == [.terminal(Self.t1)])
+        #expect(result.bottom == [.terminal(Self.t2)])
+    }
+
+    @Test func refusesToOpenASurfaceTheSessionDoesNotHave() {
+        #expect(code(.openTab(.terminal(Self.ghost), in: .bottom, at: nil)) == .notFound)
+        #expect(code(.openTab(.agent(AgentID(host: Self.host, local: "ghost")), in: .main, at: nil)) == .notFound)
+        #expect(code(.openTab(.unknown(kind: "simulator", id: nil), in: .side, at: nil)) == .invalidRequest)
+    }
+
+    @Test func closingATabRemovesItAndIsANoOpWhenAbsent() throws {
+        let closed = try LayoutEngine.apply(.closeTab(.terminal(Self.t1)), to: Self.layout(), in: Self.session())
+        #expect(closed.bottom == [.terminal(Self.t2)])
+        #expect(try LayoutEngine.apply(.closeTab(.diff), to: Self.layout(), in: Self.session()) == Self.layout())
+    }
+
+    @Test func movingATabNeedsItToBeOpen() throws {
+        let moved = try LayoutEngine.apply(.moveTab(.terminal(Self.t2), to: .bottom, at: 0), to: Self.layout(), in: Self.session())
+        #expect(moved.bottom == [.terminal(Self.t2), .terminal(Self.t1)])
+        #expect(code(.moveTab(.diff, to: .side, at: nil)) == .notFound)
+    }
+
+    @Test func fractionsAreClampedAndMainHasNone() throws {
+        let low = try LayoutEngine.apply(.setFraction(.bottom, 0.0), to: Self.layout(), in: Self.session())
+        #expect(low.bottomFraction == SessionLayout.fractionRange.lowerBound)
+        let high = try LayoutEngine.apply(.setFraction(.side, 5), to: Self.layout(), in: Self.session())
+        #expect(high.sideFraction == SessionLayout.fractionRange.upperBound)
+        #expect(code(.setFraction(.main, 0.5)) == .invalidRequest)
+        #expect(code(.setFraction(.bottom, .nan)) == .invalidRequest)
+    }
+
+    @Test func collapsingTogglesTheFlagAndMainCannotCollapse() throws {
+        let result = try LayoutEngine.apply(.setCollapsed(.side, false), to: Self.layout(), in: Self.session())
+        #expect(!result.sideCollapsed)
+        #expect(code(.setCollapsed(.main, true)) == .invalidRequest)
+    }
+}

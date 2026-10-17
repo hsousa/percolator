@@ -54,6 +54,72 @@ import PercolatorProtocol
         #expect(state.snapshot.sessions == [updated])
     }
 
+    @Test func aStoredLayoutIsReconciledWhenTheSessionChanges() async throws {
+        let (temp, _, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let t1 = TerminalID(host: Self.host, local: "t1")
+        let t2 = TerminalID(host: Self.host, local: "t2")
+        let info1 = TerminalInfo(id: t1, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
+        let info2 = TerminalInfo(id: t2, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
+        var session = makeSession("a", project: project.id, at: 1)
+        session.terminals = [info1]
+        session.layout = SessionLayout(bottom: [.terminal(t1)])
+        try await store.insert(session)
+        let updated = try await store.updateSession(session.id) { $0.terminals = [info2] }
+        #expect(updated.layout?.bottom == [.terminal(t2)])
+    }
+
+    @Test func aSessionWithoutALayoutStaysWithoutOne() async throws {
+        let (temp, _, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        let updated = try await store.updateSession(session.id) { $0.status = .archived }
+        #expect(updated.layout == nil)
+    }
+
+    @Test func applyLayoutStartsFromTheDefaultPersistsAndPublishes() async throws {
+        let (temp, paths, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let agent = AgentID(host: Self.host, local: "ag")
+        var session = makeSession("a", project: project.id, at: 1)
+        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        try await store.insert(session)
+        let events = hub.subscribe()
+        let updated = try await store.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)
+        #expect(updated.layout?.main == [.agent(agent), .diff])
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.session(session.id)?.layout == updated.layout)
+
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next()?.event == .sessionUpserted(updated))
+        #expect(await hub.lastSeq == 3)
+    }
+
+    @Test func applyLayoutPropagatesEngineErrors() async throws {
+        let (temp, _, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        let seq = hub.lastSeq
+        let ghost = TerminalID(host: Self.host, local: "ghost")
+        await #expect(throws: ProtocolError.self) {
+            try await store.applyLayout(.openTab(.terminal(ghost), in: .bottom, at: nil), to: session.id)
+        }
+        #expect(hub.lastSeq == seq)
+        #expect(await store.session(session.id)?.layout == nil)
+    }
+
     @Test func addingAKnownPathReturnsTheExistingProject() async throws {
         let (temp, _, hub, store) = try makeStore()
         defer { temp.remove() }

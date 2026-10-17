@@ -208,6 +208,19 @@ public actor StateStore {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
         var updated = current
         mutate(&updated)
+        if let layout = updated.layout { updated.layout = layout.reconciled(from: current, to: updated) }
+        guard updated != current else { return current }
+        try save(updated)
+        hub.publish(.sessionUpserted(updated))
+        return updated
+    }
+
+    /// Applies one layout operation on top of the session's effective layout, then persists and publishes the session.
+    @discardableResult
+    public func applyLayout(_ op: LayoutOp, to id: SessionID) throws -> Session {
+        guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
+        var updated = current
+        updated.layout = try LayoutEngine.apply(op, to: current.effectiveLayout, in: current)
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.sessionUpserted(updated))

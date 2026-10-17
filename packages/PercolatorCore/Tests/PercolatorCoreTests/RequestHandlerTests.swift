@@ -37,6 +37,29 @@ import PercolatorProtocol
         #expect(error.code == .notFound)
     }
 
+    @Test func layoutApplyReturnsTheUpdatedSession() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
+              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+            Issue.record("expected project and session"); return
+        }
+        guard case let .session(updated) = await h.handle(.layoutApply(LayoutApplyParams(sessionID: session.id, op: .openTab(.diff, in: .main, at: nil)))) else {
+            Issue.record("expected session"); return
+        }
+        #expect(updated.layout?.main.last == .diff)
+    }
+
+    @Test func layoutApplyForAnUnknownSessionIsNotFound() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let missing = SessionID(host: ManagerFixture.host, local: "nope")
+        let response = await handler(f).handle(.layoutApply(LayoutApplyParams(sessionID: missing, op: .closeTab(.diff))))
+        guard case let .failure(error) = response else { Issue.record("expected failure"); return }
+        #expect(error.code == .notFound)
+    }
+
     @Test func routesProjectAndSessionRequests() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

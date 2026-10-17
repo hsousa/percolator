@@ -58,7 +58,19 @@ public struct WorktreeService: Sendable {
         try await git.run(["branch", force ? "-D" : "-d", "--end-of-options", branch], in: repository)
     }
 
-    /// True when `branch` is fully merged into the repository's current HEAD.
+    /// True when the local branch `branch` exists (it may have been deleted outside Percolator).
+    public func branchExists(repository: URL, branch: String) async throws -> Bool {
+        do {
+            try await git.run(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: repository)
+            return true
+        } catch let error as GitError where error.status == 1 {
+            return false
+        }
+    }
+
+    /// True when `branch` is fully merged into the repository's current HEAD. Deliberately stricter than `git branch -d`,
+    /// which also accepts a branch merged into its upstream: spec deviation, so archive refuses a branch that is only
+    /// merged remotely until the person updates the base branch (or force-archives).
     public func isBranchMerged(repository: URL, branch: String) async throws -> Bool {
         let output = try await git.run(["branch", "--list", "--merged", "HEAD", "--end-of-options", branch], in: repository)
         return !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

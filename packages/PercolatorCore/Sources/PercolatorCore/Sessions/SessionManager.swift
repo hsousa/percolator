@@ -12,6 +12,8 @@ public actor SessionManager {
     private let hostID: HostID
     private let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
+    /// Test seam: runs after archive stopped the agents and halted the terminals, before the final dirty recheck.
+    private var afterStop: (@Sendable () async -> Void)?
 
     init(
         store: StateStore,
@@ -115,8 +117,23 @@ public actor SessionManager {
             createdAt: timestamp,
             lastActivityAt: timestamp
         )
-        try await store.insert(session)
+        do {
+            try await store.insert(session)
+        } catch {
+            // Don't leave a worktree and branch behind that no session knows about.
+            if case let .worktree(path, branch?, _, true) = workspace {
+                await removeOrphanedWorktree(repository: projectURL, path: URL(fileURLWithPath: path, isDirectory: true), branch: branch)
+            }
+            throw error
+        }
         return session
+    }
+
+    /// Best effort: the caller is already failing, and a leftover worktree is no worse than before.
+    private func removeOrphanedWorktree(repository: URL, path: URL, branch: String) async {
+        try? await worktrees.remove(repository: repository, path: path, force: true)
+        try? await worktrees.prune(repository: repository)
+        try? await worktrees.deleteBranch(repository: repository, branch: branch, force: true)
     }
 
     /// Claims `id` for one operation; a concurrent one gets `sessionBusy`. Pair with `endOperation(on:)` in a `defer`.
@@ -149,42 +166,70 @@ public actor SessionManager {
         if params.removeWorktree, case let .worktree(path, branch?, _, owned) = session.workspace, owned {
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
+            // Another live session working in this worktree (it adopted it) would lose its workspace; not even `force` overrides that.
+            let target = worktree.canonicalized.path
+            let sharing = await store.snapshot.sessions.first { other in
+                guard other.id != session.id, other.projectID == session.projectID, other.status != .archived,
+                      case let .worktree(otherPath, _, _, _) = other.workspace else { return false }
+                return URL(fileURLWithPath: otherPath, isDirectory: true).canonicalized.path == target
+            }
+            if let sharing {
+                throw ProtocolError(
+                    code: .invalidRequest,
+                    message: "\(sharing.name) is also working in \(session.name)'s worktree; archive it first or keep the worktree."
+                )
+            }
             try await mappingGitErrors {
+                // A branch deleted outside Percolator is already gone: nothing to check as merged, nothing to delete.
+                let branchExists = try await worktrees.branchExists(repository: repository, branch: branch)
                 // Read-only refusals first, with the agents untouched: a refused archive must not kill anything,
                 // and a failure must not leave the worktree removed but the session un-archived.
                 if !params.force {
-                    if try await worktrees.isBranchMerged(repository: repository, branch: branch) == false {
+                    if branchExists, try await worktrees.isBranchMerged(repository: repository, branch: branch) == false {
                         throw ProtocolError(code: .workspaceDirty, message: "\(session.name)'s branch \(branch) has unmerged commits")
                     }
                     if FileManager.default.fileExists(atPath: path), try await worktrees.hasUncommittedChanges(worktree) {
                         throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
                     }
                 }
-                // Nothing may keep editing the workspace while it is removed. Idle agents lose nothing here.
+                // Nothing may keep editing the workspace while it is removed. Idle agents lose nothing here. The terminals'
+                // processes are killed but stay listed (as exited, scrollback kept) until the archive commits below.
                 await agents.stop(agentIDs)
-                await stopTerminals(of: session.id)
+                await haltTerminals(of: session.id)
+                await afterStop?()
                 if FileManager.default.fileExists(atPath: path) {
                     // An idle Claude's background shell may have written since the check above. If so the agents are
-                    // already stopped (acceptable: they resume on the next prompt) and the terminals are killed (their shells and
-                    // running commands are lost), but nothing has been removed.
+                    // already stopped (acceptable: they resume on the next prompt) and the terminal shells are dead
+                    // (their running commands are lost, their scrollback and listing are kept), but nothing has been removed.
                     if !params.force, try await worktrees.hasUncommittedChanges(worktree) {
                         throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
                     }
                     try await worktrees.remove(repository: repository, path: worktree, force: params.force)
                 }
                 try await worktrees.prune(repository: repository)
-                try await worktrees.deleteBranch(repository: repository, branch: branch, force: params.force)
+                if branchExists {
+                    try await worktrees.deleteBranch(repository: repository, branch: branch, force: params.force)
+                }
             }
         } else {
             await agents.stop(agentIDs)
-            await stopTerminals(of: session.id)
         }
         let timestamp = now()
         // Re-read inside the store: the git work above awaited, so `session` may be stale.
-        return try await store.updateSession(session.id) {
+        let archived = try await store.updateSession(session.id) {
             $0.status = .archived
             $0.lastActivityAt = timestamp
         }
+        // Only now that the archive is committed do the terminals go: a refusal or failure above leaves them listed.
+        await stopTerminals(of: session.id)
+        return try await store.updateSession(archived.id) { _ in }
+    }
+
+    /// Kills the session's terminal processes but keeps them listed (exited), so a refused archive loses no more than the
+    /// running shells. Same guard reasoning as `stopTerminals`.
+    private func haltTerminals(of id: SessionID) async {
+        guard let current = await store.session(id) else { return }
+        await terminals.halt(current.terminals.map(\.id))
     }
 
     /// Kills the session's terminals (running or not). Reads the list now, under the operation guard: `open` takes the same
@@ -193,6 +238,8 @@ public actor SessionManager {
         guard let current = await store.session(id) else { return }
         await terminals.stop(current.terminals.map(\.id))
     }
+
+    func setAfterStopForTesting(_ hook: (@Sendable () async -> Void)?) { afterStop = hook }
 
     /// Starts a turn on `params.agentID`. Returns once Claude has the prompt; progress arrives as events.
     public func prompt(_ params: AgentPromptParams) async throws {

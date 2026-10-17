@@ -221,7 +221,8 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         }
         // The subscriber was told, and the terminals are gone for new requests.
         await reader.drain()
-        #expect(reader.ended == .closed)
+        // With a worktree to remove the shells are killed first (the stream ends `exited`), then the archive removes them.
+        #expect(reader.ended == (removeWorktree ? .exited : .closed))
         await #expect(throws: ProtocolError.self) { try await client.closeTerminal(two.id) }
         await client.close()
     }

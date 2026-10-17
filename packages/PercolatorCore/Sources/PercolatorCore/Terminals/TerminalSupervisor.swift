@@ -267,6 +267,23 @@ actor TerminalSupervisor: TerminalAttaching {
         }
     }
 
+    /// Kills these terminals' processes but leaves them listed: the watcher records each exit as usual (`exited`, scrollback
+    /// kept) and clients see the stream end. Archive uses it to quiesce a workspace before it knows the archive will go
+    /// through; `stop` removes the terminals once it has.
+    func halt(_ ids: [TerminalID]) async {
+        // Synchronously, before anything suspends: a restore that hasn't started these yet must skip them.
+        for id in ids where entries[id] == nil { pendingRestore.remove(id) }
+        let live = ids.compactMap { entries[$0] }.filter { !$0.closing }
+        await withTaskGroup(of: Void.self) { group in
+            for entry in live {
+                group.addTask {
+                    await entry.process?.terminate()
+                    await entry.watcher?.value
+                }
+            }
+        }
+    }
+
     /// Marks the entry closing (synchronously, so the watcher records nothing), removes it from its session, kills its
     /// process group, and drops the channel. A persistence failure is rethrown only after the process is gone.
     private func teardown(_ id: TerminalID) async throws {

@@ -277,4 +277,100 @@ import PercolatorProtocol
         let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
         #expect(archived.status == .archived)
     }
+
+    @Test func archivingWithTheBranchAlreadyDeletedSucceeds() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        guard case let .worktree(path, branch?, _, _) = session.workspace else { Issue.record("expected worktree"); return }
+        // Someone removed the worktree and its branch with plain git.
+        try await Git().run(["worktree", "remove", "--force", path], in: f.repo)
+        try await Git().run(["branch", "-D", branch], in: f.repo)
+
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
+        #expect(archived.status == .archived)
+        #expect(FileManager.default.fileExists(atPath: path) == false)
+    }
+
+    @Test func forceArchivingWithTheBranchAlreadyDeletedStillRemovesTheWorktree() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        guard case let .worktree(path, branch?, _, _) = session.workspace else { Issue.record("expected worktree"); return }
+        // Someone removed the worktree and its branch with plain git.
+        try await Git().run(["worktree", "remove", "--force", path], in: f.repo)
+        try await Git().run(["branch", "-D", branch], in: f.repo)
+
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: true))
+        #expect(archived.status == .archived)
+        #expect(FileManager.default.fileExists(atPath: path) == false)
+    }
+
+    @Test func archiveRefusesToRemoveAWorktreeAnotherSessionIsUsing() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let owner = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "owner", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        guard case let .worktree(path, _, _, _) = owner.workspace else { Issue.record("expected worktree"); return }
+        let adopter = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "adopter", workspace: .existingWorktree(path: path)))
+
+        for force in [false, true] {
+            await #expect(throws: ProtocolError.self) {
+                try await f.manager.archiveSession(SessionArchiveParams(sessionID: owner.id, removeWorktree: true, force: force))
+            }
+        }
+        #expect(FileManager.default.fileExists(atPath: path))
+        #expect(await f.store.session(owner.id)?.status != .archived)
+
+        // Once the adopter is gone the owner can go, worktree and all.
+        _ = try await f.manager.archiveSession(SessionArchiveParams(sessionID: adopter.id, removeWorktree: false, force: false))
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: owner.id, removeWorktree: true, force: false))
+        #expect(archived.status == .archived)
+        #expect(FileManager.default.fileExists(atPath: path) == false)
+    }
+
+    @Test func aFailedSaveRollsTheNewWorktreeAndBranchBack() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let directory = f.paths.projectDirectory(project.id)
+        #expect(chmod(directory.path, 0o500) == 0)
+        defer { chmod(directory.path, 0o700) }
+
+        await #expect(throws: (any Error).self) {
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "orphan", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        }
+        #expect(FileManager.default.fileExists(atPath: f.paths.worktreesRoot.appending(path: "snout/orphan").path) == false)
+        #expect(try await Git().run(["branch", "--list", "orphan"], in: f.repo).isEmpty)
+        #expect(try await Git().run(["worktree", "list", "--porcelain"], in: f.repo).contains("orphan") == false)
+        #expect(await f.store.snapshot.sessions.isEmpty)
+    }
+
+    @Test func aRefusedArchiveAfterTheTerminalStopLeavesTheTerminalsListed() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "late", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
+        let terminal = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
+        // Dirty the tree after the terminals were stopped, before the final recheck.
+        await f.manager.setAfterStopForTesting { try? "late\n".write(toFile: path + "/late.txt", atomically: true, encoding: .utf8) }
+
+        await #expect(throws: ProtocolError(code: .workspaceDirty, message: "late has uncommitted changes")) {
+            try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
+        }
+        let stored = try #require(await f.store.session(session.id))
+        #expect(stored.status != .archived)
+        #expect(stored.terminals.map(\.id) == [terminal.id])
+        #expect(FileManager.default.fileExists(atPath: path))
+
+        // Archiving for real clears them once it commits.
+        await f.manager.setAfterStopForTesting(nil)
+        try FileManager.default.removeItem(atPath: path + "/late.txt")
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
+        #expect(archived.status == .archived)
+        #expect(archived.terminals.isEmpty)
+    }
 }

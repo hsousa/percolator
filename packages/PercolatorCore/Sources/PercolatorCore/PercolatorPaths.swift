@@ -1,7 +1,8 @@
 import Foundation
 import PercolatorProtocol
 
-/// Everything Percolator stores on disk lives under `root` (`~/.percolator`, or `$PERCOLATOR_HOME`).
+/// Everything Percolator stores on disk lives under `root`: `~/.percolator` (`~/.percolator-dev` in a Debug build), or
+/// `$PERCOLATOR_HOME` (see `PercolatorHome`).
 public struct PercolatorPaths: Sendable, Equatable {
     public let root: URL
 
@@ -10,11 +11,7 @@ public struct PercolatorPaths: Sendable, Equatable {
     }
 
     public static func `default`(environment: [String: String] = ProcessInfo.processInfo.environment) -> PercolatorPaths {
-        if let override = environment["PERCOLATOR_HOME"], !override.isEmpty {
-            return PercolatorPaths(root: URL(fileURLWithPath: override, isDirectory: true))
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return PercolatorPaths(root: home.appending(path: ".percolator", directoryHint: .isDirectory))
+        PercolatorPaths(root: PercolatorHome.root(environment: environment))
     }
 
     /// `sockaddr_un.sun_path` holds 104 bytes including the terminating NUL.

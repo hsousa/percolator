@@ -12,8 +12,10 @@ Percolator (codename) is a personal, native agentic IDE: a per-Mac daemon (`perc
 scripts/test.sh 2>&1 | xcsift -f toon -E                      # all packages
 scripts/test.sh PercolatorCore 2>&1 | xcsift -f toon -E           # one package
 scripts/test.sh PercolatorCore --filter Config 2>&1 | xcsift -f toon -E
-swift run --package-path packages/PercolatorCore percolatord          # run the daemon (PERCOLATOR_HOME overrides ~/.percolator)
+swift run --package-path packages/PercolatorCore percolatord          # run the daemon (debug: ~/.percolator-dev; release: ~/.percolator; PERCOLATOR_HOME overrides both)
 ```
+
+Debug and Release never share state: a Debug build (`swift run`, `swift test`, the Debug app) keeps its socket, lock, state and worktrees in `~/.percolator-dev`, a Release build in `~/.percolator` (`PercolatorHome` in PercolatorProtocol, so the daemon and its clients agree). The Mac app's XcodeGen Debug/Release configs (separate bundle ID, LaunchAgent label and embedded daemon, #41) build on this.
 
 ## Layout
 

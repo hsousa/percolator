@@ -11,9 +11,10 @@ import PercolatorProtocol
         #expect(paths.configFile.path == "/tmp/custom-percolator/config.json")
     }
 
-    @Test func defaultPathsFallBackToHomeDotPercolator() {
+    @Test func defaultPathsFallBackToHomeDotPercolatorDev() {
+        // Tests run a Debug build, which keeps its files apart from a stable install's `~/.percolator`.
         let paths = PercolatorPaths.default(environment: [:])
-        #expect(paths.root.lastPathComponent == ".percolator")
+        #expect(paths.root.lastPathComponent == ".percolator-dev")
     }
 
     @Test func projectDirectoryUsesLocalID() {

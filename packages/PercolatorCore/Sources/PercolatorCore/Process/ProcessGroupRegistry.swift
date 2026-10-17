@@ -43,9 +43,9 @@ final class ProcessGroupRegistry: Sendable {
         }
     }
 
-    /// SIGKILLs every registered group that still has members and returns the ones signalled. The ledger is left as
-    /// it was on purpose: the groups may take a moment to die, and the next start's sweep only signals groups that
-    /// still have members.
+    /// SIGKILLs every registered group that still has members and returns the ones signalled. Afterwards the ledger is
+    /// rewritten with whatever is registered now (normally nothing), so a later start never probes ids of groups
+    /// killed here, which could have been reused by unrelated processes.
     /// `signal` is injectable for tests; it has `kill(2)`'s shape.
     @discardableResult
     func killAll(signal: (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) }) -> [pid_t] {
@@ -59,6 +59,7 @@ final class ProcessGroupRegistry: Sendable {
             guard signal(-group, 0) == 0 else { continue }
             if signal(-group, SIGKILL) == 0 { killed.append(group) }
         }
+        state.withLock { $0.ledger?.record($0.groups) }
         return killed
     }
 }

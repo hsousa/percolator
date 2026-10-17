@@ -88,6 +88,43 @@ import Testing
         #expect(rig.recorded() == [])
     }
 
+    @Test func anUnknownBootTimeNeverReapsAndEmptiesTheFile() throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        rig.ledger(bootTime: { 0 }).record([424_242])
+        let signals = Signals()
+        // Stored 0 vs current 0, and stored real vs current 0, and stored 0 vs current real: all unknown.
+        #expect(rig.ledger(bootTime: { 0 }).reapOrphans(signal: signals.send).isEmpty)
+        #expect(rig.recorded() == [])
+        rig.ledger(bootTime: { 5000 }).record([424_242])
+        #expect(rig.ledger(bootTime: { 0 }).reapOrphans(signal: signals.send).isEmpty)
+        rig.ledger(bootTime: { 0 }).record([424_242])
+        #expect(rig.ledger(bootTime: { 5000 }).reapOrphans(signal: signals.send).isEmpty)
+        #expect(signals.calls.withLock { $0 }.isEmpty)
+        #expect(rig.recorded() == [])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func killAllRewritesTheLedgerSoKilledGroupsAreNotListed() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let registry = ProcessGroupRegistry()
+        registry.observe(rig.ledger())
+        let process = try launchSleep(registry: registry, script: "exec sleep 60")
+        #expect(rig.recorded() == [process.pid])
+        #expect(registry.killAll() == [process.pid])
+        #expect(rig.recorded() == [])
+        #expect(await process.waitForExit() == .signaled(SIGKILL))
+    }
+
+    @Test func aCorruptFileIsEmptiedByReap() throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        try Data("{not json".utf8).write(to: rig.file)
+        _ = rig.ledger().reapOrphans()
+        #expect(rig.recorded() == [])
+    }
+
     @Test func currentBootTimeIsInThePastAndStable() {
         let boot = ProcessGroupLedger.currentBootTime()
         #expect(boot > 0)
@@ -143,6 +180,9 @@ import Testing
         #expect(Set(rig.recorded() ?? []) == [second.pid])
 
         registry.observe(nil)
+        // register/unregister are synchronous, so a sentinel proves the detached ledger isn't written.
+        registry.register(999_999)
+        registry.unregister(999_999)
         await second.terminate(grace: .seconds(5))
         #expect(Set(rig.recorded() ?? []) == [second.pid], "a detached ledger isn't written")
     }

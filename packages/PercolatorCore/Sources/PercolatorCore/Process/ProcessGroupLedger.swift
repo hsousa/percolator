@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import Synchronization
 
 /// The process groups the daemon owns, persisted so the next daemon can kill whatever a crash left behind.
@@ -15,6 +16,8 @@ public final class ProcessGroupLedger: Sendable {
         var groups: [Int32]
     }
 
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "process-groups")
+
     private let url: URL
     private let bootTime: @Sendable () -> Int
     private let io = Mutex(())
@@ -28,7 +31,8 @@ public final class ProcessGroupLedger: Sendable {
         self.bootTime = bootTime
     }
 
-    /// Seconds since the epoch at which the system booted (`sysctl kern.boottime`); 0 if it can't be read.
+    /// Seconds since the epoch at which the system booted (`sysctl kern.boottime`); 0 means unknown, and an unknown
+    /// boot time never matches: nothing is reaped (a reboot can't be ruled out).
     static func currentBootTime() -> Int {
         var value = timeval()
         var size = MemoryLayout<timeval>.size
@@ -48,9 +52,13 @@ public final class ProcessGroupLedger: Sendable {
     func reapOrphans(signal: (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) }) -> [pid_t] {
         io.withLock { _ in
             guard let data = try? Data(contentsOf: url) else { return [] }
-            guard let contents = try? JSONDecoder().decode(Contents.self, from: data) else { return [] }
+            guard let contents = try? JSONDecoder().decode(Contents.self, from: data) else {
+                write(groups: [])
+                return []
+            }
             var killed: [pid_t] = []
-            if contents.bootTime == bootTime() {
+            let now = bootTime()
+            if now != 0, contents.bootTime != 0, contents.bootTime == now {
                 for group in contents.groups where group > 1 {
                     guard signal(-group, 0) == 0 else { continue }
                     if signal(-group, SIGKILL) == 0 { killed.append(group) }
@@ -64,7 +72,9 @@ public final class ProcessGroupLedger: Sendable {
     private func write(groups: [pid_t]) {
         guard let data = try? JSONEncoder().encode(Contents(bootTime: bootTime(), groups: groups)) else { return }
         // Best effort: a failed write only costs the next daemon an orphan sweep it could have made.
-        try? data.write(to: url, options: .atomic)
+        do { try data.write(to: url, options: .atomic) } catch {
+            Self.logger.warning("process-group ledger write failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }
 

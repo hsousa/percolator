@@ -50,4 +50,12 @@ final class SceneModel {
     func selectedSession(in store: DaemonStore) -> Session? {
         selectedSessionID.flatMap { store.session($0) }
     }
+
+    /// Selects the next (`+1`) or previous (`-1`) tab in the main region, wrapping around.
+    func cycleMainTab(_ step: Int, in session: Session) {
+        let tabs = session.effectiveLayout.main
+        guard !tabs.isEmpty else { return }
+        let current = state.selection(in: session).main.flatMap { tabs.firstIndex(of: $0) } ?? 0
+        state.select(tabs[(current + step + tabs.count) % tabs.count], in: session)
+    }
 }

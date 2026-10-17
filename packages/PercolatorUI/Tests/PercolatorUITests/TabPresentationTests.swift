@@ -1,0 +1,50 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+@Suite struct TabPresentationTests {
+    static let host = HostID(rawValue: "h")
+    static let terminal = TerminalID(host: host, local: "t")
+    static func session(terminalState: TerminalState = .running) -> Session {
+        Session(
+            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n",
+            workspace: .root, status: .idle,
+            agents: [Agent(id: AgentID(host: host, local: "a"), claudeSessionID: nil, previousClaudeSessionIDs: [])],
+            terminals: [
+                TerminalInfo(
+                    id: terminal, name: "build", command: "make", cwd: "/", state: terminalState,
+                    createdAt: Date(timeIntervalSince1970: 0)
+                )
+            ],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+    }
+
+    @Test func eachKnownSurfaceHasATitleAndSymbol() {
+        let session = Self.session()
+        #expect(TabPresentation(surface: .agent(session.agents[0].id), session: session).title == "Agent")
+        #expect(TabPresentation(surface: .diff, session: session).title == "Diff")
+        let terminal = TabPresentation(surface: .terminal(Self.terminal), session: session)
+        #expect(terminal.title == "build")
+        #expect(terminal.symbol == "apple.terminal")
+        #expect(!terminal.isExited)
+    }
+
+    @Test func anExitedTerminalIsFlagged() {
+        let session = Self.session(terminalState: .exited)
+        #expect(TabPresentation(surface: .terminal(Self.terminal), session: session).isExited)
+    }
+
+    @Test func aTerminalTheSessionNoLongerHasStillGetsATitle() {
+        let session = Self.session()
+        let ghost = TerminalID(host: Self.host, local: "ghost")
+        #expect(TabPresentation(surface: .terminal(ghost), session: session).title == "Terminal")
+    }
+
+    @Test func anUnknownKindShowsItsName() {
+        let presentation = TabPresentation(surface: .unknown(kind: "simulator", id: nil), session: Self.session())
+        #expect(presentation.title == "simulator")
+        #expect(presentation.symbol == "questionmark.square.dashed")
+    }
+}

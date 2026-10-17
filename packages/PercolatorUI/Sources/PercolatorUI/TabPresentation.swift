@@ -1,0 +1,31 @@
+import Foundation
+import PercolatorProtocol
+
+/// A tab's title and symbol, derived from the surface and its session. Pure, so naming is tested.
+public struct TabPresentation: Equatable, Sendable {
+    public let title: String
+    public let symbol: String
+    public let isExited: Bool
+
+    public init(surface: Surface, session: Session) {
+        switch surface {
+        case .agent:
+            title = String(localized: "Agent", bundle: #bundle)
+            symbol = "sparkles"
+            isExited = false
+        case .diff:
+            title = String(localized: "Diff", bundle: #bundle)
+            symbol = "plusminus"
+            isExited = false
+        case .terminal(let id):
+            let info = session.terminals.first { $0.id == id }
+            title = info?.name ?? String(localized: "Terminal", bundle: #bundle)
+            symbol = "apple.terminal"
+            isExited = info?.state == .exited
+        case .unknown(let kind, _):
+            title = kind
+            symbol = "questionmark.square.dashed"
+            isExited = false
+        }
+    }
+}

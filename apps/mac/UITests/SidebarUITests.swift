@@ -10,8 +10,8 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-feature").exists)
 
         element("session-row-feature").click()
-        XCTAssertTrue(element("detail-title").waitForExistence(timeout: 5))
-        XCTAssertEqual(element("detail-title").label, "feature")
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        waitForWindowTitle("feature")
     }
 
     @MainActor func testCreatingASessionFromTheProjectHeaderAddsAndSelectsIt() async throws {
@@ -27,7 +27,7 @@ final class SidebarUITests: PercolatorUITestCase {
         element("new-session-create").click()
 
         XCTAssertTrue(element("session-row-scratch").waitForExistence(timeout: 20))
-        XCTAssertEqual(element("detail-title").label, "scratch")
+        waitForWindowTitle("scratch")
     }
 
     @MainActor func testTheSidebarFilterNarrowsTheList() async throws {
@@ -41,5 +41,13 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-feature").exists)
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element("session-row-main"))
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed)
+    }
+
+    /// The detail's navigation title leads the window title (the project follows as the subtitle).
+    private func waitForWindowTitle(_ title: String) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "title BEGINSWITH %@", title), object: app.windows.firstMatch
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 10), .completed)
     }
 }

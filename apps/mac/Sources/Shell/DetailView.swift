@@ -11,11 +11,7 @@ struct DetailView: View {
             selected: scene.selectedSessionID, found: session != nil, connection: app.store.connection
         )
         if let session, detail == .session {
-            Text(session.name)
-                .font(.title)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(session.name)
-                .accessibilityIdentifier("detail-title")
+            SessionWorkspaceView(session: session, scene: scene)
         } else if detail == .notFound {
             ContentUnavailableView(
                 "Session Not Found", systemImage: "questionmark.folder",

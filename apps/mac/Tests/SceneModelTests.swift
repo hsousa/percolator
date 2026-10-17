@@ -78,4 +78,18 @@ import Testing
         #expect(text == "Git failed. (boom)")
         #expect(!UserMessage.text(for: ClientError.connectionClosed).contains("connectionClosed"))
     }
+
+    @Test func cyclingMainTabsWrapsAroundBothWays() {
+        let host = Self.host
+        var session = Self.session
+        let agent = Surface.agent(AgentID(host: host, local: "a"))
+        session.layout = SessionLayout(main: [agent, .diff])
+        let model = SceneModel()
+        model.cycleMainTab(1, in: session)
+        #expect(model.state.selection(in: session).main == .diff)
+        model.cycleMainTab(1, in: session)
+        #expect(model.state.selection(in: session).main == agent)
+        model.cycleMainTab(-1, in: session)
+        #expect(model.state.selection(in: session).main == .diff)
+    }
 }

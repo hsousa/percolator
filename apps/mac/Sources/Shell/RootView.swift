@@ -92,10 +92,13 @@ private struct SceneSideEffects: View {
                     Task { await app.trust.refresh(project) }
                 }
             }
-            .onChange(of: appearsActive) { _, active in if active { Task { await app.trust.refreshAll() } } }
+            .onChange(of: appearsActive) { _, active in
+                guard active else { return }
+                Task { await app.trust.refreshAll() }
+                app.refreshLaunchState()
+                consumePendingSelection()
+            }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
-            .onChange(of: appearsActive) { consumePendingSelection() }
-            .onChange(of: appearsActive) { _, active in if active { app.refreshLaunchState() } }
     }
 
     private func consumePendingSelection() {

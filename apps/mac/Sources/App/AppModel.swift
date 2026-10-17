@@ -14,7 +14,7 @@ final class AppModel {
     let trust: TrustCenter
     /// nil under `-SkipDaemonRegistration`.
     let launcher: DaemonLauncher?
-    private(set) var launchState: DaemonLauncher.State?
+    var launchState: DaemonLauncher.State? { launcher?.state }
 
     init(options: LaunchOptions = LaunchOptions()) {
         self.options = options
@@ -28,13 +28,14 @@ final class AppModel {
     }
 
     func start() {
-        refreshLaunchState()
+        launcher?.ensureRegistered()
         store.start()
     }
 
-    /// Registers the agent if needed; also run when the app becomes active, so approving in System Settings shows.
+    /// Re-reads the agent's status when the app becomes active, so approving in System Settings shows. Never
+    /// registers: a person who turned the agent off in Login Items keeps it off.
     func refreshLaunchState() {
-        launchState = launcher?.ensureRegistered()
+        launcher?.refreshStatus()
     }
 
     /// A session the menu bar extra asked to show; the active window takes it.

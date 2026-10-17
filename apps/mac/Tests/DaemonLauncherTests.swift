@@ -6,6 +6,7 @@ import Testing
     final class FakeService: ServiceRegistration {
         var status: SMAppService.Status
         var registerError: (any Error)?
+        var unregisterError: (any Error)?
         private(set) var registerCalls = 0
         private(set) var unregisterCalls = 0
 
@@ -19,6 +20,7 @@ import Testing
 
         func unregister() async throws {
             unregisterCalls += 1
+            if let unregisterError { throw unregisterError }
             status = .notRegistered
         }
     }
@@ -58,5 +60,65 @@ import Testing
         #expect(service.unregisterCalls == 1)
         #expect(service.registerCalls == 1)
         #expect(service.status == .enabled)
+    }
+
+    @Test func restartReportsAFailedUnregister() async {
+        let service = FakeService(.enabled)
+        service.unregisterError = Boom()
+        let launcher = DaemonLauncher(service: service)
+        await launcher.restart()
+        guard case .failed? = launcher.state else {
+            Issue.record("expected .failed, got \(String(describing: launcher.state))")
+            return
+        }
+    }
+
+    @Test func restartReportsAFailedRegister() async {
+        let service = FakeService(.enabled)
+        service.registerError = Boom()
+        let launcher = DaemonLauncher(service: service)
+        await launcher.restart()
+        guard case .failed? = launcher.state else {
+            Issue.record("expected .failed, got \(String(describing: launcher.state))")
+            return
+        }
+    }
+
+    @Test func restartRefreshesTheStateOnSuccess() async {
+        let launcher = DaemonLauncher(service: FakeService(.enabled))
+        await launcher.restart()
+        #expect(launcher.state == .enabled)
+    }
+
+    @Test func refreshingAUserDisabledAgentNeverRegistersIt() {
+        let service = FakeService(.notRegistered)
+        let launcher = DaemonLauncher(service: service)
+        launcher.refreshStatus()
+        #expect(service.registerCalls == 0)
+        guard case .failed? = launcher.state else {
+            Issue.record("expected .failed, got \(String(describing: launcher.state))")
+            return
+        }
+    }
+
+    @Test func refreshingPicksUpApprovalWithoutRegistering() {
+        let service = FakeService(.requiresApproval)
+        let launcher = DaemonLauncher(service: service)
+        launcher.refreshStatus()
+        #expect(launcher.state == .requiresApproval)
+        service.status = .enabled
+        launcher.refreshStatus()
+        #expect(launcher.state == .enabled)
+        #expect(service.registerCalls == 0)
+    }
+
+    @Test func aMissingPlistIsReportedSpecifically() {
+        let launcher = DaemonLauncher(service: FakeService(.notFound))
+        _ = launcher.ensureRegistered()
+        guard case .failed(let message)? = launcher.state else {
+            Issue.record("expected .failed")
+            return
+        }
+        #expect(message.contains("missing"))
     }
 }

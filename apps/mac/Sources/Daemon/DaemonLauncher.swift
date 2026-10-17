@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import ServiceManagement
 
 /// What `DaemonLauncher` needs from `SMAppService`, so registration logic is tested without launchd.
@@ -12,7 +13,7 @@ protocol ServiceRegistration {
 extension SMAppService: @MainActor ServiceRegistration {}
 
 /// Registers this build's embedded `percolatord` as a LaunchAgent (Debug and Release have distinct labels and plists).
-@MainActor
+@MainActor @Observable
 final class DaemonLauncher {
     enum State: Equatable {
         case enabled
@@ -21,43 +22,70 @@ final class DaemonLauncher {
         case failed(String)
     }
 
-    private let service: any ServiceRegistration
+    /// Where registration stands; nil until `ensureRegistered` or `refreshStatus` has run.
+    private(set) var state: State?
+
+    @ObservationIgnored private let service: any ServiceRegistration
 
     init(service: any ServiceRegistration = SMAppService.agent(plistName: DaemonIdentity.plistName)) {
         self.service = service
     }
 
-    /// Registers the agent unless it already is; reports where that leaves it.
+    /// Registers the agent unless it already is; reports where that leaves it. Launch only: registering again on
+    /// every activation would undo a person turning the agent off in Login Items.
+    @discardableResult
     func ensureRegistered() -> State {
+        let result: State
         switch service.status {
         case .enabled:
-            return .enabled
+            result = .enabled
         case .requiresApproval:
-            return .requiresApproval
-        case .notRegistered, .notFound:
-            do { try service.register() } catch { return .failed(error.localizedDescription) }
-            return state()
+            result = .requiresApproval
+        case .notFound:
+            result = .failed(Self.missingPlist)
+        case .notRegistered:
+            do {
+                try service.register()
+                result = currentStatus()
+            } catch {
+                result = .failed(error.localizedDescription)
+            }
         @unknown default:
-            return .failed("Unknown service status")
+            result = .failed("Unknown service status")
         }
+        state = result
+        return result
+    }
+
+    /// Reads the service's status without registering anything (e.g. the person approved it in System Settings).
+    func refreshStatus() {
+        state = currentStatus()
     }
 
     /// Replaces a daemon of the wrong version: unregistering stops it, registering starts the bundled one.
     /// Unregistering stops the daemon's live terminals and agents without warning; only the version-mismatch path
-    /// calls this.
+    /// calls this. A failure lands in `state` so the banner can show it.
     func restart() async {
-        try? await service.unregister()
-        try? service.register()
+        do {
+            try await service.unregister()
+            try service.register()
+            state = currentStatus()
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
     }
 
     func openLoginItemsSettings() {
         SMAppService.openSystemSettingsLoginItems()
     }
 
-    private func state() -> State {
+    private static let missingPlist = "The agent's plist is missing from the app bundle"
+
+    private func currentStatus() -> State {
         switch service.status {
         case .enabled: .enabled
         case .requiresApproval: .requiresApproval
+        case .notFound: .failed(Self.missingPlist)
         default: .failed("The background service is not registered")
         }
     }

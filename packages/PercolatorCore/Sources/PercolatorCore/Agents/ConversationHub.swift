@@ -7,6 +7,9 @@ import Synchronization
 ///
 /// Separate from `EventHub` on purpose: agent output is high-volume (streamed text deltas) and only
 /// matters to clients showing that agent, while `EventHub` carries small state changes to everyone.
+///
+/// Seq assignment, fold and fan-out, and a subscribe's snapshot plus registration, all happen under `channels`' lock.
+/// A stream's `onTermination` can fire inside a yield made under that lock, so it only flags its `HubSubscriber`; see there.
 final class ConversationHub: Sendable {
     /// Events a subscriber may have queued before it is considered too slow and cut off.
     static let defaultCapacity = 4096
@@ -16,22 +19,29 @@ final class ConversationHub: Sendable {
         var seq: UInt64 = 0
         /// Set once an event is published or a transcript seeded; a bare subscription doesn't count.
         var loaded = false
-        var subscribers: [UUID: AsyncStream<AgentStreamEvent>.Continuation] = [:]
+        var subscribers: [UUID: HubSubscriber<AgentStreamEvent>] = [:]
 
         /// Folds and fans out `event`; returns the subscribers that overflowed (already removed).
-        mutating func append(_ event: AgentEvent, agent: AgentID) -> [AsyncStream<AgentStreamEvent>.Continuation] {
+        mutating func append(_ event: AgentEvent, agent: AgentID) -> [HubSubscriber<AgentStreamEvent>] {
             conversation.apply(event)
             seq += 1
             loaded = true
             let streamed = AgentStreamEvent(agentID: agent, seq: seq, event: event)
-            var overflowed: [AsyncStream<AgentStreamEvent>.Continuation] = []
-            for (id, continuation) in subscribers {
-                if case .dropped = continuation.yield(streamed) {
+            var overflowed: [HubSubscriber<AgentStreamEvent>] = []
+            for (id, subscriber) in subscribers {
+                switch subscriber.deliver(streamed) {
+                case .delivered: break
+                case .ended: subscribers[id] = nil
+                case .overflowed:
                     subscribers[id] = nil
-                    overflowed.append(continuation)
+                    overflowed.append(subscriber)
                 }
             }
             return overflowed
+        }
+
+        mutating func pruneEnded() {
+            subscribers = subscribers.filter { !$0.value.isEnded }
         }
     }
 
@@ -59,9 +69,9 @@ final class ConversationHub: Sendable {
     func publish(_ event: AgentEvent, for agent: AgentID) {
         // Mutated in place through the dictionary so the conversation isn't copied per event.
         let overflowed = channels.withLock { $0[agent, default: Channel()].append(event, agent: agent) }
-        // Outside the lock: finishing runs onTermination, which takes the lock.
-        for continuation in overflowed {
-            continuation.finish()
+        // Outside the lock: nothing needs it, and finishing runs onTermination.
+        for subscriber in overflowed {
+            subscriber.continuation.finish()
         }
     }
 
@@ -69,13 +79,10 @@ final class ConversationHub: Sendable {
     /// more than `capacity` events behind; it should then resubscribe for a fresh snapshot.
     func subscribe(_ agent: AgentID, capacity: Int = ConversationHub.defaultCapacity) -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
         precondition(capacity > 0, "capacity must be positive")
-        let id = UUID()
-        let (stream, continuation) = AsyncStream.makeStream(of: AgentStreamEvent.self, bufferingPolicy: .bufferingOldest(capacity))
-        continuation.onTermination = { [weak self] _ in
-            self?.unsubscribe(id, from: agent)
-        }
+        let (subscriber, stream) = HubSubscriber<AgentStreamEvent>.make(capacity: capacity)
         let snapshot = channels.withLock { channels in
-            channels[agent, default: Channel()].subscribers[id] = continuation
+            channels[agent, default: Channel()].pruneEnded()
+            channels[agent, default: Channel()].subscribers[UUID()] = subscriber
             let channel = channels[agent, default: Channel()]
             return ConversationSnapshot(agentID: agent, conversation: channel.conversation, seq: channel.seq)
         }
@@ -83,16 +90,9 @@ final class ConversationHub: Sendable {
     }
 
     func subscriberCount(_ agent: AgentID) -> Int {
-        channels.withLock { $0[agent]?.subscribers.count ?? 0 }
-    }
-
-    /// Ordering invariant: seq assignment, fold and fan-out (`Channel.append`) and the subscribe snapshot +
-    /// registration all happen under `channels`' lock, so they stay atomic and per-agent ordered. That means
-    /// yields run under the lock, so `onTermination` (which can fire inside a yield) must not block on it;
-    /// see `LockFallback`. Overflow `finish()` calls run outside the lock.
-    private func unsubscribe(_ id: UUID, from agent: AgentID) {
-        LockFallback.run({ channels.withLockIfAvailable { _ = $0[agent]?.subscribers.removeValue(forKey: id) } }) { [weak self] in
-            _ = self?.channels.withLock { $0[agent]?.subscribers.removeValue(forKey: id) }
+        channels.withLock { channels in
+            channels[agent]?.pruneEnded()
+            return channels[agent]?.subscribers.count ?? 0
         }
     }
 }

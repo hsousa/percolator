@@ -7,7 +7,7 @@ import Synchronization
 public final class EventHub: Sendable {
     private struct State {
         var lastSeq: UInt64 = 0
-        var subscribers: [UUID: AsyncStream<SequencedEvent>.Continuation] = [:]
+        var subscribers: [UUID: HubSubscriber<SequencedEvent>] = [:]
     }
 
     private let state = Mutex(State())
@@ -23,17 +23,19 @@ public final class EventHub: Sendable {
     }
 
     var subscriberCount: Int {
-        state.withLock { $0.subscribers.count }
+        state.withLock { state in
+            state.subscribers = state.subscribers.filter { !$0.value.isEnded }
+            return state.subscribers.count
+        }
     }
 
     public func subscribe(capacity: Int = EventHub.defaultCapacity) -> AsyncStream<SequencedEvent> {
         precondition(capacity > 0, "capacity must be positive")
-        let id = UUID()
-        let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self, bufferingPolicy: .bufferingOldest(capacity))
-        continuation.onTermination = { [weak self] _ in
-            self?.unsubscribe(id)
+        let (subscriber, stream) = HubSubscriber<SequencedEvent>.make(capacity: capacity)
+        state.withLock { state in
+            state.subscribers = state.subscribers.filter { !$0.value.isEnded }
+            state.subscribers[UUID()] = subscriber
         }
-        state.withLock { $0.subscribers[id] = continuation }
         return stream
     }
 
@@ -45,27 +47,22 @@ public final class EventHub: Sendable {
         let (sequenced, overflowed) = state.withLock { state in
             state.lastSeq += 1
             let sequenced = SequencedEvent(seq: state.lastSeq, event: event)
-            var overflowed: [AsyncStream<SequencedEvent>.Continuation] = []
-            for (id, continuation) in state.subscribers {
-                if case .dropped = continuation.yield(sequenced) {
+            var overflowed: [HubSubscriber<SequencedEvent>] = []
+            for (id, subscriber) in state.subscribers {
+                switch subscriber.deliver(sequenced) {
+                case .delivered: break
+                case .ended: state.subscribers[id] = nil
+                case .overflowed:
                     state.subscribers[id] = nil
-                    overflowed.append(continuation)
+                    overflowed.append(subscriber)
                 }
             }
             return (sequenced, overflowed)
         }
-        // Outside the lock: finishing runs onTermination, which takes the lock.
         // The client sees its stream end, gets disconnected, and resyncs on reconnect.
-        for continuation in overflowed {
-            continuation.finish()
+        for subscriber in overflowed {
+            subscriber.continuation.finish()
         }
         return sequenced
-    }
-
-    /// Runs inside `onTermination`; see `LockFallback` for why it must not block on the lock.
-    private func unsubscribe(_ id: UUID) {
-        LockFallback.run({ state.withLockIfAvailable { _ = $0.subscribers.removeValue(forKey: id) } }) { [weak self] in
-            _ = self?.state.withLock { $0.subscribers.removeValue(forKey: id) }
-        }
     }
 }

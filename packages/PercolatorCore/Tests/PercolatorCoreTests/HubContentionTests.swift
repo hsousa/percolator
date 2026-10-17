@@ -47,4 +47,24 @@ import PercolatorProtocol
         for _ in 0 ..< 500 where hub.subscriberCount(agent) > 0 { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(hub.subscriberCount(agent) == 0)
     }
+
+    @Test(.timeLimit(.minutes(1))) func anEndedConversationSubscriberIsDroppedWithoutAPublish() async {
+        let hub = ConversationHub()
+        let (_, stream) = hub.subscribe(Self.agent)
+        let consumer = Task { for await _ in stream {} }
+        #expect(hub.subscriberCount(Self.agent) == 1)
+        consumer.cancel()
+        await consumer.value
+        #expect(hub.subscriberCount(Self.agent) == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anEndedEventSubscriberIsDroppedWithoutAPublish() async {
+        let hub = EventHub()
+        let stream = hub.subscribe()
+        let consumer = Task { for await _ in stream {} }
+        #expect(hub.subscriberCount == 1)
+        consumer.cancel()
+        await consumer.value
+        #expect(hub.subscriberCount == 0)
+    }
 }

@@ -20,7 +20,9 @@ Debug and Release never share state: a Debug build (`swift run`, `swift test`, t
 ### Mac app
 
 - Layout: `apps/mac` (XcodeGen `project.yml`; the generated `Percolator.xcodeproj` is gitignored) over `packages/PercolatorUI`, `PercolatorClient` and `PercolatorProtocol`. The app never imports `PercolatorCore`; `LayeringGuardTests` (PercolatorProtocol tests) enforces it for the packages, the app sources and `project.yml`.
-- Commands: `scripts/build.sh` (Debug), `scripts/build.sh --release`, `scripts/test.sh --mac` (unit tests, hosted by the Debug app), `scripts/test.sh --ui` (UI tests; extra args go to xcodebuild, e.g. `-only-testing:PercolatorMacUITests/RestoreUITests`). Pipe through `xcsift -f toon -E`.
+- Commands: `scripts/build.sh` (Debug), `scripts/build.sh --release`, `scripts/test.sh --mac` (unit tests, hosted by the Debug app), `scripts/test.sh --ui` (UI tests; extra args go to xcodebuild; any `-only-testing:` replaces the default target, e.g. `-only-testing:PercolatorMacUITests/RestoreUITests`). Pipe through `xcsift -f toon -E`.
+- Window restore relies on `NSQuitAlwaysKeepsWindows`, which the app registers in `UserDefaults` at launch: with macOS's default ("Close windows when quitting an app" on) `@SceneStorage` is not restored after ⌘Q. The restore UI tests cover the default and quit with ⌘Q.
+- The Debug app hosting the unit tests (`XCTestConfigurationFilePath`) never registers the LaunchAgent or connects (`LaunchOptions.isUnitTesting`), so `scripts/test.sh --mac` can't touch `~/.percolator-dev`.
 - Configurations never share state:
 
 | | Debug | Release |
@@ -32,13 +34,13 @@ Debug and Release never share state: a Debug build (`swift run`, `swift test`, t
 | Embedded daemon | `Contents/Helpers/percolatord` (SwiftPM debug) | same path (SwiftPM release) |
 | Home | `~/.percolator-dev` | `~/.percolator` |
 
-- Run: build, then `open` the built app from DerivedData (`.../Build/Products/Debug/Percolator Dev.app`). The app registers its own LaunchAgent for the embedded daemon (Task 12 of Plan 4); `Scripts/embed-daemon.sh` builds the daemon in the matching SwiftPM mode and writes the plist.
+- Run: build, then `open` the built app from DerivedData (`.../Build/Products/Debug/Percolator Dev.app`). The app registers its own LaunchAgent for the embedded daemon; `Scripts/embed-daemon.sh` builds the daemon in the matching SwiftPM mode and writes the plist.
 
 ## Layout
 
 - `packages/PercolatorProtocol` — wire models, envelopes, frame codec, transport. No dependencies.
 - `packages/PercolatorCore` — daemon logic + `percolatord` executable. Depends on PercolatorProtocol only.
-- `packages/PercolatorClient` — client connection + (later) observable store. Depends on PercolatorProtocol only.
+- `packages/PercolatorClient` — client connection + the observable `DaemonStore` (and `TrustCenter`). Depends on PercolatorProtocol only.
 - `packages/PercolatorUI` — design tokens and components iOS will reuse. Depends on PercolatorClient.
 - `apps/mac` — the Mac app. Depends on Protocol, Client, UI; never Core.
 - Layering is one-way; Core and Client never depend on each other (Core's *tests* may use Client).

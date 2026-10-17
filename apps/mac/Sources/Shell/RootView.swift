@@ -14,6 +14,7 @@ struct RootView: View {
         } detail: {
             DetailView(scene: scene)
         }
+        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
         .sheet(item: Binding(get: { scene.trustReview }, set: { scene.trustReview = $0 })) { review in
             TrustReviewSheet(
                 status: review.status, changedWhileReviewing: review.changedWhileReviewing, scene: scene
@@ -94,6 +95,7 @@ private struct SceneSideEffects: View {
             .onChange(of: appearsActive) { _, active in if active { Task { await app.trust.refreshAll() } } }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
             .onChange(of: appearsActive) { consumePendingSelection() }
+            .onChange(of: appearsActive) { _, active in if active { app.refreshLaunchState() } }
     }
 
     private func consumePendingSelection() {

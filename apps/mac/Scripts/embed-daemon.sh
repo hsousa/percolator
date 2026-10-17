@@ -38,6 +38,13 @@ cat > "$plist" <<PLIST
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>2</integer>
 </dict>
 </plist>
 PLIST

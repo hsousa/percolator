@@ -5,22 +5,36 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// App-wide state shared by every window: the launch options and the one daemon store. Tasks 11 and 12 add trust and
-/// the LaunchAgent launcher.
+/// App-wide state shared by every window: the launch options and the one daemon store. Trust and the LaunchAgent
+/// launcher live here too.
 @MainActor @Observable
 final class AppModel {
     let options: LaunchOptions
     let store: DaemonStore
     let trust: TrustCenter
+    /// nil under `-SkipDaemonRegistration`.
+    let launcher: DaemonLauncher?
+    private(set) var launchState: DaemonLauncher.State?
 
     init(options: LaunchOptions = LaunchOptions()) {
         self.options = options
-        store = DaemonStore(connector: SocketConnector(socket: PercolatorHome.socket()))
+        let launcher = options.skipDaemonRegistration ? nil : DaemonLauncher()
+        self.launcher = launcher
+        store = DaemonStore(
+            connector: SocketConnector(socket: PercolatorHome.socket()),
+            onVersionMismatch: { await launcher?.restart() }
+        )
         trust = TrustCenter(store: store)
     }
 
     func start() {
+        refreshLaunchState()
         store.start()
+    }
+
+    /// Registers the agent if needed; also run when the app becomes active, so approving in System Settings shows.
+    func refreshLaunchState() {
+        launchState = launcher?.ensureRegistered()
     }
 
     /// A session the menu bar extra asked to show; the active window takes it.

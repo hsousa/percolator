@@ -32,5 +32,8 @@ import Testing
         #expect(object["Label"] as? String == DaemonIdentity.label)
         #expect(object["BundleProgram"] as? String == DaemonIdentity.helperPath)
         #expect(object["AssociatedBundleIdentifiers"] as? [String] == [Bundle.main.bundleIdentifier ?? ""])
+        let keepAlive = try #require(object["KeepAlive"] as? [String: Bool])
+        #expect(keepAlive == ["SuccessfulExit": false])
+        #expect(object["ThrottleInterval"] as? Int == 2)
     }
 }

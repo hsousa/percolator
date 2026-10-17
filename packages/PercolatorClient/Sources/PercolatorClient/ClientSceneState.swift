@@ -1,0 +1,111 @@
+import Foundation
+import PercolatorProtocol
+
+/// Which tab is selected in each region of a session. Selection is per client (two windows may differ); what tabs are
+/// open, and the region sizes, belong to the daemon's `SessionLayout`.
+public struct SurfaceSelection: Codable, Equatable, Sendable {
+    public var main: Surface?
+    public var bottom: Surface?
+    public var side: Surface?
+
+    public init(main: Surface? = nil, bottom: Surface? = nil, side: Surface? = nil) {
+        self.main = main
+        self.bottom = bottom
+        self.side = side
+    }
+
+    public subscript(region: LayoutRegion) -> Surface? {
+        get {
+            switch region {
+            case .main: main
+            case .bottom: bottom
+            case .side: side
+            }
+        }
+        set {
+            switch region {
+            case .main: main = newValue
+            case .bottom: bottom = newValue
+            case .side: side = newValue
+            }
+        }
+    }
+
+    /// Each region's stored selection if that tab is still open in it, else the region's first tab (nil if empty).
+    public func resolved(in layout: SessionLayout) -> SurfaceSelection {
+        var result = SurfaceSelection()
+        for region in LayoutRegion.allCases {
+            let open = layout.surfaces(in: region)
+            result[region] = self[region].flatMap { open.contains($0) ? $0 : nil } ?? open.first
+        }
+        return result
+    }
+}
+
+/// What one window restores on relaunch: selected session, per-session tab selection, sidebar filter and project
+/// folding. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
+public struct ClientSceneState: Codable, Equatable, Sendable {
+    public var selectedSession: SessionID?
+    /// Keyed by `SessionID.description` (JSON object keys must be strings).
+    public var selections: [String: SurfaceSelection]
+    public var sidebarFilter: String
+    public var collapsedProjects: Set<ProjectID>
+    public var showArchived: Set<ProjectID>
+
+    public init(
+        selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:], sidebarFilter: String = "",
+        collapsedProjects: Set<ProjectID> = [], showArchived: Set<ProjectID> = []
+    ) {
+        self.selectedSession = selectedSession
+        self.selections = selections
+        self.sidebarFilter = sidebarFilter
+        self.collapsedProjects = collapsedProjects
+        self.showArchived = showArchived
+    }
+
+    private enum CodingKeys: String, CodingKey { case selectedSession, selections, sidebarFilter, collapsedProjects, showArchived }
+
+    /// Tolerant: any field may be missing (an older app version wrote the string).
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        selectedSession = try container.decodeIfPresent(SessionID.self, forKey: .selectedSession)
+        selections = try container.decodeIfPresent([String: SurfaceSelection].self, forKey: .selections) ?? [:]
+        sidebarFilter = try container.decodeIfPresent(String.self, forKey: .sidebarFilter) ?? ""
+        collapsedProjects = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .collapsedProjects) ?? []
+        showArchived = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .showArchived) ?? []
+    }
+
+    public func selection(in session: Session) -> SurfaceSelection {
+        (selections[session.id.description] ?? SurfaceSelection()).resolved(in: session.effectiveLayout)
+    }
+
+    /// Selects `surface` in whichever region the session's layout has it; a surface that isn't open is ignored.
+    public mutating func select(_ surface: Surface, in session: Session) {
+        guard let region = session.effectiveLayout.region(of: surface) else { return }
+        var current = selections[session.id.description] ?? SurfaceSelection()
+        current[region] = surface
+        selections[session.id.description] = current
+    }
+
+    /// Drops the selected session and the per-session selections of sessions that are gone or archived.
+    public func reconciled(with sessions: [Session]) -> ClientSceneState {
+        var result = self
+        let live = Set(sessions.filter { $0.status != .archived }.map(\.id))
+        if let selected = result.selectedSession, !live.contains(selected) { result.selectedSession = nil }
+        let liveKeys = Set(live.map(\.description))
+        result.selections = result.selections.filter { liveKeys.contains($0.key) }
+        return result
+    }
+
+    public func encoded() -> String {
+        let encoder = PercolatorJSON.encoder()
+        guard let data = try? encoder.encode(self) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Nil for an empty or unreadable string (nothing to restore).
+    public init?(encoded: String) {
+        guard !encoded.isEmpty, let state = try? PercolatorJSON.decoder().decode(ClientSceneState.self, from: Data(encoded.utf8)) else { return nil }
+        self = state
+    }
+}

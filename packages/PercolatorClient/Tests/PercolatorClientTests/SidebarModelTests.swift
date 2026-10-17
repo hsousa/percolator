@@ -1,0 +1,70 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorClient
+
+@Suite struct SidebarModelTests {
+    static let alpha = Fixtures.project("alpha")
+    static let beta = Fixtures.project("beta")
+
+    static func worktree(_ name: String, in project: Project, path: String, status: SessionStatus = .idle, activity: TimeInterval = 0) -> Session {
+        Fixtures.session(name, in: project, status: status, activity: activity, workspace: .worktree(path: path, branch: "b-\(name)", baseRef: nil, owned: true))
+    }
+
+    @Test func rootSessionsSortFirstThenByLastActivity() {
+        let root = Fixtures.session("root", in: Self.alpha, activity: 1)
+        let old = Self.worktree("old", in: Self.alpha, path: "/w/old", activity: 5)
+        let recent = Self.worktree("recent", in: Self.alpha, path: "/w/recent", activity: 9)
+        let model = SidebarModel(projects: [Self.alpha], sessions: [old, recent, root])
+        #expect(model.sections.first?.rows.map(\.name) == ["root", "recent", "old"])
+        #expect(model.sections.first?.rows.map(\.kind) == [.root, .worktree, .worktree])
+        #expect(model.sections.first?.rows.last?.branch == "b-old")
+    }
+
+    @Test func statusesMapToBadges() {
+        let expectations: [(SessionStatus, SidebarModel.Badge)] = [
+            (.running, .running), (.creating, .running), (.waiting, .waiting), (.stopped, .stopped), (.missing, .missing), (.idle, .none), (.archived, .none),
+        ]
+        for (status, badge) in expectations { #expect(SidebarModel.badge(for: status) == badge) }
+    }
+
+    @Test func archivedSessionsAreHiddenUnlessTheProjectAsksForThem() {
+        let live = Fixtures.session("live", in: Self.alpha)
+        let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)
+        let hidden = SidebarModel(projects: [Self.alpha], sessions: [live, archived])
+        #expect(hidden.sections.first?.rows.map(\.name) == ["live"])
+        #expect(hidden.sections.first?.archivedCount == 1)
+        let shown = SidebarModel(projects: [Self.alpha], sessions: [live, archived], showArchived: [Self.alpha.id])
+        #expect(shown.sections.first?.rows.map(\.name) == ["live", "gone"])
+        #expect(shown.sections.first?.rows.last?.isArchived == true)
+    }
+
+    @Test func sessionsSharingAWorkspaceAreMarked() {
+        let one = Fixtures.session("one", in: Self.alpha)
+        let two = Fixtures.session("two", in: Self.alpha)
+        let alone = Self.worktree("alone", in: Self.alpha, path: "/w/alone")
+        let model = SidebarModel(projects: [Self.alpha], sessions: [one, two, alone])
+        let byName = Dictionary(uniqueKeysWithValues: model.sections[0].rows.map { ($0.name, $0.sharedWorkspace) })
+        #expect(byName == ["one": true, "two": true, "alone": false])
+    }
+
+    @Test func aFilterMatchesSessionAndProjectNamesAndHidesEmptySections() {
+        let a = Fixtures.session("login fix", in: Self.alpha)
+        let b = Fixtures.session("other", in: Self.beta)
+        #expect(SidebarModel(projects: [Self.alpha, Self.beta], sessions: [a, b], filter: "LOGIN").sections.map(\.name) == ["alpha"])
+        #expect(SidebarModel(projects: [Self.alpha, Self.beta], sessions: [a, b], filter: "beta").sections.map(\.name) == ["beta"])
+        #expect(SidebarModel(projects: [Self.alpha, Self.beta], sessions: [a, b], filter: "zzz").sections.isEmpty)
+        #expect(SidebarModel(projects: [Self.alpha, Self.beta], sessions: [a], filter: "").sections.map(\.name) == ["alpha", "beta"])
+    }
+
+    @Test func countsAndQuickSwitchOrderSpanProjectsAndSkipArchived() {
+        let sessions = (0 ..< 11).map { Fixtures.session("s\($0)", in: $0.isMultiple(of: 2) ? Self.alpha : Self.beta, status: $0 == 3 ? .waiting : ($0 == 4 ? .running : .idle), activity: TimeInterval($0)) }
+            + [Fixtures.session("old", in: Self.alpha, status: .archived, activity: 100)]
+        let model = SidebarModel(projects: [Self.alpha, Self.beta], sessions: sessions)
+        #expect(model.waitingCount == 1)
+        #expect(model.runningCount == 1)
+        #expect(model.quickSwitchOrder.count == 9)
+        #expect(model.quickSwitchOrder.first == sessions[10].id)
+        #expect(!model.quickSwitchOrder.contains(sessions[11].id))
+    }
+}

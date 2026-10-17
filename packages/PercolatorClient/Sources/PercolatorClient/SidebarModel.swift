@@ -1,0 +1,107 @@
+import Foundation
+import PercolatorProtocol
+
+/// What the sidebar shows, derived from the store: projects with their sessions, ordered and badged. Pure, so the
+/// ordering, filtering and badge rules are tested without a UI. The host level is omitted while there is one host.
+public struct SidebarModel: Equatable, Sendable {
+    public enum Badge: Equatable, Sendable { case none, running, waiting, stopped, missing }
+    public enum Kind: Equatable, Sendable { case root, worktree }
+
+    public struct Row: Identifiable, Equatable, Sendable {
+        public let id: SessionID
+        public let name: String
+        public let kind: Kind
+        public let badge: Badge
+        public let branch: String?
+        /// Another live session of the same project uses this session's folder.
+        public let sharedWorkspace: Bool
+        public let isArchived: Bool
+        fileprivate let lastActivityAt: Date
+    }
+
+    public struct ProjectSection: Identifiable, Equatable, Sendable {
+        public let id: ProjectID
+        public let name: String
+        public let rows: [Row]
+        public let archivedCount: Int
+    }
+
+    public let sections: [ProjectSection]
+    public let runningCount: Int
+    public let waitingCount: Int
+    /// Up to nine live sessions across projects, most recently active first (⌘1–9).
+    public let quickSwitchOrder: [SessionID]
+
+    public init(projects: [Project], sessions: [Session], filter: String = "", showArchived: Set<ProjectID> = []) {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        var sections: [ProjectSection] = []
+        for project in projects {
+            let all = sessions.filter { $0.projectID == project.id }
+            let live = all.filter { $0.status != .archived }
+            let shown = showArchived.contains(project.id) ? all : live
+            var rows = shown.map { Row(session: $0, shared: Self.isShared($0, among: live)) }
+            if !query.isEmpty {
+                let projectMatches = project.name.localizedStandardContains(query)
+                rows = rows.filter { projectMatches || $0.name.localizedStandardContains(query) }
+                if rows.isEmpty { continue }
+            }
+            rows.sort(by: Self.isOrderedBefore)
+            sections.append(ProjectSection(id: project.id, name: project.name, rows: rows, archivedCount: all.count - live.count))
+        }
+        self.sections = sections
+        let live = sessions.filter { $0.status != .archived }
+        runningCount = live.filter { $0.status == .running }.count
+        waitingCount = live.filter { $0.status == .waiting }.count
+        quickSwitchOrder = live.sorted {
+            $0.lastActivityAt != $1.lastActivityAt ? $0.lastActivityAt > $1.lastActivityAt : $0.id.description < $1.id.description
+        }.prefix(9).map(\.id)
+    }
+
+    public static func badge(for status: SessionStatus) -> Badge {
+        switch status {
+        case .running, .creating: .running
+        case .waiting: .waiting
+        case .stopped: .stopped
+        case .missing: .missing
+        case .idle, .archived: .none
+        }
+    }
+
+    private static func workspaceKey(_ session: Session) -> String {
+        switch session.workspace {
+        case .root: "root"
+        case .worktree(let path, _, _, _): path
+        }
+    }
+
+    private static func isShared(_ session: Session, among live: [Session]) -> Bool {
+        session.status != .archived && live.contains { $0.id != session.id && workspaceKey($0) == workspaceKey(session) }
+    }
+
+    /// Live before archived, root before worktree, then most recent activity, then id for a stable order.
+    private static func isOrderedBefore(_ lhs: Row, _ rhs: Row) -> Bool {
+        if lhs.isArchived != rhs.isArchived { return !lhs.isArchived }
+        if lhs.kind != rhs.kind { return lhs.kind == .root }
+        if lhs.lastActivityAt != rhs.lastActivityAt { return lhs.lastActivityAt > rhs.lastActivityAt }
+        return lhs.id.description < rhs.id.description
+    }
+}
+
+extension SidebarModel.Row {
+    fileprivate init(session: Session, shared: Bool) {
+        id = session.id
+        name = session.name
+        badge = SidebarModel.badge(for: session.status)
+        isArchived = session.status == .archived
+        sharedWorkspace = shared
+        lastActivityAt = session.lastActivityAt
+        switch session.workspace {
+        case .root:
+            kind = .root
+            branch = nil
+        case .worktree(_, let branchName, _, _):
+            kind = .worktree
+            branch = branchName
+        }
+    }
+}

@@ -248,6 +248,16 @@ public actor DaemonClient {
         }
     }
 
+    /// Starts a new shell for an exited terminal, keeping its id and scrollback; the terminal's streams ended when it exited,
+    /// so subscribe again afterwards. Fails if the terminal is still running or its preset no longer exists.
+    public func restartTerminal(_ id: TerminalID, cols: UInt16, rows: UInt16) async throws -> TerminalInfo {
+        switch try await request(.terminalRestart(TerminalRestartParams(terminalID: id, cols: cols, rows: rows))) {
+        case .terminal(let info): return info
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     public func closeTerminal(_ id: TerminalID) async throws {
         try await expectAccepted(.terminalClose(TerminalTarget(terminalID: id)))
     }

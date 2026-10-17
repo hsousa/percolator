@@ -558,6 +558,29 @@ final class Counter: @unchecked Sendable {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func restartRoundTripsAndReturnsTheUpdatedInfo() async throws {
+        let path = "/tmp/percolator-term-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (listener, peer) = try await TerminalPeer.start(path: path) { connection, id, request in
+            guard case .terminalRestart(let params) = request else { return }
+            var info = TerminalPeer.info(params.terminalID)
+            info.state = .running
+            try await TerminalPeer.reply(connection, id, .terminal(info))
+        }
+        defer {
+            listener.cancel()
+            peer.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
+        defer { Task { await client.close() } }
+        let info = try await client.restartTerminal(Self.term, cols: 90, rows: 20)
+        #expect(info.id == Self.term && info.state == .running)
+        var iterator = peer.requests.stream.makeAsyncIterator()
+        guard case let .terminalRestart(params)? = await iterator.next() else { Issue.record("expected terminal.restart"); return }
+        #expect(params == TerminalRestartParams(terminalID: Self.term, cols: 90, rows: 20))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func openCloseAndResizeRoundTrip() async throws {
         let (client, peer, cleanup) = try await Self.peer { _, _, _ in }
         let session = SessionID(host: Self.host, local: "s")

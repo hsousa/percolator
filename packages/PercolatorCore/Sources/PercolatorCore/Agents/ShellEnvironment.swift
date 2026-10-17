@@ -1,31 +1,66 @@
 import Foundation
 
-/// The user's login-shell environment, captured once, so agents get the same PATH and tools as a terminal.
+/// The user's login-shell environment, so agents get the same PATH and tools as a terminal. It is captured on first use
+/// and kept until a shell startup file changes (or `maxAge` passes), so a profile edit reaches terminals and agents
+/// started afterwards without restarting the daemon. Files a startup file merely sources aren't watched; `maxAge` bounds that.
 /// launchd starts the daemon with an almost empty environment, and a daemon started from a terminal
 /// (or from inside Claude Code) has one that shouldn't leak into agents, so neither is used.
 actor ShellEnvironment {
     static let marker = "__PERCOLATOR_ENV__"
 
-    private let shell: String
-    private let timeout: Duration
-    private var cached: [String: String]?
-    private var inFlight: Task<[String: String], Never>?
-
-    init(shell: String = ShellEnvironment.loginShell(), timeout: Duration = .seconds(10)) {
-        self.shell = shell
-        self.timeout = timeout
+    /// The files whose change invalidates a capture: the usual startup files of zsh, bash and fish.
+    static func defaultStartupFiles(home: String = NSHomeDirectory()) -> [URL] {
+        let home = URL(fileURLWithPath: home, isDirectory: true)
+        let names = [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".bash_profile", ".bash_login", ".profile", ".bashrc", ".config/fish/config.fish"]
+        return names.map { home.appending(path: $0) }
     }
 
-    /// The captured environment, or `fallback()` if the shell failed or took longer than `timeout`.
+    private struct Capture {
+        let environment: [String: String]
+        let fingerprint: [String: Date?]
+        let at: ContinuousClock.Instant
+    }
+
+    private let shell: String
+    private let timeout: Duration
+    private let startupFiles: [URL]
+    private let maxAge: Duration
+    private var cached: Capture?
+    private var inFlight: Task<Capture, Never>?
+
+    init(
+        shell: String = ShellEnvironment.loginShell(), timeout: Duration = .seconds(10),
+        startupFiles: [URL] = ShellEnvironment.defaultStartupFiles(), maxAge: Duration = .seconds(3600)
+    ) {
+        self.shell = shell
+        self.timeout = timeout
+        self.startupFiles = startupFiles
+        self.maxAge = maxAge
+    }
+
+    /// Modification time of each startup file (nil: absent), so an edit, a new file or a deletion all change it.
+    private func fingerprint() -> [String: Date?] {
+        var result: [String: Date?] = [:]
+        for file in startupFiles {
+            let modified = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+            result[file.path] = .some(modified)
+        }
+        return result
+    }
+
+    /// The captured environment, or `fallback()` if the shell failed or took longer than `timeout`. Captured again when a
+    /// startup file changed since, or the capture is older than `maxAge`.
     func environment() async -> [String: String] {
-        if let cached { return cached }
-        if let inFlight { return await inFlight.value }
-        let task = Task { await self.capture() ?? Self.fallback() }
+        if let cached, ContinuousClock.now - cached.at < maxAge, cached.fingerprint == fingerprint() { return cached.environment }
+        if let inFlight { return await inFlight.value.environment }
+        // The fingerprint is taken before the capture: an edit that lands while the shell runs triggers another capture.
+        let before = fingerprint()
+        let task = Task { Capture(environment: await self.capture() ?? Self.fallback(), fingerprint: before, at: .now) }
         inFlight = task
-        let environment = await task.value
-        cached = environment
+        let result = await task.value
+        cached = result
         inFlight = nil
-        return environment
+        return result.environment
     }
 
     /// Runs `<shell> -l -i -c` from a minimal environment and reads back `env -0`, base64-encoded on one

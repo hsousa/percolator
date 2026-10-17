@@ -234,3 +234,60 @@ import Testing
         #expect(environment?["TERM"] == "xterm-256color")
     }
 }
+
+@Suite struct ShellEnvironmentRefreshTests {
+    /// A shell that exports whatever `$HOME/.marker` holds, and counts its spawns.
+    func fixture() throws -> (temp: TempDir, shell: String, rc: URL, spawns: String) {
+        let temp = try TempDir()
+        let rc = temp.url.appending(path: ".zshrc")
+        try "one".write(to: rc, atomically: true, encoding: .utf8)
+        let spawns = temp.url.appending(path: "spawns").path
+        let shell = temp.url.appending(path: "fake-shell")
+        let body = "echo x >> '\(spawns)'; export FROM_RC=\"$(cat '\(rc.path)')\"; eval \"$4\""
+        try "#!/bin/sh\n\(body)\n".write(to: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        return (temp, shell.path, rc, spawns)
+    }
+
+    func spawnCount(_ path: String) -> Int {
+        ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n").count
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aChangedStartupFileTriggersANewCapture() async throws {
+        let f = try fixture()
+        defer { f.temp.remove() }
+        let environment = ShellEnvironment(shell: f.shell, startupFiles: [f.rc])
+        #expect(await environment.environment()["FROM_RC"] == "one")
+        #expect(await environment.environment()["FROM_RC"] == "one")
+        #expect(spawnCount(f.spawns) == 1)
+
+        try "two".write(to: f.rc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: f.rc.path)
+        #expect(await environment.environment()["FROM_RC"] == "two")
+        #expect(spawnCount(f.spawns) == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aNewStartupFileTriggersANewCapture() async throws {
+        let f = try fixture()
+        defer { f.temp.remove() }
+        let late = f.temp.url.appending(path: ".zprofile")
+        let environment = ShellEnvironment(shell: f.shell, startupFiles: [f.rc, late])
+        _ = await environment.environment()
+        try "x".write(to: late, atomically: true, encoding: .utf8)
+        _ = await environment.environment()
+        #expect(spawnCount(f.spawns) == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anOldCaptureIsRefreshedEvenWithoutAFileChange() async throws {
+        let f = try fixture()
+        defer { f.temp.remove() }
+        let environment = ShellEnvironment(shell: f.shell, startupFiles: [f.rc], maxAge: .milliseconds(100))
+        _ = await environment.environment()
+        try await Task.sleep(for: .milliseconds(300))
+        _ = await environment.environment()
+        #expect(spawnCount(f.spawns) == 2)
+    }
+}

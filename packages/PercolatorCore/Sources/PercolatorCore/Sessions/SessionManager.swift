@@ -12,6 +12,9 @@ public actor SessionManager {
     private let hostID: HostID
     private let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
+    /// Sessions with terminal opens/restarts in flight. These share the session (any number at once) but exclude the
+    /// exclusive operations (prompt, archive), which in turn exclude them.
+    private var openingTerminals: [SessionID: Int] = [:]
     /// Test seam: runs after archive stopped the agents and halted the terminals, before the final dirty recheck.
     private var afterStop: (@Sendable () async -> Void)?
 
@@ -138,15 +141,29 @@ public actor SessionManager {
 
     /// Claims `id` for one operation; a concurrent one gets `sessionBusy`. Pair with `endOperation(on:)` in a `defer`.
     func beginOperation(on id: SessionID) async throws {
-        guard !busySessions.contains(id) else {
-            let name = await store.session(id)?.name ?? "\(id)"
-            throw ProtocolError(code: .sessionBusy, message: "\(name) is busy with another operation")
-        }
+        guard !busySessions.contains(id), openingTerminals[id] == nil else { throw await busyError(id) }
         busySessions.insert(id)
     }
 
     func endOperation(on id: SessionID) {
         busySessions.remove(id)
+    }
+
+    /// Shared claim for terminal opens and restarts: refused only while an exclusive operation holds the session, so an app
+    /// restoring its layout can open several terminals at once. Pair with `endTerminalWork(on:)` in a `defer`.
+    private func beginTerminalWork(on id: SessionID) async throws {
+        guard !busySessions.contains(id) else { throw await busyError(id) }
+        openingTerminals[id, default: 0] += 1
+    }
+
+    private func endTerminalWork(on id: SessionID) {
+        guard let count = openingTerminals[id] else { return }
+        openingTerminals[id] = count > 1 ? count - 1 : nil
+    }
+
+    private func busyError(_ id: SessionID) async -> ProtocolError {
+        let name = await store.session(id)?.name ?? "\(id)"
+        return ProtocolError(code: .sessionBusy, message: "\(name) is busy with another operation")
     }
 
     public func archiveSession(_ params: SessionArchiveParams) async throws -> Session {
@@ -266,13 +283,14 @@ public actor SessionManager {
         try await agents.startTurn(params.text, agent: params.agentID, in: current, project: project)
     }
 
-    /// Opens a terminal in the session's workspace. Takes the same guard as `prompt`, so it can't interleave with an archive.
+    /// Opens a terminal in the session's workspace. Takes the shared terminal guard: concurrent opens in one session are
+    /// fine, but it can't interleave with an archive or a prompt.
     public func openTerminal(_ params: TerminalOpenParams) async throws -> TerminalInfo {
         guard let session = await store.session(params.sessionID), await store.project(session.projectID) != nil else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
-        try await beginOperation(on: session.id)
-        defer { endOperation(on: session.id) }
+        try await beginTerminalWork(on: session.id)
+        defer { endTerminalWork(on: session.id) }
         // Re-read under the guard: an archive may have completed since the lookup.
         guard let current = await store.session(session.id), let project = await store.project(current.projectID) else {
             throw ProtocolError(code: .invalidRequest, message: "No such session \(params.sessionID)")
@@ -281,6 +299,22 @@ public actor SessionManager {
             throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
         }
         return try await terminals.open(params, session: current, project: project)
+    }
+
+    /// Starts a new shell for an exited terminal (same guard as `openTerminal`).
+    public func restartTerminal(_ params: TerminalRestartParams) async throws -> TerminalInfo {
+        guard let session = await store.session(containingTerminal: params.terminalID) else {
+            throw ProtocolError(code: .notFound, message: "No such terminal \(params.terminalID)")
+        }
+        try await beginTerminalWork(on: session.id)
+        defer { endTerminalWork(on: session.id) }
+        guard let current = await store.session(session.id), let project = await store.project(current.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such terminal \(params.terminalID)")
+        }
+        guard current.status != .archived else {
+            throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
+        }
+        return try await terminals.restart(params.terminalID, cols: params.cols, rows: params.rows, session: current, project: project)
     }
 
     /// Surfaces git failures (and launch failures such as a missing working directory) as the protocol's `gitFailed` domain error.

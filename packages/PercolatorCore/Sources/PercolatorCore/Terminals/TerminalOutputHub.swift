@@ -174,6 +174,15 @@ final class TerminalOutputHub: Sendable {
         endAll(taken, kind)
     }
 
+    /// Lets an ended terminal produce output again (a restart): the scrollback stays, new subscribers attach live.
+    func resume(_ id: TerminalID) {
+        channels.withLock { channels in
+            guard var channel = channels.removeValue(forKey: id) else { return }
+            channel.ended = nil
+            channels[id] = channel
+        }
+    }
+
     /// `finish(.closed)` and drop the channel.
     func remove(_ id: TerminalID) {
         let removed = channels.withLock { $0.removeValue(forKey: id) }

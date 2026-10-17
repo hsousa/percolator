@@ -21,6 +21,12 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
     /// Set when killed by a signal.
     public var signal: Int32?
     public var createdAt: Date
+    /// Name of the configured `terminals` entry this was opened from; nil for a plain shell. A restart or a daemon
+    /// restore looks the preset up again by this name, so an edited preset applies and a deleted one isn't run stale.
+    public var preset: String?
+    /// Set when the daemon brought this terminal back after a restart: a new shell in the same workspace, so the previous
+    /// shell's working directory, environment and jobs are gone (the scrollback carries a marker line at that point).
+    public var restoredAt: Date?
 
     public init(
         id: TerminalID,
@@ -30,7 +36,9 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
         state: TerminalState = .running,
         exitCode: Int32? = nil,
         signal: Int32? = nil,
-        createdAt: Date
+        createdAt: Date,
+        preset: String? = nil,
+        restoredAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -40,6 +48,8 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
         self.exitCode = exitCode
         self.signal = signal
         self.createdAt = createdAt
+        self.preset = preset
+        self.restoredAt = restoredAt
     }
 }
 
@@ -53,6 +63,19 @@ public struct TerminalOpenParams: Codable, Hashable, Sendable {
     public init(sessionID: SessionID, preset: String?, cols: UInt16, rows: UInt16) {
         self.sessionID = sessionID
         self.preset = preset
+        self.cols = cols
+        self.rows = rows
+    }
+}
+
+/// Starts a new shell for an exited terminal, keeping its id and scrollback. Answered with the terminal's updated info.
+public struct TerminalRestartParams: Codable, Hashable, Sendable {
+    public var terminalID: TerminalID
+    public var cols: UInt16
+    public var rows: UInt16
+
+    public init(terminalID: TerminalID, cols: UInt16, rows: UInt16) {
+        self.terminalID = terminalID
         self.cols = cols
         self.rows = rows
     }

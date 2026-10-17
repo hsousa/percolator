@@ -62,6 +62,8 @@ public struct RequestHandler: RequestHandling {
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
+            case .terminalRestart(let params):
+                return .terminal(try await manager.restartTerminal(params))
             case .terminalClose(let target):
                 try await terminals.close(target.terminalID)
                 return .accepted

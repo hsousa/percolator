@@ -125,7 +125,8 @@ actor TerminalSupervisor: TerminalAttaching {
             command: preset?.command,
             cwd: workspace.path,
             state: .running,
-            createdAt: now()
+            createdAt: now(),
+            preset: preset?.name
         )
         let id = info.id
 
@@ -200,6 +201,86 @@ actor TerminalSupervisor: TerminalAttaching {
         } catch {
             Self.logger.error("Couldn't remove terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    // MARK: Restart
+
+    /// Starts a new shell for an exited terminal, keeping its id and scrollback. The preset is looked up again by name, so
+    /// an edited preset applies and a deleted one is an error. `SessionManager` calls this under the session's open guard.
+    func restart(_ id: TerminalID, cols: UInt16, rows: UInt16, session: Session, project: Project) async throws -> TerminalInfo {
+        try ensureRunning()
+        guard cols > 0, rows > 0 else {
+            throw ProtocolError(code: .invalidRequest, message: "Terminal size must be at least 1x1")
+        }
+        guard let entry = entries[id], !entry.closing, entry.sessionID == session.id else { throw Self.noSuchTerminal(id) }
+        guard entry.info.state == .exited else {
+            throw ProtocolError(code: .invalidRequest, message: "\(entry.info.name) is still running")
+        }
+        let config = await configs.config(for: project)
+        var info = entry.info
+        if let name = info.preset {
+            guard let match = config.terminals.first(where: { $0.name == name }) else {
+                throw ProtocolError(code: .invalidRequest, message: "No terminal preset named \(name) anymore")
+            }
+            info.command = match.command
+        }
+        let workspace = AgentSupervisor.workspace(of: session, in: project)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw ProtocolError(code: .launchFailed, message: "The workspace \(workspace.path) doesn't exist")
+        }
+        let base = await environment()
+        let configuration = PTYConfiguration(
+            executable: shell, arguments: TerminalLaunch.arguments(command: info.command),
+            environment: TerminalLaunch.environment(base: base, config: config),
+            currentDirectory: workspace, size: PTYSize(cols: cols, rows: rows)
+        )
+        info.state = .running
+        info.exitCode = nil
+        info.signal = nil
+        info.restoredAt = nil
+        let running = info
+
+        // On disk before the shell starts, as in `open`.
+        try await typed {
+            try await store.updateSession(session.id) { session in
+                guard let index = session.terminals.firstIndex(where: { $0.id == id }) else { return }
+                session.terminals[index] = running
+            }
+        }
+        // Everything above suspended: a close, a shutdown or a concurrent restart may have got here first. From this check
+        // to the new entry being registered nothing suspends.
+        try ensureRunning()
+        guard let current = entries[id], !current.closing else { throw Self.noSuchTerminal(id) }
+        guard current.info.state == .exited else {
+            throw ProtocolError(code: .invalidRequest, message: "\(current.info.name) is still running")
+        }
+        hub.resume(id)
+        hub.append(Data(Self.restartedMarker.utf8), to: id)
+        do {
+            try launch(running, in: session.id, projectID: session.projectID, configuration)
+        } catch {
+            hub.finish(id, .exited)
+            await recordLaunchFailure(of: id, in: session.id)
+            throw ProtocolError(code: .launchFailed, message: "Couldn't start \(shell.lastPathComponent): \(error)")
+        }
+        startFlushing()
+        return running
+    }
+
+    /// A restart whose shell wouldn't start leaves the terminal exited again, as it was.
+    private func recordLaunchFailure(of id: TerminalID, in sessionID: SessionID) async {
+        do {
+            try await store.updateSession(sessionID) { session in
+                guard let index = session.terminals.firstIndex(where: { $0.id == id }) else { return }
+                session.terminals[index].state = .exited
+                session.terminals[index].exitCode = 127
+                session.terminals[index].signal = nil
+            }
+        } catch {
+            Self.logger.error("Couldn't record failed restart of \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+        entries[id]?.info.state = .exited
     }
 
     // MARK: Exit
@@ -380,6 +461,7 @@ extension TerminalSupervisor {
     static let flushInterval: Duration = .seconds(5)
     static let shutdownFlushBudget: Duration = .seconds(2)
     static let restoredMarker = "\r\n\u{1B}[2m[percolator: daemon restarted, terminal restored]\u{1B}[0m\r\n"
+    static let restartedMarker = "\r\n\u{1B}[2m[percolator: terminal restarted]\u{1B}[0m\r\n"
 
     fileprivate func scrollbackStore(_ projectID: ProjectID) -> ScrollbackStore? {
         paths.map { ScrollbackStore(directory: $0.projectDirectory(projectID).appending(path: "terminals", directoryHint: .isDirectory)) }
@@ -424,33 +506,63 @@ extension TerminalSupervisor {
         }
         pendingRestore.formUnion(work.map(\.terminal))
         await afterRestoreQueued?()
-        for item in work { await restore(item.terminal, in: item.session) }
+        var context = RestoreContext()
+        for item in work { await restore(item.terminal, in: item.session, &context) }
         startFlushing()
     }
 
-    private func restore(_ id: TerminalID, in sessionID: SessionID) async {
+    /// What `restoreAll` resolves once instead of per terminal: each project's config and the shell environment.
+    private struct RestoreContext {
+        var configs: [ProjectID: ResolvedConfig] = [:]
+        var environment: [String: String]?
+    }
+
+    private func restore(_ id: TerminalID, in sessionID: SessionID, _ context: inout RestoreContext) async {
         guard pendingRestore.contains(id) else { return }
         // Everything that suspends comes first; from the `pendingRestore` check to the entry being registered nothing does,
         // so a close or shutdown either happened already (and the check fails) or finds the entry.
         guard let session = await store.session(sessionID), session.status != .archived,
-              let info = session.terminals.first(where: { $0.id == id }) else {
+              let stored = session.terminals.first(where: { $0.id == id }) else {
             pendingRestore.remove(id)
             return
         }
         let project = await store.project(session.projectID)
         var configuration: PTYConfiguration?
         var failure: String?
+        var info = stored
         let workspace = project.map { AgentSupervisor.workspace(of: session, in: $0) }
         if info.state == .running {
             var isDirectory: ObjCBool = false
             if let project, let workspace, FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue {
-                let config = await configs.config(for: project)
-                let base = await environment()
-                configuration = PTYConfiguration(
-                    executable: shell, arguments: TerminalLaunch.arguments(command: info.command),
-                    environment: TerminalLaunch.environment(base: base, config: config),
-                    currentDirectory: workspace, size: PTYSize(cols: 80, rows: 24)
-                )
+                let config: ResolvedConfig
+                if let known = context.configs[project.id] {
+                    config = known
+                } else {
+                    config = await configs.config(for: project)
+                    context.configs[project.id] = config
+                }
+                let base: [String: String]
+                if let known = context.environment {
+                    base = known
+                } else {
+                    base = await environment()
+                    context.environment = base
+                }
+                // Run what the preset says now, not what it said when the terminal was opened.
+                if let name = info.preset {
+                    if let match = config.terminals.first(where: { $0.name == name }) {
+                        info.command = match.command
+                    } else {
+                        failure = "the terminal preset \(name) no longer exists"
+                    }
+                }
+                if failure == nil {
+                    configuration = PTYConfiguration(
+                        executable: shell, arguments: TerminalLaunch.arguments(command: info.command),
+                        environment: TerminalLaunch.environment(base: base, config: config),
+                        currentDirectory: workspace, size: PTYSize(cols: 80, rows: 24)
+                    )
+                }
             } else {
                 failure = "the workspace \(workspace?.path ?? info.cwd) doesn't exist"
             }
@@ -469,7 +581,9 @@ extension TerminalSupervisor {
 
         if let configuration {
             do {
+                info.restoredAt = now()
                 try launch(info, in: session.id, projectID: session.projectID, configuration)
+                await persistRestored(info, in: session.id)
                 return
             } catch {
                 failure = "couldn't start \(shell.lastPathComponent): \(error)"
@@ -482,6 +596,7 @@ extension TerminalSupervisor {
             return
         }
         var exited = info
+        exited.restoredAt = nil
         exited.state = .exited
         exited.exitCode = 127
         exited.signal = nil
@@ -497,6 +612,19 @@ extension TerminalSupervisor {
             }
         } catch {
             Self.logger.error("Couldn't record failed restore of \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Records that the terminal came back (and which command it now runs). Failing to save only loses the flag.
+    private func persistRestored(_ info: TerminalInfo, in sessionID: SessionID) async {
+        do {
+            try await store.updateSession(sessionID) { session in
+                guard let index = session.terminals.firstIndex(where: { $0.id == info.id }), session.terminals[index].state == .running else { return }
+                session.terminals[index].command = info.command
+                session.terminals[index].restoredAt = info.restoredAt
+            }
+        } catch {
+            Self.logger.error("Couldn't record restore of \(info.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 }

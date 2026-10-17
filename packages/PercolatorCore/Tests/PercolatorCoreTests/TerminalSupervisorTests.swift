@@ -473,4 +473,163 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
         }
         #expect(f.registry.live.isEmpty)
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func opensInOneSessionRunConcurrently() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let infos = try await withThrowingTaskGroup(of: TerminalInfo.self) { group in
+            for _ in 0 ..< 4 { group.addTask { try await f.manager.openTerminal(openParams(session)) } }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(Set(infos.map(\.id)).count == 4)
+        #expect(await f.store.session(session.id)?.terminals.count == 4)
+        await f.terminals.shutdown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anExclusiveOperationAndTerminalWorkRefuseEachOther() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        try await f.manager.beginOperation(on: session.id)
+        await expectProtocolError(.sessionBusy) { try await f.manager.openTerminal(openParams(session)) }
+        await f.manager.endOperation(on: session.id)
+        let info = try await f.manager.openTerminal(openParams(session))
+        #expect(info.state == .running)
+        await f.terminals.shutdown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func restartingAnExitedTerminalKeepsItsIDAndScrollbackAndStartsANewShell() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let info = try await f.manager.openTerminal(openParams(session))
+        let first = Watch(try await f.terminals.attach(info.id))
+        await first.probe.waitFor("READY")
+        await send(f, info.id, "exit 3")
+        #expect(await first.end() == .exited)
+
+        let restarted = try await f.manager.restartTerminal(TerminalRestartParams(terminalID: info.id, cols: 100, rows: 30))
+        #expect(restarted.id == info.id)
+        #expect(restarted.state == .running)
+        #expect(restarted.exitCode == nil && restarted.signal == nil)
+        let stored = try #require(await f.store.session(session.id)?.terminals.first)
+        #expect(stored.state == .running && stored.exitCode == nil)
+
+        let second = Watch(try await f.terminals.attach(info.id))
+        await second.probe.waitFor("terminal restarted")
+        await second.probe.waitFor("READY")
+        await send(f, info.id, "echo again")
+        await second.probe.waitFor("again")
+        // Exiting again is recorded as before.
+        await send(f, info.id, "exit 4")
+        #expect(await second.end() == .exited)
+        #expect(await f.store.session(session.id)?.terminals.first?.exitCode == 4)
+        await f.terminals.shutdown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func restartIsRefusedForARunningOrUnknownTerminal() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let info = try await f.manager.openTerminal(openParams(session))
+        await expectProtocolError(.invalidRequest) {
+            try await f.manager.restartTerminal(TerminalRestartParams(terminalID: info.id, cols: 80, rows: 24))
+        }
+        await expectProtocolError(.notFound) {
+            try await f.manager.restartTerminal(TerminalRestartParams(terminalID: TerminalID(host: ManagerFixture.host), cols: 80, rows: 24))
+        }
+        await f.terminals.shutdown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func restartLooksThePresetUpAgain() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        try writeConfig(f, #"{"terminals": [{"name": "build", "command": "make old"}]}"#)
+        let session = try await f.rootSession()
+        let info = try await f.manager.openTerminal(openParams(session, preset: "build"))
+        #expect(info.preset == "build")
+        let first = Watch(try await f.terminals.attach(info.id))
+        await first.probe.waitFor("RUN:make old")
+        await send(f, info.id, "exit 0")
+        #expect(await first.end() == .exited)
+
+        try writeConfig(f, #"{"terminals": [{"name": "build", "command": "make new"}]}"#)
+        let restarted = try await f.manager.restartTerminal(TerminalRestartParams(terminalID: info.id, cols: 80, rows: 24))
+        #expect(restarted.command == "make new")
+        await Watch(try await f.terminals.attach(info.id)).probe.waitFor("RUN:make new")
+        #expect(await f.store.session(session.id)?.terminals.first?.command == "make new")
+
+        await send(f, info.id, "exit 0")
+        try await Task.sleep(for: .milliseconds(200))
+        try writeConfig(f, #"{"terminals": []}"#)
+        await expectProtocolError(.invalidRequest) {
+            try await f.manager.restartTerminal(TerminalRestartParams(terminalID: info.id, cols: 80, rows: 24))
+        }
+        #expect(await f.store.session(session.id)?.terminals.first?.state == .exited)
+        await f.terminals.shutdown()
+    }
+
+    /// A second supervisor over the same store, as after a daemon restart.
+    private func nextSupervisor(_ f: ManagerFixture, environment: @escaping @Sendable () async -> [String: String]) -> TerminalSupervisor {
+        TerminalSupervisor(
+            store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+            environment: environment, shell: f.shell.executable, registry: ProcessGroupRegistry(), paths: f.paths, now: { ManagerFixture.now }
+        )
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func restoreRunsTheCurrentPresetAndMarksTheTerminalRestored() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        try writeConfig(f, #"{"terminals": [{"name": "build", "command": "make old"}, {"name": "gone", "command": "x"}]}"#)
+        let session = try await f.rootSession()
+        let kept = try await f.manager.openTerminal(openParams(session, preset: "build"))
+        let deleted = try await f.manager.openTerminal(openParams(session, preset: "gone"))
+        let plain = try await f.manager.openTerminal(openParams(session))
+        await f.terminals.shutdown()
+
+        try writeConfig(f, #"{"terminals": [{"name": "build", "command": "make new"}]}"#)
+        let home = f.temp.url.path
+        let next = nextSupervisor(f) { ["PATH": "/usr/bin:/bin", "HOME": home] }
+        await next.restoreAll()
+
+        await Watch(try await next.attach(kept.id)).probe.waitFor("RUN:make new")
+        let stored = try #require(await f.store.session(session.id))
+        let byID = Dictionary(uniqueKeysWithValues: stored.terminals.map { ($0.id, $0) })
+        #expect(byID[kept.id]?.command == "make new")
+        #expect(byID[kept.id]?.state == .running)
+        #expect(byID[kept.id]?.restoredAt == ManagerFixture.now)
+        #expect(byID[plain.id]?.restoredAt == ManagerFixture.now)
+        // A deleted preset isn't run stale: the terminal comes back exited with the reason in its scrollback.
+        #expect(byID[deleted.id]?.state == .exited)
+        #expect(byID[deleted.id]?.exitCode == 127)
+        #expect(byID[deleted.id]?.restoredAt == nil)
+        await Watch(try await next.attach(deleted.id)).probe.waitFor("no longer exists")
+        await next.shutdown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func restoreResolvesTheEnvironmentOncePerRun() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        for _ in 0 ..< 3 { _ = try await f.manager.openTerminal(openParams(session)) }
+        await f.terminals.shutdown()
+
+        let calls = Mutex(0)
+        let home = f.temp.url.path
+        let next = nextSupervisor(f) {
+            calls.withLock { $0 += 1 }
+            return ["PATH": "/usr/bin:/bin", "HOME": home]
+        }
+        await next.restoreAll()
+        #expect(calls.withLock { $0 } == 1)
+        await next.shutdown()
+    }
 }

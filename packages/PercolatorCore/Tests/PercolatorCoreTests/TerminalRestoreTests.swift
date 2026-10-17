@@ -110,6 +110,10 @@ private struct Rig {
     }
 }
 
+private extension ScrollbackStore {
+    func exists(_ id: TerminalID) -> Bool { url(for: id).map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+}
+
 private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno == ESRCH }
 
 private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (TerminalSubscription, StreamReader) {
@@ -132,9 +136,11 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         #expect(await reader.until("before"))
         let oldPID = try #require(try await reader.pid(client, info.id))
         let firstRunEnd = subscription.replayEnd + UInt64(reader.bytes.count) - UInt64(subscription.replayEnd - subscription.replayStart)
+        let firstStart = subscription.replayStart
         await client.close()
         await first.daemon.stop()
-        #expect(rig.scrollback(session).read(info.id) != nil)
+        let persisted = try #require(rig.scrollback(session).read(info.id))
+        #expect(persisted.endOffset >= firstRunEnd)
 
         let second = try await rig.start()
         defer { Task { await second.daemon.stop() } }
@@ -147,6 +153,19 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
 
         var (resubscription, again) = try await replay(client2, info.id)
         #expect(resubscription.replayEnd >= firstRunEnd)
+        // Exact stream arithmetic: the seed occupies replayStart ..< persisted.endOffset (no double count), then the
+        // marker, then whatever the new shell has printed so far.
+        let marker = Data(TerminalSupervisor.restoredMarker.utf8)
+        #expect(resubscription.replayStart == firstStart)
+        #expect(resubscription.replayStart == persisted.endOffset - UInt64(persisted.data.count))
+        let replayLength = Int(resubscription.replayEnd - resubscription.replayStart)
+        #expect(replayLength >= persisted.data.count + marker.count)
+        #expect(await again.atLeast(replayLength))
+        let replayed = Data(again.bytes.prefix(replayLength))
+        #expect(replayed.prefix(persisted.data.count) == persisted.data)
+        #expect(replayed.dropFirst(persisted.data.count).prefix(marker.count) == marker)
+        let fresh = replayed.dropFirst(persisted.data.count + marker.count)
+        #expect(resubscription.replayEnd == persisted.endOffset + UInt64(marker.count) + UInt64(fresh.count))
         #expect(await again.until("before"))
         #expect(await again.until("terminal restored]"))
         #expect(await again.until("READY"))
@@ -216,7 +235,7 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         var (_, again) = try await replay(client2, info.id)
         await again.drain()
         #expect(again.text.contains("gone"))
-        #expect(again.text.contains("terminal restored]"))
+        #expect(again.text.contains("terminal restored]") == false)
         #expect(again.ended == .exited)
     }
 
@@ -303,11 +322,11 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         let (client2, _) = try await rig.connect()
         defer { Task { await client2.close() } }
         try await client2.closeTerminal(one.id)
-        #expect(FileManager.default.fileExists(atPath: store.url(for: one.id).path) == false)
-        #expect(FileManager.default.fileExists(atPath: store.url(for: two.id).path))
+        #expect(store.exists(one.id) == false)
+        #expect(store.exists(two.id))
         let response = try await client2.request(.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false)))
         guard case .session = response else { Issue.record("expected session, got \(response)"); return }
-        #expect(FileManager.default.fileExists(atPath: store.url(for: two.id).path) == false)
+        #expect(store.exists(two.id) == false)
     }
 
     // MARK: Supervisor level
@@ -339,58 +358,99 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
         #expect(await TerminalProbe.eventually { store.read(info.id) != nil })
         try await f.terminals.close(info.id)
-        #expect(FileManager.default.fileExists(atPath: store.url(for: info.id).path) == false)
+        #expect(store.exists(info.id) == false)
         await f.terminals.flushForTesting()
-        #expect(FileManager.default.fileExists(atPath: store.url(for: info.id).path) == false)
+        #expect(store.exists(info.id) == false)
         await f.terminals.shutdown()
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func aCloseRacingTheRestoreLeavesNothingBehind() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        let keep = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
-        let doomed = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
-        await f.terminals.shutdown()
-        let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
-        #expect(store.read(doomed.id) != nil)
+    /// Two terminals persisted by a first supervisor that was shut down (sessions still say `running`), and a second supervisor over the same store.
+    private struct RestoreRig {
+        let f: ManagerFixture
+        let session: Session
+        let keep: TerminalInfo
+        let doomed: TerminalInfo
+        let store: ScrollbackStore
+        let registry: ProcessGroupRegistry
+        let next: TerminalSupervisor
 
-        let registry = ProcessGroupRegistry()
-        let home = f.temp.url.path
-        let next = TerminalSupervisor(
-            store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
-            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, shell: f.shell.executable, registry: registry, paths: f.paths
-        )
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await next.restoreAll() }
-            group.addTask { try? await next.close(doomed.id) }
+        static func make() async throws -> RestoreRig {
+            let f = try await ManagerFixture.make()
+            let session = try await f.rootSession()
+            let params = TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24)
+            let keep = try await f.manager.openTerminal(params)
+            let doomed = try await f.manager.openTerminal(params)
+            await f.terminals.shutdown()
+            let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
+            let registry = ProcessGroupRegistry()
+            let home = f.temp.url.path
+            let next = TerminalSupervisor(
+                store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+                environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, shell: f.shell.executable, registry: registry, paths: f.paths
+            )
+            return RestoreRig(f: f, session: session, keep: keep, doomed: doomed, store: store, next: next, registry: registry)
         }
-        let stored = await f.store.session(session.id)
-        #expect(stored?.terminals.map(\.id) == [keep.id])
-        #expect(registry.live.count == 1)
-        #expect(FileManager.default.fileExists(atPath: store.url(for: doomed.id).path) == false)
-        #expect(next.hub.snapshot(doomed.id) == nil)
+
+        private init(f: ManagerFixture, session: Session, keep: TerminalInfo, doomed: TerminalInfo, store: ScrollbackStore, next: TerminalSupervisor, registry: ProcessGroupRegistry) {
+            self.f = f; self.session = session; self.keep = keep; self.doomed = doomed; self.store = store; self.next = next; self.registry = registry
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCloseIssuedWhileTheRestoreIsSuspendedLeavesNothingBehind() async throws {
+        let rig = try await RestoreRig.make()
+        defer { rig.f.temp.remove() }
+        #expect(rig.store.exists(rig.doomed.id))
+        let next = rig.next, doomed = rig.doomed.id
+        await next.setAfterRestoreQueuedForTesting { try? await next.close(doomed) }
+        await next.restoreAll()
+        let stored = await rig.f.store.session(rig.session.id)
+        #expect(stored?.terminals.map(\.id) == [rig.keep.id])
+        #expect(rig.next.hub.snapshot(doomed) == nil)
+        #expect(!rig.store.exists(doomed))
+        #expect(rig.store.exists(rig.keep.id))
+        // Only the kept terminal got a shell.
+        #expect(rig.registry.live.count == 1)
         await next.shutdown()
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aSessionArchivedBeforeTheRestoreIsNotRestored() async throws {
+    func anArchiveIssuedWhileTheRestoreIsSuspendedSpawnsNothingAndLeavesNoFiles() async throws {
+        let rig = try await RestoreRig.make()
+        defer { rig.f.temp.remove() }
+        let next = rig.next, f = rig.f, sessionID = rig.session.id
+        let ids = [rig.keep.id, rig.doomed.id]
+        await next.setAfterRestoreQueuedForTesting {
+            _ = try? await f.store.updateSession(sessionID) { $0.status = .archived }
+            await next.stop(ids)
+        }
+        await next.restoreAll()
+        #expect(rig.registry.live.isEmpty)
+        #expect(ids.allSatisfy { !rig.store.exists($0) })
+        #expect(ids.allSatisfy { next.hub.snapshot($0) == nil })
+        await next.shutdown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFlushRunningWhileATerminalIsClosingWritesNothing() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
-        _ = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
-        await f.terminals.shutdown()
-        try await f.store.updateSession(session.id) { $0.status = .archived }
-
-        let registry = ProcessGroupRegistry()
-        let home = f.temp.url.path
-        let next = TerminalSupervisor(
-            store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
-            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, shell: f.shell.executable, registry: registry, paths: f.paths
-        )
-        await next.restoreAll()
-        #expect(registry.live.isEmpty)
-        await next.shutdown()
+        let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
+        let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
+        #expect(await TerminalProbe.eventually { f.terminals.hub.snapshot(info.id)?.endOffset ?? 0 > 0 })
+        await f.terminals.flushForTesting()
+        let before = try #require(store.read(info.id)).endOffset
+        #expect(await f.terminals.write(Data("echo more\n".utf8), to: info.id))
+        #expect(await TerminalProbe.eventually { (f.terminals.hub.snapshot(info.id)?.endOffset ?? 0) > before })
+        let terminals = f.terminals
+        await terminals.setAfterClosingForTesting {
+            // The entry is closing and the stream moved: a flush now must not write.
+            await terminals.flushForTesting()
+            #expect(store.read(info.id)?.endOffset == before)
+        }
+        try await terminals.close(info.id)
+        #expect(!store.exists(info.id))
+        await terminals.shutdown()
     }
 }

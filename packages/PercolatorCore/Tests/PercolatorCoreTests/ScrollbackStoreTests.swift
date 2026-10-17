@@ -29,9 +29,10 @@ import Testing
         defer { temp.remove() }
         let store = store(temp)
         try store.write(id, endOffset: 258, data: Data("hi".utf8))
-        let file = try Data(contentsOf: store.url(for: id))
+        let url = try #require(store.url(for: id))
+        let file = try Data(contentsOf: url)
         #expect(file == Data("PSB1".utf8) + Data([0, 0, 0, 0, 0, 0, 1, 2]) + Data("hi".utf8))
-        #expect(store.url(for: id).lastPathComponent == "\(id.local).scrollback")
+        #expect(url.lastPathComponent == "\(id.local).scrollback")
     }
 
     @Test func aMissingFileReadsAsNil() throws {
@@ -51,9 +52,10 @@ import Testing
         defer { temp.remove() }
         let store = store(temp)
         try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
-        try contents.write(to: store.url(for: id))
+        let url = try #require(store.url(for: id))
+        try contents.write(to: url)
         #expect(store.read(id) == nil)
-        #expect(FileManager.default.fileExists(atPath: store.url(for: id).path) == false)
+        #expect(FileManager.default.fileExists(atPath: url.path) == false)
     }
 
     @Test func aFailedWriteLeavesThePreviousFileIntact() throws {
@@ -78,5 +80,29 @@ import Testing
         store.remove(id)
         store.remove(id)
         #expect(store.read(id) == nil)
+    }
+
+    @Test(arguments: ["../x", "a/b", "..", ".", "", ".hidden", "a\0b", "/etc/passwd", "x y", String(repeating: "a", count: 129)])
+    func idsThatAreNotPlainFileNamesNeverTouchTheDisk(local: String) throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let store = store(temp)
+        let bad = TerminalID(host: HostID(rawValue: "test"), local: local)
+        #expect(store.url(for: bad) == nil)
+        try store.write(bad, endOffset: 1, data: Data("x".utf8))
+        #expect(store.read(bad) == nil)
+        store.remove(bad)
+        // Nothing was created, not even the directory, and nothing outside it was touched.
+        #expect(FileManager.default.fileExists(atPath: store.directory.path) == false)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: temp.url.path).isEmpty)
+    }
+
+    @Test func removeCannotEscapeTheDirectory() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let victim = temp.url.appending(path: "x.scrollback")
+        try Data("keep".utf8).write(to: victim)
+        store(temp).remove(TerminalID(host: HostID(rawValue: "test"), local: "../x"))
+        #expect(FileManager.default.fileExists(atPath: victim.path))
     }
 }

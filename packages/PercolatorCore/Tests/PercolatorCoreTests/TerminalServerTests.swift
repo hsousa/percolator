@@ -314,7 +314,7 @@ private struct Rig {
             if text.hasSuffix("END\r\n") { break }
         }
         #expect(text.hasSuffix("END\r\n"))
-        #expect(rig.f.terminals.hub.subscriberCount(id) == 1)
+        #expect(await TerminalProbe.eventually { rig.f.terminals.hub.subscriberCount(id) == 1 })
         client.close()
         await rig.teardown()
     }

@@ -58,6 +58,9 @@ actor TerminalSupervisor: TerminalAttaching {
     private var flushTask: Task<Void, Never>?
     /// Test seam: runs after a terminal is persisted and before the shutdown re-check, where `open` can be overtaken.
     var afterPersist: (@Sendable () async -> Void)?
+    /// Test seams: after `restoreAll` queued its terminals and before it starts the first; after a teardown marked its entry closing.
+    var afterRestoreQueued: (@Sendable () async -> Void)?
+    var afterClosing: (@Sendable () async -> Void)?
 
     init(
         store: StateStore,
@@ -251,6 +254,8 @@ actor TerminalSupervisor: TerminalAttaching {
 
     /// Terminates and removes these terminals (archive). Failures to persist are logged; the processes are gone regardless.
     func stop(_ ids: [TerminalID]) async {
+        // Synchronously, before anything suspends: a restore that hasn't started these yet must skip them.
+        for id in ids where entries[id] == nil { pendingRestore.remove(id) }
         await withTaskGroup(of: Void.self) { group in
             for id in ids {
                 group.addTask {
@@ -268,6 +273,7 @@ actor TerminalSupervisor: TerminalAttaching {
         guard var entry = entries[id] else { return }
         entry.closing = true
         entries[id] = entry
+        await afterClosing?()
         var failure: (any Error)?
         do {
             try await store.updateSession(entry.sessionID) { $0.terminals.removeAll { $0.id == id } }
@@ -345,6 +351,8 @@ actor TerminalSupervisor: TerminalAttaching {
 extension TerminalSupervisor {
     func setAfterPersistForTesting(_ hook: (@Sendable () async -> Void)?) { afterPersist = hook }
     func flushForTesting() { flushDirty() }
+    func setAfterRestoreQueuedForTesting(_ hook: (@Sendable () async -> Void)?) { afterRestoreQueued = hook }
+    func setAfterClosingForTesting(_ hook: (@Sendable () async -> Void)?) { afterClosing = hook }
 }
 
 // MARK: Scrollback persistence and restore
@@ -396,6 +404,7 @@ extension TerminalSupervisor {
             for terminal in session.terminals where entries[terminal.id] == nil { work.append((session.id, terminal.id)) }
         }
         pendingRestore.formUnion(work.map(\.terminal))
+        await afterRestoreQueued?()
         for item in work { await restore(item.terminal, in: item.session) }
         startFlushing()
     }
@@ -436,7 +445,8 @@ extension TerminalSupervisor {
         } else {
             hub.open(id, capacity: scrollbackCapacity)
         }
-        hub.append(Data(Self.restoredMarker.utf8), to: id)
+        // Only a terminal that comes back to life is marked; an exited one would collect a marker per restart.
+        if info.state == .running { hub.append(Data(Self.restoredMarker.utf8), to: id) }
 
         if let configuration {
             do {

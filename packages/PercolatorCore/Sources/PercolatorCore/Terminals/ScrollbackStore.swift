@@ -13,23 +13,30 @@ struct ScrollbackStore: Sendable {
         self.directory = directory
     }
 
-    func url(for id: TerminalID) -> URL {
-        directory.appending(path: "\(id.local).scrollback", directoryHint: .notDirectory)
+    /// nil for a local id that isn't a plain file name (sessions.json is hand-editable): empty, starting with `.`, longer
+    /// than 128 bytes, or anything outside `[A-Za-z0-9._-]`. Such ids never reach the disk.
+    func url(for id: TerminalID) -> URL? {
+        let local = id.local
+        guard !local.isEmpty, local.utf8.count <= 128, !local.hasPrefix("."),
+              local.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2E || $0 == 0x2D || $0 == 0x5F })
+        else { return nil }
+        return directory.appending(path: "\(local).scrollback", directoryHint: .notDirectory)
     }
 
+    /// A no-op for an id that has no file name (see `url(for:)`).
     func write(_ id: TerminalID, endOffset: UInt64, data: Data) throws {
+        guard let url = url(for: id) else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var file = Self.magic
         withUnsafeBytes(of: endOffset.bigEndian) { file.append(contentsOf: $0) }
         file.append(data)
-        try file.write(to: url(for: id), options: .atomic)
+        try file.write(to: url, options: .atomic)
     }
 
     /// nil when there is no file, or when it is corrupt (wrong magic, truncated header, an offset smaller than the
     /// byte count); a corrupt file is removed so it isn't re-read.
     func read(_ id: TerminalID) -> (endOffset: UInt64, data: Data)? {
-        let url = url(for: id)
-        guard let file = try? Data(contentsOf: url) else { return nil }
+        guard let url = url(for: id), let file = try? Data(contentsOf: url) else { return nil }
         guard file.count >= Self.headerSize, file.prefix(Self.magic.count) == Self.magic else {
             remove(id)
             return nil
@@ -45,6 +52,7 @@ struct ScrollbackStore: Sendable {
 
     /// Idempotent.
     func remove(_ id: TerminalID) {
-        try? FileManager.default.removeItem(at: url(for: id))
+        guard let url = url(for: id) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 }

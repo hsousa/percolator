@@ -1,0 +1,75 @@
+import PercolatorProtocol
+import SwiftUI
+
+enum TurnFooterText {
+    static func text(for result: TurnResult) -> String {
+        if result.isError {
+            // Claude reports a user interrupt as an execution error.
+            return result.subtype == "error_during_execution"
+                ? String(localized: "Interrupted", bundle: #bundle)
+                : (result.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+                    ?? String(localized: "Failed", bundle: #bundle))
+        }
+        var parts: [String] = []
+        if let ms = result.durationMs { parts.append(String(format: "%.1fs", Double(ms) / 1000)) }
+        if let cost = result.costUSD { parts.append(String(format: "$%.2f", cost)) }
+        return parts.isEmpty ? String(localized: "Done", bundle: #bundle) : parts.joined(separator: " · ")
+    }
+}
+
+/// The quiet line that ends a turn.
+struct TurnFooter: View {
+    let result: TurnResult
+
+    var body: some View {
+        HStack(spacing: Spacing.s) {
+            if result.isError {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
+            }
+            Text(verbatim: TurnFooterText.text(for: result))
+                .monospacedDigit().foregroundStyle(result.isError ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// An agent process that died, or a turn the daemon recorded as ended abnormally (`AgentExit`): what happened and an
+/// optional Retry that resends the last prompt.
+struct ExitRow: View {
+    let title: LocalizedStringResource
+    let message: String?
+    let retry: (() -> Void)?
+
+    init(exit: ProcessExit, retry: (() -> Void)?) {
+        title = exit.signaled
+            ? LocalizedStringResource("Agent stopped (signal \(exit.status))", bundle: #bundle)
+            : LocalizedStringResource("Agent exited (status \(exit.status))", bundle: #bundle)
+        message = exit.message
+        self.retry = retry
+    }
+
+    init(exit: AgentExit, retry: (() -> Void)?) {
+        title = switch exit.reason {
+        case .crashed: LocalizedStringResource("Agent stopped unexpectedly", bundle: #bundle)
+        case .launchFailed: LocalizedStringResource("Agent couldn't start", bundle: #bundle)
+        case .daemonRestart: LocalizedStringResource("Turn interrupted by a daemon restart", bundle: #bundle)
+        }
+        message = exit.message
+        self.retry = retry
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(title).font(.callout)
+                if let message, !message.isEmpty {
+                    Text(verbatim: message).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(6)
+                }
+            }
+            Spacer()
+            if let retry { Button(action: retry) { Text("Retry", bundle: .module) }.accessibilityIdentifier("agent-retry") }
+        }
+    }
+}

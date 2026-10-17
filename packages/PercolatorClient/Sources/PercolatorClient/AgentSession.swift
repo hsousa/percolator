@@ -1,0 +1,179 @@
+import Foundation
+import Observation
+import PercolatorProtocol
+
+/// What `AgentSession` needs from a daemon connection. `DaemonClient` is the real one; tests script their own.
+public protocol AgentConversationSource: Sendable {
+    func follow(agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
+    func prompt(_ text: String, to agent: AgentID) async throws
+    func interrupt(_ agent: AgentID) async throws
+    func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws
+    func unsubscribe(agent: AgentID) async throws
+}
+
+extension DaemonClient: AgentConversationSource {
+    public func follow(agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
+        try await subscribe(agent: agent, capacity: DaemonClient.defaultEventCapacity)
+    }
+}
+
+/// One agent's conversation as a view model: follows the daemon's stream, keeps the folded `Conversation`, resubscribes
+/// from a fresh snapshot after a gap or a lost connection, and publishes streamed text at most once per `flushInterval`.
+///
+/// A connection holds one subscription per agent, so share one session per agent (`AgentSessionRegistry`): two sessions
+/// following the same agent over one connection would replace each other's subscription.
+@MainActor @Observable
+public final class AgentSession {
+    public enum Phase: Equatable, Sendable {
+        case loading, live, reconnecting
+        /// The daemon doesn't know the agent (removed or archived): no more resubscribing.
+        case unavailable
+    }
+
+    public let agentID: AgentID
+    public private(set) var conversation = Conversation()
+    public private(set) var phase: Phase = .loading
+    /// The last failed intent (prompt, interrupt, respond), cleared by the next success.
+    public private(set) var failure: String?
+    /// Requests with a `respond` in flight: the UI disables their buttons, and a second respond is dropped.
+    public private(set) var respondingTo: Set<String> = []
+
+    @ObservationIgnored private let provider: @MainActor () -> (any AgentConversationSource)?
+    @ObservationIgnored private let flushInterval: Duration
+    @ObservationIgnored private let backoff: Backoff
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private var working = Conversation()
+
+    /// `source` is asked for the connection on every (re)subscribe: `DaemonStore.client` changes when the app reconnects.
+    public init(
+        agent: AgentID,
+        source: @escaping @MainActor () -> (any AgentConversationSource)?,
+        flushInterval: Duration = .milliseconds(33),
+        backoff: Backoff = .standard,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        agentID = agent
+        provider = source
+        self.flushInterval = flushInterval
+        self.backoff = backoff
+        self.sleep = sleep
+    }
+
+    /// Starts following the agent. `previous` (a stopping session's teardown) finishes before the first subscribe, so its
+    /// unsubscribe can't cancel this session's subscription.
+    public func start(after previous: Task<Void, Never>? = nil) {
+        guard task == nil else { return }
+        task = Task {
+            await previous?.value
+            await run()
+        }
+    }
+
+    /// Stops following and unsubscribes, so the daemon stops sending this agent's events to the connection.
+    public func stop() async {
+        let running = task
+        running?.cancel()
+        flushTask?.cancel()
+        await running?.value
+        task = nil
+        flushTask = nil
+        guard running != nil, let source = provider() else { return }
+        try? await source.unsubscribe(agent: agentID)
+    }
+
+    // MARK: Intents
+
+    /// Sends a prompt. False (with `failure` set) if the daemon refused it or there is no connection.
+    @discardableResult
+    public func send(_ text: String) async -> Bool {
+        await perform { try await $0.prompt(text, to: self.agentID) }
+    }
+
+    public func interrupt() async {
+        _ = await perform { try await $0.interrupt(self.agentID) }
+    }
+
+    /// Answers a pending request. A second call while one is in flight is dropped, and `notFound` (the request was
+    /// already answered, here or from another window) is not a failure.
+    @discardableResult
+    public func respond(to requestID: String, decision: PermissionDecision) async -> Bool {
+        guard respondingTo.insert(requestID).inserted else { return false }
+        defer { respondingTo.remove(requestID) }
+        return await perform(ignoring: .notFound) { try await $0.respond(to: requestID, decision: decision, agent: self.agentID) }
+    }
+
+    private func perform(
+        ignoring ignored: ProtocolError.Code? = nil, _ operation: (any AgentConversationSource) async throws -> Void
+    ) async -> Bool {
+        guard let source = provider() else {
+            failure = "Not connected to the daemon."
+            return false
+        }
+        do {
+            try await operation(source)
+            failure = nil
+            return true
+        } catch let error as ProtocolError where error.code == ignored {
+            failure = nil
+            return false
+        } catch {
+            failure = (error as? ProtocolError)?.message ?? String(describing: error)
+            return false
+        }
+    }
+
+    // MARK: Stream
+
+    private func run() async {
+        var attempt = 0
+        while !Task.isCancelled {
+            if let source = provider() {
+                do {
+                    let (snapshot, events) = try await source.follow(agent: agentID)
+                    attempt = 0
+                    working = snapshot.conversation
+                    publish()
+                    phase = .live
+                    for await event in events {
+                        working.apply(event.event)
+                        schedulePublish(after: event.event)
+                    }
+                } catch is CancellationError {
+                    return
+                } catch let error as ProtocolError where error.code == .notFound {
+                    failure = error.message
+                    phase = .unavailable
+                    return
+                } catch {
+                    // Fall through to the backoff below.
+                }
+            }
+            if Task.isCancelled { return }
+            publish()
+            phase = .reconnecting
+            attempt += 1
+            do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
+        }
+    }
+
+    private func schedulePublish(after event: AgentEvent) {
+        guard case .blockDelta = event else {
+            publish()
+            return
+        }
+        guard flushTask == nil else { return }
+        flushTask = Task { [sleep, flushInterval] in
+            try? await sleep(flushInterval)
+            guard !Task.isCancelled else { return }
+            self.publish()
+        }
+    }
+
+    private func publish() {
+        flushTask?.cancel()
+        flushTask = nil
+        conversation = working
+    }
+}

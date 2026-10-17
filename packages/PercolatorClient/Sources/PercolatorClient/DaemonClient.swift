@@ -302,6 +302,22 @@ public actor DaemonClient {
         try await expectAccepted(.terminalResize(TerminalResizeParams(terminalID: id, cols: cols, rows: rows)))
     }
 
+    // MARK: Agents
+
+    /// Sends a prompt to `agent`; the answer arrives on its conversation stream.
+    public func prompt(_ text: String, to agent: AgentID) async throws {
+        try await expectAccepted(.agentPrompt(AgentPromptParams(agentID: agent, text: text)))
+    }
+
+    public func interrupt(_ agent: AgentID) async throws {
+        try await expectAccepted(.agentInterrupt(AgentTarget(agentID: agent)))
+    }
+
+    /// Answers a pending approval or question.
+    public func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws {
+        try await expectAccepted(.agentRespond(AgentRespondParams(agentID: agent, requestID: requestID, decision: decision)))
+    }
+
     private func expectAccepted(_ request: Request) async throws {
         switch try await self.request(request) {
         case .accepted: return

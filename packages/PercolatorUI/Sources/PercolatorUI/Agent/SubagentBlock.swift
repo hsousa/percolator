@@ -1,0 +1,50 @@
+import PercolatorProtocol
+import SwiftUI
+
+enum SubagentSummary {
+    static func text(for tool: ToolRow) -> String {
+        // The row already says "Subagent", so an unnamed one shows only its counts.
+        let name = tool.input["subagent_type"]?.stringValue ?? tool.input["description"]?.stringValue
+        let count = tool.children.filter { if case .tool = $0 { true } else { false } }.count
+        let tools = count == 1 ? String(localized: "1 tool", bundle: #bundle) : String(localized: "\(count) tools", bundle: #bundle)
+        let state = tool.result == nil ? String(localized: "running", bundle: #bundle) : String(localized: "done", bundle: #bundle)
+        return ([name].compactMap(\.self) + [tools, state]).joined(separator: " · ")
+    }
+}
+
+/// `◇ Subagent code-reviewer · 3 tools · done`, expanding into an indented nested transcript.
+struct SubagentBlock: View {
+    let tool: ToolRow
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: Spacing.m) {
+                    Image(systemName: "diamond").font(.caption).foregroundStyle(.secondary)
+                    Text("Subagent", bundle: .module).font(.callout)
+                    Text(verbatim: SubagentSummary.text(for: tool)).font(.callout).monospacedDigit().lineLimit(1)
+                    Spacer(minLength: Spacing.m)
+                    if tool.result == nil {
+                        ProgressView().controlSize(.small)
+                    } else if tool.result?.isError == true {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
+                            .accessibilityLabel(Text("failed", bundle: .module))
+                    }
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded ? Text("Expanded", bundle: .module) : Text("Collapsed", bundle: .module))
+            .accessibilityIdentifier("tool-line-\(tool.id)")
+            if expanded {
+                VStack(alignment: .leading, spacing: Spacing.m) {
+                    ForEach(tool.children) { child in TranscriptRowView(row: child, retry: nil) }
+                }
+                .padding(.leading, Spacing.xl)
+                .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 1) }
+            }
+        }
+    }
+}

@@ -1,0 +1,17 @@
+import Testing
+@testable import PercolatorUI
+
+@Suite struct EditDiffTests {
+    @Test func marksChangedLinesAndKeepsContext() {
+        let lines = EditDiff.lines(old: "a\nb\nc", new: "a\nx\nc")
+        #expect(lines == [
+            DiffLine(kind: .context, text: "a"), DiffLine(kind: .removed, text: "b"),
+            DiffLine(kind: .added, text: "x"), DiffLine(kind: .context, text: "c"),
+        ])
+    }
+
+    @Test func pureInsertionAndDeletion() {
+        #expect(EditDiff.lines(old: "", new: "a").contains(DiffLine(kind: .added, text: "a")))
+        #expect(EditDiff.lines(old: "a\nb", new: "a") == [DiffLine(kind: .context, text: "a"), DiffLine(kind: .removed, text: "b")])
+    }
+}

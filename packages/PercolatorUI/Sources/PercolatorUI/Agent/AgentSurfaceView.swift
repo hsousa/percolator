@@ -1,0 +1,63 @@
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// The agent tab: transcript above, composer below. Owns nothing: the caller hands it the shared `AgentSession` and the
+/// daemon's `AgentActivity` for the agent (from `DaemonStore`), which decides whether a turn is running.
+public struct AgentSurfaceView: View {
+    let session: AgentSession
+    let activity: AgentActivity
+    @FocusState private var composerFocused: Bool
+
+    public init(session: AgentSession, activity: AgentActivity) {
+        self.session = session
+        self.activity = activity
+    }
+
+    public var body: some View {
+        let conversation = session.conversation
+        VStack(spacing: 0) {
+            TranscriptView(
+                rows: TranscriptBuilder.rows(from: conversation, activity: activity),
+                isTurnActive: activity.isTurnActive,
+                retry: retry(for: conversation)
+            )
+            TodoStrip(items: TodoState.current(in: conversation))
+            ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in
+                PendingRequestView(
+                    request: request,
+                    isResponding: session.respondingTo.contains(request.id),
+                    // Only the oldest request answers to ⏎ / ⌘⌫, and not while the person is typing in the composer.
+                    bindsShortcuts: PendingShortcuts.binds(index: index, composerFocused: composerFocused)
+                ) { decision in
+                    Task { await session.respond(to: request.id, decision: decision) }
+                }
+                .padding(.horizontal, Spacing.xxl)
+            }
+            Composer(session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused)
+        }
+        .onChange(of: conversation.pendingRequests.first?.id) { old, new in
+            // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.
+            if PendingShortcuts.shouldResignComposerFocus(previousFirst: old, currentFirst: new) { composerFocused = false }
+        }
+        .overlay {
+            if session.phase == .loading && conversation.items.isEmpty { ProgressView() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agent-surface")
+    }
+
+    private func retry(for conversation: Conversation) -> (() -> Void)? {
+        guard let prompt = conversation.lastPrompt else { return nil }
+        return { Task { await session.send(prompt) } }
+    }
+}
+
+enum PendingShortcuts {
+    static func binds(index: Int, composerFocused: Bool) -> Bool { index == 0 && !composerFocused }
+
+    /// A request became the oldest pending one (first appearance or a new first id): free the shortcuts.
+    static func shouldResignComposerFocus<ID: Equatable>(previousFirst: ID?, currentFirst: ID?) -> Bool {
+        currentFirst != nil && currentFirst != previousFirst
+    }
+}

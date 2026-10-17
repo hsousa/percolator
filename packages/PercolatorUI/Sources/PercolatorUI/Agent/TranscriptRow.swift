@@ -1,0 +1,41 @@
+import PercolatorProtocol
+
+/// One line of the transcript, ready to render. Ids are stable while a message streams, so SwiftUI keeps view state.
+public enum TranscriptRow: Identifiable, Equatable, Sendable {
+    case prompt(UserMessage)
+    case text(id: String, text: String, isStreaming: Bool)
+    case thinking(id: String, text: String, isStreaming: Bool)
+    case tool(ToolRow)
+    case turn(id: String, TurnResult)
+    case exit(id: String, ProcessExit)
+    /// The daemon's record of an abnormal end (`Agent.lastExit`), shown after the transcript when it has no exit row.
+    case agentExit(AgentExit)
+    /// Output this build doesn't render (unrecognized events, unsupported content blocks): shown generically.
+    case notice(id: String, JSONValue)
+
+    public var id: String {
+        switch self {
+        case .prompt(let message): message.id
+        case .text(let id, _, _), .thinking(let id, _, _), .turn(let id, _), .exit(let id, _), .notice(let id, _): id
+        case .tool(let tool): tool.id
+        case .agentExit: "agent-exit"
+        }
+    }
+}
+
+/// A tool call with its result and, for a subagent (`Task`), the nested transcript it produced.
+public struct ToolRow: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let input: JSONValue
+    public let result: ToolResult?
+    public let children: [TranscriptRow]
+
+    public init(id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow]) {
+        self.id = id
+        self.name = name
+        self.input = input
+        self.result = result
+        self.children = children
+    }
+}

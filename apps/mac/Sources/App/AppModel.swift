@@ -6,12 +6,14 @@ import PercolatorProtocol
 import SwiftUI
 
 /// App-wide state shared by every window: the launch options and the one daemon store. Trust and the LaunchAgent
-/// launcher live here too.
+/// launcher and the shared agent sessions live here too.
 @MainActor @Observable
 final class AppModel {
     let options: LaunchOptions
     let store: DaemonStore
     let trust: TrustCenter
+    /// One `AgentSession` per agent, shared by every window showing it.
+    let agentSessions: AgentSessionRegistry
     /// nil under `-SkipDaemonRegistration`.
     let launcher: DaemonLauncher?
     var launchState: DaemonLauncher.State? { launcher?.state }
@@ -30,6 +32,7 @@ final class AppModel {
             onVersionMismatch: { await launcher?.restart() }
         )
         trust = TrustCenter(store: store)
+        agentSessions = AgentSessionRegistry(store: store)
     }
 
     /// Set once `start()` has registered and connected; every window asks, only the first one acts.

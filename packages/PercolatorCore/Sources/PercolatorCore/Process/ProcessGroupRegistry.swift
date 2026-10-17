@@ -1,7 +1,7 @@
 import Darwin
 import Synchronization
 
-/// The process groups of every live `ManagedProcess`, so a shutdown that is out of time can still kill them all
+/// The process groups of every live `ManagedProcess` and `PTYProcess` (agents and terminals), so a shutdown that is out of time can still kill them all
 /// before the daemon exits (otherwise Claude and its children would outlive it).
 ///
 /// A group is registered at spawn and unregistered as soon as it is known to be empty, after which its id may be

@@ -4,8 +4,9 @@ import Synchronization
 
 /// Exit state and group signalling for one spawned process group (the leader's pid is the group id).
 ///
-/// Locking: one mutex (`state`) guards the exit state. It is held only for non-blocking work (`kill(2)` probes and
-/// signals, bookkeeping) and never across a sleep or an await; waiters are resumed after it is released. So the
+/// Locking: one mutex (`state`) guards the exit state. It is held only for short, bounded work (`kill(2)` probes and
+/// signals, bookkeeping, and, when the group turns out to be gone, `markGone`'s registry update, which includes the
+/// ledger's atomic file write) and never across a sleep or an await; waiters are resumed after it is released. So the
 /// signal path never waits on anything `terminate`'s polling loop holds.
 ///
 /// Residual race: a group id can be reused only after the leader is reaped *and* the group is empty. The liveness check

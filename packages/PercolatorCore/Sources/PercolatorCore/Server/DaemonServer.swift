@@ -150,8 +150,9 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
-    /// `hello`, `agent.subscribe` and `agent.unsubscribe` are handled inline in the connection loop because the
-    /// event feed and conversation subscriptions belong to the connection.
+    /// `hello`, `agent.subscribe`/`agent.unsubscribe`, `terminal.subscribe`/`terminal.unsubscribe` and terminal input data
+    /// frames are handled inline in the connection loop because the event feed, conversation and terminal streams
+    /// (and their input ordering) belong to the connection.
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
     static func serve(_ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?, terminals: (any TerminalAttaching)? = nil) async {
         do {

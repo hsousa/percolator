@@ -1,0 +1,118 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorClient
+
+@MainActor @Suite struct TrustCenterTests {
+    nonisolated static let project = Fixtures.project()
+    nonisolated static func status(_ state: TrustState, hash: String? = "h1") -> ProjectTrustStatus {
+        ProjectTrustStatus(
+            projectID: project.id, state: state, hash: hash,
+            items: [TrustItem(file: ".percolator.json", key: "terminals.build.command", value: "make")]
+        )
+    }
+
+    private func make(
+        trust: @escaping @Sendable (Request) -> Response
+    ) async -> (TrustCenter, DaemonStore, ScriptedLink) {
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [Self.project], seq: 1), responder: trust)
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        return (TrustCenter(store: store), store, link)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func refreshRecordsTheDaemonsStatusAndMapsStatesToReview() async {
+        let (trust, store, _) = await make { _ in .projectTrust(Self.status(.untrusted)) }
+        await trust.refresh(Self.project.id)
+        #expect(trust.status(for: Self.project.id) == Self.status(.untrusted))
+        #expect(trust.needsReview(Self.project.id))
+        #expect(!trust.isTrusted(Self.project.id))
+        await store.stop()
+    }
+
+    @Test(arguments: [
+        (TrustState.noCommands, false, false), (.untrusted, true, false), (.changed, true, false),
+        (.trusted, false, true)
+    ])
+    func reviewAndTrustedFollowTheState(state: TrustState, review: Bool, trusted: Bool) async {
+        let (trust, store, _) = await make { _ in .projectTrust(Self.status(state)) }
+        await trust.refresh(Self.project.id)
+        #expect(trust.needsReview(Self.project.id) == review)
+        #expect(trust.isTrusted(Self.project.id) == trusted)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedRefreshKeepsThePreviousStatus() async {
+        let calls = CallCounter()
+        let (trust, store, _) = await make { _ in
+            calls.increment()
+            return calls.value == 1
+                ? .projectTrust(Self.status(.untrusted))
+                : .failure(ProtocolError(code: .internalError, message: "boom"))
+        }
+        await trust.refresh(Self.project.id)
+        await trust.refresh(Self.project.id)
+        #expect(trust.status(for: Self.project.id) == Self.status(.untrusted))
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func approvingSendsTheHashThePersonSawThenRefreshes() async throws {
+        let (trust, store, link) = await make { request in
+            switch request {
+            case .projectSetTrust: .project(Self.project)
+            default: .projectTrust(Self.status(.trusted))
+            }
+        }
+        let outcome = try await trust.approve(Self.status(.untrusted, hash: "seen"))
+        #expect(outcome == .approved)
+        #expect(link.requests.contains(.projectSetTrust(SetTrustParams(projectID: Self.project.id, hash: "seen"))))
+        #expect(trust.isTrusted(Self.project.id))
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aStaleHashIsReportedAndTheNewStatusIsLoaded() async throws {
+        let (trust, store, _) = await make { request in
+            switch request {
+            case .projectSetTrust:
+                .failure(ProtocolError(code: .invalidRequest, message: "changed since they were shown"))
+            default: .projectTrust(Self.status(.changed, hash: "new"))
+            }
+        }
+        let outcome = try await trust.approve(Self.status(.untrusted, hash: "seen"))
+        #expect(outcome == .changedSinceShown)
+        #expect(trust.status(for: Self.project.id)?.hash == "new")
+        #expect(trust.needsReview(Self.project.id))
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func approvingNothingThrowsWithoutAskingTheDaemon() async {
+        let (trust, store, link) = await make { _ in .accepted }
+        await #expect(throws: TrustCenter.Failure.nothingToApprove) {
+            _ = try await trust.approve(Self.status(.noCommands, hash: nil))
+        }
+        #expect(link.requests.isEmpty)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func revokingSendsANilHash() async throws {
+        let (trust, store, link) = await make { request in
+            switch request {
+            case .projectSetTrust: .project(Self.project)
+            default: .projectTrust(Self.status(.untrusted))
+            }
+        }
+        try await trust.revoke(Self.project.id)
+        #expect(link.requests.contains(.projectSetTrust(SetTrustParams(projectID: Self.project.id, hash: nil))))
+        #expect(trust.needsReview(Self.project.id))
+        await store.stop()
+    }
+}

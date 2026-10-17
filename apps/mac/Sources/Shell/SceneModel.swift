@@ -10,6 +10,14 @@ final class SceneModel {
     var errorMessage: String?
     var newSessionProject: ProjectID?
 
+    struct TrustReview: Identifiable {
+        /// What the person is shown, and therefore what an approval names.
+        let status: ProjectTrustStatus
+        var id: ProjectID { status.projectID }
+    }
+
+    var trustReview: TrustReview?
+
     var selectedSessionID: SessionID? {
         get { state.selectedSession }
         set { state.selectedSession = newValue }

@@ -104,6 +104,20 @@ struct SidebarView: View {
                 .help("New session in \(section.name)")
                 .accessibilityIdentifier("new-session-\(section.name)")
         }
+        .contextMenu {
+            if app.trust.needsReview(section.id), let status = app.trust.status(for: section.id) {
+                Button("Review Commands…") { scene.trustReview = SceneModel.TrustReview(status: status) }
+            }
+            if app.trust.isTrusted(section.id) {
+                Button("Revoke Trust", role: .destructive) {
+                    Task {
+                        do { try await app.trust.revoke(section.id) } catch {
+                            scene.errorMessage = UserMessage.text(for: error)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder

@@ -14,6 +14,9 @@ struct RootView: View {
         } detail: {
             DetailView(scene: scene)
         }
+        .sheet(item: Binding(get: { scene.trustReview }, set: { scene.trustReview = $0 })) { review in
+            TrustReviewSheet(status: review.status, scene: scene)
+        }
         .focusedSceneValue(\.sceneActions, actions)
         .task {
             var sessions: [Session]?
@@ -75,8 +78,13 @@ private struct SceneSideEffects: View {
         Color.clear
             .onChange(of: scene.encoded) { _, encoded in storedState = encoded }
             .onChange(of: app.store.connection, initial: true) { _, connection in
-                if case .connected = connection { scene.reconcile(with: app.store.sessions) }
+                if case .connected = connection {
+                    scene.reconcile(with: app.store.sessions)
+                    Task { await app.trust.refreshAll() }
+                }
             }
+            .onChange(of: scene.selectedSessionID, initial: true) { Task { await app.trust.refreshAll() } }
+            .onChange(of: appearsActive) { _, active in if active { Task { await app.trust.refreshAll() } } }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
             .onChange(of: appearsActive) { consumePendingSelection() }
     }

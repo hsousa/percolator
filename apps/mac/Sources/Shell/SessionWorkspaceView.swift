@@ -36,6 +36,9 @@ struct SessionWorkspaceView: View {
             }
             .coordinateSpace(.named("workspace"))
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            TrustBanner(projectID: session.projectID, scene: scene)
+        }
         .onChange(of: layout.bottomFraction) { _, daemon in
             dragFraction = Self.localFraction(drag: dragFraction, daemon: daemon)
         }

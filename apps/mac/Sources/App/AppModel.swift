@@ -11,10 +11,12 @@ import SwiftUI
 final class AppModel {
     let options: LaunchOptions
     let store: DaemonStore
+    let trust: TrustCenter
 
     init(options: LaunchOptions = LaunchOptions()) {
         self.options = options
         store = DaemonStore(connector: SocketConnector(socket: PercolatorHome.socket()))
+        trust = TrustCenter(store: store)
     }
 
     func start() {

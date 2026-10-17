@@ -109,6 +109,10 @@ targets:
         # complete checking. Production and unit-test targets keep Swift 6 + complete.
         SWIFT_VERSION: "5"
         SWIFT_STRICT_CONCURRENCY: minimal
+        # The harness runs a real daemon in /tmp/pct-* (short path: unix sockets cap at 103 bytes) and git, so the
+        # runner must not be sandboxed.
+        ENABLE_APP_SANDBOX: NO
+        CODE_SIGN_ENTITLEMENTS: UITests/PercolatorMacUITests.entitlements
 
 schemes:
   Percolator:

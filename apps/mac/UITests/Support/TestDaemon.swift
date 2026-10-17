@@ -5,15 +5,17 @@ import PercolatorProtocol
 enum HarnessError: Error, CustomStringConvertible {
     case missingDaemonBinary
     case daemonExited(log: String)
-    case daemonDidNotStart(log: String)
+    case daemonDidNotStart(lastError: String, log: String)
     case git(String)
+    case alreadyStarted
 
     var description: String {
         switch self {
         case .missingDaemonBinary: "PERCOLATORD_BINARY is not set or not executable (run through the Percolator scheme)"
         case .daemonExited(let log): "percolatord exited during startup:\n\(log)"
-        case .daemonDidNotStart(let log): "percolatord did not accept connections in time:\n\(log)"
+        case .daemonDidNotStart(let lastError, let log): "percolatord did not accept connections in time (last error: \(lastError)):\n\(log)"
         case .git(let message): "git failed: \(message)"
+        case .alreadyStarted: "TestDaemon.start() called while the daemon is already running"
         }
     }
 }
@@ -34,6 +36,7 @@ final class TestDaemon {
     private let shell: URL
     private let log: URL
     private var process: Process?
+    private var logHandle: FileHandle?
 
     init() throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
@@ -52,6 +55,8 @@ final class TestDaemon {
 
     /// Starts the daemon (again, after `kill`) and waits until it accepts a connection.
     func start() async throws {
+        if let process, process.isRunning { throw HarnessError.alreadyStarted }
+        try? logHandle?.close()
         let process = Process()
         process.executableURL = binary
         process.environment = [
@@ -61,6 +66,7 @@ final class TestDaemon {
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
         ]
         let output = try FileHandle(forWritingTo: log)
+        logHandle = output
         try output.seekToEnd()
         process.standardError = output
         process.standardOutput = output
@@ -68,15 +74,19 @@ final class TestDaemon {
         self.process = process
 
         let deadline = Date().addingTimeInterval(20)
+        var lastError = "none"
         while Date() < deadline {
             if !process.isRunning { throw HarnessError.daemonExited(log: logText()) }
-            if let (client, _) = try? await DaemonClient.connect(socketPath: socket, clientKind: .test) {
+            do {
+                let (client, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
                 await client.close()
                 return
+            } catch {
+                lastError = String(describing: error)
             }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw HarnessError.daemonDidNotStart(log: logText())
+        throw HarnessError.daemonDidNotStart(lastError: lastError, log: logText())
     }
 
     /// SIGKILL: a crash, so nothing is cleaned up (the socket file stays behind).
@@ -94,6 +104,8 @@ final class TestDaemon {
             process.waitUntilExit()
         }
         process = nil
+        try? logHandle?.close()
+        logHandle = nil
         try? FileManager.default.removeItem(at: home)
     }
 
@@ -114,7 +126,7 @@ final class TestDaemon {
             files.append(".percolator.json")
         }
         try git(["add"] + files, in: repo)
-        try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "initial"], in: repo)
+        try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
 
         let (client, _) = try await connect()
         do {
@@ -146,9 +158,10 @@ final class TestDaemon {
         process.standardError = pipe
         process.standardOutput = pipe
         try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            throw HarnessError.git(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+            throw HarnessError.git(String(decoding: output, as: UTF8.self))
         }
     }
 }

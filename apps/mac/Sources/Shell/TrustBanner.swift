@@ -23,6 +23,11 @@ struct TrustBanner: View {
             .background(.bar)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("trust-banner")
+        } else if app.trust.status(for: projectID) != nil {
+            // Nothing to review and the daemon has answered: UI tests wait for this before asserting no banner.
+            Color.clear.frame(height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("trust-status-loaded")
         }
     }
 

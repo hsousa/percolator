@@ -44,8 +44,6 @@ struct SessionWorkspaceView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace")
-        // UI tests wait for the daemon's trust answer before asserting that no banner shows.
-        .accessibilityValue(app.trust.status(for: session.projectID) == nil ? "trust-loading" : "trust-loaded")
         .modifier(
             InspectorHost(
                 session: session, surfaces: layout.side, sideCollapsed: layout.sideCollapsed,

@@ -44,7 +44,7 @@ struct DiffComputer: Sendable {
     // MARK: Summary
 
     func summary(workspace: URL, base: DiffBase) async throws -> (files: [DiffFileSummary], truncated: Bool) {
-        let common = ["diff", "-z", "-M", "--no-color", "--no-ext-diff"]
+        let common = ["diff", "-z", "-M", "--no-color", "--no-ext-diff", "--no-textconv"]
         async let numstat = git.run(common + ["--numstat", base.revision, "--"], in: workspace)
         async let nameStatus = git.run(common + ["--name-status", base.revision, "--"], in: workspace)
         async let untracked = git.run(["ls-files", "--others", "--exclude-standard", "-z"], in: workspace)
@@ -53,7 +53,7 @@ struct DiffComputer: Sendable {
         let statusByPath = Dictionary(
             DiffParser.parseNameStatus(statuses).map { ($0.path, $0.status) }, uniquingKeysWith: { first, _ in first }
         )
-        var files: [DiffFileSummary] = DiffParser.parseNumstat(counts).map { entry in
+        let files: [DiffFileSummary] = DiffParser.parseNumstat(counts).map { entry in
             let status = statusByPath[entry.path] ?? .modified
             return DiffFileSummary(
                 path: entry.path, oldPath: entry.oldPath, status: status, additions: entry.additions, deletions: entry.deletions,
@@ -61,21 +61,25 @@ struct DiffComputer: Sendable {
                 hash: Self.token(entry.path, status, entry.additions, entry.deletions, workspace.appending(path: entry.path))
             )
         }
-        for path in others.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) {
-            files.append(untrackedSummary(path, in: workspace))
-        }
-        files.sort { $0.path < $1.path }
-        guard files.count > maxFiles else { return (files, false) }
-        return (Array(files.prefix(maxFiles)), true)
+        // Cut the combined, sorted list first so untracked files past the cap are never read. A trailing "/" is a nested
+        // repository (git lists it as a directory): its contents aren't ours to diff.
+        let untrackedPaths = others.split(separator: "\0", omittingEmptySubsequences: true).map(String.init).filter { !$0.hasSuffix("/") }
+        var entries: [(path: String, tracked: DiffFileSummary?)] = files.map { ($0.path, $0) } + untrackedPaths.map { ($0, nil) }
+        entries.sort { $0.path < $1.path }
+        let kept = entries.prefix(maxFiles).map { $0.tracked ?? untrackedSummary($0.path, in: workspace) }
+        return (Array(kept), entries.count > maxFiles)
     }
 
     private func untrackedSummary(_ path: String, in workspace: URL) -> DiffFileSummary {
         let url = workspace.appending(path: path)
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        let tooLarge = size > maxFileBytes
+        // attributesOfItem is lstat: a symlink reports itself, never its target, and only regular files are ever read.
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let isRegular = attributes?[.type] as? FileAttributeType == .typeRegular
+        let size = attributes?[.size] as? Int ?? 0
+        let tooLarge = isRegular && size > maxFileBytes
         var additions = 0
         var isBinary = false
-        if !tooLarge, let data = try? Data(contentsOf: url) {
+        if isRegular, !tooLarge, let data = try? Data(contentsOf: url) {
             isBinary = data.prefix(8000).contains(0)
             if !isBinary { additions = Self.lineCount(data) }
         }
@@ -109,7 +113,7 @@ struct DiffComputer: Sendable {
         var paths = [entry.path]
         if let old = entry.oldPath { paths.insert(old, at: 0) }
         let text = try await git.run(
-            ["diff", "-M", "-U3", "--no-color", "--no-ext-diff", base.revision, "--"] + paths, in: workspace
+            ["diff", "-M", "-U3", "--no-color", "--no-ext-diff", "--no-textconv", base.revision, "--"] + paths, in: workspace
         )
         guard text.utf8.count <= maxFileBytes else { return ([], false, true) }
         let parsed = DiffParser.parse(text)
@@ -118,9 +122,14 @@ struct DiffComputer: Sendable {
 
     /// An untracked file has no diff in git's eyes: its lines are all additions.
     private func untrackedHunks(_ entry: DiffFileSummary, in workspace: URL) throws -> (hunks: [DiffHunk], isBinary: Bool, tooLarge: Bool) {
-        let data = try Data(contentsOf: workspace.appending(path: entry.path))
+        let url = workspace.appending(path: entry.path)
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard attributes[.type] as? FileAttributeType == .typeRegular else { return ([], false, false) }
+        guard (attributes[.size] as? Int ?? 0) <= maxFileBytes else { return ([], false, true) }
+        let data = try Data(contentsOf: url)
         if data.prefix(8000).contains(0) { return ([], true, false) }
-        var lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        // Split on bytes: Character-wise "\r\n" is one Character and would collapse a CRLF file into one line.
+        var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
         if lines.last == "" { lines.removeLast() }
         guard !lines.isEmpty else { return ([], false, false) }
         let rows = lines.enumerated().map { DiffHunkLine(kind: .added, oldNumber: nil, newNumber: $0.offset + 1, text: $0.element) }

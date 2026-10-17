@@ -159,4 +159,54 @@ import PercolatorProtocol
         #expect(files.map(\.path) == ["f0.txt", "f1.txt", "f2.txt"])
         #expect(truncated)
     }
+
+    @Test func anUntrackedCRLFFileKeepsItsLines() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try GitFixture.write("a\r\nb\r\nc\r\n", to: "crlf.txt", in: repo)
+        let computer = DiffComputer()
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        let entry = try #require(try await computer.summary(workspace: repo, base: base).files.first)
+        #expect(entry.additions == 3)
+        let file = try await computer.file(entry, workspace: repo, base: base)
+        #expect(file.hunks[0].lines.map(\.text) == ["a\r", "b\r", "c\r"])
+    }
+
+    @Test func untrackedSymlinksAndNestedRepositoriesAreNeverFollowed() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        let outside = temp.url.appending(path: "outside.txt")
+        try "secret\nsecret\n".write(to: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: repo.appending(path: "link.txt"), withDestinationURL: outside)
+        let nested = repo.appending(path: "nested", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try await GitFixture.git(["init", "-b", "main"], in: nested)
+        try GitFixture.write("x\n", to: "inner.txt", in: nested)
+        try await GitFixture.commitAll("inner", in: nested)
+
+        let computer = DiffComputer()
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        let files = try await computer.summary(workspace: repo, base: base).files
+        #expect(files.map(\.path) == ["link.txt"])
+        #expect(files[0].additions == 0 && !files[0].isBinary)
+        let file = try await computer.file(files[0], workspace: repo, base: base)
+        #expect(file.hunks.isEmpty)
+    }
+
+    @Test func oddPathsAreHandled() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        for name in ["-dash.txt", "with space.txt", "caf\u{e9} \u{1F600}.txt"] { try GitFixture.write("x\n", to: name, in: repo) }
+        let computer = DiffComputer()
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        let files = try await computer.summary(workspace: repo, base: base).files
+        #expect(files.count == 3)
+        for entry in files {
+            let file = try await computer.file(entry, workspace: repo, base: base)
+            #expect(file.hunks.first?.lines.map(\.text) == ["x"])
+        }
+    }
 }

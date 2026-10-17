@@ -44,6 +44,27 @@ private struct Rig {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aWorktreeSessionAlsoWatchesItsGitDirectoryAndTheSharedOne() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let project = try await rig.f.manager.addProject(path: rig.f.repo.path)
+        let root = try await rig.f.rootSession()
+        let worktree = try await rig.f.manager.createSession(
+            SessionCreateParams(projectID: project.id, name: "wt", workspace: .newWorktree(branch: nil, baseRef: nil))
+        )
+        _ = try await rig.service.subscribe(root.id)
+        _ = try await rig.service.subscribe(worktree.id)
+
+        let watched = rig.watching.gitDirs
+        #expect(watched.count == 2)
+        #expect(watched[0].isEmpty) // a root session's .git is inside its root
+        let common = rig.f.repo.appending(path: ".git").canonicalized.path
+        let paths = watched[1].map(\.path)
+        #expect(paths.contains(common))
+        #expect(paths.contains { $0.hasPrefix(common + "/worktrees/") })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aChangeIsPushedOnceWithAHigherRevisionAndUnchangedContentIsNot() async throws {
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }

@@ -8,17 +8,20 @@ final class FakeWatching: FileWatching, Sendable {
         var started = 0
         var stopped = 0
         var callbacks: [Int: @Sendable () -> Void] = [:]
+        var gitDirs: [[URL]] = []
     }
 
     private let state = Mutex(State())
 
     var started: Int { state.withLock { $0.started } }
+    var gitDirs: [[URL]] { state.withLock { $0.gitDirs } }
     var stopped: Int { state.withLock { $0.stopped } }
 
-    func watch(_ root: URL, onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+    func watch(_ root: URL, gitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
         let id = state.withLock { state -> Int in
             state.started += 1
             state.callbacks[state.started] = onChange
+            state.gitDirs.append(gitDirs)
             return state.started
         }
         return Handle(owner: self, id: id)

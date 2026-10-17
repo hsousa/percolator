@@ -67,11 +67,12 @@ actor DiffService: DiffSubscribing {
             let base = await computer.base(workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef)
             let (files, truncated) = try await typed { try await computer.summary(workspace: context.workspace, base: base) }
             // Another subscriber may have created the watch while this one computed.
+            let gitDirs = await externalGitDirs(of: context.workspace)
             if watches[sessionID] == nil, !shuttingDown {
                 let summary = DiffSummary(sessionID: sessionID, revision: 1, base: base.label, files: files, truncated: truncated)
                 let watch = Watch(workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef, latest: summary)
                 watches[sessionID] = watch
-                watch.handle = watching.watch(context.workspace) { [weak self] in
+                watch.handle = watching.watch(context.workspace, gitDirs: gitDirs) { [weak self] in
                     Task { await self?.changed(sessionID) }
                 }
             }
@@ -85,6 +86,21 @@ actor DiffService: DiffSubscribing {
             Task { await self?.drop(id, from: sessionID) }
         }
         return (watch.latest, stream)
+    }
+
+    /// The git directory and common directory when they live outside the workspace (a linked worktree): its HEAD, index
+    /// and the shared refs are there, not under the workspace's `.git` file.
+    private func externalGitDirs(of workspace: URL) async -> [URL] {
+        let root = workspace.canonicalized.path
+        var found: [URL] = []
+        for flag in ["--absolute-git-dir", "--git-common-dir"] {
+            guard let output = try? await computer.git.run(["rev-parse", flag], in: workspace) else { continue }
+            let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let url = (text.hasPrefix("/") ? URL(fileURLWithPath: text) : workspace.appending(path: text)).canonicalized
+            if !url.path.hasPrefix(root + "/"), !found.contains(url) { found.append(url) }
+        }
+        return found
     }
 
     private func drop(_ id: UUID, from sessionID: SessionID) {

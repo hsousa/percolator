@@ -20,7 +20,7 @@ Debug and Release never share state: a Debug build (`swift run`, `swift test`, t
 ### Mac app
 
 - Layout: `apps/mac` (XcodeGen `project.yml`; the generated `Percolator.xcodeproj` is gitignored) over `packages/PercolatorUI`, `PercolatorClient` and `PercolatorProtocol`. The app never imports `PercolatorCore`; `LayeringGuardTests` (PercolatorProtocol tests) enforces it for the packages, the app sources and `project.yml`.
-- Commands: `scripts/build.sh` (Debug), `scripts/build.sh --release`, `scripts/test.sh --mac` (unit tests, hosted by the Debug app), `scripts/test.sh --ui` (UI tests). Pipe through `xcsift -f toon -E`.
+- Commands: `scripts/build.sh` (Debug), `scripts/build.sh --release`, `scripts/test.sh --mac` (unit tests, hosted by the Debug app), `scripts/test.sh --ui` (UI tests; extra args go to xcodebuild, e.g. `-only-testing:PercolatorMacUITests/RestoreUITests`). Pipe through `xcsift -f toon -E`.
 - Configurations never share state:
 
 | | Debug | Release |
@@ -39,6 +39,8 @@ Debug and Release never share state: a Debug build (`swift run`, `swift test`, t
 - `packages/PercolatorProtocol` — wire models, envelopes, frame codec, transport. No dependencies.
 - `packages/PercolatorCore` — daemon logic + `percolatord` executable. Depends on PercolatorProtocol only.
 - `packages/PercolatorClient` — client connection + (later) observable store. Depends on PercolatorProtocol only.
+- `packages/PercolatorUI` — design tokens and components iOS will reuse. Depends on PercolatorClient.
+- `apps/mac` — the Mac app. Depends on Protocol, Client, UI; never Core.
 - Layering is one-way; Core and Client never depend on each other (Core's *tests* may use Client).
 
 ## Rules
@@ -54,4 +56,6 @@ Debug and Release never share state: a Debug build (`swift run`, `swift test`, t
 - Issues: track everything on GitHub (`hsousa/percolator`) so nothing is lost between sessions — use `/percolator:create-issue`. Labels: type (`feature`, `bug`, `scaffolding`, `design`), priority (`P1-high`, `P2-medium`, `P3-low`), `area:*`; epics (`epic`) hold sub-issues; milestone `v1`.
 - Terminals: long-lived shells start only through `PTYProcess` (own session via `POSIX_SPAWN_SETSID`, process group registered with `ProcessGroupRegistry`/`ProcessGroupLedger`). Output goes to `TerminalOutputHub` (byte-offset addressed scrollback ring, bounded coalescing per-subscriber buffers), never `EventHub`/`ConversationHub`. Terminal metadata lives in `Session.terminals` (`StateStore` publishes). Restore: a clean stop leaves terminals `running` on disk and the next start respawns them with persisted scrollback; `ProcessGroupLedger` kills orphans on startup.
 - Terminal tests use `FakeShell` (`Tests/PercolatorCoreTests/Support`), `TerminalProbe` and a private `ProcessGroupRegistry`; no real login shells.
-- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` on ANY wire addition (request method, result kind, event name, envelope type, data-frame layout); `WireSurfaceTests` pins each version's surface.
+- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` (now 5) on ANY wire addition (request method, result kind, event name, envelope type, data-frame layout); `WireSurfaceTests` pins each version's surface.
+- Layout ownership: the daemon owns each session's layout and changes it only through `layout.apply` (no whole-layout writes). Tab selection, window frames and sidebar state are per client (`ClientSceneState`). `DaemonStore` is the only mirror of daemon state and changes only from a Welcome or an event.
+- UI tests run against a real `percolatord` via `TestDaemon` (`PERCOLATORD_BINARY`, `PERCOLATOR_HOME`; `PERCOLATOR_TERMINAL_SHELL` swaps the terminal shell and is DEBUG-only). They drive the real desktop and take over the screen: run the whole `--ui` suite once at the verify step and scope with `-only-testing:` while iterating. Restore tests quit with Cmd-Q; force-kill restore of window state is not covered.

@@ -93,7 +93,7 @@ final class ManagedProcess: Sendable {
     static let defaultMaxLineLength = 64 * 1024 * 1024
     static let stderrTailLength = 8 * 1024
     /// Signals reset to their default action in the child.
-    private static let resetSignals: [Int32] = [SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGCHLD, SIGUSR1, SIGUSR2]
+    static let resetSignals: [Int32] = [SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGCHLD, SIGUSR1, SIGUSR2]
 
     let group: ProcessGroup
     var pid: pid_t { group.pid }
@@ -126,13 +126,13 @@ final class ManagedProcess: Sendable {
         var all: [Int32] { childEnds + parentEnds }
     }
 
-    private static func check(_ rc: Int32) throws {
+    static func check(_ rc: Int32) throws {
         if rc != 0 { throw ManagedProcessError.spawnFailed(errno: rc) }
     }
 
     /// For calls that return -1 and set errno (pipe, fcntl).
     @discardableResult
-    private static func checkSystem(_ rc: Int32) throws -> Int32 {
+    static func checkSystem(_ rc: Int32) throws -> Int32 {
         if rc == -1 { throw ManagedProcessError.spawnFailed(errno: errno) }
         return rc
     }

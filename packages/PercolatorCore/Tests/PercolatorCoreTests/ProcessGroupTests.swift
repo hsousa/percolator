@@ -112,11 +112,13 @@ private struct Seen: Sendable {
         self.fd = fd
         var info = stat()
         inode = fstat(fd, &info) == 0 ? info.st_ino : 0
+        // Marks this open file description, so a number reused by a parallel test's descriptor is never mistaken for ours.
+        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
     }
 
     var isClosed: Bool {
         var info = stat()
-        return fstat(fd, &info) != 0 || info.st_ino != inode
+        return fstat(fd, &info) != 0 || info.st_ino != inode || fcntl(fd, F_GETNOSIGPIPE) != 1
     }
 }
 
@@ -213,10 +215,11 @@ private struct Injected: Error {}
             events.withLock { $0.append("operation finished") }
             finished.signal()
         }
-        // The release happens on a GCD thread, not after resuming on the cooperative pool: parallel tests blocked on
-        // the gate can occupy every cooperative thread.
+        // The release happens on a dedicated thread, not after resuming on the cooperative pool or on a global dispatch
+        // queue: parallel tests blocked on the gate can occupy every cooperative thread, and with enough of them the
+        // global queue's worker limit is reached too, so nothing would ever run the release.
         let finishedEarly = await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
+            Thread.detachNewThread {
                 let early = finished.wait(timeout: .now() + .milliseconds(500)) == .success
                 events.withLock { $0.append("gate released") }
                 release.signal()

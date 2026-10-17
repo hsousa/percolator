@@ -1,0 +1,44 @@
+import Foundation
+@testable import PercolatorCore
+
+/// A stand-in login shell for PTY tests: a zsh script that answers a few commands read from the terminal.
+/// It ignores the `-l -i` arguments a real shell would get (but prints `-c` arguments as `RUN:`).
+///
+/// Commands: `echo X`, `size`, `ctty`, `env NAME`, `pid`, `spew N`, `member` (a `sleep` in the same group, its pid printed),
+/// `holder` (a `sleep` in its own session holding the terminal open, its pid in `holder.pid`), `exit N`.
+struct FakeShell {
+    let directory: URL
+
+    var executable: URL { directory.appending(path: "shell") }
+    var holderPIDFile: URL { directory.appending(path: "holder.pid") }
+
+    /// `ignoreTerm` makes the shell ignore SIGTERM and SIGHUP so only SIGKILL stops it.
+    init(directory: URL, ignoreTerm: Bool = false) throws {
+        self.directory = directory
+        try Self.script(ignoreTerm: ignoreTerm).write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+    }
+
+    static func script(ignoreTerm: Bool) -> String {
+        #"""
+        #!/bin/zsh -f
+        \#(ignoreTerm ? "trap '' TERM HUP" : "")
+        stty -echo
+        for arg in "$@"; do [[ $prev == -c ]] && print -r -- "RUN:$arg"; prev=$arg; done
+        print -r -- READY
+        while IFS= read -r line; do
+          case $line in
+            'echo '*) print -r -- "${line#echo }" ;;
+            size) stty size ;;
+            ctty) { : > /dev/tty } 2>/dev/null && print -r CTTY || print -r NOCTTY ;;
+            'env '*) print -r -- "${(P)${line#env }}" ;;
+            pid) print -r -- $$ ;;
+            'spew '*) repeat ${line#spew } print -r -- "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ;;
+            member) sleep 30 </dev/null >/dev/null 2>&1 & print -r -- "MEMBER:$!" ;;
+            holder) perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0]/holder.pid"); print $f $$; close $f; exec "sleep", "30"' "${0:h}" </dev/null >/dev/null 2>&1 & ;;
+            'exit '*) exit ${line#exit } ;;
+          esac
+        done
+        """#
+    }
+}

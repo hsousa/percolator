@@ -1,0 +1,326 @@
+import Darwin
+import Foundation
+import Synchronization
+import Testing
+@testable import PercolatorCore
+
+/// A descriptor as first seen. Its open file description is marked (`F_SETNOSIGPIPE`, harmless on a pty) and its pty
+/// name recorded, so a number that a test running in parallel has since reused for another pty, or anything else
+/// (a recycled pty name included: the new description is unmarked), counts as "ours is closed".
+private struct Seen: Sendable {
+    let fd: Int32
+    let name: String?
+
+    init(_ fd: Int32) {
+        self.fd = fd
+        name = Self.name(of: fd)
+        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+    }
+
+    private static func name(of fd: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 128)
+        if ioctl(fd, UInt(TIOCPTYGNAME), &buffer) == 0 { return "master:" + String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) }
+        if ttyname_r(fd, &buffer, buffer.count) == 0 { return "slave:" + String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) }
+        return nil
+    }
+
+    var isClosed: Bool {
+        fcntl(fd, F_GETNOSIGPIPE) != 1 || Self.name(of: fd) != name
+    }
+}
+
+private struct Injected: Error {}
+
+/// Launches on a dedicated thread. `launch` waits on `SpawnGate`, and a test blocking a cooperative-pool thread there can
+/// (with enough tests in flight) starve the dispatch queue the gate tests release from.
+private func launchPTY(_ configuration: PTYConfiguration, registry: ProcessGroupRegistry = ProcessGroupRegistry(), onDescriptors: (@Sendable ([Int32]) throws -> Void)? = nil, onOutput: @escaping @Sendable (Data) -> Void) async throws -> PTYProcess {
+    try await withCheckedThrowingContinuation { continuation in
+        Thread.detachNewThread {
+            continuation.resume(with: Result { try PTYProcess.launch(configuration, registry: registry, onDescriptors: onDescriptors, onOutput: onOutput) })
+        }
+    }
+}
+
+
+/// Byte counter for output callbacks.
+private final class Counter: Sendable {
+    private let total = Mutex(0)
+    func add(_ count: Int) { total.withLock { $0 += count } }
+    var value: Int { total.withLock { $0 } }
+}
+
+@Suite struct PTYProcessTests {
+    private struct Harness {
+        let dir: TempDir
+        let shell: FakeShell
+        let probe: TerminalProbe
+        let registry: ProcessGroupRegistry
+        let process: PTYProcess
+
+        private init(dir: TempDir, shell: FakeShell, registry: ProcessGroupRegistry, probe: TerminalProbe, process: PTYProcess) {
+            (self.dir, self.shell, self.registry, self.probe, self.process) = (dir, shell, registry, probe, process)
+        }
+
+        static func make(ignoreTerm: Bool = false, size: PTYSize = PTYSize(cols: 100, rows: 30), arguments: [String] = ["-l", "-i"], environment: [String: String] = ["PATH": "/usr/bin:/bin", "GREETING": "hello"]) async throws -> Harness {
+            let dir = try TempDir()
+            let shell = try FakeShell(directory: dir.url, ignoreTerm: ignoreTerm)
+            let configuration = PTYConfiguration(executable: shell.executable, arguments: arguments, environment: environment, currentDirectory: dir.url, size: size)
+            let probe = TerminalProbe()
+            let registry = ProcessGroupRegistry()
+            let process = try await launchPTY(configuration, registry: registry, onOutput: probe.sink)
+            return Harness(dir: dir, shell: shell, registry: registry, probe: probe, process: process)
+        }
+
+        func command(_ text: String) {
+            #expect(process.send(Data((text + "\n").utf8)))
+        }
+
+        func cleanUp() async {
+            await process.terminate(grace: .milliseconds(200))
+            if let text = try? String(contentsOf: shell.holderPIDFile, encoding: .utf8), let pid = pid_t(text) { kill(pid, SIGKILL) }
+            dir.remove()
+        }
+    }
+
+    @Test func outputArrivesInOrderReadyFirst() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        h.command("echo hi")
+        await h.probe.waitFor("hi\r\n")
+        await h.cleanUp()
+    }
+
+    @Test func shellArgumentsAndEnvironmentArePassedThrough() async throws {
+        let h = try await Harness.make(arguments: ["-c", "ls -l"])
+        await h.probe.waitFor("RUN:ls -l")
+        await h.probe.waitFor("READY")
+        h.command("env GREETING")
+        await h.probe.waitFor("hello\r\n")
+        await h.cleanUp()
+    }
+
+    @Test func childHasAControllingTerminal() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        h.command("ctty")
+        await h.probe.waitFor("CTTY")
+        await h.cleanUp()
+    }
+
+    @Test func childIsItsOwnSessionAndGroupLeader() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        h.command("pid")
+        await h.probe.waitFor("\(h.process.pid)\r\n")
+        #expect(getpgid(h.process.pid) == h.process.pid)
+        #expect(getsid(h.process.pid) == h.process.pid)
+        await h.cleanUp()
+    }
+
+    @Test func resizeChangesTheWindow() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        h.command("size")
+        await h.probe.waitFor("30 100\r\n")
+        try h.process.resize(PTYSize(cols: 80, rows: 24))
+        h.command("size")
+        await h.probe.waitFor("24 80\r\n")
+        await h.cleanUp()
+    }
+
+    @Test func resizeAfterExitThrows() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        h.command("exit 0")
+        _ = await h.process.waitForExit()
+        #expect(throws: ManagedProcessError.self) { try h.process.resize(PTYSize(cols: 10, rows: 10)) }
+        await h.cleanUp()
+    }
+
+    @Test func inputKeepsItsOrderAndIntegrity() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        var batch = ""
+        for n in 0 ..< 200 {
+            batch += "echo N\(n)x\n"
+            if n % 37 == 36 || n == 199 {
+                #expect(h.process.send(Data(batch.utf8)))
+                batch = ""
+            }
+        }
+        for n in 0 ..< 200 { await h.probe.waitFor("N\(n)x\r\n") }
+        await h.cleanUp()
+    }
+
+    @Test func pendingInputIsBounded() async throws {
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let configuration = PTYConfiguration(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], environment: [:], currentDirectory: dir.url, size: PTYSize(cols: 80, rows: 24))
+        let process = try await launchPTY(configuration, registry: ProcessGroupRegistry(), onOutput: { _ in })
+        #expect(!process.send(Data(count: PTYProcess.maxPendingInput + 1)))
+        #expect(process.send(Data(repeating: 0x61, count: 1000)))
+        await process.terminate(grace: .milliseconds(200))
+    }
+
+    @Test func largeOutputAllArrivesThroughASlowCallback() async throws {
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let shell = try FakeShell(directory: dir.url)
+        let probe = TerminalProbe()
+        let counter = Counter()
+        let sink = probe.sink
+        let process = try await launchPTY(PTYConfiguration(executable: shell.executable, arguments: [], environment: ["PATH": "/usr/bin:/bin"], currentDirectory: dir.url, size: PTYSize(cols: 100, rows: 30)), registry: ProcessGroupRegistry(), onOutput: {
+            counter.add($0.count)
+            sink($0)
+            Thread.sleep(forTimeInterval: 0.001)
+        })
+        await probe.waitFor("READY")
+        #expect(process.send(Data("spew 20000\nexit 0\n".utf8)))
+        #expect(await process.waitForExit() == .exited(0))
+        // READY\r\n plus 20000 lines of 64 characters and CRLF.
+        #expect(counter.value == 7 + 20000 * 66)
+    }
+
+    @Test func exitDeliversEveryByteBeforeWaitForExitReturns() async throws {
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let shell = try FakeShell(directory: dir.url)
+        let probe = TerminalProbe()
+        let counter = Counter()
+        let sink = probe.sink
+        let process = try await launchPTY(PTYConfiguration(executable: shell.executable, arguments: [], environment: ["PATH": "/usr/bin:/bin"], currentDirectory: dir.url, size: PTYSize(cols: 100, rows: 30)), registry: ProcessGroupRegistry(), onOutput: {
+            counter.add($0.count)
+            sink($0)
+        })
+        await probe.waitFor("READY")
+        #expect(process.send(Data("spew 2000\nexit 7\n".utf8)))
+        #expect(await process.waitForExit() == .exited(7))
+        #expect(counter.value == 7 + 2000 * 66)
+        #expect(process.termination == .exited(7))
+    }
+
+    @Test func terminateKillsAChildIgnoringTermAndItsGroup() async throws {
+        let h = try await Harness.make(ignoreTerm: true)
+        await h.probe.waitFor("READY")
+        h.command("member")
+        await h.probe.waitFor("MEMBER:")
+        // The pid follows the marker; read it through a second command's echo to avoid parsing the stream.
+        h.command("echo done")
+        await h.probe.waitFor("done")
+        #expect(h.registry.live == [h.process.pid])
+        let result = await h.process.terminate(grace: .milliseconds(300))
+        #expect(result == .signaled(SIGKILL))
+        // The whole group is gone, including the sleep that stayed in it.
+        #expect(await TerminalProbe.eventually { kill(-h.process.pid, 0) != 0 && errno == ESRCH })
+        #expect(await TerminalProbe.eventually { h.registry.live.isEmpty })
+        h.dir.remove()
+    }
+
+    @Test func terminateStopsAWellBehavedChildWithTerm() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        let result = await h.process.terminate(grace: .seconds(10))
+        #expect(result == .signaled(SIGHUP) || result == .signaled(SIGTERM))
+        h.dir.remove()
+    }
+
+    @Test func escapedHolderDoesNotBlockWaitForExit() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        h.command("holder")
+        #expect(await TerminalProbe.eventually { FileManager.default.fileExists(atPath: h.shell.holderPIDFile.path) })
+        h.command("exit 0")
+        let started = ContinuousClock.now
+        let result = await h.process.waitForExit()
+        #expect(result == .exited(0))
+        #expect(ContinuousClock.now - started < .seconds(5))
+        await h.cleanUp()
+    }
+
+    @Test func sendAfterExitIsRefusedAndTheWriterThreadEnds() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        h.command("exit 3")
+        #expect(await h.process.waitForExit() == .exited(3))
+        #expect(!h.process.send(Data("echo late\n".utf8)))
+        #expect(await TerminalProbe.eventually { h.process.isWriterFinished })
+        await h.cleanUp()
+    }
+
+    @Test func registersTheGroupAtLaunchAndUnregistersAfterExit() async throws {
+        let h = try await Harness.make()
+        await h.probe.waitFor("READY")
+        #expect(h.registry.live == [h.process.pid])
+        h.command("exit 0")
+        _ = await h.process.waitForExit()
+        #expect(h.registry.live.isEmpty)
+        await h.cleanUp()
+    }
+}
+
+/// Serialised so descriptor numbers aren't reused by tests in this suite between a close and the check.
+@Suite(.serialized) struct PTYSpawnHardeningTests {
+    private static func configuration(directory: URL, executable: URL = URL(fileURLWithPath: "/bin/sh")) -> PTYConfiguration {
+        PTYConfiguration(executable: executable, arguments: ["-c", "true"], environment: [:], currentDirectory: directory, size: PTYSize(cols: 80, rows: 24))
+    }
+
+    @Test func missingDirectoryThrowsAndClosesBothDescriptors() async {
+        let reported = Mutex<[Seen]>([])
+        do {
+            _ = try await launchPTY(Self.configuration(directory: URL(fileURLWithPath: "/nonexistent-percolator-dir")), registry: ProcessGroupRegistry(), onDescriptors: { fds in reported.withLock { $0 = fds.map(Seen.init) } }, onOutput: { _ in })
+            Issue.record("launch should have failed")
+        } catch {
+            #expect(error as? ManagedProcessError == .spawnFailed(errno: ENOENT))
+        }
+        let fds = reported.withLock { $0 }
+        #expect(fds.count == 2)
+        #expect(fds.allSatisfy { $0.isClosed })
+    }
+
+    @Test func missingExecutableThrowsAndClosesBothDescriptors() async {
+        let reported = Mutex<[Seen]>([])
+        do {
+            _ = try await launchPTY(Self.configuration(directory: URL(fileURLWithPath: "/"), executable: URL(fileURLWithPath: "/nonexistent/percolator-binary")), registry: ProcessGroupRegistry(), onDescriptors: { fds in reported.withLock { $0 = fds.map(Seen.init) } }, onOutput: { _ in })
+            Issue.record("launch should have failed")
+        } catch {
+            #expect(error as? ManagedProcessError == .spawnFailed(errno: ENOENT))
+        }
+        #expect(reported.withLock { $0 }.count == 2)
+        #expect(reported.withLock { $0 }.allSatisfy { $0.name != nil }, "both ends must be identifiable for the closed check")
+        #expect(reported.withLock { $0 }.allSatisfy { $0.isClosed })
+    }
+
+    @Test func failureWhileConfiguringClosesBothDescriptors() async {
+        let reported = Mutex<[Seen]>([])
+        do {
+            _ = try await launchPTY(Self.configuration(directory: URL(fileURLWithPath: "/")), registry: ProcessGroupRegistry(), onDescriptors: { fds in
+                reported.withLock { $0 = fds.map(Seen.init) }
+                throw Injected()
+            }, onOutput: { _ in })
+            Issue.record("launch should have failed")
+        } catch {
+            #expect(error is Injected)
+        }
+        #expect(reported.withLock { $0 }.count == 2)
+        #expect(reported.withLock { $0 }.allSatisfy { $0.isClosed })
+    }
+
+    @Test func bothDescriptorsAreCloseOnExecWhenReported() async throws {
+        let flags = Mutex<[Int32]>([])
+        let process = try await launchPTY(Self.configuration(directory: URL(fileURLWithPath: "/")), registry: ProcessGroupRegistry(), onDescriptors: { fds in
+            flags.withLock { $0 = fds.map { fcntl($0, F_GETFD) } }
+        }, onOutput: { _ in })
+        #expect(flags.withLock { $0 }.count == 2)
+        #expect(flags.withLock { $0 }.allSatisfy { $0 >= 0 && $0 & FD_CLOEXEC != 0 })
+        _ = process
+    }
+
+    @Test func successfulLaunchClosesBothDescriptorsOnceDone() async throws {
+        let reported = Mutex<[Seen]>([])
+        let process = try await launchPTY(Self.configuration(directory: URL(fileURLWithPath: "/")), registry: ProcessGroupRegistry(), onDescriptors: { fds in reported.withLock { $0 = fds.map(Seen.init) } }, onOutput: { _ in })
+        _ = await process.waitForExit()
+        let fds = reported.withLock { $0 }
+        #expect(fds.count == 2)
+        #expect(await TerminalProbe.eventually { fds.allSatisfy { $0.isClosed } })
+    }
+}

@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorCore
 
 /// Records every kill(2) call; probes (signal 0) report "no such process" once `gone` is set.
-final class KillRecorder: Sendable {
+private final class KillRecorder: Sendable {
     private let state = Mutex<(calls: [Int32], gone: Bool)>(([], false))
 
     func kill(_ target: pid_t, _ signal: Int32) -> Int32 {
@@ -25,24 +25,8 @@ final class KillRecorder: Sendable {
     var signals: [Int32] { state.withLock { $0.calls } }
 }
 
-func openDescriptors() -> Set<String> {
-    Set((try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd")) ?? [])
-}
-
-/// True once fewer than `attempts` descriptors opened since `baseline` are still open. Every leaking attempt leaves at
-/// least one descriptor behind, so a leak of any kind shows as `attempts` or more, while other suites running in
-/// parallel only ever hold a handful of unrelated, short-lived ones. Waits (up to 10 s) for those to close.
-func descriptorsReturn(to baseline: Set<String>, attempts: Int) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(10)
-    while ContinuousClock.now < deadline {
-        if openDescriptors().subtracting(baseline).count < attempts { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return false
-}
-
 @Suite struct ProcessGroupTests {
-    func makeGroup(_ recorder: KillRecorder, registry: ProcessGroupRegistry) -> ProcessGroup {
+    private func makeGroup(_ recorder: KillRecorder, registry: ProcessGroupRegistry) -> ProcessGroup {
         ProcessGroup(pid: 424_242, registry: registry, kill: { recorder.kill($0, $1) })
     }
 
@@ -93,7 +77,9 @@ func descriptorsReturn(to baseline: Set<String>, attempts: Int) async -> Bool {
             })
         }
         // The group never empties on its own: it dies only once SIGKILL has been recorded.
-        while recorder.signals.last != SIGKILL { await Task.yield() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while recorder.signals.last != SIGKILL, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(recorder.signals.last == SIGKILL)
         recorder.markGone()
         group.reaped(.signaled(SIGKILL))
         #expect(await task.value == .signaled(SIGKILL))
@@ -116,49 +102,158 @@ func descriptorsReturn(to baseline: Set<String>, attempts: Int) async -> Bool {
     }
 }
 
-@Suite(.serialized) struct SpawnHardeningTests {
-    static let shell = URL(fileURLWithPath: "/bin/sh")
+/// A descriptor as first seen, identified by number and pipe identity (a pipe's inode is unique), so a number
+/// that a test running in parallel has since reused for something else still counts as "ours is closed".
+private struct Seen: Sendable {
+    let fd: Int32
+    let inode: UInt64
 
-    @Test func spawnFailureLeaksNoDescriptor() async {
-        let missing = URL(fileURLWithPath: "/nonexistent-percolator-dir")
-        func attempt() {
-            do {
-                _ = try ManagedProcess.launch(ProcessConfiguration(executable: Self.shell, arguments: ["-c", "true"], environment: [:], currentDirectory: missing), registry: ProcessGroupRegistry())
-                Issue.record("launch should have failed")
-            } catch let error as ManagedProcessError {
-                #expect(error == .spawnFailed(errno: ENOENT))
-            } catch {
-                Issue.record("unexpected error \(error)")
-            }
-        }
-        attempt() // warm any lazily opened descriptors
-        let before = openDescriptors()
-        for _ in 0 ..< 100 { attempt() }
-        #expect(await descriptorsReturn(to: before, attempts: 100))
+    init(_ fd: Int32) {
+        self.fd = fd
+        var info = stat()
+        inode = fstat(fd, &info) == 0 ? info.st_ino : 0
     }
 
-    @Test func missingExecutableThrowsENOENT() {
-        let configuration = ProcessConfiguration(executable: URL(fileURLWithPath: "/nonexistent/percolator-binary"), arguments: [], environment: [:], currentDirectory: URL(fileURLWithPath: "/"))
+    var isClosed: Bool {
+        var info = stat()
+        return fstat(fd, &info) != 0 || info.st_ino != inode
+    }
+}
+
+private func seen(_ fds: [Int32]) -> [Seen] { fds.map(Seen.init) }
+
+private struct Injected: Error {}
+
+/// Serialised so descriptor numbers aren't reused by tests in this suite between a close and the check.
+@Suite(.serialized) struct SpawnHardeningTests {
+    static let shell = URL(fileURLWithPath: "/bin/sh")
+    static let truePath = URL(fileURLWithPath: "/usr/bin/true")
+    static let root = URL(fileURLWithPath: "/")
+
+    static func configuration(directory: URL = root) -> ProcessConfiguration {
+        ProcessConfiguration(executable: shell, arguments: ["-c", "true"], environment: [:], currentDirectory: directory)
+    }
+
+    @Test func spawnFailureClosesEveryDescriptor() {
+        let reported = Mutex<[Seen]>([])
         do {
-            _ = try ManagedProcess.launch(configuration, registry: ProcessGroupRegistry())
+            _ = try ManagedProcess.launch(Self.configuration(directory: URL(fileURLWithPath: "/nonexistent-percolator-dir")), registry: ProcessGroupRegistry(), onPipes: { fds in reported.withLock { $0 = seen(fds) } })
             Issue.record("launch should have failed")
         } catch {
             #expect(error as? ManagedProcessError == .spawnFailed(errno: ENOENT))
         }
+        let fds = reported.withLock { $0 }
+        #expect(fds.count == 6)
+        #expect(fds.allSatisfy { $0.isClosed })
     }
 
-    @Test func concurrentSpawnsLeakNoDescriptor() async throws {
+    @Test(arguments: [1, 2, 3])
+    func failureAfterPipeNClosesEverythingOpenedSoFar(failAfter: Int) {
+        let reported = Mutex<[Seen]>([])
+        let calls = Mutex(0)
+        do {
+            _ = try ManagedProcess.launch(Self.configuration(), registry: ProcessGroupRegistry(), onPipes: { fds in
+                reported.withLock { $0 = seen(fds) }
+                if calls.withLock({ $0 += 1; return $0 }) == failAfter { throw Injected() }
+            })
+            Issue.record("launch should have failed")
+        } catch {
+            #expect(error is Injected)
+        }
+        let fds = reported.withLock { $0 }
+        #expect(fds.count == failAfter * 2)
+        #expect(fds.allSatisfy { $0.isClosed })
+    }
+
+    @Test func missingExecutableThrowsENOENTAndClosesDescriptors() {
+        let configuration = ProcessConfiguration(executable: URL(fileURLWithPath: "/nonexistent/percolator-binary"), arguments: [], environment: [:], currentDirectory: Self.root)
+        let reported = Mutex<[Seen]>([])
+        do {
+            _ = try ManagedProcess.launch(configuration, registry: ProcessGroupRegistry(), onPipes: { fds in reported.withLock { $0 = seen(fds) } })
+            Issue.record("launch should have failed")
+        } catch {
+            #expect(error as? ManagedProcessError == .spawnFailed(errno: ENOENT))
+        }
+        #expect(reported.withLock { $0 }.allSatisfy { $0.isClosed })
+    }
+
+    @Test func successfulLaunchClosesEveryDescriptorOnceTheProcessIsDone() async throws {
+        let reported = Mutex<[Seen]>([])
         let registry = ProcessGroupRegistry()
-        let configuration = ProcessConfiguration(executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: [], environment: [:], currentDirectory: URL(fileURLWithPath: "/"))
-        // Warm up.
-        let warm = try ManagedProcess.launch(configuration, registry: registry)
-        _ = await warm.waitForExit()
-        for await _ in warm.output {}
-        let before = openDescriptors()
+        let process = try ManagedProcess.launch(Self.configuration(), registry: registry, onPipes: { fds in reported.withLock { $0 = seen(fds) } })
+        for await _ in process.output {}
+        _ = await process.waitForExit()
+        process.closeInput()
+        let fds = reported.withLock { $0 }
+        #expect(fds.count == 6)
+        #expect(fds.allSatisfy { $0.isClosed })
+        #expect(registry.live.isEmpty)
+    }
+
+    /// Takes the gate on another thread and returns once it holds it; signal the result to release it.
+    private static func holdGate() -> DispatchSemaphore {
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            SpawnGate.withLock {
+                entered.signal()
+                release.wait()
+            }
+        }
+        entered.wait()
+        return release
+    }
+
+    /// Holds the gate on another thread, runs `operation`, and checks it could not finish before the gate was released.
+    /// The negative half is a short timeout racing the operation's completion (a gated operation never wins the race).
+    private func expectGated(_ operation: @escaping @Sendable () async -> Void) async {
+        let release = Self.holdGate()
+        let events = Mutex<[String]>([])
+        let finished = DispatchSemaphore(value: 0)
+        let task = Task.detached {
+            await operation()
+            events.withLock { $0.append("operation finished") }
+            finished.signal()
+        }
+        // The release happens on a GCD thread, not after resuming on the cooperative pool: parallel tests blocked on
+        // the gate can occupy every cooperative thread.
+        let finishedEarly = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                let early = finished.wait(timeout: .now() + .milliseconds(500)) == .success
+                events.withLock { $0.append("gate released") }
+                release.signal()
+                continuation.resume(returning: early)
+            }
+        }
+        await task.value
+        #expect(!finishedEarly)
+        #expect(events.withLock { $0 } == ["gate released", "operation finished"])
+    }
+
+    @Test func processRunnerWaitsForTheGate() async {
+        await expectGated {
+            let result = try? await ProcessRunner().run(Self.truePath, arguments: [], currentDirectory: nil)
+            #expect(result?.status == 0)
+        }
+    }
+
+    @Test func managedProcessLaunchWaitsForTheGate() async {
+        await expectGated {
+            guard let process = try? ManagedProcess.launch(Self.configuration(), registry: ProcessGroupRegistry()) else {
+                Issue.record("launch failed")
+                return
+            }
+            for await _ in process.output {}
+            _ = await process.waitForExit()
+        }
+    }
+
+    @Test func concurrentSpawnsAllSucceedAndLeaveNothingRegistered() async throws {
+        let registry = ProcessGroupRegistry()
         await withTaskGroup(of: Void.self) { group in
             for _ in 0 ..< 40 {
                 group.addTask {
-                    guard let process = try? ManagedProcess.launch(configuration, registry: registry) else {
+                    guard let process = try? ManagedProcess.launch(Self.configuration(), registry: registry) else {
                         Issue.record("launch failed")
                         return
                     }
@@ -166,12 +261,11 @@ func descriptorsReturn(to baseline: Set<String>, attempts: Int) async -> Bool {
                     _ = await process.waitForExit()
                 }
                 group.addTask {
-                    let result = try? await ProcessRunner().run(URL(fileURLWithPath: "/usr/bin/true"), arguments: [], currentDirectory: nil)
+                    let result = try? await ProcessRunner().run(Self.truePath, arguments: [], currentDirectory: nil)
                     #expect(result?.status == 0)
                 }
             }
         }
-        #expect(await descriptorsReturn(to: before, attempts: 80))
         #expect(registry.live.isEmpty)
     }
 }

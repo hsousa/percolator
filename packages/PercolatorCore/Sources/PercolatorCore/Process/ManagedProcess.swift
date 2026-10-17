@@ -138,7 +138,8 @@ final class ManagedProcess: Sendable {
     }
 
     /// Creates the pipes and marks every end CLOEXEC under `SpawnGate`; closes whatever it opened if anything fails.
-    private static func makePipes() throws -> Pipes {
+    /// `onPipes` (a test seam) is told, after each pipe is created, every descriptor opened so far; it may throw to simulate a failure.
+    private static func makePipes(onPipes: (([Int32]) throws -> Void)?) throws -> Pipes {
         try SpawnGate.withLock {
             var pipes = Pipes()
             var opened: [Int32] = []
@@ -147,12 +148,15 @@ final class ManagedProcess: Sendable {
                 try checkSystem(pipe(&fds))
                 opened += fds
                 (pipes.inRead, pipes.inWrite) = (fds[0], fds[1])
+                try onPipes?(opened)
                 try checkSystem(pipe(&fds))
                 opened += fds
                 (pipes.outRead, pipes.outWrite) = (fds[0], fds[1])
+                try onPipes?(opened)
                 try checkSystem(pipe(&fds))
                 opened += fds
                 (pipes.errRead, pipes.errWrite) = (fds[0], fds[1])
+                try onPipes?(opened)
                 // No end may leak into children spawned concurrently (git, other agents): a leaked read end of stdin
                 // would keep the pipe open after our child exits. The dup2 file actions make the child's own copies inheritable.
                 for fd in opened {
@@ -204,8 +208,8 @@ final class ManagedProcess: Sendable {
         return pid
     }
 
-    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, registry: ProcessGroupRegistry = .shared) throws -> ManagedProcess {
-        let pipes = try makePipes()
+    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, registry: ProcessGroupRegistry = .shared, onPipes: (([Int32]) throws -> Void)? = nil) throws -> ManagedProcess {
+        let pipes = try makePipes(onPipes: onPipes)
         let childPID: pid_t
         do {
             childPID = try spawn(configuration, pipes: pipes)

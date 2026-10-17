@@ -10,10 +10,10 @@ struct WorkspaceActions {
 
     func openTerminal(in session: Session) async {
         do {
-            _ = try await store.openTerminal(session: session.id)
+            let opened = try await store.openTerminal(session: session.id)
             // The daemon adds the terminal's tab to the bottom region but does not un-collapse it: reveal the panel.
             let updated = try await store.applyLayout(.setCollapsed(.bottom, false), to: session.id)
-            if let terminal = updated.terminals.last { scene.state.select(.terminal(terminal.id), in: updated) }
+            scene.state.select(.terminal(opened.id), in: updated)
         } catch {
             scene.errorMessage = UserMessage.text(for: error)
         }

@@ -74,6 +74,7 @@ private struct TabItem: View {
         .contextMenu { Button("Close Tab", action: close) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tab-\(surface.id)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: "Select Tab", select)
     }
 }

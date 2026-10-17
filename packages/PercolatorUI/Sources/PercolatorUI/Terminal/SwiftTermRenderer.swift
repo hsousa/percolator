@@ -1,0 +1,110 @@
+#if os(macOS)
+import AppKit
+import SwiftTerm
+
+/// SwiftTerm's view behind `TerminalRenderer`. The daemon owns the PTY: this only paints bytes and reports keystrokes
+/// and its size.
+@MainActor
+final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRenderer {
+    var onInput: ((Data) -> Void)?
+    var onResize: ((_ cols: Int, _ rows: Int) -> Void)?
+    private var sizeFilter = TerminalSizeFilter()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configure()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configure()
+    }
+
+    private func configure() {
+        terminalDelegate = self
+        font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        nativeBackgroundColor = .textBackgroundColor
+        nativeForegroundColor = .textColor
+        setAccessibilityElement(true)
+        setAccessibilityRole(.textArea)
+        setAccessibilityLabel(String(localized: "Terminal", bundle: .module))
+    }
+
+    /// Typing goes to the terminal as soon as it appears.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.makeFirstResponder(self)
+    }
+
+    // MARK: TerminalOutputSink
+
+    /// RIS through SwiftTerm's parser feed, so it lands in order with the bytes fed around it.
+    func reset() {
+        resetToInitialState()
+    }
+
+    func feed(_ bytes: Data) {
+        feed(byteArray: ArraySlice(bytes))
+    }
+
+    // MARK: Accessibility
+
+    /// The visible screen as text: VoiceOver reads it, and the UI tests assert on it.
+    override func accessibilityValue() -> Any? {
+        visibleRowsText(0 ..< terminalDimensions.rows).joined(separator: "\n")
+    }
+
+    // MARK: TerminalViewDelegate
+
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        if sizeFilter.shouldSend(cols: newCols, rows: newRows) { onResize?(newCols, newRows) }
+    }
+
+    func setTerminalTitle(source: TerminalView, title: String) {}
+
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        onInput?(Data(data))
+    }
+
+    func scrolled(source: TerminalView, position: Double) {}
+
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        if let url = TerminalLinks.url(from: link) { NSWorkspace.shared.open(url) }
+    }
+
+    func bell(source: TerminalView) {
+        NSSound.beep()
+    }
+
+    func clipboardCopy(source: TerminalView, content: Data) {
+        guard let text = String(data: content, encoding: .utf8) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// A program in the terminal never reads the clipboard.
+    func clipboardRead(source: TerminalView) -> Data? { nil }
+
+    // The Kitty clipboard protocol (OSC 5522): a program in the terminal gets no clipboard access through it.
+
+    func kittyClipboardCapabilities(source: TerminalView) -> KittyClipboardCapabilities { [] }
+
+    func kittyClipboardAvailableMimeTypes(source: TerminalView, location: KittyClipboardLocation) -> [String]? { nil }
+
+    func kittyClipboardRead(source: TerminalView, location: KittyClipboardLocation, mimeType: String) -> KittyClipboardReadResult? { nil }
+
+    func kittyClipboardWrite(source: TerminalView, location: KittyClipboardLocation, content: KittyClipboardWriteContent) -> KittyClipboardWriteResult {
+        .denied
+    }
+
+    func kittyClipboardRequestPermission(source: TerminalView, request: KittyClipboardPermissionRequest) -> KittyClipboardPermissionResult {
+        .deny
+    }
+
+    func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+#endif

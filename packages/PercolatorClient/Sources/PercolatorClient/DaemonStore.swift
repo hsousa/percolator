@@ -1,0 +1,191 @@
+import Foundation
+import Observation
+import PercolatorProtocol
+
+/// The app's mirror of one daemon's state: the Welcome snapshot plus events, kept current across reconnects.
+/// State changes only from a Welcome or an event; an intent's own answer is inserted only if its event hasn't arrived.
+/// Conversation and terminal streams are not here: views subscribe to them through `client`.
+@MainActor @Observable
+public final class DaemonStore {
+    public enum Connection: Equatable, Sendable {
+        case connecting
+        case connected(daemonVersion: String)
+        /// Lost the daemon; `attempt` counts failures since the last good connection. The last state stays visible.
+        case reconnecting(attempt: Int)
+        /// The daemon speaks another protocol version; `onVersionMismatch` was asked to replace it.
+        case versionMismatch
+    }
+
+    public private(set) var connection: Connection = .connecting
+    public private(set) var hostID: HostID?
+    public private(set) var projects: [Project] = []
+    public private(set) var sessionsByID: [SessionID: Session] = [:]
+    /// Seq of the last event applied (or the Welcome's).
+    public private(set) var lastSeq: UInt64 = 0
+    public private(set) var link: (any DaemonLink)?
+
+    @ObservationIgnored private let connector: any DaemonConnecting
+    @ObservationIgnored private let backoff: Backoff
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private let onVersionMismatch: (@Sendable () async -> Void)?
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    public init(
+        connector: any DaemonConnecting,
+        backoff: Backoff = .standard,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        onVersionMismatch: (@Sendable () async -> Void)? = nil
+    ) {
+        self.connector = connector
+        self.backoff = backoff
+        self.sleep = sleep
+        self.onVersionMismatch = onVersionMismatch
+    }
+
+    /// Sessions by creation time (the daemon's order).
+    public var sessions: [Session] { sessionsByID.values.sorted { $0.createdAt < $1.createdAt } }
+
+    public func session(_ id: SessionID) -> Session? { sessionsByID[id] }
+
+    /// The live `DaemonClient`, for views that subscribe to terminal or agent streams.
+    public var client: DaemonClient? { (link as? DaemonClientLink)?.client }
+
+    // MARK: Connection
+
+    public func start() {
+        guard task == nil else { return }
+        task = Task { await run() }
+    }
+
+    public func stop() async {
+        task?.cancel()
+        await task?.value
+        task = nil
+        let current = link
+        link = nil
+        await current?.close()
+    }
+
+    private func run() async {
+        var attempt = 0
+        while !Task.isCancelled {
+            connection = attempt == 0 ? .connecting : .reconnecting(attempt: attempt)
+            do {
+                let link = try await connector.connect()
+                guard !Task.isCancelled else {
+                    await link.close()
+                    return
+                }
+                adopt(link)
+                for await sequenced in link.events { apply(sequenced) }
+                self.link = nil
+                guard !Task.isCancelled else { return }
+                attempt = 1
+            } catch let error as ProtocolError where error.code == .versionMismatch {
+                guard !Task.isCancelled else { return }
+                attempt += 1
+                connection = .versionMismatch
+                await onVersionMismatch?()
+            } catch {
+                guard !Task.isCancelled else { return }
+                attempt += 1
+            }
+            if connection != .versionMismatch { connection = .reconnecting(attempt: attempt) }
+            do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
+        }
+    }
+
+    private func adopt(_ link: any DaemonLink) {
+        let welcome = link.welcome
+        self.link = link
+        hostID = welcome.hostID
+        projects = welcome.snapshot.projects
+        sessionsByID = Dictionary(welcome.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
+        lastSeq = welcome.seq
+        connection = .connected(daemonVersion: welcome.daemonVersion)
+    }
+
+    private func apply(_ sequenced: SequencedEvent) {
+        guard sequenced.seq > lastSeq else { return }
+        lastSeq = sequenced.seq
+        switch sequenced.event {
+        case .projectUpserted(let project): upsert(project)
+        case .sessionUpserted(let session): sessionsByID[session.id] = session
+        }
+    }
+
+    private func upsert(_ project: Project) {
+        if let index = projects.firstIndex(where: { $0.id == project.id }) {
+            projects[index] = project
+        } else {
+            projects.append(project)
+            projects.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    // MARK: Intents
+
+    private func send(_ request: Request) async throws -> Response {
+        guard let link else { throw ClientError.connectionClosed }
+        let response = try await link.request(request)
+        if case .failure(let error) = response { throw error }
+        return response
+    }
+
+    @discardableResult
+    public func addProject(path: String) async throws -> Project {
+        guard case .project(let project) = try await send(.projectAdd(ProjectAddParams(path: path))) else { throw ClientError.unexpectedResponse }
+        if !projects.contains(where: { $0.id == project.id }) { upsert(project) }
+        return project
+    }
+
+    @discardableResult
+    public func createSession(projectID: ProjectID, name: String, workspace: WorkspaceRequest?) async throws -> Session {
+        let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace)
+        guard case .session(let session) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
+        if sessionsByID[session.id] == nil { sessionsByID[session.id] = session }
+        return session
+    }
+
+    @discardableResult
+    public func archiveSession(_ id: SessionID, removeWorktree: Bool, force: Bool) async throws -> Session {
+        let params = SessionArchiveParams(sessionID: id, removeWorktree: removeWorktree, force: force)
+        guard case .session(let session) = try await send(.sessionArchive(params)) else { throw ClientError.unexpectedResponse }
+        return session
+    }
+
+    @discardableResult
+    public func applyLayout(_ op: LayoutOp, to session: SessionID) async throws -> Session {
+        guard case .session(let updated) = try await send(.layoutApply(LayoutApplyParams(sessionID: session, op: op))) else { throw ClientError.unexpectedResponse }
+        return updated
+    }
+
+    @discardableResult
+    public func openTerminal(session: SessionID, preset: String? = nil, cols: UInt16 = 80, rows: UInt16 = 24) async throws -> TerminalInfo {
+        let params = TerminalOpenParams(sessionID: session, preset: preset, cols: cols, rows: rows)
+        guard case .terminal(let info) = try await send(.terminalOpen(params)) else { throw ClientError.unexpectedResponse }
+        return info
+    }
+
+    @discardableResult
+    public func restartTerminal(_ id: TerminalID, cols: UInt16 = 80, rows: UInt16 = 24) async throws -> TerminalInfo {
+        guard case .terminal(let info) = try await send(.terminalRestart(TerminalRestartParams(terminalID: id, cols: cols, rows: rows))) else { throw ClientError.unexpectedResponse }
+        return info
+    }
+
+    public func closeTerminal(_ id: TerminalID) async throws {
+        guard case .accepted = try await send(.terminalClose(TerminalTarget(terminalID: id))) else { throw ClientError.unexpectedResponse }
+    }
+
+    public func projectTrust(_ id: ProjectID) async throws -> ProjectTrustStatus {
+        guard case .projectTrust(let status) = try await send(.projectTrust(ProjectTarget(projectID: id))) else { throw ClientError.unexpectedResponse }
+        return status
+    }
+
+    @discardableResult
+    public func setProjectTrust(_ id: ProjectID, hash: String?) async throws -> Project {
+        guard case .project(let project) = try await send(.projectSetTrust(SetTrustParams(projectID: id, hash: hash))) else { throw ClientError.unexpectedResponse }
+        if projects.contains(where: { $0.id == project.id }) { upsert(project) }
+        return project
+    }
+}

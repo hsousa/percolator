@@ -1,0 +1,39 @@
+import Foundation
+import Testing
+import PercolatorClient
+import PercolatorProtocol
+@testable import PercolatorCore
+
+@MainActor @Suite(.serialized) struct DaemonStoreIntegrationTests {
+    @Test(.timeLimit(.minutes(1)))
+    func theStoreMirrorsARealDaemonAndResyncsAfterItRestarts() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let first = try await Daemon(paths: paths, version: "test")
+        try await first.start()
+
+        let store = DaemonStore(connector: SocketConnector(socket: paths.socket, clientKind: .test), backoff: Backoff(initial: .milliseconds(20), maximum: .milliseconds(100)))
+        store.start()
+        await waitUntil { if case .connected = store.connection { true } else { false } }
+
+        let project = try await store.addProject(path: repo.path)
+        let session = try await store.createSession(projectID: project.id, name: "main", workspace: .root)
+        await waitUntil { store.session(session.id) != nil }
+        _ = try await store.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)
+        await waitUntil { store.session(session.id)?.layout?.main.last == .diff }
+
+        await first.stop()
+        await waitUntil { if case .reconnecting = store.connection { true } else { false } }
+        #expect(store.session(session.id) != nil) // stale state stays visible
+
+        let second = try await Daemon(paths: paths, version: "test")
+        try await second.start()
+        defer { await second.stop() }
+        await waitUntil { if case .connected = store.connection { true } else { false } }
+        #expect(store.session(session.id)?.layout?.main.last == .diff)
+        #expect(store.projects.map(\.id) == [project.id])
+        await store.stop()
+    }
+}

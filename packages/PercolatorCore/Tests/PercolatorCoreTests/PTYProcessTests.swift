@@ -41,7 +41,6 @@ private func launchPTY(_ configuration: PTYConfiguration, registry: ProcessGroup
     }
 }
 
-
 /// Byte counter for output callbacks.
 private final class Counter: Sendable {
     private let total = Mutex(0)
@@ -152,14 +151,29 @@ private final class Counter: Sendable {
         await h.cleanUp()
     }
 
-    @Test func pendingInputIsBounded() async throws {
+    @Test func pendingInputIsBoundedExactly() async throws {
         let dir = try TempDir()
         defer { dir.remove() }
         let configuration = PTYConfiguration(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], environment: [:], currentDirectory: dir.url, size: PTYSize(cols: 80, rows: 24))
-        let process = try await launchPTY(configuration, registry: ProcessGroupRegistry(), onOutput: { _ in })
-        #expect(!process.send(Data(count: PTYProcess.maxPendingInput + 1)))
-        #expect(process.send(Data(repeating: 0x61, count: 1000)))
-        await process.terminate(grace: .milliseconds(200))
+        let max = PTYProcess.maxPendingInput
+        // One more than the bound is refused on a fresh process, and nothing is queued.
+        let fresh = try await launchPTY(configuration, onOutput: { _ in })
+        fresh.setWriterPaused(true)
+        #expect(!fresh.send(Data(count: max + 1)))
+        #expect(fresh.pendingInputCount == 0)
+        // Exactly the bound is accepted, one more byte is not, and the refusal queues nothing.
+        #expect(fresh.send(Data(count: max)))
+        #expect(fresh.pendingInputCount == max)
+        #expect(!fresh.send(Data([0x61])))
+        #expect(fresh.pendingInputCount == max)
+        await fresh.terminate(grace: .milliseconds(200))
+        // A smaller send is accepted.
+        let other = try await launchPTY(configuration, onOutput: { _ in })
+        other.setWriterPaused(true)
+        #expect(other.send(Data(count: max - 1)))
+        #expect(other.send(Data([0x61])))
+        #expect(!other.send(Data([0x61])))
+        await other.terminate(grace: .milliseconds(200))
     }
 
     @Test func largeOutputAllArrivesThroughASlowCallback() async throws {
@@ -204,7 +218,7 @@ private final class Counter: Sendable {
         await h.probe.waitFor("READY")
         h.command("member")
         await h.probe.waitFor("MEMBER:")
-        // The pid follows the marker; read it through a second command's echo to avoid parsing the stream.
+        // Wait until the shell has finished the command, so the member exists before we terminate.
         h.command("echo done")
         await h.probe.waitFor("done")
         #expect(h.registry.live == [h.process.pid])
@@ -220,7 +234,8 @@ private final class Counter: Sendable {
         let h = try await Harness.make()
         await h.probe.waitFor("READY")
         let result = await h.process.terminate(grace: .seconds(10))
-        #expect(result == .signaled(SIGHUP) || result == .signaled(SIGTERM))
+        // zsh may die from the signal or exit(128+n) from its own handler; either way no KILL escalation was needed.
+        #expect(result != .signaled(SIGKILL))
         h.dir.remove()
     }
 
@@ -232,8 +247,14 @@ private final class Counter: Sendable {
         h.command("exit 0")
         let started = ContinuousClock.now
         let result = await h.process.waitForExit()
+        let elapsed = ContinuousClock.now - started
         #expect(result == .exited(0))
-        #expect(ContinuousClock.now - started < .seconds(5))
+        // The escaped sleep keeps the slave open, so output never reaches EOF. The reader's idle check (leader reaped, group
+        // empty) must end the drain within a few polls; without it only the 2 s grace would, so 1.8 s tells them apart.
+        #expect(elapsed < .seconds(1.8), "elapsed \(elapsed)")
+        // The escaped child really holds the slave: the pty is still referenced by it, so it is alive until cleanup.
+        let holder = (try? String(contentsOf: h.shell.holderPIDFile, encoding: .utf8)).flatMap { pid_t($0) }
+        #expect(holder.map { kill($0, 0) == 0 } == true)
         await h.cleanUp()
     }
 

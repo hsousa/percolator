@@ -5,7 +5,7 @@ import Foundation
 /// It ignores the `-l -i` arguments a real shell would get (but prints `-c` arguments as `RUN:`).
 ///
 /// Commands: `echo X`, `size`, `ctty`, `env NAME`, `pid`, `spew N`, `member` (a `sleep` in the same group, its pid printed),
-/// `holder` (a `sleep` in its own session holding the terminal open, its pid in `holder.pid`), `exit N`.
+/// `holder` (a `sleep` in its own session that keeps the terminal as stdio, so it holds the slave open; its pid in `holder.pid`), `exit N`.
 struct FakeShell {
     let directory: URL
 
@@ -35,7 +35,7 @@ struct FakeShell {
             pid) print -r -- $$ ;;
             'spew '*) repeat ${line#spew } print -r -- "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ;;
             member) sleep 30 </dev/null >/dev/null 2>&1 & print -r -- "MEMBER:$!" ;;
-            holder) perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0]/holder.pid"); print $f $$; close $f; exec "sleep", "30"' "${0:h}" </dev/null >/dev/null 2>&1 & ;;
+            holder) perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0]/holder.pid"); print $f $$; close $f; exec "sleep", "30"' "${0:h}" <&0 >&1 2>&2 & ;;
             'exit '*) exit ${line#exit } ;;
           esac
         done

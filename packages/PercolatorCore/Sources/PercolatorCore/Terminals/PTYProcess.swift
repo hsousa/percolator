@@ -35,6 +35,8 @@ final class PTYProcess: Sendable {
     private struct Input {
         var pending = Data()
         var closed = false
+        /// Test seam: while set the writer leaves the queue alone.
+        var writerPaused = false
     }
 
     let group: ProcessGroup
@@ -164,6 +166,15 @@ final class PTYProcess: Sendable {
         return accepted
     }
 
+    /// Test seam: bytes queued for the child and not yet written.
+    var pendingInputCount: Int { input.withLock { $0.pending.count } }
+
+    /// Test seam: stops (or restarts) the writer draining the queue, so the bound can be checked without racing it.
+    func setWriterPaused(_ paused: Bool) {
+        input.withLock { $0.writerPaused = paused }
+        if !paused { writerWake.signal() }
+    }
+
     /// Refuses further input, drops what's queued and wakes the writer so it can exit.
     private func closeInput() {
         input.withLock { input in
@@ -178,7 +189,7 @@ final class PTYProcess: Sendable {
         while true {
             writerWake.wait()
             drain: while true {
-                let chunk = input.withLock { input -> Data? in input.closed ? nil : Data(input.pending.prefix(Self.readChunk)) }
+                let chunk = input.withLock { input -> Data? in input.closed ? nil : (input.writerPaused ? Data() : Data(input.pending.prefix(Self.readChunk))) }
                 guard let chunk else { return }
                 if chunk.isEmpty { break drain }
                 enum Outcome { case wrote(Int), full, closed }

@@ -6,6 +6,8 @@ import PercolatorProtocol
 /// One window's state: its selection, tab selections and filter (restored on relaunch), plus transient UI state.
 @MainActor @Observable
 final class SceneModel {
+    /// This window's identity for `AppModel.setViewing`.
+    let id = UUID()
     var state = ClientSceneState()
     var errorMessage: String?
     var newSessionProject: ProjectID?

@@ -4,6 +4,7 @@ import SwiftUI
 /// A menu bar label is a template image, so both draw in the menu bar's own color (not orange).
 struct MenuBarLabel: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let summary = app.summary
@@ -16,5 +17,6 @@ struct MenuBarLabel: View {
             }
         }
         .onChange(of: waiting, initial: true) { app.updateDockBadge() }
+        .onAppear { app.openWindow = openWindow }
     }
 }

@@ -15,6 +15,13 @@ final class AppModel {
     /// One `AgentSession` per agent, shared by every window showing it.
     let agentSessions: AgentSessionRegistry
     let diffSessions: DiffSessionRegistry
+    /// Posts notifications for sessions that need you, and clears unread for what a window is showing.
+    let notifications: NotificationController
+    /// Opens a window when none is left (captured by the menu bar label, which always exists).
+    var openWindow: OpenWindowAction?
+    /// Window -> the session it shows while it is the active window.
+    private let viewing = ViewingWindows()
+    var viewingSessions: Set<SessionID> { viewing.sessions }
     /// nil under `-SkipDaemonRegistration`.
     let launcher: DaemonLauncher?
     var launchState: DaemonLauncher.State? { launcher?.state }
@@ -35,6 +42,13 @@ final class AppModel {
         trust = TrustCenter(store: store)
         agentSessions = AgentSessionRegistry(store: store)
         diffSessions = DiffSessionRegistry(store: store)
+        let store = self.store
+        let viewing = self.viewing
+        notifications = NotificationController(
+            projects: { store.projects },
+            viewing: { viewing.sessions },
+            markSeen: { id in _ = try? await store.markSeen(id) }
+        )
     }
 
     /// Set once `start()` has registered and connected; every window asks, only the first one acts.
@@ -46,6 +60,26 @@ final class AppModel {
         hasStarted = true
         launcher?.ensureRegistered()
         store.start()
+        // The real centre only outside UI tests: no permission prompt, and nothing posted, under the harness.
+        if !options.isUITesting {
+            notifications.useCenter(UserNotificationCenter(onOpen: { [weak self] id in self?.showSession(id) }))
+        }
+        notifications.observe(store)
+    }
+
+    /// A notification was clicked: show its session in the active window (opening one if every window was closed).
+    func showSession(_ id: SessionID) {
+        requestSelection(id)
+        NSApp.activate()
+        if NSApp.windows.first(where: { $0.canBecomeMain }) == nil { openWindow?(id: "main") }
+    }
+
+    func isViewing(_ id: SessionID) -> Bool { viewingSessions.contains(id) }
+
+    /// A window reports the session it is showing while it is the active window (nil when it isn't, or shows none).
+    func setViewing(_ window: UUID, _ session: SessionID?) {
+        viewing.set(window, session)
+        Task { await notifications.viewingChanged(store.sessionsByID) }
     }
 
     /// The person chose to replace a daemon another copy of the app owns (the banner's "Replace" button).
@@ -87,4 +121,13 @@ final class AppModel {
         let waiting = summary.waitingCount
         NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
     }
+}
+
+/// Which session each window is showing, shared with the notification controller (which is built before `AppModel`'s
+/// initialiser can capture `self`).
+@MainActor
+final class ViewingWindows {
+    private var sessionByWindow: [UUID: SessionID] = [:]
+    var sessions: Set<SessionID> { Set(sessionByWindow.values) }
+    func set(_ window: UUID, _ session: SessionID?) { sessionByWindow[window] = session }
 }

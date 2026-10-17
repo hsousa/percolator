@@ -68,10 +68,21 @@ private struct SceneSideEffects: View {
                 consumePendingSelection()
             }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
+            .onChange(of: viewingKey, initial: true) { _, key in
+                app.setViewing(scene.id, key.active ? key.session : nil)
+            }
+            .onDisappear { app.setViewing(scene.id, nil) }
     }
+
+    private var viewingKey: ViewingKey { ViewingKey(active: appearsActive, session: scene.selectedSessionID) }
 
     private func consumePendingSelection() {
         guard appearsActive, let id = app.takePendingSelection() else { return }
         scene.selectedSessionID = id
     }
+}
+
+private struct ViewingKey: Equatable {
+    let active: Bool
+    let session: SessionID?
 }

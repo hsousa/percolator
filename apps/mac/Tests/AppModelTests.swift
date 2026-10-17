@@ -1,3 +1,4 @@
+import Foundation
 import PercolatorProtocol
 import PercolatorClient
 import Testing
@@ -19,6 +20,16 @@ import Testing
         model.requestSelection(Self.id)
         model.requestSelection(other)
         #expect(model.takePendingSelection() == other)
+    }
+
+    @Test func aWindowShowingASessionCountsAsViewingItOnlyWhileItIsReported() {
+        let model = AppModel()
+        let window = UUID()
+        #expect(!model.isViewing(Self.id))
+        model.setViewing(window, Self.id)
+        #expect(model.viewingSessions == [Self.id])
+        model.setViewing(window, nil)
+        #expect(model.viewingSessions.isEmpty)
     }
 
     struct NeverConnects: DaemonConnecting {

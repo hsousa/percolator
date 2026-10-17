@@ -67,6 +67,33 @@ import PercolatorProtocol
         await session.stop()
     }
 
+    @Test func aLoadForANewHashIsNotSkippedBehindAnOlderFetchInFlight() async {
+        let source = FakeDiffSource()
+        source.fileResults["a"] = Self.file("a", hash: "h1")
+        let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
+        source.enqueue(.stream(Self.summary(1, files: [("a", "h1")]), events))
+        let session = make(source)
+        session.start()
+        await waitUntil { session.phase == .live }
+
+        source.holdFirstFile()
+        let stale = Task { await session.load("a") }
+        await waitUntil { source.fileCalls.count == 1 }
+
+        source.fileResults["a"] = Self.file("a", hash: "h2")
+        continuation.yield(Self.summary(2, files: [("a", "h2")]))
+        await waitUntil { session.summary?.revision == 2 }
+        await session.load("a")
+        #expect(session.files["a"]?.hash == "h2")
+
+        source.releaseHeldFile()
+        await stale.value
+        #expect(source.fileCalls == ["a", "a"])
+        #expect(session.files["a"]?.hash == "h2") // the older fetch must not overwrite it
+        continuation.finish()
+        await session.stop()
+    }
+
     @Test func filesNoLongerInTheSummaryAreForgotten() async {
         let source = FakeDiffSource()
         source.fileResults["a"] = Self.file("a", hash: "h1")

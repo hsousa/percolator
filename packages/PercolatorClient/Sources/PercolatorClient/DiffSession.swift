@@ -37,6 +37,7 @@ public final class DiffSession {
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Fetches in flight, by path and hash: a newer hash is fetched even while an older one is still running.
     @ObservationIgnored private var loading: Set<String> = []
 
     public init(
@@ -73,14 +74,15 @@ public final class DiffSession {
     /// (the summary moved on) is not an error.
     public func load(_ path: String) async {
         guard let entry = summary?.files.first(where: { $0.path == path }) else { return }
-        if files[path]?.hash == entry.hash || loading.contains(path) { return }
+        let key = "\(entry.hash)\u{0}\(path)"
+        if files[path]?.hash == entry.hash || loading.contains(key) { return }
         guard let source = provider() else { return }
-        loading.insert(path)
-        defer { loading.remove(path) }
+        loading.insert(key)
+        defer { loading.remove(key) }
         do {
             let file = try await source.diffFile(session: sessionID, path: path)
             // Only keep what still belongs to the summary: it may have moved on while the request ran.
-            guard summary?.files.contains(where: { $0.path == path }) == true else { return }
+            guard summary?.files.first(where: { $0.path == path })?.hash == file.hash else { return }
             files[path] = file
             failure = nil
         } catch is CancellationError {

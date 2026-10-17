@@ -15,7 +15,13 @@ final class FakeDiffSource: DiffSource, @unchecked Sendable {
     private var _followCalls = 0
     private var _fileCalls: [String] = []
     private var _unsubscribes = 0
+    private var heldFirstFile = false
+    private var releaseFirstFile: CheckedContinuation<Void, Never>?
     var fileResults: [String: DiffFile] = [:]
+
+    /// The next `diffFile` answers only after `releaseHeldFile()`, with what `fileResults` held when it was called.
+    func holdFirstFile() { lock.withLock { heldFirstFile = true } }
+    func releaseHeldFile() { lock.withLock { let c = releaseFirstFile; releaseFirstFile = nil; return c }?.resume() }
 
     func enqueue(_ answer: Answer) { lock.withLock { answers.append(answer) } }
     var followCalls: Int { lock.withLock { _followCalls } }
@@ -35,8 +41,14 @@ final class FakeDiffSource: DiffSource, @unchecked Sendable {
     }
 
     func diffFile(session: SessionID, path: String) async throws -> DiffFile {
-        lock.withLock { _fileCalls.append(path) }
-        guard let file = fileResults[path] else { throw ProtocolError(code: .notFound, message: "No changes in \(path)") }
+        let hold: Bool = lock.withLock {
+            _fileCalls.append(path)
+            defer { heldFirstFile = false }
+            return heldFirstFile
+        }
+        let result = lock.withLock { fileResults[path] }
+        if hold { await withCheckedContinuation { c in lock.withLock { releaseFirstFile = c } } }
+        guard let file = result else { throw ProtocolError(code: .notFound, message: "No changes in \(path)") }
         return file
     }
 

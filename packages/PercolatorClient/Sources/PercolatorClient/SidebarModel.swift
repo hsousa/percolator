@@ -4,7 +4,7 @@ import PercolatorProtocol
 /// What the sidebar shows, derived from the store: projects with their sessions, ordered and badged. Pure, so the
 /// ordering, filtering and badge rules are tested without a UI. The host level is omitted while there is one host.
 public struct SidebarModel: Equatable, Sendable {
-    public enum Badge: Equatable, Sendable { case none, running, waiting, stopped, missing }
+    public enum Badge: Equatable, Sendable { case none, running, waiting, stopped, missing, unread }
     public enum Kind: Equatable, Sendable { case root, worktree }
 
     public struct Row: Identifiable, Equatable, Sendable {
@@ -57,13 +57,14 @@ public struct SidebarModel: Equatable, Sendable {
         }.prefix(9).map(\.id)
     }
 
-    public static func badge(for status: SessionStatus) -> Badge {
+    public static func badge(for status: SessionStatus, unread: Bool = false) -> Badge {
         switch status {
         case .running, .creating: .running
         case .waiting: .waiting
         case .stopped: .stopped
         case .missing: .missing
-        case .idle, .archived: .none
+        case .idle: unread ? .unread : .none
+        case .archived: .none
         }
     }
 
@@ -91,7 +92,7 @@ extension SidebarModel.Row {
     fileprivate init(session: Session, shared: Bool) {
         id = session.id
         name = session.name
-        badge = SidebarModel.badge(for: session.status)
+        badge = SidebarModel.badge(for: session.status, unread: session.unread)
         isArchived = session.status == .archived
         sharedWorkspace = shared
         lastActivityAt = session.lastActivityAt

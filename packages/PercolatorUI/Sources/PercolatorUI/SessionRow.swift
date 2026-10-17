@@ -37,5 +37,6 @@ public struct SessionRow: View {
                 StatusBadge(presentation)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 }

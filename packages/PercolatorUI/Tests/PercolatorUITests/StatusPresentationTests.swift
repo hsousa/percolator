@@ -21,4 +21,10 @@ import PercolatorClient
         #expect(missing.symbol == "questionmark.folder")
         #expect(missing.tone == .secondary)
     }
+
+    @Test func unreadIsAQuietTintDot() throws {
+        let unread = try #require(StatusPresentation(.unread))
+        #expect(unread.symbol == "circle.fill")
+        #expect(unread.tone == .tint)
+    }
 }

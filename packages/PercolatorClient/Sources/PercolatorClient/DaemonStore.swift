@@ -192,6 +192,13 @@ public final class DaemonStore {
         return session
     }
 
+    /// Tells the daemon a client is showing the session, which clears its unread flag. The change arrives as an event.
+    @discardableResult
+    public func markSeen(_ id: SessionID) async throws -> Session {
+        guard case .session(let session) = try await send(.sessionMarkSeen(SessionTarget(sessionID: id))) else { throw ClientError.unexpectedResponse }
+        return session
+    }
+
     @discardableResult
     public func applyLayout(_ op: LayoutOp, to session: SessionID) async throws -> Session {
         guard case .session(let updated) = try await send(.layoutApply(LayoutApplyParams(sessionID: session, op: op))) else { throw ClientError.unexpectedResponse }

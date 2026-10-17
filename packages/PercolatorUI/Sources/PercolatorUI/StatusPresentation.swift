@@ -30,6 +30,10 @@ public struct StatusPresentation: Equatable, Sendable {
             symbol = "questionmark.folder"
             tone = .secondary
             label = LocalizedStringResource("Workspace missing", bundle: #bundle)
+        case .unread:
+            symbol = "circle.fill"
+            tone = .tint
+            label = LocalizedStringResource("Unread", bundle: #bundle)
         }
     }
 }

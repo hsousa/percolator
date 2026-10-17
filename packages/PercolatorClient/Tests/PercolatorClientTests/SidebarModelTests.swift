@@ -28,6 +28,19 @@ import PercolatorProtocol
         for (status, badge) in expectations { #expect(SidebarModel.badge(for: status) == badge) }
     }
 
+    @Test func idleAndUnreadIsTheUnreadBadgeAndLiveStatusesWin() {
+        #expect(SidebarModel.badge(for: .idle, unread: true) == .unread)
+        #expect(SidebarModel.badge(for: .idle, unread: false) == SidebarModel.Badge.none)
+        #expect(SidebarModel.badge(for: .running, unread: true) == .running)
+        #expect(SidebarModel.badge(for: .waiting, unread: true) == .waiting)
+        #expect(SidebarModel.badge(for: .stopped, unread: true) == .stopped)
+        #expect(SidebarModel.badge(for: .archived, unread: true) == SidebarModel.Badge.none)
+        var unread = Fixtures.session("n", in: Self.alpha)
+        unread.unread = true
+        let model = SidebarModel(projects: [Self.alpha], sessions: [unread])
+        #expect(model.sections[0].rows[0].badge == .unread)
+    }
+
     @Test func archivedSessionsAreHiddenUnlessTheProjectAsksForThem() {
         let live = Fixtures.session("live", in: Self.alpha)
         let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)

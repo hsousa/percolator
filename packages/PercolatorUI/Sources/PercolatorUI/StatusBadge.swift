@@ -14,6 +14,7 @@ public struct StatusBadge: View {
         Group {
             if let symbol = presentation.symbol {
                 Image(systemName: symbol)
+                    .imageScale(symbol == "circle.fill" ? .small : .medium)
                     .symbolEffect(.pulse, isActive: presentation.tone == .waiting && !reduceMotion)
             } else {
                 ProgressView().controlSize(.small)

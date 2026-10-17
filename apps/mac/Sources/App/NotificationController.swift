@@ -60,14 +60,23 @@ final class NotificationController {
     /// Asks for permission once and follows `store`'s sessions from now on.
     func observe(_ store: DaemonStore) {
         guard task == nil else { return }
+        // Observing starts at once: a pending permission prompt must not delay the baseline.
         task = Task { [weak self] in
-            await self?.center.requestAuthorization()
-            for await sessions in Observations({ store.sessionsByID }) {
+            Task { await self?.center.requestAuthorization() }
+            for await (connection, sessions) in Observations({ (store.connection, store.sessionsByID) }) {
                 guard let self else { return }
-                await self.sync(sessions)
+                if case .connected = connection {
+                    await self.sync(sessions)
+                } else {
+                    // The next Welcome replaces every session wholesale: what changed meanwhile is baseline, not news.
+                    self.resetBaseline()
+                }
             }
         }
     }
+
+    /// Forgets the last snapshot, so the next `sync` is a baseline again (nothing is posted for it).
+    func resetBaseline() { previous = nil }
 
     func stop() {
         task?.cancel()

@@ -70,8 +70,7 @@ final class AppModel {
     /// A notification was clicked: show its session in the active window (opening one if every window was closed).
     func showSession(_ id: SessionID) {
         requestSelection(id)
-        NSApp.activate()
-        if NSApp.windows.first(where: { $0.canBecomeMain }) == nil { openWindow?(id: "main") }
+        if let openWindow { bringWindowToFront(openWindow: openWindow) } else { NSApp.activate() }
     }
 
     func isViewing(_ id: SessionID) -> Bool { viewingSessions.contains(id) }

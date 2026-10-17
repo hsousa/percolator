@@ -82,6 +82,16 @@ final class FakeCenter: NotificationPosting, Sendable {
         #expect(rig.center.removed == [Self.id])
     }
 
+    @Test func changesWhileDisconnectedAreBaselineNotNewsAfterReconnecting() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        rig.controller.resetBaseline()
+        await rig.controller.sync(Self.session(status: .waiting, unread: true))
+        #expect(rig.center.posted.isEmpty)
+        await rig.controller.sync(Self.session(status: .stopped))
+        #expect(rig.center.posted.count == 1)
+    }
+
     @Test func contentForEachKindIsLocalizedAndNamesTheSession() {
         let id = Self.id
         let waiting = NotificationContent.make(from: SessionNotification(sessionID: id, kind: .waiting, sessionName: "main", projectName: "demo", detail: nil))

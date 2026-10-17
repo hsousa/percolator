@@ -35,6 +35,29 @@ import Testing
         #expect(url.lastPathComponent == "\(id.local).scrollback")
     }
 
+    @Test(arguments: [UInt64.max, UInt64.max / 2, UInt64.max / 4 + 1])
+    func anAbsurdOffsetReadsAsNilAndIsRemoved(offset: UInt64) throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let store = store(temp)
+        try store.write(id, endOffset: offset, data: Data("x".utf8))
+        let url = try #require(store.url(for: id))
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(store.read(id) == nil)
+        #expect(FileManager.default.fileExists(atPath: url.path) == false)
+    }
+
+    @Test func theLargestAcceptedOffsetStillAppendsToARing() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let store = store(temp)
+        try store.write(id, endOffset: ScrollbackStore.maxEndOffset, data: Data("x".utf8))
+        let read = try #require(store.read(id))
+        var ring = ByteRing(capacity: 16, endOffset: read.endOffset)
+        ring.append(Data(count: 1 << 20))
+        #expect(ring.endOffset == ScrollbackStore.maxEndOffset + UInt64(1 << 20))
+    }
+
     @Test func aMissingFileReadsAsNil() throws {
         let temp = try TempDir()
         defer { temp.remove() }

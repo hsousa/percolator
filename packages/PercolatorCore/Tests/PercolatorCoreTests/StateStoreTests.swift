@@ -174,6 +174,27 @@ import PercolatorProtocol
         #expect(try String(contentsOf: file, encoding: .utf8) == newer)
     }
 
+    @Test(arguments: ["../evil", "a/b", ".hidden", "with space", "nul\u{0}byte"])
+    func aProjectWithAnUnsafeIDIsSkippedWithAnIssue(unsafe: String) async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let good = makeProject("good")
+        let edited = makeProject("edited")
+        try await store.addProject(at: good.path) { good }
+        try await store.addProject(at: edited.path) { edited }
+        let file = paths.projectDirectory(edited.id).appending(path: "project.json")
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var project = try #require(object["project"] as? [String: Any])
+        project["id"] = "\(Self.host):\(unsafe)"
+        try JSONSerialization.data(withJSONObject: ["version": 1, "project": project]).write(to: file)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        let issues = try await reloaded.load()
+        #expect(await reloaded.projects == [good])
+        #expect(issues.count == 1)
+        #expect(issues.first?.message.contains("not a safe file name") == true)
+    }
+
     @Test func newerSchemaIsSkippedAndLeftAlone() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }

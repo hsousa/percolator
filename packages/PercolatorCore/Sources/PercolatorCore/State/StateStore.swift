@@ -58,6 +58,11 @@ public actor StateStore {
                   case let .loaded(projectFile) = read(projectURL, as: ProjectFile.self, issues: &issues) else { continue }
             // A project.json that couldn't be moved aside is not .loaded, so it never reaches here.
             let project = projectFile.project
+            guard PercolatorPaths.isSafeFileName(project.id.local) else {
+                // Its ID would name directories under the root; a hand-edited one could point anywhere.
+                issues.append(StateIssue(file: projectURL.path, message: "Skipped: project id \(project.id) is not a safe file name"))
+                continue
+            }
             var sessions: [Session] = []
             let sessionsURL = directory.appending(path: "sessions.json")
             if fileManager.fileExists(atPath: sessionsURL.path) {

@@ -22,6 +22,19 @@ import PercolatorProtocol
         #expect(paths.projectDirectory(id).path == "/x/projects/p1")
     }
 
+    @Test(arguments: ["../x", "a/b", ".hidden", "", "..", "sp ace", "nul\u{0}x", String(repeating: "a", count: 129)])
+    func anUnsafeProjectIDNeverEscapesTheProjectsRoot(local: String) {
+        let paths = PercolatorPaths(root: URL(fileURLWithPath: "/x", isDirectory: true))
+        #expect(!PercolatorPaths.isSafeFileName(local))
+        let directory = paths.projectDirectory(ProjectID(host: HostID(rawValue: "studio"), local: local))
+        #expect(directory.deletingLastPathComponent().path == "/x/projects")
+    }
+
+    @Test(arguments: ["p1", "3f2b8c1e-0a52-4b9d-9d1e-5a7c0e6f1b44", "a.b_c-d", String(repeating: "a", count: 128)])
+    func safeFileNamesAreAccepted(name: String) {
+        #expect(PercolatorPaths.isSafeFileName(name))
+    }
+
     @Test(arguments: [
         ("Fix Sync!", "fix-sync"),
         ("  --Hello__World-- ", "hello-world"),

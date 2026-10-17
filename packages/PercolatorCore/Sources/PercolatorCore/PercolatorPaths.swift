@@ -29,8 +29,19 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var worktreesRoot: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
     public var logsRoot: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
 
+    /// True for a name that is safe as one path component under the root: not empty, at most 128 bytes, not starting with
+    /// `.`, and only `[A-Za-z0-9._-]` (so no `/`, NUL, or `..`). IDs come from hand-editable files, so every ID used to
+    /// build a path goes through this.
+    public static func isSafeFileName(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= 128 && !name.hasPrefix(".")
+            && name.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2E || $0 == 0x2D || $0 == 0x5F }
+    }
+
+    /// Where the project's files live. An ID that isn't a safe file name (`StateStore.load` skips such projects, so none
+    /// is ever in memory) maps to a fixed inert directory instead of escaping `projectsRoot`.
     public func projectDirectory(_ id: ProjectID) -> URL {
-        projectsRoot.appending(path: id.local, directoryHint: .isDirectory)
+        let name = Self.isSafeFileName(id.local) ? id.local : "invalid-project-id"
+        return projectsRoot.appending(path: name, directoryHint: .isDirectory)
     }
 
     /// Creates the root and forces it to 0700 on every call, not only on creation: it holds the

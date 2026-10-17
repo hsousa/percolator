@@ -6,6 +6,8 @@ import PercolatorProtocol
 struct ScrollbackStore: Sendable {
     private static let magic = Data("PSB1".utf8)
     private static let headerSize = 12
+    /// A sane cap on a stored offset: far beyond any real stream (2^62 bytes), far enough from UInt64.max that appends can't overflow.
+    static let maxEndOffset = UInt64.max / 4
 
     let directory: URL
 
@@ -17,9 +19,7 @@ struct ScrollbackStore: Sendable {
     /// than 128 bytes, or anything outside `[A-Za-z0-9._-]`. Such ids never reach the disk.
     func url(for id: TerminalID) -> URL? {
         let local = id.local
-        guard !local.isEmpty, local.utf8.count <= 128, !local.hasPrefix("."),
-              local.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2E || $0 == 0x2D || $0 == 0x5F })
-        else { return nil }
+        guard PercolatorPaths.isSafeFileName(local) else { return nil }
         return directory.appending(path: "\(local).scrollback", directoryHint: .notDirectory)
     }
 
@@ -34,7 +34,7 @@ struct ScrollbackStore: Sendable {
     }
 
     /// nil when there is no file, or when it is corrupt (wrong magic, truncated header, an offset smaller than the
-    /// byte count); a corrupt file is removed so it isn't re-read.
+    /// byte count or beyond `maxEndOffset`); a corrupt file is removed so it isn't re-read.
     func read(_ id: TerminalID) -> (endOffset: UInt64, data: Data)? {
         guard let url = url(for: id), let file = try? Data(contentsOf: url) else { return nil }
         guard file.count >= Self.headerSize, file.prefix(Self.magic.count) == Self.magic else {
@@ -43,7 +43,8 @@ struct ScrollbackStore: Sendable {
         }
         let endOffset = file[file.startIndex + 4 ..< file.startIndex + Self.headerSize].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
         let data = Data(file.dropFirst(Self.headerSize))
-        guard endOffset >= UInt64(data.count) else {
+        // A hand-edited offset near UInt64.max would overflow `ByteRing.append` once the restored terminal prints.
+        guard endOffset >= UInt64(data.count), endOffset <= Self.maxEndOffset else {
             remove(id)
             return nil
         }

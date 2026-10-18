@@ -76,6 +76,28 @@ final class DaemonLauncher {
         }
     }
 
+    /// Restarts the running daemon in place (`launchctl kickstart -k`, which launchd answers by killing it and starting
+    /// the same registered job again). Unlike `restart()` it never unregisters, so Login Items stay as the person left
+    /// them; if the job isn't loaded it falls back to registering. Live terminals and agents restart.
+    func kickstart(uid: uid_t = getuid()) async {
+        let target = "gui/\(uid)/\(DaemonIdentity.label)"
+        let status = await Task.detached { () -> Int32 in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            process.arguments = ["kickstart", "-k", target]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                process.waitUntilExit()
+                return process.terminationStatus
+            } catch {
+                return -1
+            }
+        }.value
+        if status != 0 { ensureRegistered() } else { refreshStatus() }
+    }
+
     func openLoginItemsSettings() {
         SMAppService.openSystemSettingsLoginItems()
     }

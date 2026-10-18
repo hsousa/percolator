@@ -90,9 +90,14 @@ final class AppModel {
         Task { await notifications.viewingChanged(store.sessionsByID) }
     }
 
-    /// Restarts the daemon: the banner's "Replace" button (another copy owns it) and the menu bar's "Restart Daemon".
+    /// The person chose to replace a daemon another copy of the app owns (the banner's "Replace" button).
     func replaceDaemon() async {
         await launcher?.restart()
+    }
+
+    /// The menu bar's "Restart Daemon": restarts the running daemon in place; the connection reconnects by itself.
+    func restartDaemon() async {
+        await launcher?.kickstart()
     }
 
     /// Re-reads the agent's status when the app becomes active, so approving in System Settings shows. Never

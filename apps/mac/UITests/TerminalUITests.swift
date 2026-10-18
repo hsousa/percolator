@@ -46,6 +46,11 @@ final class TerminalUITests: PercolatorUITestCase {
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
         element("session-row-main").click()
+        // The exited terminal is the session's only bottom tab, so it is selected by default (`SurfaceSelection.resolved`
+        // picks a region's first tab); select it anyway if a stored selection says otherwise.
+        let tab = element("tab-\(Surface.terminal(terminal.id).id)")
+        XCTAssertTrue(tab.waitForExistence(timeout: 30))
+        if !tab.isSelected { tab.click() }
         XCTAssertTrue(element("terminal-exited").waitForExistence(timeout: 30))
         element("terminal-restart").click()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element("terminal-exited"))

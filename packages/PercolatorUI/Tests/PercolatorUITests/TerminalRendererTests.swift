@@ -36,6 +36,13 @@ import AppKit
         (renderer.accessibilityValue() as? String ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
 
+    /// The UI tests find the terminal by this identifier and read its screen text, so both must be on the same element.
+    @Test func theViewCarryingTheScreenTextIsTheTerminalSurface() {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        #expect(renderer.accessibilityIdentifier() == "terminal-surface")
+        #expect(renderer.isAccessibilityElement())
+    }
+
     @Test func fedBytesShowOnTheScreenAndResetClearsThemInOrder() {
         let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
         renderer.feed(Data("hello\r\nworld".utf8))

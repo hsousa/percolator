@@ -21,8 +21,6 @@ public struct TerminalSurfaceView: View {
             }
         }
         .background(.background)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("terminal-surface")
     }
 }
 

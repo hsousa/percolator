@@ -29,6 +29,8 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         setAccessibilityElement(true)
         setAccessibilityRole(.textArea)
         setAccessibilityLabel(String(localized: "Terminal", bundle: .module))
+        // On the element whose value is the screen text, so a query by identifier reads it (UI tests).
+        setAccessibilityIdentifier("terminal-surface")
     }
 
     /// Typing goes to the terminal as soon as it appears.

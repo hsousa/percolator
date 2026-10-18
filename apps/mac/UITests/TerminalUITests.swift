@@ -41,7 +41,24 @@ final class TerminalUITests: PercolatorUITestCase {
         let (client, _) = try await daemon.connect()
         defer { Task { await client.close() } }
         let terminal = try await client.openTerminal(session: seed.sessions[0].id, cols: 80, rows: 24)
-        try await client.sendInput(Data("\u{4}".utf8), to: terminal.id) // ^D ends `cat`, so the shell exits
+        // Input needs a stream (`sendInput` throws `notSubscribed` without one). Wait for READY so `cat` is reading, then
+        // ^D ends `cat`, so the shell exits; wait for that before the app launches.
+        let (_, events) = try await client.subscribe(terminal: terminal.id)
+        var seen = ""
+        var sentEOF = false
+        var ended: TerminalNoticeKind?
+        for await event in events {
+            switch event {
+            case .output(let data): seen += String(decoding: data, as: UTF8.self)
+            case .ended(let kind): ended = kind
+            }
+            if ended != nil { break }
+            if !sentEOF, seen.contains("READY") {
+                try await client.sendInput(Data("\u{4}".utf8), to: terminal.id)
+                sentEOF = true
+            }
+        }
+        XCTAssertEqual(ended, .exited)
 
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))

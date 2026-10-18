@@ -27,6 +27,8 @@ struct ClaudeAdapter {
     static let ignoredSystemSubtypes: Set<String> = [
         "status", "thinking_tokens", "hook_started", "hook_progress", "hook_response", "commands_changed",
         "dev_intent", "ui_invalidate",
+        // A slash command's output, which Claude Code shows locally; it isn't part of the conversation.
+        "local_command",
     ]
 
     /// Top-level types that carry nothing a conversation renders.
@@ -149,6 +151,7 @@ struct ClaudeAdapter {
         let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
         switch json["message"]?["content"] {
         case .string(let text):
+            guard let text = userText(text) else { return [] }
             return [.userMessage(UserMessage(id: id, text: text, parentToolUseID: parent))]
         case .array(let blocks):
             var events: [AgentEvent] = []
@@ -156,7 +159,7 @@ struct ClaudeAdapter {
             for block in blocks {
                 switch block["type"]?.stringValue {
                 case "text":
-                    texts.append(block["text"]?.stringValue ?? "")
+                    if let text = userText(block["text"]?.stringValue ?? "") { texts.append(text) }
                 case "tool_result":
                     guard let toolUseID = block["tool_use_id"]?.stringValue else { continue }
                     let (content, truncated) = Self.truncated(Self.text(of: block["content"] ?? .null))
@@ -174,6 +177,42 @@ struct ClaudeAdapter {
         default:
             return []
         }
+    }
+
+    /// What a user text shows, or nil when it is Claude Code's local-command bookkeeping. Claude Code records a slash
+    /// command as `<command-name>`/`<command-message>`/`<command-args>` and its output as `<local-command-stdout>`
+    /// (or `-stderr`, `-caveat`) user text. A command shows as the line the person typed (`/model args`) when a
+    /// transcript is rebuilt; live, the daemon already echoed what was typed. Its output only ever showed in Claude's
+    /// own terminal UI, so it is dropped.
+    private func userText(_ text: String) -> String? {
+        if Self.isLocalCommandOutput(text) { return nil }
+        guard let command = Self.slashCommand(text) else { return text }
+        return mode == .transcript ? command : nil
+    }
+
+    static let localCommandTags = ["local-command-stdout", "local-command-stderr", "local-command-caveat"]
+
+    /// Whether `text` is nothing but one `<local-command-…>` element.
+    static func isLocalCommandOutput(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return localCommandTags.contains { trimmed.hasPrefix("<\($0)>") && trimmed.hasSuffix("</\($0)>") }
+    }
+
+    /// `/name args` when `text` is nothing but Claude Code's `<command-…>` elements naming a command, else nil.
+    static func slashCommand(_ text: String) -> String? {
+        var rest = Substring(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard rest.hasPrefix("<command-") else { return nil }
+        var fields: [String: String] = [:]
+        while !rest.isEmpty {
+            guard let tag = ["command-name", "command-message", "command-args"].first(where: { rest.hasPrefix("<\($0)>") }),
+                  let close = rest.range(of: "</\(tag)>") else { return nil }
+            fields[tag] = String(rest[rest.index(rest.startIndex, offsetBy: tag.count + 2)..<close.lowerBound])
+            rest = rest[close.upperBound...].drop(while: \.isWhitespace)
+        }
+        guard let name = fields["command-name"]?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        let command = name.hasPrefix("/") ? name : "/" + name
+        let args = fields["command-args"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return args.isEmpty ? command : "\(command) \(args)"
     }
 
     private func controlRequest(_ json: JSONValue) -> ClaudeOutput {

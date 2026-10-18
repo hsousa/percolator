@@ -75,7 +75,8 @@ public final class Daemon: Sendable {
     private let manager: SessionManager
     private let agents: AgentSupervisor
     private let terminals: TerminalSupervisor
-    private let diffs: DiffService
+    /// Internal for tests (watch counts).
+    let diffs: DiffService
     private let server: DaemonServer
     private let instanceLock: SingleInstanceLock
     private let registry: ProcessGroupRegistry

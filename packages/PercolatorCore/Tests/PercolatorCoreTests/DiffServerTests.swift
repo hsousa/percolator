@@ -78,4 +78,32 @@ import PercolatorClient
         }
         #expect(missing.code == .notFound)
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unsubscribingOrDisconnectingStopsTheWatch() async throws {
+        let rig = try await Rig.make()
+        defer { Task { await rig.teardown() } }
+        let (client, _) = try await DaemonClient.connect(socketPath: rig.paths.socket, clientKind: .test)
+        let session = try await rig.session(client)
+        let target = SessionTarget(sessionID: session.id)
+
+        guard case .diffSummary = try await client.request(.diffSubscribe(target)) else { Issue.record("expected diffSummary"); return }
+        #expect(await rig.daemon.diffs.watchCount() == 1)
+        #expect(try await client.request(.diffUnsubscribe(target)) == .accepted)
+        #expect(await eventually { await rig.daemon.diffs.watchCount() == 0 })
+
+        guard case .diffSummary = try await client.request(.diffSubscribe(target)) else { Issue.record("expected diffSummary"); return }
+        #expect(await rig.daemon.diffs.watchCount() == 1)
+        await client.close()
+        #expect(await eventually { await rig.daemon.diffs.watchCount() == 0 })
+    }
+}
+
+private func eventually(timeout: Duration = .seconds(5), _ condition: @Sendable () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return await condition()
 }

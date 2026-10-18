@@ -60,6 +60,31 @@ public enum DiffPresentation {
         return (oldRange.isEmpty ? nil : oldRange, newRange.isEmpty ? nil : newRange)
     }
 
+    /// How many monospaced columns a line takes: a tab up to the next 4-column stop (wider than the text system's 28pt
+    /// default stops at code sizes), a wide (East Asian or emoji) character two. An upper bound, so the line fits.
+    public static func columns(_ text: String) -> Int {
+        var columns = 0
+        for character in text {
+            if character == "\t" {
+                columns += 4 - columns % 4
+            } else if let scalar = character.unicodeScalars.first, isWide(scalar) || character.unicodeScalars.count > 1 && scalar.properties.isEmoji {
+                columns += 2
+            } else {
+                columns += 1
+            }
+        }
+        return columns
+    }
+
+    private static func isWide(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.properties.isEmojiPresentation { return true }
+        return switch scalar.value {
+        case 0x1100 ... 0x115F, 0x2E80 ... 0x303E, 0x3041 ... 0x33FF, 0x3400 ... 0x4DBF, 0x4E00 ... 0x9FFF, 0xA000 ... 0xA4CF,
+             0xAC00 ... 0xD7A3, 0xF900 ... 0xFAFF, 0xFE30 ... 0xFE4F, 0xFF00 ... 0xFF60, 0xFFE0 ... 0xFFE6, 0x20000 ... 0x3FFFD: true
+        default: false
+        }
+    }
+
     /// The file as flat rows: each hunk's header, then its lines, with a removed line and the added line that follows it
     /// (one-to-one runs) carrying word-level emphasis.
     public static func rows(for file: DiffFile) -> [Row] {

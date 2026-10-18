@@ -1,3 +1,8 @@
+#if canImport(AppKit)
+import AppKit
+#else
+import UIKit
+#endif
 import PercolatorProtocol
 import SwiftUI
 
@@ -7,6 +12,8 @@ public struct DiffFileView: View {
     let file: DiffFile
     /// Highlighted lines by row id, valid only for the hash they were built from.
     @State private var highlighted: (hash: String, lines: [String: AttributedString])?
+    /// The scroll view's width: the rows are at least this wide, so a line's background spans the pane.
+    @State private var viewportWidth: CGFloat = 0
 
     public init(file: DiffFile) {
         self.file = file
@@ -23,12 +30,15 @@ public struct DiffFileView: View {
             } else if rows.isEmpty {
                 DiffUnavailable(title: "No Text Changes", symbol: "equal.circle")
             } else {
+                // A lazy stack in a horizontal scroll view has no width of its own (it would size to whichever rows are
+                // materialised and wrap the rest into that), so it gets an explicit one: the widest line, or the pane.
                 ScrollView([.vertical, .horizontal]) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(rows) { row in rowView(row, gutterWidth: width) }
                     }
-                    .frame(minWidth: 0, alignment: .leading)
+                    .frame(width: max(viewportWidth, Self.contentWidth(for: rows, gutterWidth: width)), alignment: .leading)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
             }
         }
         .background(.background)
@@ -43,6 +53,7 @@ public struct DiffFileView: View {
         case .hunkHeader(let header):
             Text(verbatim: header)
                 .font(.callout.monospaced())
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, Spacing.m)
                 .padding(.vertical, Spacing.xs)
@@ -53,7 +64,7 @@ public struct DiffFileView: View {
                 number(line.oldNumber, width: gutterWidth)
                 number(line.newNumber, width: gutterWidth)
                 Text(verbatim: Self.marker(line.kind)).foregroundStyle(.secondary).frame(width: 12)
-                text(for: line, id: row.id, emphasis: emphasis)
+                text(for: line, id: row.id, emphasis: emphasis).fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 0)
             }
             .font(.callout.monospaced())
@@ -105,6 +116,32 @@ public struct DiffFileView: View {
     private static func gutterWidth(for file: DiffFile) -> CGFloat {
         let largest = file.hunks.flatMap(\.lines).compactMap { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0
         return CGFloat(max(String(largest).count, 2)) * 8 + 4
+    }
+
+    /// The width the widest row needs: its text at the monospaced callout advance (`DiffPresentation.columns`), plus the
+    /// gutter, marker, spacing and padding around it.
+    static func contentWidth(for rows: [DiffPresentation.Row], gutterWidth: CGFloat) -> CGFloat {
+        var lineColumns = 0
+        var headerColumns = 0
+        for row in rows {
+            switch row.kind {
+            case .hunkHeader(let header): headerColumns = max(headerColumns, DiffPresentation.columns(header))
+            case .line(let line, _): lineColumns = max(lineColumns, DiffPresentation.columns(line.text))
+            }
+        }
+        let advance = codeAdvance
+        let chrome = Spacing.m * 2 + gutterWidth * 2 + 12 + Spacing.s * 3
+        return ceil(max(CGFloat(lineColumns) * advance + chrome, CGFloat(headerColumns) * advance + Spacing.m * 2)) + 1
+    }
+
+    /// One column of `.callout.monospaced()`.
+    static var codeAdvance: CGFloat {
+        #if canImport(AppKit)
+        let font = NSFont.monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
+        #else
+        let font = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
+        #endif
+        return ("0" as NSString).size(withAttributes: [.font: font]).width
     }
 
     /// An `AttributedString` range for a UTF-16 offset range, nil when it doesn't fit the string.

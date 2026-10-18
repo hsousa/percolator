@@ -26,6 +26,15 @@ import PercolatorProtocol
         #expect(DiffPresentation.language(forPath: "Makefile") == nil)
     }
 
+    @Test func columnsCountTabStopsAndWideCharacters() {
+        #expect(DiffPresentation.columns("") == 0)
+        #expect(DiffPresentation.columns("abc") == 3)
+        #expect(DiffPresentation.columns("\tx") == 5)
+        #expect(DiffPresentation.columns("ab\tx") == 5)
+        #expect(DiffPresentation.columns("日本") == 4)
+        #expect(DiffPresentation.columns("ok 👍") == 5)
+    }
+
     @Test func emphasisMarksTheMiddleBetweenTheCommonPrefixAndSuffix() {
         let result = DiffPresentation.emphasis(old: "let value = 12;", new: "let value = 345;")
         #expect(result.old == 12 ..< 14)

@@ -17,8 +17,9 @@ struct PTYConfiguration: Equatable, Sendable {
 }
 
 /// A long-lived child attached to a pseudo-terminal: it is a session leader (so its process group id is its pid) with the
-/// terminal as its controlling terminal, and runs only through `posix_spawn` with an explicit environment and no inherited
-/// descriptors. Short commands use `ProcessRunner`; agents use `ManagedProcess`.
+/// terminal as its stdio (not its controlling terminal: macOS assigns one only through `TIOCSCTTY`; see `resize`), and
+/// runs only through `posix_spawn` with an explicit environment and no inherited descriptors. Short commands use
+/// `ProcessRunner`; agents use `ManagedProcess`.
 ///
 /// Threads (dedicated, they block for the process's life): a reader (poll + non-blocking read of the master, in order,
 /// into `onOutput`), a writer (drains the bounded input buffer) and the leader's reaper.
@@ -103,7 +104,7 @@ final class PTYProcess: Sendable {
         try ManagedProcess.check(posix_spawn_file_actions_init(&actions))
         defer { posix_spawn_file_actions_destroy(&actions) }
         try ManagedProcess.check(posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path))
-        // The session leader's open of the terminal makes it the controlling terminal (a dup2 would not).
+        // The terminal as stdio. On macOS this open doesn't make it the controlling terminal (only `TIOCSCTTY` does).
         try ManagedProcess.check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, slavePath, O_RDWR, 0))
         try ManagedProcess.check(posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDOUT_FILENO))
         try ManagedProcess.check(posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDERR_FILENO))
@@ -285,12 +286,18 @@ final class PTYProcess: Sendable {
 
     // MARK: Control
 
+    /// Sets the window size and tells the child's process group. The kernel sends SIGWINCH only to the foreground group of
+    /// a terminal that is some session's controlling terminal, and on macOS a terminal becomes one only through
+    /// `TIOCSCTTY`, which `posix_spawn` can't issue (opening the slave in the new session doesn't do it). So it is sent
+    /// here: without it a program started directly as the terminal's process (a hand-off's `claude`) keeps drawing for
+    /// its spawn size, and a full-screen TUI ends up clipped and garbled in a pane of another size.
     func resize(_ size: PTYSize) throws {
         var window = winsize(ws_row: size.rows, ws_col: size.cols, ws_xpixel: 0, ws_ypixel: 0)
         try master.withLock { fd in
             guard fd >= 0 else { throw ManagedProcessError.inputClosed }
             if ioctl(fd, TIOCSWINSZ, &window) != 0 { throw ManagedProcessError.writeFailed(errno: errno) }
         }
+        group.signal(SIGWINCH)
     }
 
     /// Resolves when the child has exited and its output has drained (or 2 s after exit if a stray holder keeps the slave open).

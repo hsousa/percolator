@@ -127,6 +127,24 @@ private final class Counter: Sendable {
         await h.cleanUp()
     }
 
+    /// A program started directly as the terminal's process (a hand-off's `claude`) learns its new size only from SIGWINCH,
+    /// and the child has no controlling terminal for the kernel to send it through (see `resize`).
+    @Test func resizeSignalsTheProcessGroup() async throws {
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let script = "trap 'print -r WINCH $(stty size)' WINCH; print -r READY; while :; do sleep 0.05; done"
+        let configuration = PTYConfiguration(
+            executable: URL(fileURLWithPath: "/bin/zsh"), arguments: ["-f", "-c", script], environment: ["PATH": "/usr/bin:/bin"],
+            currentDirectory: dir.url, size: PTYSize(cols: 80, rows: 24)
+        )
+        let probe = TerminalProbe()
+        let process = try await launchPTY(configuration, onOutput: probe.sink)
+        await probe.waitFor("READY")
+        try process.resize(PTYSize(cols: 120, rows: 15))
+        await probe.waitFor("WINCH 15 120")
+        await process.terminate(grace: .milliseconds(200))
+    }
+
     @Test func resizeAfterExitThrows() async throws {
         let h = try await Harness.make()
         await h.probe.waitFor("READY")

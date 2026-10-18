@@ -26,6 +26,8 @@ struct MenuBarContent: View {
             group("Running", running)
             Divider()
             Button("Open Percolator") { app.bringWindowToFront(openWindow: openWindow) }
+            Button("Restart Daemon") { Task { await app.replaceDaemon() } }
+                .accessibilityIdentifier("restart-daemon")
             Button("Quit Percolator") { NSApp.terminate(nil) }
         }
         .padding(Spacing.l)

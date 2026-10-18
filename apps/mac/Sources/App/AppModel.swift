@@ -90,7 +90,7 @@ final class AppModel {
         Task { await notifications.viewingChanged(store.sessionsByID) }
     }
 
-    /// The person chose to replace a daemon another copy of the app owns (the banner's "Replace" button).
+    /// Restarts the daemon: the banner's "Replace" button (another copy owns it) and the menu bar's "Restart Daemon".
     func replaceDaemon() async {
         await launcher?.restart()
     }

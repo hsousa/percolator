@@ -2,8 +2,10 @@ import PercolatorProtocol
 import XCTest
 
 final class UnreadUITests: PercolatorUITestCase {
-    private func waitForLabel(_ identifier: String, containing text: String, present: Bool, timeout: TimeInterval = 20) {
-        let predicate = NSPredicate(format: "label CONTAINS %@", text)
+    /// The row is one combined element that macOS exposes as static text: its children's labels ("main, Unread") are
+    /// its AXValue, not its label (AXDescription/AXTitle are empty), so the query reads `value`.
+    private func waitForValue(_ identifier: String, containing text: String, present: Bool, timeout: TimeInterval = 20) {
+        let predicate = NSPredicate(format: "value CONTAINS %@", text)
         let expectation = XCTNSPredicateExpectation(predicate: present ? predicate : NSCompoundPredicate(notPredicateWithSubpredicate: predicate), object: element(identifier))
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed)
     }
@@ -25,10 +27,10 @@ final class UnreadUITests: PercolatorUITestCase {
         for await streamed in events {
             if case .turnCompleted = streamed.event { break }
         }
-        waitForLabel("session-row-main", containing: "Unread", present: true)
+        waitForValue("session-row-main", containing: "Unread", present: true)
 
         // Viewing it reads it.
         element("session-row-main").click()
-        waitForLabel("session-row-main", containing: "Unread", present: false)
+        waitForValue("session-row-main", containing: "Unread", present: false)
     }
 }

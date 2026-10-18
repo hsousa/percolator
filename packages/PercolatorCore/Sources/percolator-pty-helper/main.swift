@@ -8,8 +8,9 @@ import Darwin
 // the program's pid, process group and session are the helper's. Without a controlling terminal ^C sends no SIGINT and
 // a resize sends no SIGWINCH.
 //
-// `status-fd` is the write end of a close-on-exec pipe: a successful exec closes it (the parent reads EOF); on failure
-// the helper writes two Int32s, the failed step (1: controlling terminal, 2: exec) and errno, then exits 127.
+// `status-fd` is the write end of a close-on-exec pipe. The helper first writes one "+" (its go-ahead); then a successful
+// exec closes the pipe (the parent reads EOF), and on failure the helper writes two Int32s, the failed step
+// (1: controlling terminal, 2: exec) and errno, then exits 127. Anything else (no go-ahead, a cut-off report) is a failure.
 // Nothing here may write to stdout: it is the terminal.
 
 let arguments = CommandLine.arguments
@@ -18,6 +19,11 @@ guard arguments.count >= 4, let statusFD = Int32(arguments[1]), statusFD > STDER
     _ = usage.withCString { write(STDERR_FILENO, $0, strlen($0)) }
     _exit(64)
 }
+
+// The go-ahead: the arguments made sense and the pipe works. Without it the parent reads an EOF as this helper giving
+// up, not as the exec.
+var ready: UInt8 = 0x2B  // "+"
+guard write(statusFD, &ready, 1) == 1 else { _exit(64) }
 
 func fail(step: Int32, code: Int32) -> Never {
     var report: (Int32, Int32) = (step, code)

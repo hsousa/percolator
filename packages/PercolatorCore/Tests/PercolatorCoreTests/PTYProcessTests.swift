@@ -496,4 +496,44 @@ private final class Counter: Sendable {
         #expect(fds.count == 2)
         #expect(await TerminalProbe.eventually { fds.allSatisfy { $0.isClosed } })
     }
+
+    /// A stand-in helper: a shell script given the real helper's argv (`$1` is the status descriptor).
+    private static func fakeHelper(_ body: String, in temp: TempDir) throws -> URL {
+        let url = temp.url.appending(path: "fake-pty-helper")
+        try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url
+    }
+
+    /// Only a clean EOF after the helper's go-ahead (the program was exec'd) or a whole report counts: its usage exit (no
+    /// go-ahead, then EOF) and a cut-off report are failures, not a terminal that exits at once.
+    @Test(arguments: [
+        "exit 64",
+        "printf 'abc' >&\"$1\"; exit 127",
+        "printf '+abc' >&\"$1\"; exit 127",
+        "printf '+' >&\"$1\"; printf '12345678x' >&\"$1\"; exit 127",
+    ])
+    func aHelperThatNeitherExecsNorReportsCleanlyFailsTheLaunch(body: String) async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let helper = try Self.fakeHelper(body, in: temp)
+        let reported = Mutex<[Seen]>([])
+        do {
+            _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PTYProcess, any Error>) in
+                Thread.detachNewThread {
+                    continuation.resume(with: Result {
+                        try PTYProcess.launch(
+                            Self.configuration(directory: URL(fileURLWithPath: "/")), registry: ProcessGroupRegistry(), helper: helper,
+                            onDescriptors: { fds in reported.withLock { $0 = fds.map(Seen.init) } }, onOutput: { _ in }
+                        )
+                    })
+                }
+            }
+            Issue.record("launch should have failed")
+        } catch {
+            #expect(error as? ManagedProcessError == .spawnHelperFailed)
+        }
+        #expect(reported.withLock { $0 }.count == 2)
+        #expect(reported.withLock { $0 }.allSatisfy { $0.isClosed })
+    }
 }

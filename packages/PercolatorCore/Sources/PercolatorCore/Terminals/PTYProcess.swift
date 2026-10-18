@@ -90,6 +90,18 @@ final class PTYProcess: Sendable {
             do {
                 var status: [Int32] = [-1, -1]
                 try ManagedProcess.checkSystem(pipe(&status))
+                // Above stdio: the spawn's file actions put the terminal on 0-2, and the helper takes nothing lower. A daemon
+                // started with its stdio closed would get them here.
+                for index in status.indices where status[index] <= STDERR_FILENO {
+                    let moved = fcntl(status[index], F_DUPFD_CLOEXEC, STDERR_FILENO + 1)
+                    let failure = errno
+                    close(status[index])
+                    status[index] = moved
+                    if moved == -1 {
+                        status.filter { $0 >= 0 }.forEach { close($0) }
+                        throw ManagedProcessError.spawnFailed(errno: failure)
+                    }
+                }
                 (fds.statusRead, fds.statusWrite) = (status[0], status[1])
                 for fd in fds.all {
                     try ManagedProcess.checkSystem(fcntl(fd, F_SETFD, FD_CLOEXEC))
@@ -152,36 +164,48 @@ final class PTYProcess: Sendable {
         return pid
     }
 
-    /// How long `launch` waits for the helper to exec the program before assuming it did (it does nothing that blocks
-    /// first, so this only bounds a stray holder of the pipe's write end).
+    /// How long `launch` waits for the helper to exec the program or report why it couldn't (it does nothing that blocks
+    /// first, so this only bounds a stray holder of the pipe's write end, or a stuck helper).
     private static let execTimeout: Duration = .seconds(5)
 
-    /// Reads the helper's status pipe until EOF (the program was exec'd) or its report (step and errno, see the helper's
-    /// main.swift). Nil means exec'd (or `execTimeout` passed).
-    private static func awaitExec(statusFD: Int32) -> (step: Int32, code: Int32)? {
-        var report: (step: Int32, code: Int32) = (0, 0)
+    /// The helper's go-ahead, written once its arguments made sense (see its main.swift).
+    private static let helperReady: UInt8 = 0x2B  // "+"
+
+    private enum HelperOutcome: Equatable {
+        /// The go-ahead, then EOF: the exec closed the pipe.
+        case execd
+        /// The go-ahead, then a whole report (step and errno), then EOF.
+        case failed(step: Int32, code: Int32)
+        /// Anything else: EOF without the go-ahead (its usage exit), a cut-off or overlong report, or `execTimeout`.
+        case broken
+    }
+
+    /// Reads the helper's status pipe to EOF (or `execTimeout`) and says what it means; only the exact go-ahead-then-EOF
+    /// counts as exec'd.
+    private static func awaitExec(statusFD: Int32) -> HelperOutcome {
+        let reportSize = 2 * MemoryLayout<Int32>.size
+        var bytes: [UInt8] = []
+        var buffer = [UInt8](repeating: 0, count: 64)
         let deadline = ContinuousClock.now + execTimeout
-        let received = withUnsafeMutableBytes(of: &report) { buffer -> Int in
-            var received = 0
-            while received < buffer.count {
-                let left = deadline - ContinuousClock.now
-                guard left > .zero else { break }
-                var pollFD = pollfd(fd: statusFD, events: Int16(POLLIN), revents: 0)
-                let ready = poll(&pollFD, 1, Int32((left / .milliseconds(1)).rounded(.up)))
-                if ready < 0, errno == EINTR { continue }
-                guard ready > 0 else { break }
-                let count = read(statusFD, buffer.baseAddress! + received, buffer.count - received)
-                if count > 0 {
-                    received += count
-                } else if count < 0, errno == EINTR {
-                    continue
-                } else {
-                    break
-                }
-            }
-            return received
+        while true {
+            let left = deadline - ContinuousClock.now
+            guard left > .zero else { return .broken }
+            var pollFD = pollfd(fd: statusFD, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&pollFD, 1, Int32((left / .milliseconds(1)).rounded(.up)))
+            if ready < 0, errno == EINTR { continue }
+            guard ready > 0 else { return .broken }
+            let count = read(statusFD, &buffer, buffer.count)
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { break }  // EOF (or a read error, judged by what came so far)
+            bytes += buffer.prefix(count)
+            // More than a report can't be one; no need to wait for the EOF.
+            guard bytes.count <= 1 + reportSize else { return .broken }
         }
-        return received == MemoryLayout.size(ofValue: report) ? report : nil
+        guard bytes.first == helperReady else { return .broken }
+        if bytes.count == 1 { return .execd }
+        guard bytes.count == 1 + reportSize else { return .broken }
+        let report = bytes.dropFirst().withUnsafeBytes { ($0.loadUnaligned(fromByteOffset: 0, as: Int32.self), $0.loadUnaligned(fromByteOffset: 4, as: Int32.self)) }
+        return .failed(step: report.0, code: report.1)
     }
 
     /// `onOutput` runs on the reader thread, in order, for every chunk read from the master.
@@ -204,14 +228,20 @@ final class PTYProcess: Sendable {
         }
         // Only the helper may hold the write end now, so EOF means it exec'd.
         close(descriptors.statusWrite)
-        let failure = awaitExec(statusFD: descriptors.statusRead)
+        let outcome = awaitExec(statusFD: descriptors.statusRead)
         close(descriptors.statusRead)
-        if let failure {
-            // The helper exits right after reporting; reap it here, it never became a terminal.
+        if outcome != .execd {
+            // It never became a terminal. A helper that reported exits right after; one that broke the protocol may still
+            // be running (or even have exec'd), so its group is killed. Unreaped, its pid (and group id) can't be reused.
+            if outcome == .broken { killpg(childPID, SIGKILL) }
             var status: Int32 = 0
             while waitpid(childPID, &status, 0) == -1, errno == EINTR {}
             descriptors.pty.forEach { close($0) }
-            throw failure.step == 1 ? ManagedProcessError.controllingTerminalFailed(errno: failure.code) : ManagedProcessError.spawnFailed(errno: failure.code)
+            switch outcome {
+            case .failed(step: 1, code: let code): throw ManagedProcessError.controllingTerminalFailed(errno: code)
+            case .failed(step: _, code: let code): throw ManagedProcessError.spawnFailed(errno: code)
+            case .execd, .broken: throw ManagedProcessError.spawnHelperFailed
+            }
         }
         // The slave's device number identifies the terminal even after its session leader is gone (see ProcessGroupLedger).
         var slaveStat = stat()

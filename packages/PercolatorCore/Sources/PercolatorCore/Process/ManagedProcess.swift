@@ -34,6 +34,9 @@ enum ManagedProcessError: Error, Equatable, Sendable {
     case spawnHelperMissing
     /// The pty helper couldn't make the terminal its controlling terminal (`TIOCSCTTY`).
     case controllingTerminalFailed(errno: Int32)
+    /// The pty helper exited, or stopped answering, without exec'ing the program or reporting why (a partial report or
+    /// its usage exit).
+    case spawnHelperFailed
 }
 
 /// Splits a byte stream into newline-terminated lines, dropping (and reporting) any line over `maxLineLength`.

@@ -278,20 +278,35 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
-    /// One `diff.subscribe`: waits for the stream it replaces, subscribes (off the read loop: the first summary runs git),
-    /// answers with the summary, then pushes every later summary until cancelled or the service ends the stream.
+    /// One `diff.subscribe`: waits for the stream (or unsubscribe) it replaces, subscribes (off the read loop: the first
+    /// summary runs git), answers with the summary, then pushes every later summary until cancelled or the service ends
+    /// the stream. A diff stream never costs the connection: the wait has no timeout (git ignores cancellation, so a
+    /// replaced stream can take as long as its git run), and only a failed send drops the connection.
+    /// Cancelled (replaced, unsubscribed) before it answers, it lets go of any subscription and answers with a failure, so
+    /// the client's request isn't left waiting and no summary of a stream nobody follows goes out.
     static func followDiff(
         _ session: SessionID, requestID: UInt64, replacing previous: Task<Void, Never>?, diffs: any DiffSubscribing,
-        on connection: FramedConnection, stopTimeout: Duration
+        on connection: FramedConnection
     ) async {
         // The replaced stream must be fully done before the answer goes out, or one of its pushes could land after it.
-        guard await settle(previous, within: stopTimeout, onTimeout: { connection.cancel() }) || Task.isCancelled else { return }
+        await previous?.value
+        let superseded = ProtocolError(code: .internalError, message: "This diff subscription was replaced or unsubscribed")
+        guard !Task.isCancelled else {
+            _ = try? await send(.failure(superseded), id: requestID, on: connection)
+            return
+        }
         let subscription: (summary: DiffSummary, events: AsyncStream<DiffSummary>)
         do {
             subscription = try await diffs.subscribe(session)
         } catch {
             let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
             do { try await send(.failure(failure), id: requestID, on: connection) } catch { connection.cancel() }
+            return
+        }
+        guard !Task.isCancelled else {
+            // Iterating in a cancelled task ends the stream at once, which drops this subscriber from the service.
+            for await _ in subscription.events {}
+            _ = try? await send(.failure(superseded), id: requestID, on: connection)
             return
         }
         do {
@@ -351,6 +366,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// connection loop because the event feed and terminal streams (and their input ordering) belong to the connection.
     /// `agent.subscribe`/`agent.unsubscribe` each start a per-agent task that takes over from the previous one (`follow`),
     /// so a long rebuild never holds up the loop.
+    /// `diff.subscribe`/`diff.unsubscribe` work the same way per session (`followDiff`), so a slow first `git diff` never does.
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
     static func serve(
         _ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
@@ -557,18 +573,19 @@ public final class DaemonServer: @unchecked Sendable {
                         let previous = diffStreams[target.sessionID]
                         previous?.cancel()
                         diffStreams[target.sessionID] = Task {
-                            await followDiff(
-                                target.sessionID, requestID: id, replacing: previous, diffs: diffs, on: connection,
-                                stopTimeout: streamStopTimeout
-                            )
+                            await followDiff(target.sessionID, requestID: id, replacing: previous, diffs: diffs, on: connection)
                         }
                         continue
                     case .diffUnsubscribe(let target):
-                        let previous = diffStreams.removeValue(forKey: target.sessionID)
+                        // Off the read loop, like `agent.unsubscribe`: the stream may still be in its first git run, which
+                        // cancelling doesn't shorten. Answered once the stream is done, so no push follows the answer; a later
+                        // subscribe takes over from this task, so its summary follows the answer too.
+                        let previous = diffStreams[target.sessionID]
                         previous?.cancel()
-                        // Answered once the stream is done, so no push follows the answer.
-                        _ = await settle(previous, within: streamStopTimeout, onTimeout: { connection.cancel() })
-                        try await send(.accepted, id: id, on: connection)
+                        diffStreams[target.sessionID] = Task {
+                            await previous?.value
+                            _ = try? await send(.accepted, id: id, on: connection)
+                        }
                         continue
                     default:
                         break

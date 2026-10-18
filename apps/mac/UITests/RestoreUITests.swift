@@ -2,6 +2,11 @@ import PercolatorProtocol
 import XCTest
 
 final class RestoreUITests: PercolatorUITestCase {
+    // TODO(#108): both tests fail on the author's machine, whatever the app does. Since macOS 27 the window state goes
+    // through the `com.apple.appkit.restoration_storage` service, and for exactly `com.butitworks.percolator.debug` it
+    // comes back without the `@SceneStorage` value; the same build under any other bundle ID restores fine. Likely stuck
+    // OS-side state: validate after a logout or reboot, and if they pass, close #108 as environmental.
+
     /// Quits with Cmd-Q rather than `terminate()`: a window's `@SceneStorage` is written when the app quits normally,
     /// so a force-killed app restores nothing. The app registers `NSQuitAlwaysKeepsWindows` itself, so these cover the
     /// macOS default ("Close windows when quitting an app" on). Restoring after a force kill is out of scope (tracked as a follow-up).

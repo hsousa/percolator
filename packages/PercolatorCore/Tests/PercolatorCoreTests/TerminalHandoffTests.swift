@@ -27,6 +27,9 @@ private func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable
     return await condition()
 }
 
+/// The fake Claude TUI (`FakeClaude` without `-p`).
+private func tui(_ f: ManagerFixture) -> TerminalProgram { TerminalProgram(executable: f.fake.executable, arguments: ["--resume", "x"]) }
+
 @Suite struct TerminalHandoffTests {
     @Test(.timeLimit(.minutes(1)))
     func aHandoffTerminalRunsTheCommandWithAgentEnvAndIsTiedToTheAgent() async throws {
@@ -42,17 +45,18 @@ private func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable
         let project = try #require(await f.store.project(session.projectID))
         let agent = session.agents[0].id
 
-        let info = try await f.terminals.openHandoff(
-            agent: agent, command: "exec 'claude' '--resume' 'x'", cols: 90, rows: 30, session: session, project: project
-        )
+        let program = TerminalProgram(executable: f.fake.executable, arguments: ["--resume", "x"])
+        let info = try await f.terminals.openHandoff(agent: agent, program: program, cols: 90, rows: 30, session: session, project: project)
         #expect(info.agentID == agent)
         #expect(info.name == "Claude")
-        #expect(info.command == "exec 'claude' '--resume' 'x'")
+        #expect(info.command == "'\(f.fake.executable.path)' '--resume' 'x'")
         #expect(info.state == .running)
         #expect(try #require(await f.store.session(session.id)).terminals.first?.agentID == agent)
 
         let probe = try await watch(f, info.id)
-        #expect(await probe.waitFor("RUN:exec 'claude' '--resume' 'x'"))
+        // The program itself is the terminal's process, not a shell running a command line.
+        #expect(await probe.waitFor("TUI:--resume"))
+        #expect(await probe.waitFor("TUI:x"))
         #expect(await f.terminals.write(Data("env AGENT_MARK\n".utf8), to: info.id))
         #expect(await probe.waitFor("yes"))
     }
@@ -67,14 +71,14 @@ private func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable
         let seen = Mutex<[AgentID]>([])
         await f.terminals.setAgentTerminalExitHandler { agent, _ in seen.withLock { $0.append(agent) } }
 
-        let exiting = try await f.terminals.openHandoff(agent: agent, command: "x", cols: 80, rows: 24, session: session, project: project)
+        let exiting = try await f.terminals.openHandoff(agent: agent, program: tui(f), cols: 80, rows: 24, session: session, project: project)
         let probe = try await watch(f, exiting.id)
         #expect(await probe.waitFor("READY"))
         #expect(await f.terminals.write(Data("exit 3\n".utf8), to: exiting.id))
         #expect(await eventually { seen.withLock { $0 } == [agent] })
 
         let current = try #require(await f.store.session(session.id))
-        let closing = try await f.terminals.openHandoff(agent: agent, command: "x", cols: 80, rows: 24, session: current, project: project)
+        let closing = try await f.terminals.openHandoff(agent: agent, program: tui(f), cols: 80, rows: 24, session: current, project: project)
         try await f.terminals.close(closing.id)
         try await Task.sleep(for: .milliseconds(200))
         #expect(seen.withLock { $0 } == [agent])
@@ -108,7 +112,7 @@ private func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable
         let claudeID = "11111111-2222-3333-4444-555555555555"
         let updated = try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = claudeID }
         let agent = try #require(updated.agents.first { $0.id == agentID })
-        let command = try await f.agents.terminalCommand(for: agent, in: updated, project: project)
-        #expect(command == "exec '\(f.fake.executable.path)' '--resume' '\(claudeID)'")
+        let program = try await f.agents.terminalCommand(for: agent, in: updated, project: project)
+        #expect(program == TerminalProgram(executable: f.fake.executable, arguments: ["--resume", claudeID]))
     }
 }

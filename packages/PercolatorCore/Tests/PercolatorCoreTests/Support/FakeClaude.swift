@@ -8,6 +8,9 @@ import Foundation
 /// `#await` reads one stdin line; `#hang` reads stdin until it closes, then exits 0;
 /// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `@SESSION@` in a printed line becomes the session ID the fake was
 /// launched with (`--session-id` or `--resume`). After the last step the fake idles, logging stdin, until stdin closes.
+///
+/// Without `-p` it is the TUI of a hand-off terminal: it prints each argument as `TUI:<arg>`, then `READY`, and answers
+/// `echo X`, `env NAME` and `exit N` read from the terminal (no scenario is used).
 struct FakeClaude {
     let directory: URL
 
@@ -19,6 +22,19 @@ struct FakeClaude {
     #!/bin/zsh -f
     dir=$FAKE_CLAUDE_DIR
     { print -r -- '--- launch'; for arg in "$@"; do print -r -- "$arg"; done } >> "$dir/argv.log"
+    if (( ! ${@[(Ie)-p]} )); then
+      stty -echo
+      for arg in "$@"; do print -r -- "TUI:$arg"; done
+      print -r -- READY
+      while IFS= read -r line; do
+        case $line in
+          'echo '*) print -r -- "${line#echo }" ;;
+          'env '*) print -r -- "${(P)${line#env }}" ;;
+          'exit '*) exit ${line#exit } ;;
+        esac
+      done
+      exit 0
+    fi
     session=""
     for (( i = 1; i < $#; i++ )); do
       case ${@[i]} in --session-id|--resume) session=${@[i+1]} ;; esac

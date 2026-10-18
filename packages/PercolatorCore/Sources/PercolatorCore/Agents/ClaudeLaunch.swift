@@ -58,13 +58,8 @@ enum ClaudeLaunch {
         return arguments
     }
 
-    /// One shell command line that replaces the shell with `binary`, every word single-quoted so nothing in a path, a
-    /// model name or a system prompt can be read as shell syntax.
-    static func shellCommand(binary: URL, arguments: [String]) -> String {
-        "exec " + ([binary.path] + arguments).map(quote).joined(separator: " ")
-    }
-
-    /// `word` in single quotes for a POSIX shell (an embedded `'` becomes `'\''`).
+    /// `word` in single quotes for a POSIX shell (an embedded `'` becomes `'\''`). Display only (`TerminalProgram`):
+    /// nothing Percolator runs goes through a shell command line built from config.
     static func quote(_ word: String) -> String {
         "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }

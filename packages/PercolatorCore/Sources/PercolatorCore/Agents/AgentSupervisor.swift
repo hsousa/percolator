@@ -86,8 +86,8 @@ actor AgentSupervisor {
         if shuttingDown { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
     }
 
-    /// The shell command that resumes `agent`'s conversation in Claude's TUI, with the binary resolved like a structured launch.
-    func terminalCommand(for agent: Agent, in session: Session, project: Project) async throws -> String {
+    /// What resumes `agent`'s conversation in Claude's TUI: the binary, resolved like a structured launch, and its arguments.
+    func terminalCommand(for agent: Agent, in session: Session, project: Project) async throws -> TerminalProgram {
         guard let claudeID = agent.claudeSessionID, ClaudeLaunch.isValidSessionID(claudeID) else {
             throw ProtocolError(code: .invalidRequest, message: "There's no conversation to resume yet: send a prompt first.")
         }
@@ -97,7 +97,7 @@ actor AgentSupervisor {
             throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
         }
         let arguments = ClaudeLaunch.terminalArguments(claudeSessionID: claudeID, config: config, projectPath: project.path)
-        return ClaudeLaunch.shellCommand(binary: binary, arguments: arguments)
+        return TerminalProgram(executable: binary, arguments: arguments)
     }
 
     func interrupt(_ agentID: AgentID) async throws {

@@ -61,11 +61,11 @@ import PercolatorClient
         let terminal = try #require(restored.terminals.first)
         #expect(terminal.agentID == agent && terminal.state == .running && terminal.restoredAt != nil)
 
-        // The TUI is back: its command ran again in the restored shell, after the restore marker (the first run's output may
+        // The TUI is back: it ran again, after the restore marker (the first run's output may
         // not have reached the scrollback before the stop).
         let (_, output) = try await again.subscribe(terminal: terminal.id)
         var seen = ""
-        func ranAgain() -> Bool { seen.components(separatedBy: "terminal restored]").last?.contains("RUN:exec") == true && seen.contains("terminal restored]") }
+        func ranAgain() -> Bool { seen.components(separatedBy: "terminal restored]").last?.contains("TUI:--resume") == true && seen.contains("terminal restored]") }
         for await event in output {
             if case .output(let data) = event { seen += String(decoding: data, as: UTF8.self) }
             if ranAgain() { break }

@@ -50,10 +50,12 @@ private func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = fa
         let info = try await handOff(f, idle.agent)
         #expect(info.agentID == idle.agent)
         #expect(info.state == .running)
-        let command = try #require(info.command)
-        #expect(command.hasPrefix("exec '"))
-        #expect(command.contains("'--resume' '\(idle.claudeID)'"))
-        #expect(command.contains(f.fake.executable.path))
+        // The resolved claude is the terminal's own process (no shell); `command` only shows it.
+        #expect(info.command == "'\(f.fake.executable.path)' '--resume' '\(idle.claudeID)'")
+        let argv = f.fake.directory.appending(path: "argv.log")
+        #expect(await eventually {
+            (try? String(contentsOf: argv, encoding: .utf8))?.hasSuffix("--- launch\n--resume\n\(idle.claudeID)\n") == true
+        })
 
         let stored = try #require(await f.store.session(idle.session.id))
         #expect(stored.agents[0].mode == .terminal)
@@ -282,13 +284,14 @@ private func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = fa
         defer { f.temp.remove() }
         let idle = try await idleAgent(f)
         let info = try await handOff(f, idle.agent)
-        await f.terminals.setAgentCommandProvider { _, _, _ in "exec 'rebuilt'" }
+        let rebuilt = TerminalProgram(executable: f.fake.executable, arguments: ["--resume", "rebuilt"])
+        await f.terminals.setAgentCommandProvider { _, _, _ in rebuilt }
         #expect(await eventually { await f.terminals.write(Data("exit 0\n".utf8), to: info.id) })
         #expect(await eventually { await f.store.session(idle.session.id)?.terminals.first?.state == .exited })
 
         let restarted = try await f.manager.restartTerminal(TerminalRestartParams(terminalID: info.id, cols: 80, rows: 24))
-        #expect(restarted.command == "exec 'rebuilt'")
-        #expect(try #require(await f.store.session(idle.session.id)).terminals.first?.command == "exec 'rebuilt'")
+        #expect(restarted.command == rebuilt.displayCommand)
+        #expect(try #require(await f.store.session(idle.session.id)).terminals.first?.command == rebuilt.displayCommand)
         _ = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
     }
 

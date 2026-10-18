@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import PercolatorProtocol
 @testable import PercolatorCore
 
 @Suite struct HandoffLaunchTests {
@@ -17,13 +18,53 @@ import Testing
             == ["--resume", id, "--model=opus", "--permission-mode", "acceptEdits", "--append-system-prompt", "be brief"])
     }
 
-    @Test func theShellCommandQuotesEveryWordAndReplacesTheShell() {
-        let command = ClaudeLaunch.shellCommand(
-            binary: URL(fileURLWithPath: "/Users/me/my tools/claude"),
+    @Test func theDisplayedCommandQuotesEveryWord() {
+        let program = TerminalProgram(
+            executable: URL(fileURLWithPath: "/Users/me/my tools/claude"),
             arguments: ["--resume", "abc", "--append-system-prompt", "it's \"fine\" $HOME"]
         )
-        #expect(command == #"exec '/Users/me/my tools/claude' '--resume' 'abc' '--append-system-prompt' 'it'\''s "fine" $HOME'"#)
+        #expect(program.displayCommand == #"'/Users/me/my tools/claude' '--resume' 'abc' '--append-system-prompt' 'it'\''s "fine" $HOME'"#)
         #expect(ClaudeLaunch.quote("") == "''")
+    }
+
+    /// A model name is free text a repo's `.percolator.json` can set without trust. Every shell quotes differently (fish
+    /// reads `\'` inside single quotes as an escape), so the TUI is spawned directly: nothing in an argument is ever shell syntax.
+    @Test(.timeLimit(.minutes(1)))
+    func aHostileModelReachesClaudeAsOneArgumentAndRunsNothing() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let marker = f.temp.url.appending(path: "pwned")
+        let model = #"x\'; touch \#(marker.path); #'; touch \#(marker.path); $(touch \#(marker.path)) #"#
+        let json = #"""
+        {"claude": {"binaryPath": "\#(f.fake.executable.path)"},
+         "env": {"FAKE_CLAUDE_DIR": "\#(f.fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(f.claudeHome.path)"},
+         "agent": {"model": \#(String(decoding: try JSONEncoder().encode(model), as: UTF8.self))}}
+        """#
+        try json.write(to: f.paths.configFile, atomically: true, encoding: .utf8)
+        let session = try await f.rootSession()
+        let project = try #require(await f.store.project(session.projectID))
+        let claudeID = "11111111-2222-3333-4444-555555555555"
+        let updated = try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = claudeID }
+
+        let program = try await f.agents.terminalCommand(for: updated.agents[0], in: updated, project: project)
+        #expect(program.executable == f.fake.executable)
+        #expect(program.arguments == ["--resume", claudeID, "--model=\(model)"])
+        let info = try await f.terminals.openHandoff(agent: updated.agents[0].id, program: program, cols: 80, rows: 24, session: updated, project: project)
+        let attachment = try await f.terminals.attach(info.id)
+        let probe = TerminalProbe()
+        probe.sink(attachment.replay)
+        let subscriber = attachment.subscriber
+        Task {
+            await subscriber.drain { delivery in
+                if case let .bytes(_, data) = delivery { probe.sink(data) }
+            }
+            probe.finish()
+        }
+        #expect(await probe.waitFor("READY"))
+        let argv = try String(contentsOf: f.fake.directory.appending(path: "argv.log"), encoding: .utf8)
+        #expect(argv.split(separator: "\n").map(String.init) == ["--- launch", "--resume", claudeID, "--model=\(model)"])
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        try await f.terminals.close(info.id)
     }
 
     @Test func anAgentTerminalGetsAgentEnvAndNoNestingMarkers() throws {

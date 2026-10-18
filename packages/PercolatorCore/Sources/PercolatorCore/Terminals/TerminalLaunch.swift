@@ -1,5 +1,18 @@
 import Foundation
 
+/// What a hand-off terminal runs: the agent's binary with explicit arguments, spawned directly as the terminal's process.
+/// No shell ever parses them, so nothing in a model name, a system prompt or a path can be read as shell syntax (fish,
+/// csh and others don't share POSIX quoting).
+struct TerminalProgram: Sendable, Equatable {
+    let executable: URL
+    let arguments: [String]
+
+    /// What `TerminalInfo.command` shows: every word POSIX-quoted. Display only; it is never run.
+    var displayCommand: String {
+        ([executable.path] + arguments).map(ClaudeLaunch.quote).joined(separator: " ")
+    }
+}
+
 /// How to start a session's terminal: the shell's arguments and its environment.
 enum TerminalLaunch {
     static let maxTerminalsPerSession = 16

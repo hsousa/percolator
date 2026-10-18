@@ -63,9 +63,10 @@ actor TerminalSupervisor: TerminalAttaching {
     var afterClosing: (@Sendable () async -> Void)?
     /// Runs when an agent's terminal exits on its own (see `recordExit`); never for a close, an archive or a shutdown.
     private var onAgentTerminalExit: (@Sendable (AgentID, TerminalID) async -> Void)?
-    /// Builds an agent terminal's command again when it is restored or restarted, so it never re-runs a stale binary path
-    /// or flags. Throwing refuses the relaunch (the agent isn't in its terminal any more, or claude can't be found).
-    typealias AgentCommandProvider = @Sendable (AgentID, Session, Project) async throws -> String
+    /// Builds an agent terminal's program again when it is restored or restarted, so it never re-runs a stale binary path
+    /// or flags. Throwing refuses the relaunch (the agent isn't in its terminal any more, or claude can't be found). An
+    /// agent terminal is never relaunched without one: its stored `command` is for display only.
+    typealias AgentCommandProvider = @Sendable (AgentID, Session, Project) async throws -> TerminalProgram
     private var agentCommand: AgentCommandProvider?
 
     init(
@@ -113,14 +114,15 @@ actor TerminalSupervisor: TerminalAttaching {
             preset = nil
         }
         return try await start(
-            name: preset?.name ?? shell.lastPathComponent, command: preset?.command, preset: preset?.name, agent: nil,
+            name: preset?.name ?? shell.lastPathComponent, program: .shell(command: preset?.command), preset: preset?.name, agent: nil,
             size: PTYSize(cols: params.cols, rows: params.rows), session: session, project: project, config: config
         )
     }
 
-    /// Starts the Claude TUI for `agent` (the hand-off): a terminal that runs `command` in the session's workspace and is
-    /// tied to the agent. `SessionManager.openAgentInTerminal` calls this under the session's operation guard.
-    func openHandoff(agent: AgentID, command: String, cols: UInt16, rows: UInt16, session: Session, project: Project) async throws -> TerminalInfo {
+    /// Starts the Claude TUI for `agent` (the hand-off): a terminal whose process is `program` itself (no shell), in the
+    /// session's workspace and tied to the agent. `SessionManager.openAgentInTerminal` calls this under the session's
+    /// operation guard.
+    func openHandoff(agent: AgentID, program: TerminalProgram, cols: UInt16, rows: UInt16, session: Session, project: Project) async throws -> TerminalInfo {
         try ensureRunning()
         guard cols > 0, rows > 0 else {
             throw ProtocolError(code: .invalidRequest, message: "Terminal size must be at least 1x1")
@@ -128,14 +130,14 @@ actor TerminalSupervisor: TerminalAttaching {
         guard session.terminals.count < TerminalLaunch.maxTerminalsPerSession else { throw Self.tooMany(session) }
         let config = await configs.config(for: project)
         return try await start(
-            name: "Claude", command: command, preset: nil, agent: agent, size: PTYSize(cols: cols, rows: rows),
+            name: "Claude", program: .direct(program), preset: nil, agent: agent, size: PTYSize(cols: cols, rows: rows),
             session: session, project: project, config: config
         )
     }
 
     /// Persists and starts a terminal in `session`'s workspace: `open` and `openHandoff` differ only in what they pass.
     private func start(
-        name: String, command: String?, preset: String?, agent: AgentID?, size: PTYSize,
+        name: String, program: Launch, preset: String?, agent: AgentID?, size: PTYSize,
         session: Session, project: Project, config: ResolvedConfig
     ) async throws -> TerminalInfo {
         let workspace = AgentSupervisor.workspace(of: session, in: project)
@@ -144,17 +146,14 @@ actor TerminalSupervisor: TerminalAttaching {
             throw ProtocolError(code: .launchFailed, message: "The workspace \(workspace.path) doesn't exist")
         }
         let base = await environment()
-        let configuration = PTYConfiguration(
-            executable: shell,
-            arguments: TerminalLaunch.arguments(command: command),
-            environment: TerminalLaunch.environment(base: base, config: config, isAgent: agent != nil),
-            currentDirectory: workspace,
-            size: size
+        let configuration = ptyConfiguration(
+            program, environment: TerminalLaunch.environment(base: base, config: config, isAgent: agent != nil),
+            workspace: workspace, size: size
         )
         let info = TerminalInfo(
             id: TerminalID(host: session.id.host),
             name: name,
-            command: command,
+            command: program.displayCommand,
             cwd: workspace.path,
             state: .running,
             createdAt: now(),
@@ -189,10 +188,39 @@ actor TerminalSupervisor: TerminalAttaching {
         } catch {
             hub.remove(id)
             await unpersist(id, from: session.id)
-            throw ProtocolError(code: .launchFailed, message: "Couldn't start \(shell.lastPathComponent): \(error)")
+            throw ProtocolError(code: .launchFailed, message: "Couldn't start \(configuration.executable.lastPathComponent): \(error)")
         }
         startFlushing()
         return info
+    }
+
+    /// What a terminal's process is: the login shell (with a preset's command line, which comes from trusted config), or
+    /// a hand-off's program spawned directly.
+    enum Launch {
+        case shell(command: String?)
+        case direct(TerminalProgram)
+
+        var displayCommand: String? {
+            switch self {
+            case let .shell(command): command
+            case let .direct(program): program.displayCommand
+            }
+        }
+    }
+
+    private func ptyConfiguration(_ launch: Launch, environment: [String: String], workspace: URL, size: PTYSize) -> PTYConfiguration {
+        switch launch {
+        case let .shell(command):
+            PTYConfiguration(
+                executable: shell, arguments: TerminalLaunch.arguments(command: command), environment: environment,
+                currentDirectory: workspace, size: size
+            )
+        case let .direct(program):
+            PTYConfiguration(
+                executable: program.executable, arguments: program.arguments, environment: environment,
+                currentDirectory: workspace, size: size
+            )
+        }
     }
 
     /// Starts the shell and registers the terminal (entry, watcher, output into the hub). Never suspends; the hub channel
@@ -259,25 +287,27 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let config = await configs.config(for: project)
         var info = entry.info
+        var program = Launch.shell(command: info.command)
         if let name = info.preset {
             guard let match = config.terminals.first(where: { $0.name == name }) else {
                 throw ProtocolError(code: .invalidRequest, message: "No terminal preset named \(name) anymore")
             }
-            info.command = match.command
+            program = .shell(command: match.command)
         }
-        if let agent = info.agentID, let agentCommand {
-            do { info.command = try await agentCommand(agent, session, project) } catch { throw Self.protocolError(error) }
+        if let agent = info.agentID {
+            guard let agentCommand else { throw ProtocolError(code: .invalidRequest, message: "\(info.name) can't be restarted") }
+            do { program = .direct(try await agentCommand(agent, session, project)) } catch { throw Self.protocolError(error) }
         }
+        info.command = program.displayCommand
         let workspace = AgentSupervisor.workspace(of: session, in: project)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw ProtocolError(code: .launchFailed, message: "The workspace \(workspace.path) doesn't exist")
         }
         let base = await environment()
-        let configuration = PTYConfiguration(
-            executable: shell, arguments: TerminalLaunch.arguments(command: info.command),
-            environment: TerminalLaunch.environment(base: base, config: config, isAgent: info.agentID != nil),
-            currentDirectory: workspace, size: PTYSize(cols: cols, rows: rows)
+        let configuration = ptyConfiguration(
+            program, environment: TerminalLaunch.environment(base: base, config: config, isAgent: info.agentID != nil),
+            workspace: workspace, size: PTYSize(cols: cols, rows: rows)
         )
         info.state = .running
         info.exitCode = nil
@@ -306,7 +336,7 @@ actor TerminalSupervisor: TerminalAttaching {
         } catch {
             hub.finish(id, .exited)
             await recordLaunchFailure(of: id, in: session.id)
-            throw ProtocolError(code: .launchFailed, message: "Couldn't start \(shell.lastPathComponent): \(error)")
+            throw ProtocolError(code: .launchFailed, message: "Couldn't start \(configuration.executable.lastPathComponent): \(error)")
         }
         startFlushing()
         return running
@@ -600,25 +630,30 @@ extension TerminalSupervisor {
                     context.environment = base
                 }
                 // Run what the preset says now, not what it said when the terminal was opened.
+                var program = Launch.shell(command: info.command)
                 if let name = info.preset {
                     if let match = config.terminals.first(where: { $0.name == name }) {
-                        info.command = match.command
+                        program = .shell(command: match.command)
                     } else {
                         failure = "the terminal preset \(name) no longer exists"
                     }
                 }
-                if failure == nil, let agent = info.agentID, let agentCommand {
-                    do {
-                        info.command = try await agentCommand(agent, session, project)
-                    } catch {
-                        failure = (error as? ProtocolError)?.message ?? "\(error)"
+                if failure == nil, let agent = info.agentID {
+                    if let agentCommand {
+                        do {
+                            program = .direct(try await agentCommand(agent, session, project))
+                        } catch {
+                            failure = (error as? ProtocolError)?.message ?? "\(error)"
+                        }
+                    } else {
+                        failure = "its agent's command can't be built"
                     }
                 }
                 if failure == nil {
-                    configuration = PTYConfiguration(
-                        executable: shell, arguments: TerminalLaunch.arguments(command: info.command),
-                        environment: TerminalLaunch.environment(base: base, config: config, isAgent: info.agentID != nil),
-                        currentDirectory: workspace, size: PTYSize(cols: 80, rows: 24)
+                    info.command = program.displayCommand
+                    configuration = ptyConfiguration(
+                        program, environment: TerminalLaunch.environment(base: base, config: config, isAgent: info.agentID != nil),
+                        workspace: workspace, size: PTYSize(cols: 80, rows: 24)
                     )
                 }
             } else {
@@ -644,7 +679,7 @@ extension TerminalSupervisor {
                 await persistRestored(info, in: session.id)
                 return
             } catch {
-                failure = "couldn't start \(shell.lastPathComponent): \(error)"
+                failure = "couldn't start \(configuration.executable.lastPathComponent): \(error)"
             }
         }
         guard info.state == .running, let failure else {

@@ -469,7 +469,7 @@ public actor SessionManager {
         guard current.terminals.count < TerminalLaunch.maxTerminalsPerSession else {
             throw ProtocolError(code: .invalidRequest, message: "\(current.name) already has \(TerminalLaunch.maxTerminalsPerSession) terminals")
         }
-        let command = try await agents.terminalCommand(for: agent, in: current, project: project)
+        let program = try await agents.terminalCommand(for: agent, in: current, project: project)
         if await agents.isBusy([agent.id]), !params.interrupt {
             throw ProtocolError(code: .turnActive, message: "\(current.name)'s agent is working; handing off ends its turn.")
         }
@@ -484,7 +484,7 @@ public actor SessionManager {
         await agents.startMirroring(agent.id, in: handedOff, project: project)
         do {
             return try await terminals.openHandoff(
-                agent: agent.id, command: command, cols: params.cols, rows: params.rows, session: handedOff, project: project
+                agent: agent.id, program: program, cols: params.cols, rows: params.rows, session: handedOff, project: project
             )
         } catch {
             await agents.stopMirroring(agent.id)

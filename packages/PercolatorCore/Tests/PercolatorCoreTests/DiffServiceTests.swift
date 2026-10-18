@@ -29,6 +29,24 @@ private struct Rig {
 }
 
 @Suite struct DiffServiceTests {
+    /// An archived session's workspace may be gone (a removed worktree): its next change ends the watch and its streams
+    /// instead of running git there on every change.
+    @Test(.timeLimit(.minutes(1)))
+    func aChangeAfterTheArchiveEndsTheWatch() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        let (_, events) = try await rig.service.subscribe(session.id)
+        #expect(await rig.service.watchCount() == 1)
+
+        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        rig.watching.fire()
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next() == nil)
+        #expect(await rig.service.watchCount() == 0)
+        #expect(rig.watching.stopped == 1)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func subscribeReturnsTheCurrentSummary() async throws {
         let rig = try await Rig.make()

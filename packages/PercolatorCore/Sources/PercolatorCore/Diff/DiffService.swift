@@ -112,17 +112,20 @@ actor DiffService: DiffSubscribing {
         watches[sessionID] = nil
     }
 
+    /// Stops the session's watcher and finishes its subscribers' streams.
+    private func end(_ sessionID: SessionID) {
+        guard let watch = watches.removeValue(forKey: sessionID) else { return }
+        watch.debounce?.cancel()
+        watch.handle?.stop()
+        for continuation in watch.subscribers.values { continuation.finish() }
+    }
+
     /// Number of sessions with a live watcher (for tests).
     func watchCount() -> Int { watches.count }
 
     func shutdown() {
         shuttingDown = true
-        for watch in watches.values {
-            watch.debounce?.cancel()
-            watch.handle?.stop()
-            for continuation in watch.subscribers.values { continuation.finish() }
-        }
-        watches.removeAll()
+        for sessionID in Array(watches.keys) { end(sessionID) }
     }
 
     // MARK: Refresh
@@ -147,6 +150,14 @@ actor DiffService: DiffSubscribing {
         defer { watch.refreshing = false }
         repeat {
             watch.dirty = false
+            // An archived (or deleted) session's workspace may be gone: end the watch and its streams rather than run git
+            // there on every change. The client's view of it goes away with the archive.
+            let current = await store.session(sessionID)
+            guard watches[sessionID] === watch else { return }
+            if current == nil || current?.status == .archived {
+                end(sessionID)
+                return
+            }
             do {
                 let base = await computer.base(workspace: watch.workspace, isWorktree: watch.isWorktree, baseRef: watch.baseRef)
                 let (files, truncated) = try await computer.summary(workspace: watch.workspace, base: base)

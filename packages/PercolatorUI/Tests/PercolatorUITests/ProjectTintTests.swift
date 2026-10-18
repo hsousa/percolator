@@ -34,4 +34,10 @@ import PercolatorProtocol
         #expect(ProjectTint.hex(from: ProjectTint.color(hex: "nope")) == fallback)
         #expect(ProjectTint.hex(from: ProjectTint.color(hex: "#GGGGGG")) == fallback)
     }
+
+    @Test func thePickerStartsFromTheProjectsTintOrCrimson() {
+        #expect(ProjectTint.hex(from: ProjectTint.pickerColor(hex: "#1C7ED6")) == "#1C7ED6")
+        #expect(ProjectTint.hex(from: ProjectTint.pickerColor(hex: nil)) == "#B3122E")
+        #expect(ProjectTint.hex(from: ProjectTint.pickerColor(hex: "nope")) == "#B3122E")
+    }
 }

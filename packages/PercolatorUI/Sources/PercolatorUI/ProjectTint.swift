@@ -40,6 +40,13 @@ public enum ProjectTint {
         return adaptive(light: light, dark: dark)
     }
 
+    /// `hex` as a plain sRGB colour (no dark variant) for a `ColorPicker` to start from: crimson for nil or anything that
+    /// isn't `#RRGGBB`. Round-trips through `hex(from:)`.
+    public static func pickerColor(hex: String?) -> Color {
+        let rgb = hex.flatMap(TintHex.components) ?? TintHex.components(presets[0].hex) ?? (0, 0, 0)
+        return Color(.sRGB, red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
     /// `color` as `#RRGGBB` in sRGB (what a `ColorPicker` returns), nil when it can't be converted.
     public static func hex(from color: Color) -> String? {
         #if canImport(AppKit)

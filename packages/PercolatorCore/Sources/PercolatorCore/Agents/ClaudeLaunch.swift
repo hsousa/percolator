@@ -129,4 +129,20 @@ enum ClaudeTranscripts {
         let folders = (try? fileManager.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
         return folders.map { $0.appending(path: fileName) }.first { fileManager.fileExists(atPath: $0.path) }
     }
+
+    /// The id of the newest transcript in the workspace's folder modified at or after `since` that isn't in `excluding`:
+    /// what a `/clear` or a fork inside the TUI leaves behind. nil when there is none.
+    static func newest(in workspace: URL, environment: [String: String], since: Date, excluding: Set<String>) -> String? {
+        let folder = configDirectory(environment: environment).appending(path: "projects", directoryHint: .isDirectory)
+            .appending(path: folderName(forWorkspace: workspace), directoryHint: .isDirectory)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return files.compactMap { url -> (id: String, date: Date)? in
+            guard url.pathExtension == "jsonl" else { return nil }
+            let id = url.deletingPathExtension().lastPathComponent
+            guard ClaudeLaunch.isValidSessionID(id), !excluding.contains(id),
+                  let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  date >= since else { return nil }
+            return (id, date)
+        }.max { $0.date < $1.date }?.id
+    }
 }

@@ -17,15 +17,19 @@ actor AgentSupervisor {
     private let now: @Sendable () -> Date
     private let registry: ProcessGroupRegistry
     private let conversationIdleTimeout: Duration
+    private let transcriptPollInterval: Duration
     private var runners: [AgentID: AgentRunner] = [:]
+    /// Agents whose TUI runs in a terminal, mirrored from Claude's transcript into `hub`.
+    private var tails: [AgentID: TranscriptTail] = [:]
     private var shuttingDown = false
 
     init(
         store: StateStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
-        conversationIdleTimeout: Duration = .seconds(600)
+        conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300)
     ) {
         self.registry = registry
         self.conversationIdleTimeout = conversationIdleTimeout
+        self.transcriptPollInterval = transcriptPollInterval
         self.store = store
         self.configs = configs
         self.environment = environment
@@ -125,11 +129,15 @@ actor AgentSupervisor {
     func shutdown() async {
         shuttingDown = true
         let all = Array(runners.values)
+        let mirrors = Array(tails.values)
+        tails.removeAll()
         await withTaskGroup(of: Void.self) { group in
             for runner in all {
                 group.addTask { await runner.stop() }
             }
         }
+        // A tail's last read publishes into the hub, which is harmless at shutdown.
+        for tail in mirrors { await tail.stop() }
     }
 
     /// The agent's newest conversation items (rebuilt from Claude's transcript after a restart or an eviction) and every
@@ -152,6 +160,8 @@ actor AgentSupervisor {
     func evictIdleConversations() async -> [AgentID] {
         var evicted: [AgentID] = []
         for agent in hub.idleAgents(idleFor: conversationIdleTimeout) {
+            // A mirrored conversation is live (its TUI appends to it) even with nobody following.
+            if tails[agent] != nil { continue }
             if await runners[agent]?.isProcessRunning == true { continue }
             // Re-checked under the hub lock: a subscribe or turn during the await above keeps the channel.
             if hub.evict(agent, idleFor: conversationIdleTimeout) { evicted.append(agent) }
@@ -167,10 +177,64 @@ actor AgentSupervisor {
     /// `AgentSession` resubscribes after `streamDropped`.
     func forget(_ agentIDs: [AgentID]) async {
         for id in agentIDs {
+            await tails.removeValue(forKey: id)?.stop()
             await runners[id]?.stop()
             runners[id] = nil
             hub.remove(id)
         }
+    }
+
+    // MARK: Hand-off mirroring
+
+    /// While the agent's TUI runs in a terminal: keeps its conversation current from Claude's transcript, so the rendered
+    /// view (read-only meanwhile) follows what happens in the terminal.
+    func startMirroring(_ agentID: AgentID, in session: Session, project: Project) async {
+        guard let agent = session.agents.first(where: { $0.id == agentID }), let claudeID = agent.claudeSessionID else { return }
+        let config = await configs.config(for: project)
+        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
+        let workspace = Self.workspace(of: session, in: project)
+        await loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
+        await tails.removeValue(forKey: agentID)?.stop()
+        let hub = hub
+        let tail = TranscriptTail(
+            locate: { ClaudeTranscripts.find(sessionID: claudeID, workspace: workspace, environment: agentEnvironment) },
+            interval: transcriptPollInterval,
+            publish: { hub.publish($0, for: agentID) }
+        )
+        tails[agentID] = tail
+        await tail.start()
+    }
+
+    func stopMirroring(_ agentID: AgentID) async {
+        await tails.removeValue(forKey: agentID)?.stop()
+    }
+
+    /// Whether the agent's conversation is being mirrored from a TUI (for tests).
+    func isMirroring(_ agentID: AgentID) -> Bool {
+        tails[agentID] != nil
+    }
+
+    /// After a TUI session: a transcript Claude started in the workspace's folder since `since` (a `/clear` or a fork
+    /// inside the TUI) that no agent knows yet, or nil.
+    func newerTranscriptID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
+        let config = await configs.config(for: project)
+        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
+        var known: Set<String> = []
+        for stored in await store.snapshot.sessions {
+            for other in stored.agents {
+                known.formUnion(other.previousClaudeSessionIDs)
+                if let id = other.claudeSessionID { known.insert(id) }
+            }
+        }
+        return ClaudeTranscripts.newest(
+            in: Self.workspace(of: session, in: project), environment: agentEnvironment, since: since, excluding: known
+        )
+    }
+
+    /// Drops the agent's conversation and ends its followers' streams (they resubscribe and rebuild from the transcript the
+    /// agent points at now).
+    func discardConversation(_ agentID: AgentID) {
+        hub.remove(agentID)
     }
 
     /// Runners alive (for tests).

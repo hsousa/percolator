@@ -41,6 +41,60 @@ private func launchPTY(_ configuration: PTYConfiguration, registry: ProcessGroup
     }
 }
 
+/// The kernel's view of `pid`: its controlling terminal's device (`NODEV` if none) and that terminal's foreground group.
+private func controllingTerminal(of pid: pid_t) -> (device: UInt32, foreground: UInt32)? {
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+    return (info.e_tdev, info.e_tpgid)
+}
+
+/// The descriptors `pid` has open, by number.
+private func openDescriptors(of pid: pid_t) -> [Int32] {
+    let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+    guard needed > 0 else { return [] }
+    var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed) / MemoryLayout<proc_fdinfo>.size + 8)
+    let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * MemoryLayout<proc_fdinfo>.size))
+    guard bytes > 0 else { return [] }
+    return fds.prefix(Int(bytes) / MemoryLayout<proc_fdinfo>.size).map(\.proc_fd).sorted()
+}
+
+/// An interactive `zsh -f` in a temp directory (no dotfiles), which does job control on a controlling terminal: a
+/// command it runs is a foreground job in a process group of its own. `script` is written there as `job.zsh`.
+private struct InteractiveShell {
+    let dir: TempDir
+    let probe = TerminalProbe()
+    let process: PTYProcess
+
+    init(script: String) async throws {
+        dir = try TempDir()
+        try script.write(to: dir.url.appending(path: "job.zsh"), atomically: true, encoding: .utf8)
+        process = try await launchPTY(
+            PTYConfiguration(
+                executable: URL(fileURLWithPath: "/bin/zsh"), arguments: ["-f", "-i"],
+                environment: ["PATH": "/usr/bin:/bin", "HOME": dir.url.path, "TERM": "xterm"],
+                currentDirectory: dir.url, size: PTYSize(cols: 80, rows: 24)
+            ),
+            onOutput: probe.sink
+        )
+    }
+
+    /// Runs `job.zsh` as a foreground job and waits for it to print `JOB-42:<pid>:` (the typed command's echo can't
+    /// match: it has no `42`); returns that pid.
+    func startJob() async throws -> pid_t {
+        #expect(process.send(Data("/bin/zsh -f job.zsh\n".utf8)))
+        await probe.waitFor("JOB-42:")
+        _ = await TerminalProbe.eventually { probe.transcript.range(of: #"JOB-42:\d+:"#, options: .regularExpression) != nil }
+        let match = try #require(probe.transcript.range(of: #"JOB-42:\d+:"#, options: .regularExpression))
+        return try #require(pid_t(probe.transcript[match].dropFirst("JOB-42:".count).dropLast()))
+    }
+
+    func cleanUp() async {
+        await process.terminate(grace: .milliseconds(200))
+        dir.remove()
+    }
+}
+
 /// Byte counter for output callbacks.
 private final class Counter: Sendable {
     private let total = Mutex(0)
@@ -102,8 +156,52 @@ private final class Counter: Sendable {
         let h = try await Harness.make()
         await h.probe.waitFor("READY")
         h.command("ctty")
-        await h.probe.waitFor("CTTY")
+        // `/dev/tty` opens only for a process with a controlling terminal (`CTTY:no` otherwise).
+        await h.probe.waitFor("CTTY:yes")
         await h.cleanUp()
+    }
+
+    /// The kernel agrees: the controlling terminal is this pty's slave, and the child's group is its foreground group.
+    /// A program spawned directly (a hand-off's `claude`) gets one too, and no descriptor beyond stdio (the helper's
+    /// status pipe is close-on-exec).
+    @Test func aDirectProgramHasThePTYAsControllingTerminalAndOnlyStdio() async throws {
+        let dir = try TempDir()
+        defer { dir.remove() }
+        let slaveDevice = Mutex<UInt32?>(nil)
+        let process = try await launchPTY(
+            PTYConfiguration(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], environment: [:], currentDirectory: dir.url, size: PTYSize(cols: 80, rows: 24)),
+            onDescriptors: { fds in
+                var info = stat()
+                if fstat(fds[1], &info) == 0 { slaveDevice.withLock { $0 = UInt32(bitPattern: info.st_rdev) } }
+            },
+            onOutput: { _ in }
+        )
+        let device = try #require(slaveDevice.withLock { $0 })
+        // The helper has exec'd by the time `launch` returns, so this is `sleep` itself.
+        let terminal = try #require(controllingTerminal(of: process.pid))
+        #expect(terminal.device == device)
+        #expect(terminal.foreground == UInt32(process.pid))
+        #expect(openDescriptors(of: process.pid) == [0, 1, 2])
+        await process.terminate(grace: .milliseconds(200))
+    }
+
+    @Test func controlCInterruptsTheForegroundJobAndNotTheShell() async throws {
+        let shell = try await InteractiveShell(script: """
+        trap 'print -r -- INT-$((6*7)); exit 0' INT
+        print -r -- JOB-$((6*7)):$$:
+        while :; do sleep 0.05; done
+        """)
+        let job = try await shell.startJob()
+        // Job control: the job is a group of its own, the terminal's foreground group.
+        #expect(getpgid(job) == job)
+        #expect(getpgid(job) != shell.process.pid)
+        #expect(await TerminalProbe.eventually { controllingTerminal(of: shell.process.pid)?.foreground == UInt32(job) })
+        #expect(shell.process.send(Data([0x03])))
+        await shell.probe.waitFor("INT-42")
+        // The shell was not interrupted: it is back at its prompt and runs the next command.
+        #expect(shell.process.send(Data("print -r -- ALIVE-$((6*7))\n".utf8)))
+        await shell.probe.waitFor("ALIVE-42")
+        await shell.cleanUp()
     }
 
     @Test func childIsItsOwnSessionAndGroupLeader() async throws {
@@ -127,9 +225,9 @@ private final class Counter: Sendable {
         await h.cleanUp()
     }
 
-    /// A program started directly as the terminal's process (a hand-off's `claude`) learns its new size only from SIGWINCH,
-    /// and the child has no controlling terminal for the kernel to send it through (see `resize`).
-    @Test func resizeSignalsTheProcessGroup() async throws {
+    /// A program started directly as the terminal's process (a hand-off's `claude`) learns its new size only from
+    /// SIGWINCH, which the kernel sends its group as the terminal's foreground group (`resize` sends nothing itself).
+    @Test func resizeSendsSIGWINCHToADirectProgram() async throws {
         let dir = try TempDir()
         defer { dir.remove() }
         let script = "trap 'print -r WINCH $(stty size)' WINCH; print -r READY; while :; do sleep 0.05; done"
@@ -143,6 +241,21 @@ private final class Counter: Sendable {
         try process.resize(PTYSize(cols: 120, rows: 15))
         await probe.waitFor("WINCH 15 120")
         await process.terminate(grace: .milliseconds(200))
+    }
+
+    /// The kernel, not `resize`, signals: a shell's foreground job (its own group, which `resize` never names) gets it.
+    @Test func resizeSendsSIGWINCHToTheForegroundJob() async throws {
+        let shell = try await InteractiveShell(script: """
+        trap 'print -r -- WINCH-$((6*7)) $(stty size)' WINCH
+        print -r -- JOB-$((6*7)):$$:
+        while :; do sleep 0.05; done
+        """)
+        let job = try await shell.startJob()
+        #expect(getpgid(job) != shell.process.pid)
+        #expect(await TerminalProbe.eventually { controllingTerminal(of: shell.process.pid)?.foreground == UInt32(job) })
+        try shell.process.resize(PTYSize(cols: 120, rows: 15))
+        await shell.probe.waitFor("WINCH-42 15 120")
+        await shell.cleanUp()
     }
 
     @Test func resizeAfterExitThrows() async throws {
@@ -314,6 +427,27 @@ private final class Counter: Sendable {
         let fds = reported.withLock { $0 }
         #expect(fds.count == 2)
         #expect(fds.allSatisfy { $0.isClosed })
+    }
+
+    @Test func missingHelperThrowsBeforeOpeningAnything() async {
+        let reported = Mutex(false)
+        do {
+            _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PTYProcess, any Error>) in
+                Thread.detachNewThread {
+                    continuation.resume(with: Result {
+                        try PTYProcess.launch(Self.configuration(directory: URL(fileURLWithPath: "/")), registry: ProcessGroupRegistry(), helper: nil, onDescriptors: { _ in reported.withLock { $0 = true } }, onOutput: { _ in })
+                    })
+                }
+            }
+            Issue.record("launch should have failed")
+        } catch {
+            #expect(error as? ManagedProcessError == .spawnHelperMissing)
+        }
+        #expect(!reported.withLock { $0 })
+    }
+
+    @Test func theHelperIsFoundNextToTheTestBundle() {
+        #expect(PTYSpawnHelper.url?.lastPathComponent == PTYSpawnHelper.name)
     }
 
     @Test func missingExecutableThrowsAndClosesBothDescriptors() async {

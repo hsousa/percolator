@@ -22,9 +22,12 @@ import Synchronization
 /// after the group emptied, hence after `aliveAt`. Members are killed one by one, never by `kill(-pgid)`. Whatever the
 /// group spawned after its last heartbeat (seconds) survives the sweep: a bounded leak, accepted.
 ///
-/// A terminal's shell also leaves job-control children in other process groups of its session (a background `&` job
-/// has its own group). Their group ids aren't recorded, but they keep the PTY as controlling terminal, so a PTY entry also
-/// carries the slave's device number, and everything attached to that device is swept with the same start-time rule.
+/// A terminal's shell also leaves job-control children in other process groups of its session (the PTY is its
+/// controlling terminal, so a background `&` job has its own group). Their group ids aren't recorded, but they stay in
+/// the shell's session, whose id is the shell's pid, the entry's `pgid`. So a PTY entry (one with the slave's device
+/// number, `tty`) also has its session swept, with the same start-time rule: while a session has members its id can't be
+/// recycled either. Not by controlling terminal: once the session leader exits the terminal stops being anyone's
+/// controlling terminal, so a dead shell's jobs can no longer be found by it.
 ///
 /// An entry without a start time (an old-shape file, or a start time that couldn't be read) is never reaped, only emptied.
 /// Neither is an entry without `aliveAt` swept by member or by terminal.
@@ -66,7 +69,7 @@ public final class ProcessGroupLedger: Sendable {
     private let bootTime: @Sendable () -> Int
     private let startTime: @Sendable (pid_t) -> (sec: Int, usec: Int)?
     private let groupMembers: @Sendable (pid_t) -> [Member]
-    private let ttyMembers: @Sendable (dev_t) -> [Member]
+    private let sessionMembers: @Sendable (pid_t) -> [Member]
     private let clock: @Sendable () -> Date
     /// Start times captured when a group is first recorded (its leader may be dead by the time it is next recorded).
     private let io = Mutex([pid_t: StartTime?]())
@@ -76,33 +79,44 @@ public final class ProcessGroupLedger: Sendable {
     }
 
     /// `startTime` answers a process's start time, or nil when it doesn't exist or can't be read. `groupMembers` and
-    /// `ttyMembers` list the live processes of a process group and of a controlling terminal, with their start times.
+    /// `sessionMembers` list the live processes of a process group and of a session, with their start times.
     init(
         url: URL, bootTime: @escaping @Sendable () -> Int = ProcessGroupLedger.currentBootTime,
         startTime: @escaping @Sendable (pid_t) -> (sec: Int, usec: Int)? = ProcessGroupLedger.processStartTime,
         groupMembers: @escaping @Sendable (pid_t) -> [Member] = { ProcessGroupLedger.members(of: UInt32(PROC_PGRP_ONLY), $0) },
-        ttyMembers: @escaping @Sendable (dev_t) -> [Member] = { ProcessGroupLedger.members(of: UInt32(PROC_TTY_ONLY), $0) },
+        sessionMembers: @escaping @Sendable (pid_t) -> [Member] = { ProcessGroupLedger.members(ofSession: $0) },
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.url = url
         self.bootTime = bootTime
         self.startTime = startTime
         self.groupMembers = groupMembers
-        self.ttyMembers = ttyMembers
+        self.sessionMembers = sessionMembers
         self.clock = clock
     }
 
-    /// The live processes `proc_listpids` finds for `type` (`PROC_PGRP_ONLY` with a group id, `PROC_TTY_ONLY` with a device).
+    /// The live processes `proc_listpids` finds for `type` (`PROC_PGRP_ONLY` with a group id, `PROC_ALL_PIDS` with 0).
     static func members(of type: UInt32, _ info: Int32) -> [Member] {
+        pids(of: type, info).compactMap(member)
+    }
+
+    /// The live processes whose session id is `session` (there is no `proc_listpids` filter for sessions).
+    static func members(ofSession session: pid_t) -> [Member] {
+        pids(of: UInt32(PROC_ALL_PIDS), 0).filter { getsid($0) == session }.compactMap(member)
+    }
+
+    private static func pids(of type: UInt32, _ info: Int32) -> [pid_t] {
         let needed = proc_listpids(type, UInt32(bitPattern: info), nil, 0)
         guard needed > 0 else { return [] }
         // Room to spare: processes may appear between the two calls.
         var pids = [pid_t](repeating: 0, count: Int(needed) / MemoryLayout<pid_t>.size + 16)
         let bytes = proc_listpids(type, UInt32(bitPattern: info), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
         guard bytes > 0 else { return [] }
-        return pids.prefix(Int(bytes) / MemoryLayout<pid_t>.size).filter { $0 > 0 }.compactMap { pid in
-            processStartTime(pid).map { Member(pid: pid, start: StartTime(sec: $0.sec, usec: $0.usec)) }
-        }
+        return pids.prefix(Int(bytes) / MemoryLayout<pid_t>.size).filter { $0 > 0 }
+    }
+
+    private static func member(_ pid: pid_t) -> Member? {
+        processStartTime(pid).map { Member(pid: pid, start: StartTime(sec: $0.sec, usec: $0.usec)) }
     }
 
     /// Seconds since the epoch at which the system booted (`sysctl kern.boottime`); 0 means unknown, and an unknown
@@ -145,7 +159,7 @@ public final class ProcessGroupLedger: Sendable {
     }
 
     /// SIGKILLs every listed group that still has members and returns them, then empties the file. A group whose leader
-    /// is gone is reaped by its surviving members (see the type comment), and a PTY's controlling-terminal sweep may kill
+    /// is gone is reaped by its surviving members (see the type comment), and a PTY's session sweep may kill
     /// job-control children too; neither adds to the returned group list unless it killed something.
     /// A missing or corrupt file is treated as empty; a file from another boot is ignored and emptied.
     /// An empty group is never signalled (its id may have been reused), hence the `0` probe first.
@@ -189,7 +203,7 @@ public final class ProcessGroupLedger: Sendable {
                     }
                     if groupKilled { killed.append(group) }
                     if let tty = entry.tty, tty != 0, let aliveAt {
-                        for member in ttyMembers(tty) where Self.started(member.start, atOrBefore: aliveAt) {
+                        for member in sessionMembers(group) where Self.started(member.start, atOrBefore: aliveAt) {
                             _ = kill(member.pid)
                         }
                     }

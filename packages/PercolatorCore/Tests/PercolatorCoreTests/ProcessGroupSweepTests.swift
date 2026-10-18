@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorCore
 
 /// Reaping what a crash left behind beyond live leaders: leaderless groups (by their members) and a PTY's job-control
-/// children (by controlling terminal). The unit tests inject process listings; the last two use real processes.
+/// children (by session). The unit tests inject process listings; the last two use real processes.
 @Suite struct ProcessGroupSweepTests {
     private struct Rig {
         let temp: TempDir
@@ -16,11 +16,11 @@ import Testing
             bootTime: @escaping @Sendable () -> Int = { 1000 },
             startTime: @escaping @Sendable (pid_t) -> (sec: Int, usec: Int)? = { _ in (1000, 5) },
             groupMembers: @escaping @Sendable (pid_t) -> [ProcessGroupLedger.Member] = { _ in [] },
-            ttyMembers: @escaping @Sendable (dev_t) -> [ProcessGroupLedger.Member] = { _ in [] },
+            sessionMembers: @escaping @Sendable (pid_t) -> [ProcessGroupLedger.Member] = { _ in [] },
             at time: TimeInterval = 2000
         ) -> ProcessGroupLedger {
             ProcessGroupLedger(
-                url: file, bootTime: bootTime, startTime: startTime, groupMembers: groupMembers, ttyMembers: ttyMembers,
+                url: file, bootTime: bootTime, startTime: startTime, groupMembers: groupMembers, sessionMembers: sessionMembers,
                 clock: { Date(timeIntervalSince1970: time) }
             )
         }
@@ -77,7 +77,7 @@ import Testing
         try Data(#"{"bootTime":1000,"entries":[{"pgid":500,"startSec":1000,"startUsec":5,"tty":77}]}"#.utf8).write(to: rig.file)
         let signals = Signals()
         let killed = rig.ledger(
-            startTime: { _ in nil }, groupMembers: { _ in [Self.member(601, 1)] }, ttyMembers: { _ in [Self.member(701, 1)] }
+            startTime: { _ in nil }, groupMembers: { _ in [Self.member(601, 1)] }, sessionMembers: { _ in [Self.member(701, 1)] }
         ).reapOrphans(signal: signals.send)
         #expect(signals.all.isEmpty)
         #expect(killed.isEmpty)
@@ -95,17 +95,18 @@ import Testing
         #expect(killed.isEmpty)
     }
 
-    @Test func aTerminalsControllingTerminalIsSweptForOlderProcessesAfterTheGroupIsKilled() {
+    @Test func aTerminalsSessionIsSweptForOlderProcessesAfterTheGroupIsKilled() {
         let rig = try! Rig()
         defer { rig.temp.remove() }
         rig.ledger(at: 2000).record([500], ttys: [500: 77])
-        let seen = Mutex<[dev_t]>([])
+        let seen = Mutex<[pid_t]>([])
         let signals = Signals()
-        let killed = rig.ledger(ttyMembers: { tty in
-            seen.withLock { $0.append(tty) }
+        let killed = rig.ledger(sessionMembers: { session in
+            seen.withLock { $0.append(session) }
             return [Self.member(701, 1500), Self.member(702, 2500)]
         }).reapOrphans(signal: signals.send)
-        #expect(seen.withLock { $0 } == [77])
+        // The shell's session: its id is the shell's pid, the group id.
+        #expect(seen.withLock { $0 } == [500])
         #expect(signals.all == [[-500, 0], [-500, SIGKILL], [701, SIGKILL]])
         #expect(killed == [500])
     }
@@ -115,7 +116,7 @@ import Testing
         defer { rig.temp.remove() }
         rig.ledger(at: 2000).record([500], ttys: [500: 77])
         let signals = Signals()
-        let killed = rig.ledger(startTime: { _ in nil }, ttyMembers: { _ in [Self.member(701, 1500)] }).reapOrphans(signal: signals.send)
+        let killed = rig.ledger(startTime: { _ in nil }, sessionMembers: { _ in [Self.member(701, 1500)] }).reapOrphans(signal: signals.send)
         #expect(signals.all == [[701, SIGKILL]])
         // No group was killed, only a job-control child.
         #expect(killed.isEmpty)
@@ -129,7 +130,7 @@ import Testing
         _ = rig.ledger(
             startTime: { _ in nil },
             groupMembers: { _ in [Self.member(getpid(), 1), Self.member(getppid(), 1), Self.member(1, 1)] },
-            ttyMembers: { _ in [Self.member(getpid(), 1), Self.member(getppid(), 1)] }
+            sessionMembers: { _ in [Self.member(getpid(), 1), Self.member(getppid(), 1)] }
         ).reapOrphans(signal: signals.send)
         #expect(signals.all.isEmpty)
     }
@@ -202,7 +203,8 @@ import Testing
         let registry = ProcessGroupRegistry()
         registry.observe(ProcessGroupLedger(url: rig.file))
         let probe = TerminalProbe()
-        // An interactive shell: its background job gets a process group of its own, so the shell's group doesn't hold it.
+        // An interactive shell on its controlling terminal: its background job gets a process group of its own, so the
+        // shell's group doesn't hold it.
         let process = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PTYProcess, any Error>) in
             Thread.detachNewThread {
                 continuation.resume(with: Result {
@@ -223,12 +225,25 @@ import Testing
         let job = Self.jobPID(in: probe)
         let pid = try #require(job)
         #expect(kill(pid, 0) == 0)
+        #expect(getpgid(pid) == pid, "job control gives the job its own group")
+        #expect(getsid(pid) == process.pid)
         try await Task.sleep(for: .milliseconds(1100))
         registry.heartbeat()
+        // The daemon "crashes" here: the file keeps the shell's entry. (A live registry would drop it once the shell's
+        // group empties, as the job isn't in it.)
+        registry.observe(nil)
 
         kill(process.pid, SIGKILL)
         _ = await process.waitForExit()
         #expect(kill(pid, 0) == 0, "the job outlives its shell")
+        // Out of reach by group (its own) and by terminal (the dead leader took the controlling terminal with it); its
+        // session is all that is left.
+        #expect(await TerminalProbe.eventually {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.e_tdev == UInt32(bitPattern: -1)
+        })
+        #expect(getsid(pid) == process.pid)
 
         _ = ProcessGroupLedger(url: rig.file).reapOrphans()
         #expect(await TerminalProbe.eventually { kill(pid, 0) != 0 && errno == ESRCH })

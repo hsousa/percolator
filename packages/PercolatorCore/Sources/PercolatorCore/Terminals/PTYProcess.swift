@@ -17,9 +17,14 @@ struct PTYConfiguration: Equatable, Sendable {
 }
 
 /// A long-lived child attached to a pseudo-terminal: it is a session leader (so its process group id is its pid) with the
-/// terminal as its stdio (not its controlling terminal: macOS assigns one only through `TIOCSCTTY`; see `resize`), and
-/// runs only through `posix_spawn` with an explicit environment and no inherited descriptors. Short commands use
-/// `ProcessRunner`; agents use `ManagedProcess`.
+/// terminal as its stdio and its controlling terminal, so ^C sends SIGINT and a resize sends SIGWINCH to the foreground
+/// job, as in any terminal emulator. It runs only through `posix_spawn` with an explicit environment and no inherited
+/// descriptors. Short commands use `ProcessRunner`; agents use `ManagedProcess`.
+///
+/// macOS assigns a controlling terminal only through `TIOCSCTTY`, which `posix_spawn` can't issue, so what is spawned is
+/// `percolator-pty-helper` (`PTYSpawnHelper`): it issues it, then execs the program in the same process (same pid, group
+/// and session), with the same environment. A close-on-exec status pipe tells `launch` whether that exec happened, so a
+/// missing or unrunnable program still fails `launch` with its errno.
 ///
 /// Threads (dedicated, they block for the process's life): a reader (poll + non-blocking read of the master, in order,
 /// into `onOutput`), a writer (drains the bounded input buffer) and the leader's reaper.
@@ -67,17 +72,25 @@ final class PTYProcess: Sendable {
         var master: Int32 = -1
         var slave: Int32 = -1
         var slavePath = ""
-        var all: [Int32] { [master, slave] }
+        /// The helper's status pipe (see `spawn`).
+        var statusRead: Int32 = -1
+        var statusWrite: Int32 = -1
+        var pty: [Int32] { [master, slave] }
+        var all: [Int32] { [master, slave, statusRead, statusWrite].filter { $0 >= 0 } }
     }
 
-    /// Opens the pty and configures both ends under `SpawnGate` (CLOEXEC on both, master non-blocking); closes whatever it
-    /// opened if anything fails. `onDescriptors` (a test seam) is told the descriptors once configured and may throw.
+    /// Opens the pty and the helper's status pipe and configures them under `SpawnGate` (CLOEXEC on all, master
+    /// non-blocking), so no concurrent spawn inherits the pipe's write end (which would hold back its EOF); closes whatever
+    /// it opened if anything fails. `onDescriptors` (a test seam) is told the pty's descriptors once configured and may throw.
     private static func openPTY(size: PTYSize, onDescriptors: (([Int32]) throws -> Void)?) throws -> Descriptors {
         try SpawnGate.withLock {
             var fds = Descriptors()
             var window = winsize(ws_row: size.rows, ws_col: size.cols, ws_xpixel: 0, ws_ypixel: 0)
             try ManagedProcess.checkSystem(openpty(&fds.master, &fds.slave, nil, nil, &window))
             do {
+                var status: [Int32] = [-1, -1]
+                try ManagedProcess.checkSystem(pipe(&status))
+                (fds.statusRead, fds.statusWrite) = (status[0], status[1])
                 for fd in fds.all {
                     try ManagedProcess.checkSystem(fcntl(fd, F_SETFD, FD_CLOEXEC))
                 }
@@ -87,7 +100,7 @@ final class PTYProcess: Sendable {
                 let rc = ttyname_r(fds.slave, &path, path.count)
                 try ManagedProcess.check(rc)
                 fds.slavePath = String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                try onDescriptors?(fds.all)
+                try onDescriptors?(fds.pty)
             } catch {
                 fds.all.forEach { close($0) }
                 throw error
@@ -99,15 +112,19 @@ final class PTYProcess: Sendable {
     // POSIX_SPAWN_SETSID is not imported on every SDK.
     private static let spawnSetSID: Int32 = 0x0400
 
-    private static func spawn(_ configuration: PTYConfiguration, slavePath: String) throws -> pid_t {
+    /// Spawns the helper, which execs `configuration`'s program; `launch` then waits for that exec (`awaitExec`).
+    private static func spawn(_ configuration: PTYConfiguration, helper: URL, descriptors: Descriptors) throws -> pid_t {
+        let slavePath = descriptors.slavePath
         var actions: posix_spawn_file_actions_t?
         try ManagedProcess.check(posix_spawn_file_actions_init(&actions))
         defer { posix_spawn_file_actions_destroy(&actions) }
         try ManagedProcess.check(posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path))
-        // The terminal as stdio. On macOS this open doesn't make it the controlling terminal (only `TIOCSCTTY` does).
+        // The terminal as stdio. On macOS this open doesn't make it the controlling terminal; the helper's `TIOCSCTTY` does.
         try ManagedProcess.check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, slavePath, O_RDWR, 0))
         try ManagedProcess.check(posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDOUT_FILENO))
         try ManagedProcess.check(posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDERR_FILENO))
+        // The one other descriptor the helper gets (CLOEXEC_DEFAULT closes the rest); it marks it close-on-exec itself.
+        try ManagedProcess.check(posix_spawn_file_actions_addinherit_np(&actions, descriptors.statusWrite))
 
         var attributes: posix_spawnattr_t?
         try ManagedProcess.check(posix_spawnattr_init(&attributes))
@@ -122,31 +139,79 @@ final class PTYProcess: Sendable {
         sigemptyset(&mask)
         try ManagedProcess.check(posix_spawnattr_setsigmask(&attributes, &mask))
 
-        let argv = ([configuration.executable.path] + configuration.arguments).map { strdup($0) } + [nil]
+        // The helper's argv: the status descriptor, the program, then the program's own argv (argv[0] included).
+        let program = [configuration.executable.path] + configuration.arguments
+        let argv = ([helper.path, String(descriptors.statusWrite), configuration.executable.path] + program).map { strdup($0) } + [nil]
         let envp = configuration.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer {
             argv.forEach { free($0) }
             envp.forEach { free($0) }
         }
         var pid: pid_t = 0
-        try ManagedProcess.check(posix_spawn(&pid, configuration.executable.path, &actions, &attributes, argv, envp))
+        try ManagedProcess.check(posix_spawn(&pid, helper.path, &actions, &attributes, argv, envp))
         return pid
     }
 
+    /// How long `launch` waits for the helper to exec the program before assuming it did (it does nothing that blocks
+    /// first, so this only bounds a stray holder of the pipe's write end).
+    private static let execTimeout: Duration = .seconds(5)
+
+    /// Reads the helper's status pipe until EOF (the program was exec'd) or its report (step and errno, see the helper's
+    /// main.swift). Nil means exec'd (or `execTimeout` passed).
+    private static func awaitExec(statusFD: Int32) -> (step: Int32, code: Int32)? {
+        var report: (step: Int32, code: Int32) = (0, 0)
+        let deadline = ContinuousClock.now + execTimeout
+        let received = withUnsafeMutableBytes(of: &report) { buffer -> Int in
+            var received = 0
+            while received < buffer.count {
+                let left = deadline - ContinuousClock.now
+                guard left > .zero else { break }
+                var pollFD = pollfd(fd: statusFD, events: Int16(POLLIN), revents: 0)
+                let ready = poll(&pollFD, 1, Int32((left / .milliseconds(1)).rounded(.up)))
+                if ready < 0, errno == EINTR { continue }
+                guard ready > 0 else { break }
+                let count = read(statusFD, buffer.baseAddress! + received, buffer.count - received)
+                if count > 0 {
+                    received += count
+                } else if count < 0, errno == EINTR {
+                    continue
+                } else {
+                    break
+                }
+            }
+            return received
+        }
+        return received == MemoryLayout.size(ofValue: report) ? report : nil
+    }
+
     /// `onOutput` runs on the reader thread, in order, for every chunk read from the master.
+    /// `helper` is `percolator-pty-helper` (`PTYSpawnHelper.url` unless a test says otherwise); nil throws `spawnHelperMissing`.
     static func launch(
         _ configuration: PTYConfiguration,
         registry: ProcessGroupRegistry = .shared,
+        helper: URL? = PTYSpawnHelper.url,
         onDescriptors: (([Int32]) throws -> Void)? = nil,
         onOutput: @escaping @Sendable (Data) -> Void
     ) throws -> PTYProcess {
+        guard let helper else { throw ManagedProcessError.spawnHelperMissing }
         let descriptors = try openPTY(size: configuration.size, onDescriptors: onDescriptors)
         let childPID: pid_t
         do {
-            childPID = try spawn(configuration, slavePath: descriptors.slavePath)
+            childPID = try spawn(configuration, helper: helper, descriptors: descriptors)
         } catch {
             descriptors.all.forEach { close($0) }
             throw error
+        }
+        // Only the helper may hold the write end now, so EOF means it exec'd.
+        close(descriptors.statusWrite)
+        let failure = awaitExec(statusFD: descriptors.statusRead)
+        close(descriptors.statusRead)
+        if let failure {
+            // The helper exits right after reporting; reap it here, it never became a terminal.
+            var status: Int32 = 0
+            while waitpid(childPID, &status, 0) == -1, errno == EINTR {}
+            descriptors.pty.forEach { close($0) }
+            throw failure.step == 1 ? ManagedProcessError.controllingTerminalFailed(errno: failure.code) : ManagedProcessError.spawnFailed(errno: failure.code)
         }
         // The slave's device number identifies the terminal even after its session leader is gone (see ProcessGroupLedger).
         var slaveStat = stat()
@@ -286,18 +351,14 @@ final class PTYProcess: Sendable {
 
     // MARK: Control
 
-    /// Sets the window size and tells the child's process group. The kernel sends SIGWINCH only to the foreground group of
-    /// a terminal that is some session's controlling terminal, and on macOS a terminal becomes one only through
-    /// `TIOCSCTTY`, which `posix_spawn` can't issue (opening the slave in the new session doesn't do it). So it is sent
-    /// here: without it a program started directly as the terminal's process (a hand-off's `claude`) keeps drawing for
-    /// its spawn size, and a full-screen TUI ends up clipped and garbled in a pane of another size.
+    /// Sets the window size. The terminal is the child's controlling terminal, so the kernel sends SIGWINCH to its
+    /// foreground job (the shell, a job it runs, or a hand-off's `claude`), and only when the size changed.
     func resize(_ size: PTYSize) throws {
         var window = winsize(ws_row: size.rows, ws_col: size.cols, ws_xpixel: 0, ws_ypixel: 0)
         try master.withLock { fd in
             guard fd >= 0 else { throw ManagedProcessError.inputClosed }
             if ioctl(fd, TIOCSWINSZ, &window) != 0 { throw ManagedProcessError.writeFailed(errno: errno) }
         }
-        group.signal(SIGWINCH)
     }
 
     /// Resolves when the child has exited and its output has drained (or 2 s after exit if a stray holder keeps the slave open).

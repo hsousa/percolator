@@ -46,7 +46,7 @@ targets:
       - package: PercolatorClient
       - package: PercolatorUI
     preBuildScripts:
-      - name: Build and embed percolatord
+      - name: Build and embed percolatord and percolator-pty-helper
         script: '"$SRCROOT/Scripts/embed-daemon.sh"'
         basedOnDependencyAnalysis: false
     buildToolPlugins:

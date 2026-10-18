@@ -7,6 +7,8 @@ let package = Package(
     products: [
         .library(name: "PercolatorCore", targets: ["PercolatorCore"]),
         .executable(name: "percolatord", targets: ["percolatord"]),
+        // Gives each terminal a controlling terminal, then execs its program (see PTYProcess). Ships next to percolatord.
+        .executable(name: "percolator-pty-helper", targets: ["percolator-pty-helper"]),
     ],
     dependencies: [
         .package(path: "../PercolatorProtocol"),
@@ -18,6 +20,7 @@ let package = Package(
             dependencies: [.product(name: "PercolatorProtocol", package: "PercolatorProtocol")]
         ),
         .executableTarget(name: "percolatord", dependencies: ["PercolatorCore"]),
+        .executableTarget(name: "percolator-pty-helper"),
         .testTarget(
             name: "PercolatorCoreTests",
             dependencies: [

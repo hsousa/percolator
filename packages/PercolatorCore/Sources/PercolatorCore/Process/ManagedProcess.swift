@@ -30,6 +30,10 @@ enum ManagedProcessError: Error, Equatable, Sendable {
     case spawnFailed(errno: Int32)
     case inputClosed
     case writeFailed(errno: Int32)
+    /// `PTYProcess` couldn't find `percolator-pty-helper` (see `PTYSpawnHelper`).
+    case spawnHelperMissing
+    /// The pty helper couldn't make the terminal its controlling terminal (`TIOCSCTTY`).
+    case controllingTerminalFailed(errno: Int32)
 }
 
 /// Splits a byte stream into newline-terminated lines, dropping (and reporting) any line over `maxLineLength`.

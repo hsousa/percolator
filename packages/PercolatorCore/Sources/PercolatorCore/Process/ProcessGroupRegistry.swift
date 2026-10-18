@@ -31,7 +31,8 @@ final class ProcessGroupRegistry: Sendable {
 
     var live: Set<pid_t> { state.withLock { $0.groups } }
 
-    /// `tty` is the PTY slave's device number for a terminal's shell, so a crash's job-control children can be found.
+    /// `tty` is the PTY slave's device number for a terminal's shell: it marks the group as a terminal's session, whose
+    /// job-control children a crash sweep then finds by session (see `ProcessGroupLedger`).
     func register(_ group: pid_t, tty: dev_t? = nil) {
         state.withLock { state in
             guard state.groups.insert(group).inserted else { return }

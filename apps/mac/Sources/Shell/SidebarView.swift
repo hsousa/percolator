@@ -27,6 +27,7 @@ struct SidebarView: View {
                 Section {
                     header(section)
                         .selectionDisabled()
+                    let project = store.projects.first { $0.id == section.id }
                     ForEach(section.rows) { row in
                         SessionRow(
                             name: row.name, kind: row.kind, badge: row.badge,
@@ -35,6 +36,7 @@ struct SidebarView: View {
                             .accessibilityIdentifier("session-row-\(row.name)")
                             .tag(row.id)
                             .contextMenu { rowMenu(row, store: store) }
+                            .tint(color(of: project))
                     }
                 }
             }
@@ -87,16 +89,20 @@ struct SidebarView: View {
 
     // MARK: Pieces
 
+    private func color(of project: Project?) -> Color { ProjectTint.color(hex: project?.tint) }
+
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
-        HStack(spacing: Spacing.m) {
+        let project = app.store.projects.first { $0.id == section.id }
+        return HStack(spacing: Spacing.m) {
             HStack(spacing: Spacing.m) {
-                Circle().fill(.tint).frame(width: 8, height: 8)
+                Circle().fill(color(of: project)).frame(width: 8, height: 8)
                 Text(section.name)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("project-header-\(section.name)")
+            .accessibilityValue(project?.tint ?? "default")
             Spacer()
             Button("New Session", systemImage: "plus") { scene.newSessionProject = section.id }
                 .labelStyle(.iconOnly)
@@ -105,6 +111,7 @@ struct SidebarView: View {
                 .accessibilityIdentifier("new-session-\(section.name)")
         }
         .contextMenu {
+            Button("Tint…") { scene.tintProject = section.id }
             if app.trust.needsReview(section.id), let status = app.trust.status(for: section.id) {
                 Button("Review Commands…") { scene.trustReview = SceneModel.TrustReview(status: status) }
             }
@@ -117,6 +124,9 @@ struct SidebarView: View {
                     }
                 }
             }
+        }
+        .popover(isPresented: tintBinding(section.id)) {
+            if let project { TintPopover(project: project, scene: scene) }
         }
     }
 
@@ -145,6 +155,10 @@ struct SidebarView: View {
 
     private var filterBinding: Binding<String> {
         Binding(get: { scene.state.sidebarFilter }, set: { scene.state.sidebarFilter = $0 })
+    }
+
+    private func tintBinding(_ id: ProjectID) -> Binding<Bool> {
+        Binding(get: { scene.tintProject == id }, set: { if !$0 { scene.tintProject = nil } })
     }
 
     private func newSessionProjectBinding(in store: DaemonStore) -> Binding<Project?> {

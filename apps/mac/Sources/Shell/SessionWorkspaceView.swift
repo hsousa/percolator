@@ -52,6 +52,8 @@ struct SessionWorkspaceView: View {
         )
         .navigationTitle(session.name)
         .navigationSubtitle(subtitle)
+        .tint(projectColor)
+        .environment(\.projectTint, projectColor)
         .toolbar(id: "session") {
             ToolbarItem(id: "new-terminal", placement: .primaryAction) {
                 Button("New Terminal", systemImage: "plus.rectangle.on.rectangle") {
@@ -75,6 +77,10 @@ struct SessionWorkspaceView: View {
     }
 
     private var actions: WorkspaceActions { WorkspaceActions(store: app.store, scene: scene) }
+
+    private var projectColor: Color {
+        ProjectTint.color(hex: app.store.projects.first { $0.id == session.projectID }?.tint)
+    }
 
     private var subtitle: String {
         let project = app.store.projects.first { $0.id == session.projectID }?.name ?? ""

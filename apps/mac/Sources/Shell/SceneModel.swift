@@ -15,6 +15,8 @@ final class SceneModel {
     /// "Return to Rendered" was pressed: asks before ending the Claude session running in the terminal.
     var returnConfirmation: AgentID?
     var newSessionProject: ProjectID?
+    /// The project whose tint popover is open.
+    var tintProject: ProjectID?
 
     struct TrustReview: Identifiable {
         /// What the person is shown, and therefore what an approval names.

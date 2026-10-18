@@ -26,6 +26,7 @@ struct ClaudeAdapter {
     /// System subtypes that carry nothing a conversation renders.
     static let ignoredSystemSubtypes: Set<String> = [
         "status", "thinking_tokens", "hook_started", "hook_progress", "hook_response", "commands_changed",
+        "dev_intent", "ui_invalidate",
     ]
 
     /// Top-level types that carry nothing a conversation renders.

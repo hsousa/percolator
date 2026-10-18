@@ -117,6 +117,8 @@ import PercolatorProtocol
         let compact: JSONValue = .object(["type": .string("system"), "subtype": .string("compact_boundary")])
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"compact_boundary"}"#.utf8)) == [.event(.unrecognized(compact))])
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"status","status":"requesting"}"#.utf8)).isEmpty)
+        #expect(adapter.decode(Data(#"{"type":"system","subtype":"dev_intent","kind":"ios_app","trigger":"project_scan"}"#.utf8)).isEmpty)
+        #expect(adapter.decode(Data(#"{"type":"system","subtype":"ui_invalidate","event":"ui.render"}"#.utf8)).isEmpty)
     }
 
     @Test func controlRequestsOtherThanPermissionsAreFlagged() {

@@ -88,6 +88,29 @@ public actor SessionManager {
         }
     }
 
+    // MARK: Tint
+
+    /// Sets the project's own tint (`#RRGGBB`), or with nil clears it back to the default.
+    public func setProjectTint(_ params: SetTintParams) async throws -> Project {
+        guard await store.project(params.projectID) != nil else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        let tint: String?
+        if let raw = params.tint {
+            guard let normalized = TintHex.normalized(raw) else {
+                throw ProtocolError(code: .invalidTint, message: "A tint is #RRGGBB, not \(raw)")
+            }
+            tint = normalized
+        } else {
+            tint = nil
+        }
+        do {
+            return try await store.updateProject(params.projectID) { $0.tint = tint }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the project's tint: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: Sessions
 
     public func createSession(_ params: SessionCreateParams) async throws -> Session {

@@ -95,8 +95,8 @@ public struct RequestHandler: RequestHandling {
                 return .terminal(try await manager.openAgentInTerminal(params))
             case .agentReturnToRendered(let target):
                 return .session(try await manager.returnAgentToRendered(target))
-            case .projectSetTint:
-                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not implemented yet"))
+            case .projectSetTint(let params):
+                return .project(try await manager.setProjectTint(params))
             }
         } catch let error as ProtocolError {
             return .failure(error)

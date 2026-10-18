@@ -23,19 +23,29 @@ struct DiffComputer: Sendable {
         self.maxFileBytes = maxFileBytes
     }
 
+    /// Global options for every git the diff runs: it only reads, so it must never take `index.lock` and make an agent's
+    /// `git commit` fail. `diff` ignores `--no-optional-locks` and writes refreshed stat info back to the index unless
+    /// `diff.autoRefreshIndex` is off; its numstat still leaves out files whose content didn't change.
+    static let readOnly = ["--no-optional-locks", "-c", "diff.autoRefreshIndex=false"]
+
+    /// Runs read-only git (`readOnly` first) in `workspace`.
+    func read(_ arguments: [String], in workspace: URL) async throws -> String {
+        try await git.run(Self.readOnly + arguments, in: workspace)
+    }
+
     // MARK: Base
 
     /// A worktree session compares against the merge-base of `HEAD` and `baseRef` (so its committed work shows as well as
     /// its uncommitted work); a root session against `HEAD`. Never throws: anything unresolvable falls back to `HEAD`,
     /// and a repository without commits to the empty tree.
     func base(workspace: URL, isWorktree: Bool, baseRef: String) async -> DiffBase {
-        guard (try? await git.run(["rev-parse", "--verify", "--quiet", "HEAD"], in: workspace)) != nil else {
+        guard (try? await read(["rev-parse", "--verify", "--quiet", "HEAD"], in: workspace)) != nil else {
             return DiffBase(revision: Self.emptyTree, label: "empty")
         }
         let head = DiffBase(revision: "HEAD", label: "HEAD")
         // baseRef comes from config and branch names: never let it be read as an option.
         guard isWorktree, !baseRef.isEmpty, !baseRef.hasPrefix("-"),
-              let output = try? await git.run(["merge-base", "HEAD", baseRef], in: workspace) else { return head }
+              let output = try? await read(["merge-base", "HEAD", baseRef], in: workspace) else { return head }
         let id = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, id.allSatisfy(\.isHexDigit) else { return head }
         return DiffBase(revision: id, label: String(id.prefix(7)))
@@ -45,9 +55,9 @@ struct DiffComputer: Sendable {
 
     func summary(workspace: URL, base: DiffBase) async throws -> (files: [DiffFileSummary], truncated: Bool) {
         let common = ["diff", "-z", "-M", "--no-color", "--no-ext-diff", "--no-textconv"]
-        async let numstat = git.run(common + ["--numstat", base.revision, "--"], in: workspace)
-        async let nameStatus = git.run(common + ["--name-status", base.revision, "--"], in: workspace)
-        async let untracked = git.run(["ls-files", "--others", "--exclude-standard", "-z"], in: workspace)
+        async let numstat = read(common + ["--numstat", base.revision, "--"], in: workspace)
+        async let nameStatus = read(common + ["--name-status", base.revision, "--"], in: workspace)
+        async let untracked = read(["ls-files", "--others", "--exclude-standard", "-z"], in: workspace)
         let (counts, statuses, others) = try await (numstat, nameStatus, untracked)
 
         let statusByPath = Dictionary(
@@ -112,7 +122,7 @@ struct DiffComputer: Sendable {
         if entry.status == .untracked { return try untrackedHunks(entry, in: workspace) }
         var paths = [entry.path]
         if let old = entry.oldPath { paths.insert(old, at: 0) }
-        let text = try await git.run(
+        let text = try await read(
             ["diff", "-M", "-U3", "--no-color", "--no-ext-diff", "--no-textconv", base.revision, "--"] + paths, in: workspace
         )
         guard text.utf8.count <= maxFileBytes else { return ([], false, true) }

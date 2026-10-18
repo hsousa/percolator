@@ -209,4 +209,29 @@ import PercolatorProtocol
             #expect(file.hunks.first?.lines.map(\.text) == ["x"])
         }
     }
+
+    /// `git diff` refreshes stale stat info into the index (taking `index.lock`), which can make an agent's `git commit`
+    /// fail; the diff must leave the index alone and still hide a file whose content didn't change.
+    @Test func computingTheDiffNeverWritesTheIndex() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try GitFixture.write("same\n", to: "Touched.txt", in: repo)
+        try await GitFixture.commitAll("seed", in: repo)
+        // Stale stat info, same content: exactly what git's auto-refresh would write back.
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: repo.appending(path: "Touched.txt").path)
+        try GitFixture.write("hello\nagain\n", to: "README.md", in: repo)
+        let index = repo.appending(path: ".git/index")
+        let before = try Data(contentsOf: index)
+
+        let computer = DiffComputer()
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        let summary = try await computer.summary(workspace: repo, base: base)
+        #expect(summary.files.map(\.path) == ["README.md"])
+        let readme = try #require(summary.files.first)
+        #expect(try await computer.file(readme, workspace: repo, base: base).hunks.count == 1)
+
+        #expect(try Data(contentsOf: index) == before)
+        #expect(!FileManager.default.fileExists(atPath: repo.appending(path: ".git/index.lock").path))
+    }
 }

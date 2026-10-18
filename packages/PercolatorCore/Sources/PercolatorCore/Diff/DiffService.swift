@@ -94,7 +94,7 @@ actor DiffService: DiffSubscribing {
         let root = workspace.canonicalized.path
         var found: [URL] = []
         for flag in ["--absolute-git-dir", "--git-common-dir"] {
-            guard let output = try? await computer.git.run(["rev-parse", flag], in: workspace) else { continue }
+            guard let output = try? await computer.read(["rev-parse", flag], in: workspace) else { continue }
             let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             let url = (text.hasPrefix("/") ? URL(fileURLWithPath: text) : workspace.appending(path: text)).canonicalized

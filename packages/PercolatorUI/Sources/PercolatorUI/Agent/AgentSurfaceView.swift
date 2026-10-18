@@ -9,6 +9,8 @@ public struct AgentSurfaceView: View {
     let activity: AgentActivity
     let onReturn: (() -> Void)?
     @FocusState private var composerFocused: Bool
+    /// Bumped on every send from here so the transcript re-pins to the bottom.
+    @State private var followRequest = 0
 
     public init(session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil) {
         self.session = session
@@ -26,7 +28,8 @@ public struct AgentSurfaceView: View {
                 retry: AgentSurfaceRules.canRetry(mode: activity.mode) ? retry(for: conversation) : nil,
                 hasMore: session.hasMore,
                 isLoadingOlder: session.isLoadingOlder,
-                loadOlder: { [session] in await session.loadOlder() }
+                loadOlder: { [session] in await session.loadOlder() },
+                followRequest: followRequest
             )
             TodoStrip(items: TodoState.current(in: conversation))
             ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in
@@ -40,7 +43,10 @@ public struct AgentSurfaceView: View {
                 }
                 .padding(.horizontal, Spacing.xxl)
             }
-            Composer(session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal)
+            Composer(
+                session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal,
+                onSend: { followRequest += 1 }
+            )
         }
         .onChange(of: conversation.pendingRequests.first?.id) { old, new in
             // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.
@@ -55,7 +61,10 @@ public struct AgentSurfaceView: View {
 
     private func retry(for conversation: Conversation) -> (() -> Void)? {
         guard let prompt = conversation.lastPrompt else { return nil }
-        return { Task { await session.send(prompt) } }
+        return {
+            followRequest += 1
+            Task { await session.send(prompt) }
+        }
     }
 }
 

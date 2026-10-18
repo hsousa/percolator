@@ -20,6 +20,8 @@ struct Composer: View {
     let focus: FocusState<Bool>.Binding
     /// The conversation runs in a terminal: nothing can be sent from here.
     var isDisabled = false
+    /// Called as a prompt is sent, before the daemon echoes it.
+    var onSend: () -> Void = {}
     @State private var text = ""
     @State private var isSending = false
 
@@ -79,6 +81,7 @@ struct Composer: View {
         guard ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled) else { return }
         let prompt = text
         isSending = true
+        onSend()
         Task {
             if await session.send(prompt), text == prompt { text = "" }
             isSending = false

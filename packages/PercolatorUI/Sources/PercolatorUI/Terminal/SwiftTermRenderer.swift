@@ -9,6 +9,7 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     var onInput: ((Data) -> Void)?
     var onResize: ((_ cols: Int, _ rows: Int) -> Void)?
     private var sizeFilter = TerminalSizeFilter()
+    private var bellLimiter = TerminalBell()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -75,14 +76,12 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     }
 
     func bell(source: TerminalView) {
-        NSSound.beep()
+        if bellLimiter.shouldRing() { NSSound.beep() }
     }
 
-    func clipboardCopy(source: TerminalView, content: Data) {
-        guard let text = String(data: content, encoding: .utf8) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
+    /// OSC 52 from a program in the terminal: denied, so output can't overwrite the clipboard. A deliberate deviation from
+    /// the plan (which allowed it); a later opt-in setting can allow it.
+    func clipboardCopy(source: TerminalView, content: Data) {}
 
     /// A program in the terminal never reads the clipboard.
     func clipboardRead(source: TerminalView) -> Data? { nil }

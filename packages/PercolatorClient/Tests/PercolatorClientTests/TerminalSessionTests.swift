@@ -270,4 +270,94 @@ import PercolatorProtocol
         #expect(source.detaches == 0)
         #expect(source.attaches == 0)
     }
+
+    @Test func aStreamTheClientDroppedWhileConnectedResubscribesWithoutWaiting() async {
+        let source = FakeTerminalSource()
+        let (first, firstContinuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        let (second, secondContinuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        source.enqueue(.stream(first))
+        source.enqueue(.stream(second))
+        let sleeps = Counter()
+        let session = TerminalSession(terminal: FakeTerminalSource.terminal, source: { source }, sleep: { _ in
+            _ = sleeps.next()
+            try await Task.sleep(for: .seconds(60))
+        })
+        let sink = RecordingSink()
+        session.bind(sink)
+        session.start()
+        firstContinuation.yield(.output(Data("one".utf8)))
+        // The client ends a stream whose consumer fell behind: no notice, the connection stays up.
+        firstContinuation.finish()
+        secondContinuation.yield(.output(Data("replay".utf8)))
+        await settle { sink.log.last == "replay" }
+        #expect(sink.log == ["<reset>", "one", "<reset>", "replay"])
+        #expect(source.attaches == 2)
+        #expect(sleeps.value == 0)
+        #expect(session.phase == .live)
+        secondContinuation.finish()
+        await session.stop()
+    }
+
+    @Test func aStreamThatEndsWithTheConnectionBacksOff() async {
+        let source = FakeTerminalSource()
+        let (first, firstContinuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        source.enqueue(.stream(first))
+        let sleeps = Counter()
+        let session = TerminalSession(terminal: FakeTerminalSource.terminal, source: { source }, sleep: { _ in
+            _ = sleeps.next()
+            try await Task.sleep(for: .seconds(60))
+        })
+        session.start()
+        firstContinuation.yield(.output(Data("one".utf8)))
+        await settle { session.phase == .live }
+        source.connected = false
+        firstContinuation.finish()
+        await settle { session.phase == .reconnecting }
+        #expect(session.phase == .reconnecting)
+        #expect(sleeps.value == 1)
+        #expect(source.attaches == 1)
+        await session.stop()
+    }
+
+    @Test func aFailedSendIsClearedByTheNextOneThatGoesThrough() async {
+        let source = FakeTerminalSource()
+        let (events, continuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        source.enqueue(.stream(events))
+        let session = make(source)
+        session.start()
+        await settle { session.phase == .live }
+        source.failSends = true
+        session.send(Data("lost".utf8))
+        await settle { session.failure != nil }
+        #expect(session.failure != nil)
+        source.failSends = false
+        session.send(Data("kept".utf8))
+        await settle { session.failure == nil }
+        #expect(session.failure == nil)
+        #expect(source.sent == ["kept"])
+        continuation.finish()
+        await session.stop()
+    }
+
+    @Test func theLastSizeIsSentAgainAfterEveryAttach() async {
+        let source = FakeTerminalSource()
+        source.enqueue(.networkFailure)
+        let (first, firstContinuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        let (second, secondContinuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        source.enqueue(.stream(first))
+        source.enqueue(.stream(second))
+        let session = make(source)
+        // Set while the first attach fails: it must still reach the daemon once attached.
+        session.resize(cols: 100, rows: 30)
+        session.start()
+        await settle { session.phase == .live }
+        firstContinuation.yield(.ended(.overflow))
+        await settle { source.attaches == 3 && source.resizes.count == 3 }
+        // Sent on resize, then again after each attach (another client may have resized the terminal meanwhile).
+        #expect(source.resizes == ["100x30", "100x30", "100x30"])
+        firstContinuation.finish()
+        secondContinuation.finish()
+        await session.stop()
+    }
 }
+

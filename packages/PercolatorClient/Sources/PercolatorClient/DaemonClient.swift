@@ -26,6 +26,8 @@ public actor DaemonClient {
     private var pending: [UInt64: CheckedContinuation<Response, any Error>] = [:]
     private var readerTask: Task<Void, Never>?
     private var closed = false
+    /// True once the connection is gone (closed by either side); every request fails from then on.
+    public var isClosed: Bool { closed }
     private let eventsContinuation: AsyncStream<SequencedEvent>.Continuation
     /// One conversation subscription. `watermark` is the seq of the last event the consumer has (the snapshot's, to begin with).
     private struct AgentSubscription {

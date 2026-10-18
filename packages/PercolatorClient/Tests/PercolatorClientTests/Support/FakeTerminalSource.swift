@@ -20,12 +20,24 @@ final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
     private var _sent: [Data] = []
     private var _resizes: [String] = []
     private var _detaches = 0
+    private var _connected = true
+    private var _failSends = false
 
     func enqueue(_ answer: Answer) { lock.withLock { answers.append(answer) } }
     var attaches: Int { lock.withLock { _attaches } }
     var sent: [String] { lock.withLock { _sent.map { String(decoding: $0, as: UTF8.self) } } }
     var resizes: [String] { lock.withLock { _resizes } }
     var detaches: Int { lock.withLock { _detaches } }
+    /// What `isConnected()` answers: false makes a stream that ends count as a lost connection.
+    var connected: Bool {
+        get { lock.withLock { _connected } }
+        set { lock.withLock { _connected = newValue } }
+    }
+    /// While true, `send` throws `ClientError.notSubscribed`.
+    var failSends: Bool {
+        get { lock.withLock { _failSends } }
+        set { lock.withLock { _failSends = newValue } }
+    }
 
     func attach(terminal: TerminalID) async throws -> (subscription: TerminalSubscription, events: AsyncStream<TerminalEvent>) {
         let answer: Answer? = lock.withLock {
@@ -40,9 +52,15 @@ final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
         }
     }
 
-    func send(_ bytes: Data, to terminal: TerminalID) async throws { lock.withLock { _sent.append(bytes) } }
+    func send(_ bytes: Data, to terminal: TerminalID) async throws {
+        try lock.withLock {
+            if _failSends { throw ClientError.notSubscribed }
+            _sent.append(bytes)
+        }
+    }
     func resize(terminal: TerminalID, cols: UInt16, rows: UInt16) async throws { lock.withLock { _resizes.append("\(cols)x\(rows)") } }
     func detach(terminal: TerminalID) async throws { lock.withLock { _detaches += 1 } }
+    func isConnected() async -> Bool { connected }
 }
 
 /// Records what a session feeds its renderer: `reset` shows as `<reset>`.

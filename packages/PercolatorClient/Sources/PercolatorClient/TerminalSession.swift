@@ -8,6 +8,8 @@ public protocol TerminalSource: Sendable {
     func send(_ bytes: Data, to terminal: TerminalID) async throws
     func resize(terminal: TerminalID, cols: UInt16, rows: UInt16) async throws
     func detach(terminal: TerminalID) async throws
+    /// False once the connection is gone: a stream that ended then needs a reconnect, not just a resubscribe.
+    func isConnected() async -> Bool
 }
 
 extension DaemonClient: TerminalSource {
@@ -25,6 +27,10 @@ extension DaemonClient: TerminalSource {
 
     public func detach(terminal: TerminalID) async throws {
         try await unsubscribe(terminal: terminal)
+    }
+
+    public func isConnected() async -> Bool {
+        !isClosed
     }
 }
 
@@ -168,7 +174,10 @@ public final class TerminalSession: FollowingSession {
                 guard let source = provider() else { continue }
                 switch item {
                 case .input(let bytes):
-                    do { try await source.send(bytes, to: terminalID) } catch {
+                    do {
+                        try await source.send(bytes, to: terminalID)
+                        failure = nil
+                    } catch {
                         failure = (error as? ProtocolError)?.message ?? String(describing: error)
                     }
                 case .resize(let cols, let rows):
@@ -196,6 +205,7 @@ public final class TerminalSession: FollowingSession {
         guard let running = task else { return }
         running.cancel()
         phase = .connecting
+        failure = nil
         task = Task {
             // The old stream must stop feeding before the new replay repaints.
             await running.value
@@ -229,11 +239,16 @@ public final class TerminalSession: FollowingSession {
                     if Task.isCancelled { return }
                     attempt = 0
                     phase = .live
+                    failure = nil
                     repaint()
+                    // The daemon may hold another client's size by now (or never got ours while disconnected).
+                    if let lastSize { outgoingContinuation.yield(.resize(cols: UInt16(lastSize.cols), rows: UInt16(lastSize.rows))) }
                     var resubscribe = false
+                    var received = false
                     loop: for await event in events {
                         // A cancelled run (stop, reattach) must not paint over the next replay.
                         if Task.isCancelled { return }
+                        received = true
                         switch event {
                         case .output(let data):
                             deliver(data)
@@ -249,7 +264,12 @@ public final class TerminalSession: FollowingSession {
                             }
                         }
                     }
-                    if resubscribe, !Task.isCancelled { continue }
+                    if Task.isCancelled { return }
+                    if resubscribe { continue }
+                    // Ended without a notice. Still connected means the client dropped this stream (its reader fell
+                    // behind, or the bytes had a gap): attach again at once. A stream that ended without delivering
+                    // anything backs off, so a stream that keeps ending at once can't spin.
+                    if received, await source.isConnected(), !Task.isCancelled { continue }
                 } catch is CancellationError {
                     return
                 } catch let error as ProtocolError where error.code == .notFound {

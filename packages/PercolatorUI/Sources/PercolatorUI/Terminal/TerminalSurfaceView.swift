@@ -29,8 +29,9 @@ public struct TerminalSurfaceView: View {
 private struct SwiftTermHost: NSViewRepresentable {
     let session: TerminalSession
 
+    /// The session the view is bound to, so a different one (the same view reused for another terminal) rebinds it.
     final class Coordinator {
-        let session: TerminalSession
+        var session: TerminalSession
         init(_ session: TerminalSession) { self.session = session }
     }
 
@@ -38,16 +39,29 @@ private struct SwiftTermHost: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SwiftTermRenderer {
         let view = SwiftTermRenderer(frame: .zero)
-        view.onInput = { [session] data in session.send(data) }
-        view.onResize = { [session] cols, rows in session.resize(cols: cols, rows: rows) }
-        session.bind(view)
+        connect(view, to: session)
         return view
     }
 
-    func updateNSView(_ view: SwiftTermRenderer, context: Context) {}
+    func updateNSView(_ view: SwiftTermRenderer, context: Context) {
+        guard context.coordinator.session !== session else { return }
+        context.coordinator.session.unbind(view)
+        context.coordinator.session = session
+        connect(view, to: session)
+        // The view's size hasn't changed, so it won't report it: tell the new session directly.
+        let size = view.terminalDimensions
+        session.resize(cols: size.cols, rows: size.rows)
+    }
 
     static func dismantleNSView(_ view: SwiftTermRenderer, coordinator: Coordinator) {
         coordinator.session.unbind(view)
+    }
+
+    /// Routes the view's keystrokes and size to `session` and binds it, which repaints the view from the session's replay.
+    private func connect(_ view: SwiftTermRenderer, to session: TerminalSession) {
+        view.onInput = { [session] data in session.send(data) }
+        view.onResize = { [session] cols, rows in session.resize(cols: cols, rows: rows) }
+        session.bind(view)
     }
 }
 #endif

@@ -14,6 +14,13 @@ import AppKit
         #expect(TerminalLinks.url(from: "not a url") == nil)
     }
 
+    @Test func theBellRingsAtMostOncePerInterval() {
+        var bell = TerminalBell(minimumInterval: .milliseconds(500))
+        let start = ContinuousClock.now
+        let rings = [0, 100, 499, 500, 700, 1_200].map { bell.shouldRing(at: start + .milliseconds($0)) }
+        #expect(rings == [true, false, false, true, false, true])
+    }
+
     @Test func sizeFilterDropsEmptyAndRepeatedSizes() {
         var filter = TerminalSizeFilter()
         let sent = [(0, 24), (80, 24), (80, 24), (100, 24), (100, 0)].map { filter.shouldSend(cols: $0.0, rows: $0.1) }
@@ -55,6 +62,9 @@ import AppKit
 
     @Test func aTerminalProgramGetsNoClipboard() {
         let renderer = SwiftTermRenderer(frame: .zero)
+        let before = NSPasteboard.general.changeCount
+        renderer.clipboardCopy(source: renderer, content: Data("injected".utf8))
+        #expect(NSPasteboard.general.changeCount == before)
         #expect(renderer.clipboardRead(source: renderer) == nil)
         #expect(renderer.kittyClipboardCapabilities(source: renderer).isEmpty)
     }

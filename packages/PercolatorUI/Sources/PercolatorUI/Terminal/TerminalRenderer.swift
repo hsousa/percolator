@@ -28,3 +28,19 @@ public struct TerminalSizeFilter: Sendable {
         return true
     }
 }
+
+/// Rate-limits the terminal bell, so a program printing BEL in a loop beeps once per interval rather than nonstop.
+public struct TerminalBell: Sendable {
+    public let minimumInterval: Duration
+    private var lastRing: ContinuousClock.Instant?
+
+    public init(minimumInterval: Duration = .milliseconds(500)) {
+        self.minimumInterval = minimumInterval
+    }
+
+    public mutating func shouldRing(at now: ContinuousClock.Instant = .now) -> Bool {
+        if let lastRing, now - lastRing < minimumInterval { return false }
+        lastRing = now
+        return true
+    }
+}

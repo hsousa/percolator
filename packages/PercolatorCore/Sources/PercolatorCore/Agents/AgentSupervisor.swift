@@ -21,6 +21,9 @@ actor AgentSupervisor {
     private var runners: [AgentID: AgentRunner] = [:]
     /// Agents whose TUI runs in a terminal, mirrored from Claude's transcript into `hub`.
     private var tails: [AgentID: TranscriptTail] = [:]
+    /// The latest `startMirroring` call per agent; `stopMirroring`, `forget` or a newer call clears or replaces it, so a
+    /// call that suspended meanwhile installs nothing.
+    private var mirrorRequests: [AgentID: UUID] = [:]
     private var shuttingDown = false
 
     init(
@@ -131,6 +134,7 @@ actor AgentSupervisor {
         let all = Array(runners.values)
         let mirrors = Array(tails.values)
         tails.removeAll()
+        mirrorRequests.removeAll()
         await withTaskGroup(of: Void.self) { group in
             for runner in all {
                 group.addTask { await runner.stop() }
@@ -163,6 +167,8 @@ actor AgentSupervisor {
             // A mirrored conversation is live (its TUI appends to it) even with nobody following.
             if tails[agent] != nil { continue }
             if await runners[agent]?.isProcessRunning == true { continue }
+            // Mirroring may have started during the await above.
+            if tails[agent] != nil { continue }
             // Re-checked under the hub lock: a subscribe or turn during the await above keeps the channel.
             if hub.evict(agent, idleFor: conversationIdleTimeout) { evicted.append(agent) }
         }
@@ -177,6 +183,7 @@ actor AgentSupervisor {
     /// `AgentSession` resubscribes after `streamDropped`.
     func forget(_ agentIDs: [AgentID]) async {
         for id in agentIDs {
+            mirrorRequests[id] = nil
             await tails.removeValue(forKey: id)?.stop()
             await runners[id]?.stop()
             runners[id] = nil
@@ -189,29 +196,31 @@ actor AgentSupervisor {
     /// While the agent's TUI runs in a terminal: keeps its conversation current from Claude's transcript, so the rendered
     /// view (read-only meanwhile) follows what happens in the terminal.
     func startMirroring(_ agentID: AgentID, in session: Session, project: Project) async {
-        guard let agent = session.agents.first(where: { $0.id == agentID }), let claudeID = agent.claudeSessionID else { return }
+        guard !shuttingDown, let agent = session.agents.first(where: { $0.id == agentID }), let claudeID = agent.claudeSessionID else { return }
+        let request = UUID()
+        mirrorRequests[agentID] = request
         let config = await configs.config(for: project)
         let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
         let workspace = Self.workspace(of: session, in: project)
         await loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
-        await tails.removeValue(forKey: agentID)?.stop()
+        // A newer call, `stopMirroring`, `forget` or shutdown during the awaits above wins.
+        guard !shuttingDown, mirrorRequests[agentID] == request else { return }
         let hub = hub
         let tail = TranscriptTail(
             locate: { ClaudeTranscripts.find(sessionID: claudeID, workspace: workspace, environment: agentEnvironment) },
             interval: transcriptPollInterval,
             publish: { hub.publish($0, for: agentID) }
         )
-        tails[agentID] = tail
+        // Swapped in before any await, so whatever runs during the awaits below sees (and can stop) the new tail; a tail
+        // stopped before it starts never starts.
+        let previous = tails.updateValue(tail, forKey: agentID)
+        await previous?.stop()
         await tail.start()
     }
 
     func stopMirroring(_ agentID: AgentID) async {
+        mirrorRequests[agentID] = nil
         await tails.removeValue(forKey: agentID)?.stop()
-    }
-
-    /// Whether the agent's conversation is being mirrored from a TUI (for tests).
-    func isMirroring(_ agentID: AgentID) -> Bool {
-        tails[agentID] != nil
     }
 
     /// After a TUI session: a transcript Claude started in the workspace's folder since `since` (a `/clear` or a fork

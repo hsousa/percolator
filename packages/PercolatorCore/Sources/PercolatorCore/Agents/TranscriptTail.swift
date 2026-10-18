@@ -14,6 +14,11 @@ actor TranscriptTail {
     /// The trailing bytes of the last read that don't end in a newline yet.
     private var carry = Data()
     private var task: Task<Void, Never>?
+    /// The file was there at `start()` but its size couldn't be read: skip to its end on the first read that can, rather
+    /// than publish again what the conversation was seeded with.
+    private var skipToEnd = false
+    /// Set once `stop()` has done its last read: nothing is published after it returns, and the tail can't start again.
+    private var stopped = false
 
     init(locate: @escaping @Sendable () -> URL?, interval: Duration = .milliseconds(300), publish: @escaping @Sendable (AgentEvent) -> Void) {
         self.locate = locate
@@ -23,26 +28,29 @@ actor TranscriptTail {
 
     /// Starts following from the end of the file as it is now: what is already there is in the conversation already.
     func start() {
-        guard task == nil else { return }
+        guard task == nil, !stopped else { return }
         if let found = locate() {
             url = found
             offset = Self.size(of: found)
+            skipToEnd = offset == nil
         }
         let interval = interval
         task = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
-                guard !Task.isCancelled else { return }
-                await self?.poll()
+                guard !Task.isCancelled, let self else { return }
+                await self.poll()
             }
         }
     }
 
-    /// Stops, after one last read so lines written just before aren't lost.
+    /// Stops, after one last read so lines written just before aren't lost. Nothing is published once it returns.
     func stop() {
+        guard !stopped else { return }
         task?.cancel()
         task = nil
         poll()
+        stopped = true
     }
 
     private static func size(of url: URL) -> UInt64? {
@@ -50,16 +58,22 @@ actor TranscriptTail {
     }
 
     private func poll() {
-        guard let found = locate() else { return }
+        guard !stopped, let found = locate() else { return }
         if found != url {
             url = found
             offset = nil
             carry = Data()
             adapter = ClaudeAdapter(mode: .transcript)
+            skipToEnd = false
         }
         guard let handle = try? FileHandle(forReadingFrom: found) else { return }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd() else { return }
+        if skipToEnd {
+            skipToEnd = false
+            offset = size
+            return
+        }
         var start = offset ?? 0
         if size < start {
             // Rewritten under us: read it all again.
@@ -67,10 +81,12 @@ actor TranscriptTail {
             carry = Data()
             adapter = ClaudeAdapter(mode: .transcript)
         }
-        guard size > start, (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd(), !data.isEmpty else {
+        guard size > start else {
             offset = size
             return
         }
+        // A failed read leaves `offset` where it was, so the next poll retries those bytes.
+        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd(), !data.isEmpty else { return }
         offset = start + UInt64(data.count)
         let buffer = carry + data
         guard let lastNewline = buffer.lastIndex(of: 0x0A) else {

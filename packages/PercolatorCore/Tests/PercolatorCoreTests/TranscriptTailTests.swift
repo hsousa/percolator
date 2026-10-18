@@ -112,6 +112,23 @@ import PercolatorProtocol
         #expect(collected.json == expected)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func nothingIsPublishedAfterStopAndAStoppedTailNeverStartsAgain() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = temp.url.appending(path: "t.jsonl")
+        try Data().write(to: url)
+        let collected = Collected()
+        let tail = TranscriptTail(locate: { url }, interval: .milliseconds(10), publish: { collected.add($0) })
+        await tail.start()
+        await tail.stop()
+        await tail.start()
+        try append(try String(contentsOf: ClaudeFixtures.url(Self.fixture), encoding: .utf8), to: url)
+        try await Task.sleep(for: .milliseconds(100)) // ten poll intervals
+        await tail.stop()
+        #expect(collected.json.isEmpty)
+    }
+
     @Test func theNewestUnknownTranscriptSinceADateIsFound() throws {
         let temp = try TempDir()
         defer { temp.remove() }
@@ -223,5 +240,98 @@ import PercolatorProtocol
 
         try await f.store.updateSession(session.id) { $0.agents[0].previousClaudeSessionIDs.append(cleared) }
         #expect(await f.agents.newerTranscriptID(for: agent, in: session, project: project, since: since) == nil)
+    }
+}
+
+/// Holds the agents' environment provider once armed, so a test can act while `startMirroring` is suspended in it.
+private actor EnvironmentGate {
+    private var armed = false
+    private var held: CheckedContinuation<Void, Never>?
+    private var onEnter: CheckedContinuation<Void, Never>?
+
+    func arm() { armed = true }
+
+    func pass() async {
+        guard armed else { return }
+        armed = false
+        onEnter?.resume()
+        onEnter = nil
+        await withCheckedContinuation { held = $0 }
+    }
+
+    func entered() async {
+        guard held == nil else { return }
+        await withCheckedContinuation { onEnter = $0 }
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
+}
+
+@Suite struct MirroringReentrancyTests {
+    private static func turn(_ index: Int) -> Data {
+        let lines = ConversationBoundsTests.transcript(turns: index + 1, answerLength: 5).split(separator: 0x0A)
+        return Data(lines[(index * 2)...].joined(separator: [0x0A])) + Data([0x0A])
+    }
+
+    private static func append(_ data: Data, to url: URL) throws {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+    }
+
+    private static func prepare(_ f: ManagerFixture) async throws -> (AgentID, Session, Project, URL) {
+        let created = try await f.rootSession()
+        try await ConversationBoundsTests.install(Self.turn(0), for: created, in: f)
+        let session = try #require(await f.store.session(created.id))
+        let project = try #require(await f.store.project(session.projectID))
+        return (session.agents[0].id, session, project, f.transcriptURL(for: ConversationBoundsTests.claudeSessionID))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func concurrentStartsLeaveExactlyOneTail() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let (agent, session, project, url) = try await Self.prepare(f)
+
+        async let first: Void = f.agents.startMirroring(agent, in: session, project: project)
+        async let second: Void = f.agents.startMirroring(agent, in: session, project: project)
+        _ = await (first, second)
+        try Self.append(Self.turn(1), to: url)
+        for _ in 0 ..< 500 where await f.agents.conversation(of: agent).items.count < 4 { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(100)) // a second tail would publish the turn again within five intervals
+        #expect(await f.agents.conversation(of: agent).items.count == 4)
+
+        await f.agents.stopMirroring(agent)
+        try Self.append(Self.turn(2), to: url)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await f.agents.conversation(of: agent).items.count == 4)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func stoppingWhileAStartIsSuspendedInstallsNoTail(forget: Bool) async throws {
+        let gate = EnvironmentGate()
+        let f = try await ManagerFixture.make(environment: {
+            await gate.pass()
+            return ["PATH": "/usr/bin:/bin", "HOME": NSTemporaryDirectory()]
+        })
+        defer { f.temp.remove() }
+        let (agent, session, project, url) = try await Self.prepare(f)
+
+        await gate.arm()
+        let start = Task { await f.agents.startMirroring(agent, in: session, project: project) }
+        await gate.entered()
+        if forget { await f.agents.forget([agent]) } else { await f.agents.stopMirroring(agent) }
+        await gate.release()
+        await start.value
+
+        // The suspended call still loads the conversation (as a subscribe would), but follows nothing.
+        #expect(await f.agents.conversation(of: agent).items.count == 2)
+        try Self.append(Self.turn(1), to: url)
+        try await Task.sleep(for: .milliseconds(100)) // five poll intervals of the fixture's tail
+        #expect(await f.agents.conversation(of: agent).items.count == 2)
     }
 }

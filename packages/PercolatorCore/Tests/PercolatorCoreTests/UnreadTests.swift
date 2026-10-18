@@ -72,6 +72,36 @@ import PercolatorProtocol
         #expect(try #require(await f.store.session(session.id)).unread == false)
     }
 
+    /// An archived session has nothing left to see: archiving clears unread, and `markSeen` leaves the archived session
+    /// alone (no write, no event) rather than failing, since a client's failed `markSeen` is silent anyway.
+    @Test(.timeLimit(.minutes(1)))
+    func archivingClearsUnreadAndMarkSeenLeavesAnArchivedSessionAlone() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let other = try await f.manager.createSession(SessionCreateParams(projectID: session.projectID, name: "other", workspace: .root))
+        try f.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "hello"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .idle)
+        #expect(try #require(await f.store.session(session.id)).unread)
+
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        #expect(archived.unread == false)
+
+        // An archived session that still carries the flag (state from an older daemon) isn't written to.
+        let flagged = try await f.store.updateSession(session.id) { $0.unread = true }
+        var after = f.hub.subscribe().makeAsyncIterator()
+        let seen = try await f.manager.markSeen(SessionTarget(sessionID: session.id))
+        #expect(seen == flagged)
+        #expect(try #require(await f.store.session(session.id)).unread)
+        let marker = try await f.manager.applyLayout(LayoutApplyParams(sessionID: other.id, op: .setCollapsed(.bottom, false)))
+        guard case let .sessionUpserted(next)? = await after.next()?.event else {
+            Issue.record("expected the layout change as the next event"); return
+        }
+        #expect(next == marker)
+    }
+
     @Test func markSeenOnAnUnknownSessionIsNotFound() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

@@ -249,13 +249,16 @@ public actor SessionManager {
         return try await store.applyLayout(params.op, to: params.sessionID)
     }
 
-    /// A client is showing the session: clears its unread flag. Idempotent (no change publishes nothing).
+    /// A client is showing the session: clears its unread flag. Idempotent (no change publishes nothing). An archived
+    /// session is returned untouched: archiving cleared its flag already, and nothing writes to it any more.
     public func markSeen(_ target: SessionTarget) async throws -> Session {
-        guard await store.session(target.sessionID) != nil else {
+        guard let current = await store.session(target.sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(target.sessionID)")
         }
+        if current.status == .archived { return current }
         do {
-            return try await store.updateSession(target.sessionID) { $0.unread = false }
+            // Checked again inside the store: an archive may have committed since the read above.
+            return try await store.updateSession(target.sessionID) { if $0.status != .archived { $0.unread = false } }
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the session: \(error.localizedDescription)")
         }
@@ -331,6 +334,7 @@ public actor SessionManager {
         let archived = try await store.updateSession(session.id) {
             $0.status = .archived
             $0.lastActivityAt = timestamp
+            $0.unread = false
             // A hand-off ends with the archive: its terminal goes below and `forget` stops its mirror.
             for index in $0.agents.indices { $0.agents[index].mode = .rendered }
         }

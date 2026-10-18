@@ -54,8 +54,16 @@ struct WorkspaceActions {
         }
     }
 
-    func restart(_ terminal: TerminalID) async {
-        do { _ = try await store.restartTerminal(terminal) } catch { scene.errorMessage = UserMessage.text(for: error) }
+    /// True when the daemon restarted the terminal's shell.
+    @discardableResult
+    func restart(_ terminal: TerminalID) async -> Bool {
+        do {
+            _ = try await store.restartTerminal(terminal)
+            return true
+        } catch {
+            scene.errorMessage = UserMessage.text(for: error)
+            return false
+        }
     }
 
     @discardableResult

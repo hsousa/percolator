@@ -1,0 +1,54 @@
+import PercolatorClient
+import PercolatorProtocol
+import XCTest
+
+final class TerminalUITests: PercolatorUITestCase {
+    @MainActor func testANewTerminalShowsTheShellsOutputAndTakesTyping() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+
+        app.typeKey("t", modifierFlags: .command)
+        let surface = element("terminal-surface")
+        XCTAssertTrue(surface.waitForExistence(timeout: 30)) // the first terminal captures the shell environment
+
+        // The harness shell prints READY, then echoes input (`exec cat`).
+        let ready = NSPredicate(format: "value CONTAINS 'READY'")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: surface)], timeout: 20), .completed)
+
+        surface.click()
+        app.typeText("ping\n")
+        let echoed = NSPredicate(format: "value CONTAINS 'ping'")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: echoed, object: surface)], timeout: 20), .completed)
+
+        // The keystrokes really reached the daemon's terminal, not just the view.
+        let (client, welcome) = try await daemon.connect()
+        defer { Task { await client.close() } }
+        let terminal = try XCTUnwrap(welcome.snapshot.sessions.first { $0.id == seed.sessions[0].id }?.terminals.first)
+        let (_, events) = try await client.subscribe(terminal: terminal.id)
+        var seen = ""
+        for await event in events {
+            if case .output(let data) = event { seen += String(decoding: data, as: UTF8.self) }
+            if seen.contains("ping") { break }
+        }
+        XCTAssertTrue(seen.contains("ping"))
+    }
+
+    @MainActor func testAnExitedShellOffersRestart() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let (client, _) = try await daemon.connect()
+        defer { Task { await client.close() } }
+        let terminal = try await client.openTerminal(session: seed.sessions[0].id, cols: 80, rows: 24)
+        try await client.sendInput(Data("\u{4}".utf8), to: terminal.id) // ^D ends `cat`, so the shell exits
+
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element("terminal-exited").waitForExistence(timeout: 30))
+        element("terminal-restart").click()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element("terminal-exited"))
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 20), .completed)
+    }
+}

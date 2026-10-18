@@ -15,6 +15,8 @@ final class AppModel {
     /// One `AgentSession` per agent, shared by every window showing it.
     let agentSessions: AgentSessionRegistry
     let diffSessions: DiffSessionRegistry
+    /// One `TerminalSession` per terminal, shared by every window showing it.
+    let terminalSessions: TerminalSessionRegistry
     /// Posts notifications for sessions that need you, and clears unread for what a window is showing.
     let notifications: NotificationController
     /// Opens a window when none is left (captured by the menu bar label, which always exists).
@@ -42,6 +44,7 @@ final class AppModel {
         trust = TrustCenter(store: store)
         agentSessions = AgentSessionRegistry(store: store)
         diffSessions = DiffSessionRegistry(store: store)
+        terminalSessions = TerminalSessionRegistry(store: store)
         let store = self.store
         let viewing = self.viewing
         notifications = NotificationController(

@@ -3,8 +3,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The content of the selected tab. The agent and diff bodies are the real surfaces; the terminal body is a
-/// placeholder until the SwiftTerm surface lands; the shell around them is real.
+/// The content of the selected tab. The agent, diff and terminal bodies are the real surfaces.
 struct SurfaceBody: View {
     @Environment(AppModel.self) private var app
     let surface: Surface?
@@ -35,23 +34,7 @@ struct SurfaceBody: View {
     @ViewBuilder
     private func terminal(_ id: TerminalID) -> some View {
         if let info = session.terminals.first(where: { $0.id == id }) {
-            VStack(spacing: Spacing.m) {
-                Image(systemName: "apple.terminal").font(.largeTitle).foregroundStyle(.secondary)
-                Text(info.name).font(.headline)
-                Text(info.cwd).font(.callout.monospaced()).foregroundStyle(.secondary)
-                if info.restoredAt != nil {
-                    Text("Restored after a daemon restart: this is a new shell.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if info.state == .exited {
-                    Button("Restart Terminal") {
-                        Task { await WorkspaceActions(store: app.store, scene: scene).restart(id) }
-                    }
-                    .accessibilityIdentifier("terminal-restart")
-                }
-                Text("Terminal output arrives with the SwiftTerm surface.").font(.caption).foregroundStyle(.tertiary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TerminalTab(info: info, scene: scene).id(id)
         } else {
             ContentUnavailableView("Terminal Closed", systemImage: "xmark.circle")
         }

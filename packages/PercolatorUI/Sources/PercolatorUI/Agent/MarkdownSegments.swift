@@ -28,6 +28,9 @@ enum MarkdownSegments {
     /// Everything that isn't a top-level table stays markdown source (by whole lines), for MarkdownView to render.
     static func split(_ text: String) -> [MarkdownSegment] {
         guard text.contains("|") else { return [.markdown(text)] }
+        // cmark counts "\r\n" and a lone "\r" as line ends, but "\r\n" is one Character to `split`: normalise first so the
+        // table ranges and `lines` agree.
+        let text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let document = Document(parsing: text)
         let tables = document.children.compactMap { child -> (lines: ClosedRange<Int>, model: MarkdownTableModel)? in
             guard let table = child as? Markdown.Table, let range = table.range else { return nil }
@@ -38,8 +41,10 @@ enum MarkdownSegments {
         var segments: [MarkdownSegment] = []
         var next = 1  // 1-based, like `SourceLocation.line`
         func appendMarkdown(upTo end: Int) {
-            guard next < end else { return }
-            var slice = lines[(next - 1)..<min(end - 1, lines.count)]
+            // Clamped, so a line count that disagrees with the parser's drops text instead of trapping.
+            let lower = min(next - 1, lines.count)
+            guard lower < end - 1 else { return }
+            var slice = lines[lower..<min(end - 1, lines.count)]
             while let first = slice.first, first.allSatisfy(\.isWhitespace) { slice.removeFirst() }
             while let last = slice.last, last.allSatisfy(\.isWhitespace) { slice.removeLast() }
             if !slice.isEmpty { segments.append(.markdown(slice.joined(separator: "\n"))) }

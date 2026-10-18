@@ -59,4 +59,21 @@ import Testing
         guard case .table(let table) = try #require(segments.first) else { Issue.record("not a table"); return }
         #expect(table.rows.first?.count == 3)
     }
+
+    /// "\r\n" is one Character, so a Character split saw one line while cmark counted many; the second table trapped.
+    @Test(arguments: ["\r\n", "\r"])
+    func crlfTextWithTwoTablesSplitsLikeLF(newline: String) throws {
+        let text = ["Intro", "", "| a | b |", "|---|---|", "| 1 | 2 |", "", "Between", "", "| c |", "|---|", "| 3 |", "", "Outro", ""]
+            .joined(separator: newline)
+        let segments = MarkdownSegments.split(text)
+        try #require(segments.count == 5)
+        #expect(segments[0] == .markdown("Intro"))
+        #expect(segments[2] == .markdown("Between"))
+        #expect(segments[4] == .markdown("Outro"))
+        guard case .table(let first) = segments[1], case .table(let second) = segments[3] else {
+            Issue.record("expected two tables: \(segments)"); return
+        }
+        #expect(first.header.map(\.plainText) == ["a", "b"])
+        #expect(second.rows.map { $0.map(\.plainText) } == [["3"]])
+    }
 }

@@ -15,6 +15,8 @@ enum UserMessage {
         return summary(for: error.code) + detail
     }
 
+    // Exhaustive, so a new code can't ship without its own text. One case per code is a lookup, not branching.
+    // swiftlint:disable:next cyclomatic_complexity
     private static func summary(for code: ProtocolError.Code) -> String {
         switch code {
         case .invalidRequest: String(localized: "The daemon rejected the request.")
@@ -25,16 +27,10 @@ enum UserMessage {
         case .internalError: String(localized: "The daemon hit an internal error.")
         case .sessionBusy: String(localized: "The session is busy.")
         case .launchFailed: String(localized: "The process could not be started.")
-        case .notAGitRepo, .turnActive, .inTerminal, .invalidTint: handOffSummary(for: code)
-        }
-    }
-
-    private static func handOffSummary(for code: ProtocolError.Code) -> String {
-        switch code {
         case .notAGitRepo: String(localized: "This project isn't a git repository.")
         case .turnActive: String(localized: "The agent is working.")
         case .inTerminal: String(localized: "The agent's conversation is open in a terminal.")
-        default: String(localized: "That isn't a valid colour.")
+        case .invalidTint: String(localized: "That isn't a valid colour.")
         }
     }
 

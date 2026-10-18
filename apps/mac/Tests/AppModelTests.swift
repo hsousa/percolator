@@ -48,6 +48,19 @@ import Testing
         await model.store.stop()
     }
 
+    /// Before any window starts the model: a notification click that launched the app needs the delegate already set.
+    @Test func theNotificationDelegateIsInstalledAtLaunchOutsideTests() {
+        let service = DaemonLauncherTests.FakeService(.enabled)
+        let model = AppModel(options: normalLaunch(), service: service, connector: NeverConnects())
+        #expect(model.systemNotifications != nil)
+        #expect(!model.hasStarted)
+        #if DEBUG
+        let options = LaunchOptions(arguments: ["Percolator", "-UITesting"], environment: [:])
+        let uiTest = AppModel(options: options, connector: NeverConnects())
+        #expect(uiTest.systemNotifications == nil)
+        #endif
+    }
+
     @Test func aHostedUnitTestRunNeverStartsTheStoreOrTheLauncher() {
         let options = LaunchOptions(arguments: ["Percolator"], environment: ["XCTestConfigurationFilePath": "/x"])
         let service = DaemonLauncherTests.FakeService(.notRegistered)

@@ -24,6 +24,8 @@ final class AppModel {
     /// Window -> the session it shows while it is the active window.
     private let viewing = ViewingWindows()
     var viewingSessions: Set<SessionID> { viewing.sessions }
+    /// The system notification centre with this app as its delegate; nil under UI tests and hosted unit tests.
+    private(set) var systemNotifications: UserNotificationCenter?
     /// nil under `-SkipDaemonRegistration`.
     let launcher: DaemonLauncher?
     var launchState: DaemonLauncher.State? { launcher?.state }
@@ -52,6 +54,14 @@ final class AppModel {
             viewing: { viewing.sessions },
             markSeen: { id in _ = try? await store.markSeen(id) }
         )
+        // The delegate is set at launch, not in `start()` (a window's `.task`): a click on a notification
+        // that launched the app arrives right after launch and is lost without one. The real centre only
+        // outside UI tests: no permission prompt, and nothing posted, under the harness.
+        if options.connectsToDaemon, !options.isUITesting {
+            let center = UserNotificationCenter(onOpen: { [weak self] id in self?.showSession(id) })
+            systemNotifications = center
+            notifications.useCenter(center)
+        }
     }
 
     /// Set once `start()` has registered and connected; every window asks, only the first one acts.
@@ -63,10 +73,6 @@ final class AppModel {
         hasStarted = true
         launcher?.ensureRegistered()
         store.start()
-        // The real centre only outside UI tests: no permission prompt, and nothing posted, under the harness.
-        if !options.isUITesting {
-            notifications.useCenter(UserNotificationCenter(onOpen: { [weak self] id in self?.showSession(id) }))
-        }
         notifications.observe(store)
     }
 

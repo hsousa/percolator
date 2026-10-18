@@ -22,7 +22,7 @@ struct SessionCommands: Commands {
                 .disabled(actions?.hasSession != true)
             Button("Open Agent in Terminal") { actions?.openAgentInTerminal() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
-                .disabled(actions?.hasSession != true)
+                .disabled(actions?.canOpenAgentInTerminal != true)
             Button("Show Diff") { actions?.openDiff() }
                 .keyboardShortcut("d")
                 .disabled(actions?.hasSession != true)

@@ -6,6 +6,9 @@ enum ComposerState {
     static func canSend(text: String, isSending: Bool, isDisabled: Bool = false) -> Bool {
         !isDisabled && !isSending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    /// Interrupt replaces Send only while a turn runs here; a terminal-mode conversation can't be interrupted from the composer.
+    static func showsInterrupt(isTurnActive: Bool, isDisabled: Bool) -> Bool { isTurnActive && !isDisabled }
 }
 
 /// The glass capsule pinned under the transcript: multiline field, model and permission mode as read-only labels,
@@ -41,7 +44,7 @@ struct Composer: View {
                 .disabled(isDisabled)
                 .focused(focus)
                 .accessibilityIdentifier("composer-field")
-                if isTurnActive {
+                if ComposerState.showsInterrupt(isTurnActive: isTurnActive, isDisabled: isDisabled) {
                     Button {
                         Task { await session.interrupt() }
                     } label: {

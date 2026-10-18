@@ -12,6 +12,15 @@ import Testing
         createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
     )
 
+    @Test func openingTheAgentInATerminalNeedsARenderedAgent() {
+        var session = Self.session
+        #expect(!session.canOpenAgentInTerminal)
+        session.agents = [Agent(id: AgentID(host: Self.host, local: "a"), claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        #expect(session.canOpenAgentInTerminal)
+        session.agents[0].mode = .terminal
+        #expect(!session.canOpenAgentInTerminal)
+    }
+
     @Test func restoresWhatItEncoded() {
         let model = SceneModel()
         model.state.selectedSession = Self.session.id

@@ -129,6 +129,7 @@ struct SidebarView: View {
                     let actions = WorkspaceActions(store: store, scene: scene)
                     Task { await actions.openAgentInTerminal(agent.id, in: session) }
                 }
+                .disabled(!session.canOpenAgentInTerminal)
             }
             if case let .worktree(path, _, _, _) = session.workspace {
                 Button("Reveal Worktree in Finder") {

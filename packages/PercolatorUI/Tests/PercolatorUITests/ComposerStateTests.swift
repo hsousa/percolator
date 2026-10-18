@@ -1,3 +1,4 @@
+import PercolatorProtocol
 import Testing
 
 @testable import PercolatorUI
@@ -7,6 +8,16 @@ import Testing
         #expect(ComposerState.canSend(text: "hi", isSending: false))
         #expect(!ComposerState.canSend(text: "  \n", isSending: false))
         #expect(!ComposerState.canSend(text: "hi", isSending: true))
+    }
+}
+
+@Suite struct TerminalModeControlsTests {
+    @Test func terminalModeHidesInterruptAndRetry() {
+        #expect(ComposerState.showsInterrupt(isTurnActive: true, isDisabled: false))
+        #expect(!ComposerState.showsInterrupt(isTurnActive: true, isDisabled: true))
+        #expect(!ComposerState.showsInterrupt(isTurnActive: false, isDisabled: false))
+        #expect(AgentSurfaceRules.canRetry(mode: .rendered))
+        #expect(!AgentSurfaceRules.canRetry(mode: .terminal))
     }
 }
 

@@ -23,7 +23,7 @@ public struct AgentSurfaceView: View {
             TranscriptView(
                 rows: TranscriptBuilder.rows(from: conversation, activity: activity),
                 isTurnActive: activity.isTurnActive,
-                retry: retry(for: conversation),
+                retry: AgentSurfaceRules.canRetry(mode: activity.mode) ? retry(for: conversation) : nil,
                 hasMore: session.hasMore,
                 isLoadingOlder: session.isLoadingOlder,
                 loadOlder: { [session] in await session.loadOlder() }
@@ -57,6 +57,11 @@ public struct AgentSurfaceView: View {
         guard let prompt = conversation.lastPrompt else { return nil }
         return { Task { await session.send(prompt) } }
     }
+}
+
+enum AgentSurfaceRules {
+    /// A terminal-mode conversation is read-only: no Retry on its transcript.
+    static func canRetry(mode: AgentMode) -> Bool { mode != .terminal }
 }
 
 enum PendingShortcuts {

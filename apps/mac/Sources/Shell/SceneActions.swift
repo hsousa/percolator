@@ -5,12 +5,18 @@ import SwiftUI
 /// What the menu commands can do in a window. The focused value is the window's `SceneModel` (a reference type, so it
 /// doesn't change every body evaluation); `SessionCommands` builds this on demand, and each action resolves the
 /// selected session when it runs.
+extension Session {
+    /// The "Open Agent in Terminal" commands apply to a rendered agent; one already in a terminal has nothing to open.
+    var canOpenAgentInTerminal: Bool { agents.first.map { $0.mode != .terminal } ?? false }
+}
+
 @MainActor
 struct SceneActions {
     let scene: SceneModel
     let store: DaemonStore
 
     var hasSession: Bool { scene.selectedSessionID != nil }
+    var canOpenAgentInTerminal: Bool { current?.canOpenAgentInTerminal ?? false }
 
     private var workspace: WorkspaceActions { WorkspaceActions(store: store, scene: scene) }
     private var current: Session? { scene.selectedSession(in: store) }
@@ -25,7 +31,7 @@ struct SceneActions {
     }
 
     func openAgentInTerminal() {
-        guard let session = current, let agent = session.agents.first else { return }
+        guard let session = current, session.canOpenAgentInTerminal, let agent = session.agents.first else { return }
         Task { await workspace.openAgentInTerminal(agent.id, in: session) }
     }
 

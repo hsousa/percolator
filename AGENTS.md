@@ -43,7 +43,7 @@ Debug and Release never share state: a Debug build (`swift run`, `swift test`, t
 - `packages/PercolatorCore` — daemon logic + `percolatord` executable. Depends on PercolatorProtocol only.
   - `Diff/` (`DiffService`, `DiffComputer`, `FileWatcher`): the read-only diff, one FSEvents watcher per followed session.
 - `packages/PercolatorClient` — client connection + the observable `DaemonStore` (and `TrustCenter`), and `AgentSession` (one agent's followed conversation, shared per agent through `AgentSessionRegistry`). Depends on PercolatorProtocol only.
-- `packages/PercolatorUI` — design tokens and components iOS will reuse, including the agent surface (`Agent/`: `TranscriptBuilder`, `ToolSummary`, `Composer`, approval/question blocks) and `Highlighting/` (`CodeHighlighter`, tree-sitter grammars). Depends on PercolatorClient; third-party packages (MarkdownView, SwiftTreeSitter, grammars) are allowed in PercolatorUI only.
+- `packages/PercolatorUI` — design tokens and components iOS will reuse, including the agent surface (`Agent/`: `TranscriptBuilder`, `ToolSummary`, `Composer`, approval/question blocks) and `Highlighting/` (`CodeHighlighter`, tree-sitter grammars). Depends on PercolatorClient; third-party packages (MarkdownView, swift-markdown, SwiftTreeSitter, grammars) are allowed in PercolatorUI only.
 - `apps/mac` — the Mac app. Depends on Protocol, Client, UI; never Core.
 - Layering is one-way; Core and Client never depend on each other (Core's *tests* may use Client).
 

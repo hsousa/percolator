@@ -2,7 +2,8 @@ import MarkdownView
 import SwiftUI
 
 /// Assistant text. Streaming text goes through MarkdownView's incremental reader; finished text through plain
-/// `MarkdownView`. Full width with a readable maximum line length.
+/// `MarkdownView`, except top-level tables, which `MarkdownSegments` lifts out into a cheap `MarkdownTableView`.
+/// Full width with a readable maximum line length.
 public struct MarkdownBlock: View {
     let text: String
     let isStreaming: Bool
@@ -23,13 +24,38 @@ public struct MarkdownBlock: View {
                 .onAppear { source.text = text }
                 .onChange(of: text) { _, new in source.text = new }
             } else {
-                MarkdownView(text)
-                    .markdownCodeBlockStyle(HighlightedCodeBlockStyle(highlighter: HighlightedText.highlighter))
+                FinishedMarkdown(text: text)
             }
         }
         .frame(maxWidth: 720, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
         .onChange(of: isStreaming) { _, streaming in if !streaming { source.finishStreaming() } }
+    }
+}
+
+/// Equatable on its text, so the markdown is split and parsed again only when the text changes.
+private struct FinishedMarkdown: View, Equatable {
+    let text: String
+
+    var body: some View {
+        let segments = MarkdownSegments.split(text)
+        if segments.count == 1, case .markdown(let markdown) = segments[0] {
+            rendered(markdown)
+        } else {
+            // MarkdownView's spacing between top-level blocks.
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                ForEach(segments.indices, id: \.self) { index in
+                    switch segments[index] {
+                    case .markdown(let markdown): rendered(markdown)
+                    case .table(let table): MarkdownTableView(table: table)
+                    }
+                }
+            }
+        }
+    }
+
+    private func rendered(_ markdown: String) -> some View {
+        MarkdownView(markdown).markdownCodeBlockStyle(HighlightedCodeBlockStyle(highlighter: HighlightedText.highlighter))
     }
 }

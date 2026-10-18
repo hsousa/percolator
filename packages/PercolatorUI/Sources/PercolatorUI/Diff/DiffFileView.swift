@@ -89,7 +89,8 @@ public struct DiffFileView: View {
             return styled
         }
         guard !Task.isCancelled, let result else { return }
-        highlighted = (file.hash, result)
+        // Tagged with the hash the rows came from: if the file moved on meanwhile, `text(for:)` ignores this result.
+        highlighted = (hash, result)
     }
 
     nonisolated static func marker(_ kind: DiffHunkLine.Kind) -> String {

@@ -63,6 +63,10 @@ actor TerminalSupervisor: TerminalAttaching {
     var afterClosing: (@Sendable () async -> Void)?
     /// Runs when an agent's terminal exits on its own (see `recordExit`); never for a close, an archive or a shutdown.
     private var onAgentTerminalExit: (@Sendable (AgentID, TerminalID) async -> Void)?
+    /// Builds an agent terminal's command again when it is restored or restarted, so it never re-runs a stale binary path
+    /// or flags. Throwing refuses the relaunch (the agent isn't in its terminal any more, or claude can't be found).
+    typealias AgentCommandProvider = @Sendable (AgentID, Session, Project) async throws -> String
+    private var agentCommand: AgentCommandProvider?
 
     init(
         store: StateStore,
@@ -236,6 +240,10 @@ actor TerminalSupervisor: TerminalAttaching {
         onAgentTerminalExit = handler
     }
 
+    func setAgentCommandProvider(_ provider: AgentCommandProvider?) {
+        agentCommand = provider
+    }
+
     // MARK: Restart
 
     /// Starts a new shell for an exited terminal, keeping its id and scrollback. The preset is looked up again by name, so
@@ -256,6 +264,9 @@ actor TerminalSupervisor: TerminalAttaching {
                 throw ProtocolError(code: .invalidRequest, message: "No terminal preset named \(name) anymore")
             }
             info.command = match.command
+        }
+        if let agent = info.agentID, let agentCommand {
+            do { info.command = try await agentCommand(agent, session, project) } catch { throw Self.protocolError(error) }
         }
         let workspace = AgentSupervisor.workspace(of: session, in: project)
         var isDirectory: ObjCBool = false
@@ -534,7 +545,8 @@ extension TerminalSupervisor {
     }
 
     /// For every non-archived session's terminal: reload its scrollback, mark the restart, and start a new shell for the
-    /// ones that were `running` (same id, command and workspace, 80x24 until a client resizes). A terminal whose
+    /// ones that were `running` (same id, command and workspace, 80x24 until a client resizes; an agent's terminal gets its
+    /// command built again by the `AgentCommandProvider`, and none if that refuses). A terminal whose
     /// workspace is gone (a missing session's, say) or whose shell won't start becomes `exited(127)` with the reason in
     /// its scrollback. Exited terminals keep their scrollback and aren't respawned. Run it before clients can connect.
     func restoreAll() async {
@@ -593,6 +605,13 @@ extension TerminalSupervisor {
                         info.command = match.command
                     } else {
                         failure = "the terminal preset \(name) no longer exists"
+                    }
+                }
+                if failure == nil, let agent = info.agentID, let agentCommand {
+                    do {
+                        info.command = try await agentCommand(agent, session, project)
+                    } catch {
+                        failure = (error as? ProtocolError)?.message ?? "\(error)"
                     }
                 }
                 if failure == nil {

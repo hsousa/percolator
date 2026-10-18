@@ -139,6 +139,8 @@ public final class Daemon: Sendable {
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, paths: paths, hostID: hostID
         )
+        // Before any terminal is restored: an agent's TUI comes back with its command built again, and ends its hand-off on exit.
+        await manager.installTerminalHooks()
         let handler = RequestHandler(manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, hostID: hostID, daemonVersion: version)
         self.instanceLock = instanceLock
         self.registry = registry
@@ -162,7 +164,10 @@ public final class Daemon: Sendable {
         startConversationSweep()
         do {
             try await manager.reconcile()
+            // Hand-offs: mirrors first (a relaunched TUI may write at once), then the TUIs, then whatever didn't come back ends.
+            await manager.prepareHandoffs()
             await terminals.restoreAll()
+            await manager.resumeHandoffs()
             try await server.start()
         } catch {
             // A failed start must not leave restored shells running (or rerun preset commands on every retry) or the lock held.

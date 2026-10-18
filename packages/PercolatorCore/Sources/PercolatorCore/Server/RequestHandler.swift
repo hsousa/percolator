@@ -75,7 +75,7 @@ public struct RequestHandler: RequestHandling {
             case .terminalRestart(let params):
                 return .terminal(try await manager.restartTerminal(params))
             case .terminalClose(let target):
-                try await terminals.close(target.terminalID)
+                try await manager.closeTerminal(target.terminalID)
                 return .accepted
             case .terminalResize(let params):
                 try await terminals.resize(params.terminalID, cols: params.cols, rows: params.rows)
@@ -91,7 +91,11 @@ public struct RequestHandler: RequestHandling {
             case .diffFile(let params):
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
                 return .diffFile(try await diffs.file(params.sessionID, path: params.path))
-            case .agentOpenInTerminal, .agentReturnToRendered, .projectSetTint:
+            case .agentOpenInTerminal(let params):
+                return .terminal(try await manager.openAgentInTerminal(params))
+            case .agentReturnToRendered(let target):
+                return .session(try await manager.returnAgentToRendered(target))
+            case .projectSetTint:
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not implemented yet"))
             }
         } catch let error as ProtocolError {

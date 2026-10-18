@@ -218,6 +218,11 @@ actor AgentSupervisor {
         await tail.start()
     }
 
+    /// Whether the agent's transcript is mirrored (or a `startMirroring` for it is under way).
+    func isMirroring(_ agentID: AgentID) -> Bool {
+        tails[agentID] != nil || mirrorRequests[agentID] != nil
+    }
+
     func stopMirroring(_ agentID: AgentID) async {
         mirrorRequests[agentID] = nil
         await tails.removeValue(forKey: agentID)?.stop()

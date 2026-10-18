@@ -246,4 +246,12 @@ public final class DaemonStore {
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
         return project
     }
+
+    /// Sets the project's own tint (`#RRGGBB`), or nil to go back to the default.
+    @discardableResult
+    public func setProjectTint(_ id: ProjectID, tint: String?) async throws -> Project {
+        guard case .project(let project) = try await send(.projectSetTint(SetTintParams(projectID: id, tint: tint))) else { throw ClientError.unexpectedResponse }
+        if projects.contains(where: { $0.id == project.id }) { upsert(project) }
+        return project
+    }
 }

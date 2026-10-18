@@ -200,6 +200,36 @@ private func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = fa
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aTranscriptCreatedBeforeTheHandoffIsNeverAdopted() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        let info = try await handOff(f, idle.agent)
+        // A conversation started by hand before the TUI, written to while it ran.
+        let other = f.transcriptURL(for: UUID().uuidString.lowercased())
+        try "{}\n".write(to: other, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.creationDate: info.createdAt.addingTimeInterval(-60)], ofItemAtPath: other.path)
+
+        let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
+        #expect(returned.agents[0].claudeSessionID == idle.claudeID)
+        #expect(returned.agents[0].previousClaudeSessionIDs.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func twoNewTranscriptsAreAmbiguousAndKeepTheCurrentConversation() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        _ = try await handOff(f, idle.agent)
+        // A `/clear` in the TUI and a `claude` run by hand in the same folder: no telling which is the agent's.
+        for _ in 0 ..< 2 { try "{}\n".write(to: f.transcriptURL(for: UUID().uuidString.lowercased()), atomically: true, encoding: .utf8) }
+
+        let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
+        #expect(returned.agents[0].claudeSessionID == idle.claudeID)
+        #expect(returned.agents[0].previousClaudeSessionIDs.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func resumeHandoffsRestartsTheMirrorOfALiveTerminalAndFinishesAnOrphan() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

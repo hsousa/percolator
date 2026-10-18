@@ -125,19 +125,20 @@ enum ClaudeTranscripts {
         return folders.map { $0.appending(path: fileName) }.first { fileManager.fileExists(atPath: $0.path) }
     }
 
-    /// The id of the newest transcript in the workspace's folder modified at or after `since` that isn't in `excluding`:
-    /// what a `/clear` or a fork inside the TUI leaves behind. nil when there is none.
-    static func newest(in workspace: URL, environment: [String: String], since: Date, excluding: Set<String>) -> String? {
+    /// The ids of the transcripts in the workspace's folder that were created (not merely written) at or after `since` and
+    /// aren't in `excluding`: what a `/clear` or a fork inside the TUI leaves behind, but also any `claude` run by hand there
+    /// meanwhile. A transcript created earlier and written since (another conversation resumed) is never one.
+    static func created(in workspace: URL, environment: [String: String], since: Date, excluding: Set<String>) -> [String] {
         let folder = configDirectory(environment: environment).appending(path: "projects", directoryHint: .isDirectory)
             .appending(path: folderName(forWorkspace: workspace), directoryHint: .isDirectory)
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return files.compactMap { url -> (id: String, date: Date)? in
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        return files.compactMap { url -> String? in
             guard url.pathExtension == "jsonl" else { return nil }
             let id = url.deletingPathExtension().lastPathComponent
             guard ClaudeLaunch.isValidSessionID(id), !excluding.contains(id),
-                  let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  let date = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate,
                   date >= since else { return nil }
-            return (id, date)
-        }.max { $0.date < $1.date }?.id
+            return id
+        }
     }
 }

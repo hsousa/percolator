@@ -228,8 +228,9 @@ actor AgentSupervisor {
         await tails.removeValue(forKey: agentID)?.stop()
     }
 
-    /// After a TUI session: a transcript Claude started in the workspace's folder since `since` (a `/clear` or a fork
-    /// inside the TUI) that no agent knows yet, or nil.
+    /// After a TUI session: the one transcript created in the workspace's folder since `since` (a `/clear` or a fork inside
+    /// the TUI) that no agent knows yet. nil when there is none, or more than one (a `claude` run by hand there too): the
+    /// agent then keeps its conversation rather than adopting someone else's.
     func newerTranscriptID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
         let config = await configs.config(for: project)
         let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
@@ -240,9 +241,14 @@ actor AgentSupervisor {
                 if let id = other.claudeSessionID { known.insert(id) }
             }
         }
-        return ClaudeTranscripts.newest(
+        let candidates = ClaudeTranscripts.created(
             in: Self.workspace(of: session, in: project), environment: agentEnvironment, since: since, excluding: known
         )
+        guard candidates.count <= 1 else {
+            Self.logger.notice("\(candidates.count) new transcripts after \(agent.id, privacy: .public)'s hand-off; keeping its conversation")
+            return nil
+        }
+        return candidates.first
     }
 
     /// Drops the agent's conversation and ends its followers' streams (they resubscribe and rebuild from the transcript the

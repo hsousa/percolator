@@ -129,7 +129,7 @@ import PercolatorProtocol
         #expect(collected.json.isEmpty)
     }
 
-    @Test func theNewestUnknownTranscriptSinceADateIsFound() throws {
+    @Test func onlyUnknownTranscriptsCreatedSinceADateAreCandidates() throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let workspace = temp.url.appending(path: "ws", directoryHint: .isDirectory)
@@ -139,12 +139,14 @@ import PercolatorProtocol
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let old = UUID().uuidString.lowercased(), known = UUID().uuidString.lowercased(), fresh = UUID().uuidString.lowercased()
         for id in [old, known, fresh] { try "{}\n".write(to: folder.appending(path: "\(id).jsonl"), atomically: true, encoding: .utf8) }
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: folder.appending(path: "\(old).jsonl").path)
+        // Created long ago but written just now (another agent's conversation, or a hand-run `claude`, resumed): not one.
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: folder.appending(path: "\(old).jsonl").path)
 
         let since = Date(timeIntervalSinceNow: -60)
-        #expect(ClaudeTranscripts.newest(in: workspace, environment: environment, since: since, excluding: [known]) == fresh)
-        #expect(ClaudeTranscripts.newest(in: workspace, environment: environment, since: since, excluding: [known, fresh]) == nil)
-        #expect(ClaudeTranscripts.newest(in: workspace, environment: environment, since: Date(timeIntervalSinceNow: 60), excluding: []) == nil)
+        #expect(ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: [known]) == [fresh])
+        #expect(ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: [known, fresh]).isEmpty)
+        #expect(ClaudeTranscripts.created(in: workspace, environment: environment, since: Date(timeIntervalSinceNow: 60), excluding: []).isEmpty)
+        #expect(Set(ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: [])) == [known, fresh])
     }
 }
 

@@ -9,7 +9,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// Hash (see `ProjectTrustStatus.hash`) of the repo-committed commands the person has approved; nil when none are.
     /// Trust holds only while the repo's current commands still hash to this.
     public var trustedConfigHash: String?
-    /// The person's chosen tint (`#RRGGBB`); nil falls back to the config's `appearance.tint`, then Percolator crimson.
+    /// The person's chosen tint (`#RRGGBB`); nil means Percolator crimson (config `appearance.tint` is reserved and unread).
     public var tint: String?
 
     public init(id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil) {

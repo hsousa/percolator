@@ -268,7 +268,7 @@ public struct OpenInTerminalParams: Codable, Hashable, Sendable {
     }
 }
 
-/// `project.setTint`: `tint` is `#RRGGBB`, or nil to go back to the config default.
+/// `project.setTint`: `tint` is `#RRGGBB`, or nil to go back to the default (Percolator crimson).
 public struct SetTintParams: Codable, Hashable, Sendable {
     public var projectID: ProjectID
     public var tint: String?

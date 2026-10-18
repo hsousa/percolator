@@ -26,6 +26,23 @@ final class WorkspaceUITests: PercolatorUITestCase {
         waitUntilGone("tab-diff")
     }
 
+    /// Nothing opens an agent tab again yet, so closing it asks first; Cancel keeps it.
+    @MainActor func testClosingTheAgentTabAsksFirst() async throws {
+        let seed = try await launchAndSelectMain()
+        let tab = "tab-agent:\(seed.sessions[0].agents[0].id)"
+        XCTAssertTrue(element(tab).waitForExistence(timeout: 10))
+        element("tab-close-agent:\(seed.sessions[0].agents[0].id)").click()
+        XCTAssertTrue(element("tab-close-cancel").waitForExistence(timeout: 5))
+        element("tab-close-cancel").click()
+        waitUntilGone("tab-close-cancel")
+        XCTAssertTrue(element(tab).exists)
+
+        element("tab-close-agent:\(seed.sessions[0].agents[0].id)").click()
+        XCTAssertTrue(element("tab-close-confirm").waitForExistence(timeout: 5))
+        element("tab-close-confirm").click()
+        waitUntilGone(tab)
+    }
+
     @MainActor func testANewTerminalOpensABottomTabAndTheShortcutTogglesThePanel() async throws {
         _ = try await launchAndSelectMain()
         XCTAssertFalse(element("bottom-panel").exists) // no terminals: collapsed by default

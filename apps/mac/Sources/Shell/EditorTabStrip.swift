@@ -25,7 +25,7 @@ struct EditorTabStrip: View {
                         surface: surface, presentation: TabPresentation(surface: surface, session: session),
                         isSelected: surface == selected, style: style,
                         select: { scene.state.select(surface, in: session) },
-                        close: { Task { await actions.close(surface, in: session) } }
+                        close: { requestClose(surface) }
                     )
                 }
                 .reorderable()
@@ -43,6 +43,15 @@ struct EditorTabStrip: View {
     }
 
     private var actions: WorkspaceActions { WorkspaceActions(store: app.store, scene: scene) }
+
+    /// Closes at once, or asks first (the window's alert) when closing would lose an agent's tab or end a hand-off.
+    private func requestClose(_ surface: Surface) {
+        if let confirmation = TabCloseConfirmation(closing: surface, in: session) {
+            scene.closeConfirmation = confirmation
+        } else {
+            Task { await actions.close(surface, in: session) }
+        }
+    }
 }
 
 private struct TabItem: View {

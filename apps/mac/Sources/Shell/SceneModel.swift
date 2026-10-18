@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 
 /// One window's state: its selection, tab selections and filter (restored on relaunch), plus transient UI state.
 @MainActor @Observable
@@ -14,6 +15,8 @@ final class SceneModel {
     var handoffConfirmation: AgentID?
     /// "Return to Rendered" was pressed: asks before ending the Claude session running in the terminal.
     var returnConfirmation: AgentID?
+    /// A tab close that asks first (`TabCloseConfirmation`): an agent tab, or a hand-off's terminal.
+    var closeConfirmation: TabCloseConfirmation?
     var newSessionProject: ProjectID?
     /// The project whose tint popover is open.
     var tintProject: ProjectID?

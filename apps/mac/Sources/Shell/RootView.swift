@@ -1,5 +1,6 @@
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 
 struct RootView: View {
@@ -46,6 +47,22 @@ struct RootView: View {
         } message: {
             Text("The agent is working. Handing off ends its turn; the conversation continues in the terminal.")
         }
+        .alert(
+            Text(scene.closeConfirmation?.title ?? ""), isPresented: closeBinding, presenting: scene.closeConfirmation
+        ) { confirmation in
+            Button(confirmation.confirmLabel, role: .destructive) {
+                scene.closeConfirmation = nil
+                // Looked up again: the tab strip's copy of the session may be stale by now.
+                guard let session = app.store.session(confirmation.sessionID) else { return }
+                let actions = WorkspaceActions(store: app.store, scene: scene)
+                Task { await actions.close(confirmation.surface, in: session) }
+            }
+            .accessibilityIdentifier("tab-close-confirm")
+            Button("Cancel", role: .cancel) { scene.closeConfirmation = nil }
+                .accessibilityIdentifier("tab-close-cancel")
+        } message: { confirmation in
+            Text(confirmation.message)
+        }
         .alert("Return to the rendered view?", isPresented: returnBinding) {
             Button("Return") {
                 guard let agent = scene.returnConfirmation else { return }
@@ -62,6 +79,10 @@ struct RootView: View {
 
     private var handoffBinding: Binding<Bool> {
         Binding(get: { scene.handoffConfirmation != nil }, set: { if !$0 { scene.handoffConfirmation = nil } })
+    }
+
+    private var closeBinding: Binding<Bool> {
+        Binding(get: { scene.closeConfirmation != nil }, set: { if !$0 { scene.closeConfirmation = nil } })
     }
 
     private var returnBinding: Binding<Bool> {

@@ -12,8 +12,10 @@ public struct TranscriptView: View {
     let loadOlder: (@MainActor @Sendable () async -> Bool)?
     /// Changes each time the person sends a prompt from this surface: the transcript re-pins and scrolls to the bottom.
     let followRequest: Int
-    @State private var pin = TranscriptPin()
-    @State private var phase: ScrollPhase = .idle
+    /// Updated on every scroll frame, so it lives in a reference the body never reads: writing it must not re-evaluate
+    /// the transcript (and every visible row's markdown) per frame. Only `showsJumpToLatest` invalidates the body.
+    @State private var scroll = ScrollTracking()
+    @State private var showsJumpToLatest = false
 
     public init(
         rows: [TranscriptRow], isTurnActive: Bool, retry: (() -> Void)?,
@@ -39,7 +41,7 @@ public struct TranscriptView: View {
                             // Nothing prepended (failure, stale page, cancellation): leave the scroll position alone.
                             let anchor = rows.first?.id
                             // The person is reading back: rows landing above must not drag the view to the bottom.
-                            pin.release()
+                            update { $0.release() }
                             Task {
                                 if await loadOlder(), let anchor { proxy.scrollTo(anchor, anchor: .top) }
                             }
@@ -56,8 +58,8 @@ public struct TranscriptView: View {
             }
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onScrollPhaseChange { _, new in
-                phase = new
-                pin.userScrolling = new == .tracking || new == .interacting || new == .decelerating
+                scroll.phase = new
+                scroll.pin.userScrolling = new == .tracking || new == .interacting || new == .decelerating
             }
             .onScrollGeometryChange(for: TranscriptPin.Geometry.self) { geometry in
                 TranscriptPin.Geometry(
@@ -65,7 +67,7 @@ public struct TranscriptView: View {
                 )
             } action: { _, geometry in
                 // An animated scroll (Jump to latest) is already on its way down; following would cut it short.
-                if pin.observe(geometry), phase != .animating { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                if update({ $0.observe(geometry) }), scroll.phase != .animating { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }
             .onChange(of: isTurnActive) { _, active in
                 // A new turn re-pins: the person just sent something and wants to watch the answer.
@@ -77,9 +79,9 @@ public struct TranscriptView: View {
                 if id != nil { follow(proxy) }
             }
             .overlay(alignment: .bottom) {
-                if !pin.isPinned {
+                if showsJumpToLatest {
                     JumpToLatestPill {
-                        pin.repin()
+                        update { $0.repin() }
                         withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
                     }
                     .padding(.bottom, Spacing.m)
@@ -96,9 +98,24 @@ public struct TranscriptView: View {
     }
 
     private func follow(_ proxy: ScrollViewProxy) {
-        pin.repin()
+        update { $0.repin() }
         proxy.scrollTo(Self.bottomID, anchor: .bottom)
     }
+
+    /// Changes the pin, then mirrors only what the body shows (the Jump to latest pill), and only when it changes.
+    @discardableResult
+    private func update<Result>(_ change: (inout TranscriptPin) -> Result) -> Result {
+        let result = change(&scroll.pin)
+        if showsJumpToLatest == scroll.pin.isPinned { showsJumpToLatest = !scroll.pin.isPinned }
+        return result
+    }
+}
+
+/// The transcript's per-frame scroll bookkeeping. Deliberately not `@Observable`: see `TranscriptView.scroll`.
+@MainActor
+private final class ScrollTracking {
+    var pin = TranscriptPin()
+    var phase: ScrollPhase = .idle
 }
 
 struct TranscriptRowView: View {

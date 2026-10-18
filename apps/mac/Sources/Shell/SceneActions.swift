@@ -24,6 +24,11 @@ struct SceneActions {
         Task { await workspace.openTerminal(in: session) }
     }
 
+    func openAgentInTerminal() {
+        guard let session = current, let agent = session.agents.first else { return }
+        Task { await workspace.openAgentInTerminal(agent.id, in: session) }
+    }
+
     func toggleBottom() {
         guard let session = current else { return }
         let collapsed = !session.effectiveLayout.bottomCollapsed

@@ -9,9 +9,13 @@ public struct AgentActivity: Equatable, Sendable {
     /// Why the last turn ended abnormally (crash, launch failure, daemon restart); nil after a normal turn.
     public var lastExit: AgentExit?
 
-    public init(isTurnActive: Bool = false, lastExit: AgentExit? = nil) {
+    /// Where the conversation runs: rendered here, or handed off to a terminal (this view then follows it read-only).
+    public var mode: AgentMode
+
+    public init(isTurnActive: Bool = false, lastExit: AgentExit? = nil, mode: AgentMode = .rendered) {
         self.isTurnActive = isTurnActive
         self.lastExit = lastExit
+        self.mode = mode
     }
 
     /// The activity of `agent` in `session` (one agent per session in v1, so the session's status is the agent's).
@@ -20,7 +24,7 @@ public struct AgentActivity: Equatable, Sendable {
             self.init()
             return
         }
-        self.init(isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit)
+        self.init(isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit, mode: agent.mode)
     }
 }
 

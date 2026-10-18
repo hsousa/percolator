@@ -10,6 +10,10 @@ final class SceneModel {
     let id = UUID()
     var state = ClientSceneState()
     var errorMessage: String?
+    /// A hand-off was refused because the agent is working: asks whether to interrupt it.
+    var handoffConfirmation: AgentID?
+    /// "Return to Rendered" was pressed: asks before ending the Claude session running in the terminal.
+    var returnConfirmation: AgentID?
     var newSessionProject: ProjectID?
 
     struct TrustReview: Identifiable {

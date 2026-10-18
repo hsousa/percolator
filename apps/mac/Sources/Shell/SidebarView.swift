@@ -124,6 +124,12 @@ struct SidebarView: View {
     private func rowMenu(_ row: SidebarModel.Row, store: DaemonStore) -> some View {
         if let session = store.session(row.id), !row.isArchived {
             Button("New Session…") { scene.newSessionProject = session.projectID }
+            if let agent = session.agents.first {
+                Button("Open Agent in Terminal") {
+                    let actions = WorkspaceActions(store: store, scene: scene)
+                    Task { await actions.openAgentInTerminal(agent.id, in: session) }
+                }
+            }
             if case let .worktree(path, _, _, _) = session.workspace {
                 Button("Reveal Worktree in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])

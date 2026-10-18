@@ -32,6 +32,40 @@ struct RootView: View {
         } message: {
             Text(scene.errorMessage ?? "")
         }
+        .alert("Stop the running turn?", isPresented: handoffBinding) {
+            Button("Open in Terminal", role: .destructive) {
+                guard let agent = scene.handoffConfirmation,
+                      let session = app.store.sessions.first(where: { $0.agents.contains { $0.id == agent } })
+                else { return }
+                scene.handoffConfirmation = nil
+                let actions = WorkspaceActions(store: app.store, scene: scene)
+                Task { await actions.openAgentInTerminal(agent, interrupt: true, in: session) }
+            }
+            .accessibilityIdentifier("handoff-confirm")
+            Button("Cancel", role: .cancel) { scene.handoffConfirmation = nil }
+        } message: {
+            Text("The agent is working. Handing off ends its turn; the conversation continues in the terminal.")
+        }
+        .alert("Return to the rendered view?", isPresented: returnBinding) {
+            Button("Return") {
+                guard let agent = scene.returnConfirmation else { return }
+                scene.returnConfirmation = nil
+                let actions = WorkspaceActions(store: app.store, scene: scene)
+                Task { await actions.returnToRendered(agent) }
+            }
+            .accessibilityIdentifier("return-confirm")
+            Button("Cancel", role: .cancel) { scene.returnConfirmation = nil }
+        } message: {
+            Text("This ends the Claude session running in the terminal.")
+        }
+    }
+
+    private var handoffBinding: Binding<Bool> {
+        Binding(get: { scene.handoffConfirmation != nil }, set: { if !$0 { scene.handoffConfirmation = nil } })
+    }
+
+    private var returnBinding: Binding<Bool> {
+        Binding(get: { scene.returnConfirmation != nil }, set: { if !$0 { scene.returnConfirmation = nil } })
     }
 
     private var errorBinding: Binding<Bool> {

@@ -26,4 +26,9 @@ import Testing
         #expect(!PendingShortcuts.shouldResignComposerFocus(previousFirst: "a", currentFirst: nil))
         #expect(!PendingShortcuts.shouldResignComposerFocus(previousFirst: String?.none, currentFirst: nil))
     }
+
+    @Test func aDisabledComposerNeverSends() {
+        #expect(!ComposerState.canSend(text: "hi", isSending: false, isDisabled: true))
+        #expect(ComposerState.canSend(text: "hi", isSending: false, isDisabled: false))
+    }
 }

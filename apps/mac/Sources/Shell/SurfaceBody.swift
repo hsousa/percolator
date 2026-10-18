@@ -18,7 +18,7 @@ struct SurfaceBody: View {
                 description: Text("Press ⌘D for the diff or ⌘T for a terminal.")
             )
         case .agent(let id)?:
-            AgentTab(agentID: id, activity: AgentActivity(agent: id, in: session)).id(id)
+            AgentTab(agentID: id, activity: AgentActivity(agent: id, in: session), scene: scene).id(id)
         case .diff?:
             DiffTab(sessionID: session.id).id(session.id)
         case .terminal(let id)?:
@@ -47,13 +47,16 @@ private struct AgentTab: View {
     @Environment(AppModel.self) private var app
     let agentID: AgentID
     let activity: AgentActivity
+    let scene: SceneModel
     @State private var session: AgentSession?
 
     var body: some View {
         // A stable container: the lifecycle modifiers must sit on a view that exists while `session` is still nil.
         ZStack {
             Color.clear
-            if let session { AgentSurfaceView(session: session, activity: activity) }
+            if let session {
+                AgentSurfaceView(session: session, activity: activity, onReturn: { scene.returnConfirmation = agentID })
+            }
         }
         .onAppear {
             guard session == nil else { return }

@@ -27,4 +27,44 @@ import PercolatorProtocol
         #expect(link.requests == [.sessionMarkSeen(SessionTarget(sessionID: session.id))])
         await store.stop()
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func openAgentInTerminalAndReturnSendTheRequestsAndReturnTheDaemonsAnswers() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let agent = session.agents[0].id
+        let info = TerminalInfo(id: TerminalID(host: Fixtures.host, local: "t"), name: "Claude", command: "exec claude", cwd: "/w", createdAt: Date(timeIntervalSince1970: 0), agentID: agent)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session])) { request in
+            switch request {
+            case .agentOpenInTerminal(let params) where params.agentID == agent && params.interrupt && params.cols == 100: .terminal(info)
+            case .agentReturnToRendered(let target) where target.agentID == agent: .session(session)
+            default: .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
+            }
+        }
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+
+        #expect(try await store.openAgentInTerminal(agent, interrupt: true, cols: 100, rows: 30) == info)
+        #expect(try await store.returnAgentToRendered(agent) == session)
+        await store.stop()
+    }
+
+    @Test func aTurnActiveRefusalComesThroughAsAProtocolError() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session])) { _ in
+            .failure(ProtocolError(code: .turnActive, message: "working"))
+        }
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        let error = await #expect(throws: ProtocolError.self) { try await store.openAgentInTerminal(session.agents[0].id, interrupt: false) }
+        #expect(error?.code == .turnActive)
+        await store.stop()
+    }
 }

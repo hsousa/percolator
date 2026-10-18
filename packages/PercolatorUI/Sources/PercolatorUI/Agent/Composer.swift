@@ -3,8 +3,8 @@ import PercolatorProtocol
 import SwiftUI
 
 enum ComposerState {
-    static func canSend(text: String, isSending: Bool) -> Bool {
-        !isSending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    static func canSend(text: String, isSending: Bool, isDisabled: Bool = false) -> Bool {
+        !isDisabled && !isSending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
@@ -15,6 +15,8 @@ struct Composer: View {
     /// From the daemon (`AgentActivity`): Interrupt replaces Send while a turn runs.
     let isTurnActive: Bool
     let focus: FocusState<Bool>.Binding
+    /// The conversation runs in a terminal: nothing can be sent from here.
+    var isDisabled = false
     @State private var text = ""
     @State private var isSending = false
 
@@ -31,11 +33,12 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: Spacing.m) {
                 TextField(text: $text, axis: .vertical) {
-                    Text("Message the agent", bundle: .module)
+                    if isDisabled { Text("The conversation is open in a terminal", bundle: .module) } else { Text("Message the agent", bundle: .module) }
                 }
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .onSubmit(send)
+                .disabled(isDisabled)
                 .focused(focus)
                 .accessibilityIdentifier("composer-field")
                 if isTurnActive {
@@ -52,7 +55,7 @@ struct Composer: View {
                         Label { Text("Send", bundle: .module) } icon: { Image(systemName: "arrow.up.circle.fill") }
                     }
                     .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2)
-                    .disabled(!ComposerState.canSend(text: text, isSending: isSending))
+                    .disabled(!ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled))
                     .accessibilityIdentifier("composer-send")
                 }
             }
@@ -70,7 +73,7 @@ struct Composer: View {
     }
 
     private func send() {
-        guard ComposerState.canSend(text: text, isSending: isSending) else { return }
+        guard ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled) else { return }
         let prompt = text
         isSending = true
         Task {

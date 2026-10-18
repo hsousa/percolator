@@ -7,16 +7,19 @@ import SwiftUI
 public struct AgentSurfaceView: View {
     let session: AgentSession
     let activity: AgentActivity
+    let onReturn: (() -> Void)?
     @FocusState private var composerFocused: Bool
 
-    public init(session: AgentSession, activity: AgentActivity) {
+    public init(session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil) {
         self.session = session
         self.activity = activity
+        self.onReturn = onReturn
     }
 
     public var body: some View {
         let conversation = session.conversation
         VStack(spacing: 0) {
+            if activity.mode == .terminal { HandoffBanner(onReturn: onReturn) }
             TranscriptView(
                 rows: TranscriptBuilder.rows(from: conversation, activity: activity),
                 isTurnActive: activity.isTurnActive,
@@ -37,7 +40,7 @@ public struct AgentSurfaceView: View {
                 }
                 .padding(.horizontal, Spacing.xxl)
             }
-            Composer(session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused)
+            Composer(session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal)
         }
         .onChange(of: conversation.pendingRequests.first?.id) { old, new in
             // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.

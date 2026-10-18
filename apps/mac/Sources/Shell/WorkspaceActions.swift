@@ -19,6 +19,29 @@ struct WorkspaceActions {
         }
     }
 
+    /// Moves the agent into a terminal tab. A running turn asks first (`scene.handoffConfirmation`); confirming calls
+    /// this again with `interrupt`. Other refusals (`sessionBusy`, ...) end in the window's alert.
+    func openAgentInTerminal(_ agent: AgentID, interrupt: Bool = false, in session: Session) async {
+        do {
+            let info = try await store.openAgentInTerminal(agent, interrupt: interrupt)
+            // The daemon adds the terminal's tab to the bottom region but does not un-collapse it: reveal the panel.
+            let updated = try await store.applyLayout(.setCollapsed(.bottom, false), to: session.id)
+            scene.state.select(.terminal(info.id), in: updated)
+        } catch let error as ProtocolError where error.code == .turnActive {
+            scene.handoffConfirmation = agent
+        } catch {
+            scene.errorMessage = UserMessage.text(for: error)
+        }
+    }
+
+    func returnToRendered(_ agent: AgentID) async {
+        do {
+            _ = try await store.returnAgentToRendered(agent)
+        } catch {
+            scene.errorMessage = UserMessage.text(for: error)
+        }
+    }
+
     func openDiff(in session: Session) async {
         await apply(.openTab(.diff, in: .main, at: nil), to: session, selecting: .diff)
     }

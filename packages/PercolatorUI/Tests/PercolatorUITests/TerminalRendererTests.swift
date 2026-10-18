@@ -67,6 +67,36 @@ import AppKit
         #expect(sizes == ["90x30"])
     }
 
+    /// SwiftTerm answers terminal queries (DA1, DECRQM, XTVERSION) through `send`. Live output gets its answers; replayed
+    /// scrollback must not, or the shell running today reads them as typed input (#100).
+    @Test func liveQueriesAreAnsweredButReplayedOnesAreNot() async throws {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        var input: [String] = []
+        renderer.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
+        let queries = Data("\u{1B}[c\u{1B}[>0q\u{1B}[?2026$p".utf8)
+
+        renderer.feedReplay(queries)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(input.isEmpty)
+
+        renderer.feed(queries)
+        for _ in 0 ..< 50 where input.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        let answers = input.joined()
+        #expect(answers.contains("\u{1B}[?65;"))
+        #expect(answers.contains("SwiftTerm"))
+        #expect(answers.contains("2026;"))
+    }
+
+    /// A replay that turns mouse reporting on and asks for status, cursor and window-size reports sends nothing.
+    @Test func replayedBytesSendNothingEvenWithMouseReportingOn() async throws {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        var input: [String] = []
+        renderer.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
+        renderer.feedReplay(Data("\u{1B}[?1003h\u{1B}[?1006h\u{1B}[5n\u{1B}[6n\u{1B}[14t\u{1B}[16t".utf8))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(input.isEmpty)
+    }
+
     @Test func aTerminalProgramGetsNoClipboard() {
         let renderer = SwiftTermRenderer(frame: .zero)
         let before = NSPasteboard.general.changeCount
@@ -74,6 +104,50 @@ import AppKit
         #expect(NSPasteboard.general.changeCount == before)
         #expect(renderer.clipboardRead(source: renderer) == nil)
         #expect(renderer.kittyClipboardCapabilities(source: renderer).isEmpty)
+    }
+}
+#endif
+
+#if os(macOS)
+import PercolatorProtocol
+import SwiftTerm
+
+/// The daemon's mode reset (written before a restored or restarted program) against SwiftTerm's own terminal: whatever a
+/// dead TUI left on in the replayed scrollback is off afterwards, so the new shell gets plain keys and no mouse reports.
+@Suite struct TerminalModeResetTests {
+    private final class Host: TerminalDelegate {
+        var sent: [UInt8] = []
+        func send(source: Terminal, data: ArraySlice<UInt8>) { sent.append(contentsOf: data) }
+    }
+
+    private func feed(_ terminal: Terminal, _ text: String) {
+        terminal.terminalLock.withLock { terminal.feed(text: text) }
+    }
+
+    @Test func turnsOffWhatADeadTUILeftOn() {
+        let host = Host()
+        let terminal = Terminal(delegate: host, options: TerminalOptions(cols: 80, rows: 24))
+        // What `claude` had turned on when the daemon restarted under it (from a real scrollback file).
+        feed(terminal, "$ claude\r\n\u{1B}[?1049h\u{1B}[?1004h\u{1B}[?2004h\u{1B}[?1h\u{1B}=\u{1B}[?25l\u{1B}[<u\u{1B}[>5u\u{1B}[>4;2m"
+            + "\u{1B}[?1000h\u{1B}[?1002h\u{1B}[?1003h\u{1B}[?1006h\u{1B}[3;5Hclaude screen")
+        #expect(terminal.isCurrentBufferAlternate)
+        #expect(terminal.mouseMode != .off)
+        #expect(!terminal.keyboardEnhancementFlags.isEmpty)
+        #expect(terminal.bracketedPasteMode)
+        #expect(terminal.applicationCursor)
+
+        host.sent = [] // SwiftTerm reports focus as soon as 1004 turns on.
+        feed(terminal, TerminalModeReset.sequence + "\r\n[restored]\r\n% ")
+        #expect(!terminal.isCurrentBufferAlternate)
+        #expect(terminal.mouseMode == .off)
+        #expect(terminal.keyboardEnhancementFlags.isEmpty)
+        #expect(!terminal.bracketedPasteMode)
+        #expect(!terminal.applicationCursor)
+        // The normal screen keeps what was there before the TUI, and the reset itself asks nothing.
+        let screen = terminal.terminalLock.withLock { (0 ..< 4).map { terminal.getLine(row: $0)?.translateToString(trimRight: true) ?? "" } }
+        #expect(screen.contains("$ claude"))
+        #expect(screen.contains("[restored]"))
+        #expect(host.sent.isEmpty)
     }
 }
 #endif

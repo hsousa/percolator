@@ -195,3 +195,23 @@ public struct TerminalData: Sendable, Equatable {
         self.init(streamID: streamID, offset: offset, bytes: Data(payload[(start + Self.headerLength)...]))
     }
 }
+
+/// What the daemon writes into a terminal's stream before a new program starts on top of an old one's output (a restore
+/// after a daemon restart, a restart). A program that died without cleaning up (killed, or still running when the daemon
+/// stopped) leaves its modes in the scrollback: replayed, they would hold the new shell in the alternate screen, keep
+/// mouse tracking on (every mouse move then reaches the prompt as `35;col;rowM`) and keep the kitty keyboard protocol
+/// encoding keys the shell can't read. This turns them back off for any renderer replaying the stream. The alternate
+/// screen is left with 1047, not 1049: 1049 also restores a saved cursor, which here would be stale.
+public enum TerminalModeReset {
+    public static let sequence = [
+        "\u{1B}[?1047l", // normal screen
+        "\u{1B}[?9l", "\u{1B}[?1000l", "\u{1B}[?1001l", "\u{1B}[?1002l", "\u{1B}[?1003l", // mouse tracking
+        "\u{1B}[?1005l", "\u{1B}[?1006l", "\u{1B}[?1015l", "\u{1B}[?1016l", // mouse encodings
+        "\u{1B}[?1004l", // focus reports
+        "\u{1B}[?2004l", // bracketed paste
+        "\u{1B}[?2026l", // synchronized output
+        "\u{1B}[<99u", "\u{1B}[=0;1u", // kitty keyboard: pop the whole stack, no flags
+        "\u{1B}[>4m", // modifyOtherKeys
+        "\u{1B}[!p", // DECSTR: cursor shown, cursor keys and keypad normal, attributes and margins reset
+    ].joined()
+}

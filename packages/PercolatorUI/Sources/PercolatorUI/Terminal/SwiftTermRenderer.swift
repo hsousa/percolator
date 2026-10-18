@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import SwiftTerm
+import Synchronization
 
 /// SwiftTerm's view behind `TerminalRenderer`. The daemon owns the PTY: this only paints bytes and reports keystrokes
 /// and its size.
@@ -10,6 +11,9 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     var onResize: ((_ cols: Int, _ rows: Int) -> Void)?
     private var sizeFilter = TerminalSizeFilter()
     private var bellLimiter = TerminalBell()
+    /// True while replayed scrollback is being parsed: SwiftTerm's answers to the queries in it are dropped. Read from
+    /// SwiftTerm's nonisolated `send(source: Terminal, …)`, which the parse calls synchronously.
+    private let replaying = Mutex(false)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -48,6 +52,22 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
 
     func feed(_ bytes: Data) {
         feed(byteArray: ArraySlice(bytes))
+    }
+
+    /// Paints history without answering it. The scrollback holds every query a program ever sent (DA1, DECRQM, XTVERSION,
+    /// window size, kitty graphics): answered again on each replay, the answers would reach whatever runs now (a shell
+    /// prompt) as typed input. The parse is synchronous, so every answer it produces is sent while the flag is up.
+    func feedReplay(_ bytes: Data) {
+        replaying.withLock { $0 = true }
+        defer { replaying.withLock { $0 = false } }
+        feed(byteArray: ArraySlice(bytes))
+    }
+
+    /// Every byte SwiftTerm's terminal sends to the program (query answers, mouse and focus reports) passes here before it
+    /// is posted to the main queue; nothing passes while replaying.
+    nonisolated override func send(source: Terminal, data: ArraySlice<UInt8>) {
+        guard !replaying.withLock({ $0 }) else { return }
+        super.send(source: source, data: data)
     }
 
     // MARK: Accessibility

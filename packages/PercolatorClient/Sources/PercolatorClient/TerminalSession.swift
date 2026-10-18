@@ -38,7 +38,15 @@ extension DaemonClient: TerminalSource {
 @MainActor
 public protocol TerminalOutputSink: AnyObject {
     func reset()
+    /// Live output: the program is running now, so a renderer answers its queries (device attributes, mode reports).
     func feed(_ bytes: Data)
+    /// Scrollback the daemon replays: history, painted only. A renderer must not answer the queries in it: whatever asked
+    /// is long gone, and the answer would land at today's program (a shell prompt) as typed input.
+    func feedReplay(_ bytes: Data)
+}
+
+extension TerminalOutputSink {
+    public func feedReplay(_ bytes: Data) { feed(bytes) }
 }
 
 /// One terminal's output and input as a view model: attaches to the daemon's stream (scrollback replay, then live bytes),
@@ -77,8 +85,8 @@ public final class TerminalSession: FollowingSession {
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let pendingLimit: Int
     @ObservationIgnored private var sinks: [SinkBox] = []
-    /// Output since the last replay began that no renderer has taken yet.
-    @ObservationIgnored private var pending: [Data] = []
+    /// Output since the last replay began that no renderer has taken yet, each chunk marked replay or live.
+    @ObservationIgnored private var pending: [(data: Data, replay: Bool)] = []
     @ObservationIgnored private var pendingBytes = 0
     /// True while `pending` holds the whole stream since the last replay began (nothing fed, nothing dropped): a renderer
     /// binding then can paint from it. Otherwise it needs a fresh replay.
@@ -129,7 +137,9 @@ public final class TerminalSession: FollowingSession {
 
     private func flushPending(to sink: any TerminalOutputSink) {
         sink.reset()
-        for chunk in pending { sink.feed(chunk) }
+        for chunk in pending {
+            if chunk.replay { sink.feedReplay(chunk.data) } else { sink.feed(chunk.data) }
+        }
         clearPending(complete: false)
     }
 
@@ -146,17 +156,19 @@ public final class TerminalSession: FollowingSession {
         for sink in targets { sink.reset() }
     }
 
-    private func deliver(_ data: Data) {
+    private func deliver(_ data: Data, replay: Bool) {
         let targets = liveSinks
         guard targets.isEmpty else {
-            for sink in targets { sink.feed(data) }
+            for sink in targets {
+                if replay { sink.feedReplay(data) } else { sink.feed(data) }
+            }
             return
         }
         guard pendingIsComplete else {
             // The buffer can't paint a renderer from scratch any more: the next bind reattaches instead.
             return
         }
-        pending.append(data)
+        pending.append((data, replay))
         pendingBytes += data.count
         if pendingBytes > pendingLimit { clearPending(complete: false) }
     }
@@ -235,7 +247,7 @@ public final class TerminalSession: FollowingSession {
         while !Task.isCancelled {
             if let source = provider() {
                 do {
-                    let (_, events) = try await source.attach(terminal: terminalID)
+                    let (subscription, events) = try await source.attach(terminal: terminalID)
                     if Task.isCancelled { return }
                     attempt = 0
                     phase = .live
@@ -243,6 +255,8 @@ public final class TerminalSession: FollowingSession {
                     repaint()
                     // The daemon may hold another client's size by now (or never got ours while disconnected).
                     if let lastSize { outgoingContinuation.yield(.resize(cols: UInt16(lastSize.cols), rows: UInt16(lastSize.rows))) }
+                    // The first bytes are the daemon's scrollback replay; the rest is live.
+                    var replayLeft = subscription.replayEnd > subscription.replayStart ? subscription.replayEnd - subscription.replayStart : 0
                     var resubscribe = false
                     var received = false
                     loop: for await event in events {
@@ -251,7 +265,10 @@ public final class TerminalSession: FollowingSession {
                         received = true
                         switch event {
                         case .output(let data):
-                            deliver(data)
+                            let replayed = Int(min(UInt64(data.count), replayLeft))
+                            replayLeft -= UInt64(replayed)
+                            if replayed > 0 { deliver(Data(data.prefix(replayed)), replay: true) }
+                            if replayed < data.count { deliver(Data(data.dropFirst(replayed)), replay: false) }
                         case .ended(let kind):
                             switch kind {
                             case .exited, .closed:

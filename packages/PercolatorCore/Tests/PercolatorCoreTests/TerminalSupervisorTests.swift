@@ -520,7 +520,9 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
         #expect(stored.state == .running && stored.exitCode == nil)
 
         let second = Watch(try await f.terminals.attach(info.id))
-        await second.probe.waitFor("terminal restarted")
+        // The marker turns off whatever modes the exited program left on, before the new shell prints anything.
+        #expect(TerminalSupervisor.restartedMarker.hasPrefix(TerminalModeReset.sequence))
+        #expect(await second.probe.waitFor(TerminalSupervisor.restartedMarker))
         await second.probe.waitFor("READY")
         await send(f, info.id, "echo again")
         await second.probe.waitFor("again")

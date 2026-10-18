@@ -31,6 +31,41 @@ import PercolatorProtocol
         #expect(source.detaches == 1)
     }
 
+    /// The daemon's replay is history: the renderer gets it as replay (it must not answer the queries in it), even when a
+    /// data frame straddles the end of the replay.
+    @Test func marksTheReplayedBytesAsReplayAndTheRestAsLive() async {
+        let source = FakeTerminalSource()
+        let (events, continuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        source.enqueue(.replay(6, events))
+        let session = make(source)
+        let sink = RecordingSink()
+        session.bind(sink)
+        session.start()
+        continuation.yield(.output(Data("old".utf8)))
+        continuation.yield(.output(Data("\u{1B}[cnew".utf8)))
+        continuation.yield(.output(Data("live".utf8)))
+        await settle { sink.kinds.count == 4 }
+        #expect(sink.kinds == ["replay:old", "replay:\u{1B}[c", "live:new", "live:live"])
+        continuation.finish()
+        await session.stop()
+    }
+
+    @Test func pendingOutputKeepsItsReplayMarkWhenARendererBindsLater() async {
+        let source = FakeTerminalSource()
+        let (events, continuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        source.enqueue(.replay(3, events))
+        let session = make(source)
+        session.start()
+        continuation.yield(.output(Data("oldnew".utf8)))
+        await settle { session.phase == .live }
+        try? await Task.sleep(for: .milliseconds(30))
+        let sink = RecordingSink()
+        session.bind(sink)
+        #expect(sink.kinds == ["replay:old", "live:new"])
+        continuation.finish()
+        await session.stop()
+    }
+
     @Test func outputThatArrivesBeforeARendererBindsIsDeliveredWhenItDoes() async {
         let source = FakeTerminalSource()
         let (events, continuation) = AsyncStream.makeStream(of: TerminalEvent.self)

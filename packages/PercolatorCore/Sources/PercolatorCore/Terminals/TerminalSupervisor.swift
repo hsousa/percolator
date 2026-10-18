@@ -540,8 +540,9 @@ extension TerminalSupervisor {
 extension TerminalSupervisor {
     static let flushInterval: Duration = .seconds(5)
     static let shutdownFlushBudget: Duration = .seconds(2)
-    static let restoredMarker = "\r\n\u{1B}[2m[percolator: daemon restarted, terminal restored]\u{1B}[0m\r\n"
-    static let restartedMarker = "\r\n\u{1B}[2m[percolator: terminal restarted]\u{1B}[0m\r\n"
+    /// Each starts with `TerminalModeReset`: the program before it may have died with its modes on.
+    static let restoredMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: daemon restarted, terminal restored]\u{1B}[0m\r\n"
+    static let restartedMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: terminal restarted]\u{1B}[0m\r\n"
 
     fileprivate func scrollbackStore(_ projectID: ProjectID) -> ScrollbackStore? {
         paths.map { ScrollbackStore(directory: $0.projectDirectory(projectID).appending(path: "terminals", directoryHint: .isDirectory)) }

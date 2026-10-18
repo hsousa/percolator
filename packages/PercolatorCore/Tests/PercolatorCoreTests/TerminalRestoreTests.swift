@@ -156,6 +156,8 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         // Exact stream arithmetic: the seed occupies replayStart ..< persisted.endOffset (no double count), then the
         // marker, then whatever the new shell has printed so far.
         let marker = Data(TerminalSupervisor.restoredMarker.utf8)
+        // It starts by turning off whatever modes the old program left on (the replay would otherwise keep them).
+        #expect(marker.starts(with: Data(TerminalModeReset.sequence.utf8)))
         #expect(resubscription.replayStart == firstStart)
         #expect(resubscription.replayStart == persisted.endOffset - UInt64(persisted.data.count))
         let replayLength = Int(resubscription.replayEnd - resubscription.replayStart)

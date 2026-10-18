@@ -6,6 +6,8 @@ import PercolatorProtocol
 final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
     enum Answer {
         case stream(AsyncStream<TerminalEvent>)
+        /// A stream whose first `replayBytes` bytes are the daemon's scrollback replay.
+        case replay(UInt64, AsyncStream<TerminalEvent>)
         case failure(ProtocolError)
         case networkFailure
     }
@@ -47,6 +49,8 @@ final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
         switch answer {
         case .stream(let events)?:
             return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: 0, cols: 80, rows: 24, info: Self.info), events)
+        case .replay(let bytes, let events)?:
+            return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 100, replayEnd: 100 + bytes, cols: 80, rows: 24, info: Self.info), events)
         case .failure(let error)?: throw error
         case .networkFailure?, nil: throw ClientError.connectionClosed
         }
@@ -63,10 +67,18 @@ final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
     func isConnected() async -> Bool { connected }
 }
 
-/// Records what a session feeds its renderer: `reset` shows as `<reset>`.
+/// Records what a session feeds its renderer: `reset` shows as `<reset>`. `kinds` marks each fed chunk `replay` or `live`.
 @MainActor
 final class RecordingSink: TerminalOutputSink {
     private(set) var log: [String] = []
+    private(set) var kinds: [String] = []
     func reset() { log.append("<reset>") }
-    func feed(_ bytes: Data) { log.append(String(decoding: bytes, as: UTF8.self)) }
+    func feed(_ bytes: Data) {
+        log.append(String(decoding: bytes, as: UTF8.self))
+        kinds.append("live:" + String(decoding: bytes, as: UTF8.self))
+    }
+    func feedReplay(_ bytes: Data) {
+        log.append(String(decoding: bytes, as: UTF8.self))
+        kinds.append("replay:" + String(decoding: bytes, as: UTF8.self))
+    }
 }

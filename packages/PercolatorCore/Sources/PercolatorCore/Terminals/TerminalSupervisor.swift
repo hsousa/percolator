@@ -61,6 +61,8 @@ actor TerminalSupervisor: TerminalAttaching {
     /// Test seams: after `restoreAll` queued its terminals and before it starts the first; after a teardown marked its entry closing.
     var afterRestoreQueued: (@Sendable () async -> Void)?
     var afterClosing: (@Sendable () async -> Void)?
+    /// Runs when an agent's terminal exits on its own (see `recordExit`); never for a close, an archive or a shutdown.
+    private var onAgentTerminalExit: (@Sendable (AgentID, TerminalID) async -> Void)?
 
     init(
         store: StateStore,
@@ -106,6 +108,32 @@ actor TerminalSupervisor: TerminalAttaching {
         } else {
             preset = nil
         }
+        return try await start(
+            name: preset?.name ?? shell.lastPathComponent, command: preset?.command, preset: preset?.name, agent: nil,
+            size: PTYSize(cols: params.cols, rows: params.rows), session: session, project: project, config: config
+        )
+    }
+
+    /// Starts the Claude TUI for `agent` (the hand-off): a terminal that runs `command` in the session's workspace and is
+    /// tied to the agent. `SessionManager.openAgentInTerminal` calls this under the session's operation guard.
+    func openHandoff(agent: AgentID, command: String, cols: UInt16, rows: UInt16, session: Session, project: Project) async throws -> TerminalInfo {
+        try ensureRunning()
+        guard cols > 0, rows > 0 else {
+            throw ProtocolError(code: .invalidRequest, message: "Terminal size must be at least 1x1")
+        }
+        guard session.terminals.count < TerminalLaunch.maxTerminalsPerSession else { throw Self.tooMany(session) }
+        let config = await configs.config(for: project)
+        return try await start(
+            name: "Claude", command: command, preset: nil, agent: agent, size: PTYSize(cols: cols, rows: rows),
+            session: session, project: project, config: config
+        )
+    }
+
+    /// Persists and starts a terminal in `session`'s workspace: `open` and `openHandoff` differ only in what they pass.
+    private func start(
+        name: String, command: String?, preset: String?, agent: AgentID?, size: PTYSize,
+        session: Session, project: Project, config: ResolvedConfig
+    ) async throws -> TerminalInfo {
         let workspace = AgentSupervisor.workspace(of: session, in: project)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -114,19 +142,20 @@ actor TerminalSupervisor: TerminalAttaching {
         let base = await environment()
         let configuration = PTYConfiguration(
             executable: shell,
-            arguments: TerminalLaunch.arguments(command: preset?.command),
-            environment: TerminalLaunch.environment(base: base, config: config),
+            arguments: TerminalLaunch.arguments(command: command),
+            environment: TerminalLaunch.environment(base: base, config: config, isAgent: agent != nil),
             currentDirectory: workspace,
-            size: PTYSize(cols: params.cols, rows: params.rows)
+            size: size
         )
         let info = TerminalInfo(
             id: TerminalID(host: session.id.host),
-            name: preset?.name ?? shell.lastPathComponent,
-            command: preset?.command,
+            name: name,
+            command: command,
             cwd: workspace.path,
             state: .running,
             createdAt: now(),
-            preset: preset?.name
+            preset: preset,
+            agentID: agent
         )
         let id = info.id
 
@@ -203,6 +232,10 @@ actor TerminalSupervisor: TerminalAttaching {
         }
     }
 
+    func setAgentTerminalExitHandler(_ handler: (@Sendable (AgentID, TerminalID) async -> Void)?) {
+        onAgentTerminalExit = handler
+    }
+
     // MARK: Restart
 
     /// Starts a new shell for an exited terminal, keeping its id and scrollback. The preset is looked up again by name, so
@@ -232,7 +265,7 @@ actor TerminalSupervisor: TerminalAttaching {
         let base = await environment()
         let configuration = PTYConfiguration(
             executable: shell, arguments: TerminalLaunch.arguments(command: info.command),
-            environment: TerminalLaunch.environment(base: base, config: config),
+            environment: TerminalLaunch.environment(base: base, config: config, isAgent: info.agentID != nil),
             currentDirectory: workspace, size: PTYSize(cols: cols, rows: rows)
         )
         info.state = .running
@@ -312,7 +345,13 @@ actor TerminalSupervisor: TerminalAttaching {
         } catch {
             Self.logger.error("Couldn't record exit of terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
-        if entries[id]?.closing == false, !shuttingDown { hub.finish(id, .exited) }
+        if entries[id]?.closing == false, !shuttingDown {
+            hub.finish(id, .exited)
+            // In its own task: the handler removes this very terminal, and a close waits for this watcher to finish.
+            if let agent = entry.info.agentID, let handler = onAgentTerminalExit {
+                Task { await handler(agent, id) }
+            }
+        }
     }
 
     // MARK: Close
@@ -559,7 +598,7 @@ extension TerminalSupervisor {
                 if failure == nil {
                     configuration = PTYConfiguration(
                         executable: shell, arguments: TerminalLaunch.arguments(command: info.command),
-                        environment: TerminalLaunch.environment(base: base, config: config),
+                        environment: TerminalLaunch.environment(base: base, config: config, isAgent: info.agentID != nil),
                         currentDirectory: workspace, size: PTYSize(cols: 80, rows: 24)
                     )
                 }

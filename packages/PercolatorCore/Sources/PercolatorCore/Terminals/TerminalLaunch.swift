@@ -11,11 +11,16 @@ enum TerminalLaunch {
         return arguments
     }
 
-    /// The user's login-shell environment with config `env` on top, then the terminal identity, which always wins.
-    /// Nothing from the daemon's own process environment is included.
-    static func environment(base: [String: String], config: ResolvedConfig) -> [String: String] {
+    /// The user's login-shell environment with config `env` on top, then (for an agent's terminal) `agent.env` without the
+    /// nesting markers, then the terminal identity, which always wins. Nothing from the daemon's own process environment
+    /// is included.
+    static func environment(base: [String: String], config: ResolvedConfig, isAgent: Bool = false) -> [String: String] {
         var environment = base
         environment.merge(config.env) { _, new in new }
+        if isAgent {
+            for name in ClaudeLaunch.strippedVariables { environment[name] = nil }
+            environment.merge(config.agentEnv) { _, new in new }
+        }
         environment["TERM"] = "xterm-256color"
         environment["COLORTERM"] = "truecolor"
         environment["TERM_PROGRAM"] = "Percolator"

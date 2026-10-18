@@ -33,16 +33,40 @@ enum ClaudeLaunch {
         let validID = isValidSessionID(claudeSessionID)
         let sessionID = validID ? claudeSessionID : UUID().uuidString.lowercased()
         arguments += resume && validID ? ["--resume", sessionID] : ["--session-id", sessionID]
-        // One argv element, so a model starting with "-" can't be read as a separate flag.
-        if let model = config.agentModel { arguments += ["--model=\(model)"] }
-        if let mode = config.permissionMode { arguments += ["--permission-mode", mode] }
-        if let prompt = config.appendSystemPrompt { arguments += ["--append-system-prompt", prompt] }
-        if let settings = config.claudeSettingsFile(forProjectAt: projectPath) { arguments += ["--settings", settings] }
+        arguments += configuredArguments(config: config, projectPath: projectPath)
 
         return ProcessConfiguration(
             executable: binary, arguments: arguments,
             environment: environment(base: baseEnvironment, config: config), currentDirectory: workspace
         )
+    }
+
+    /// Arguments for the Claude TUI in a hand-off terminal: resume the agent's conversation with the model, permission
+    /// mode, system prompt and settings its structured runs use.
+    static func terminalArguments(claudeSessionID: String, config: ResolvedConfig, projectPath: String) -> [String] {
+        ["--resume", claudeSessionID] + configuredArguments(config: config, projectPath: projectPath)
+    }
+
+    /// The flags config adds to every Claude launch, structured or in a terminal.
+    private static func configuredArguments(config: ResolvedConfig, projectPath: String) -> [String] {
+        var arguments: [String] = []
+        // One argv element, so a model starting with "-" can't be read as a separate flag.
+        if let model = config.agentModel { arguments += ["--model=\(model)"] }
+        if let mode = config.permissionMode { arguments += ["--permission-mode", mode] }
+        if let prompt = config.appendSystemPrompt { arguments += ["--append-system-prompt", prompt] }
+        if let settings = config.claudeSettingsFile(forProjectAt: projectPath) { arguments += ["--settings", settings] }
+        return arguments
+    }
+
+    /// One shell command line that replaces the shell with `binary`, every word single-quoted so nothing in a path, a
+    /// model name or a system prompt can be read as shell syntax.
+    static func shellCommand(binary: URL, arguments: [String]) -> String {
+        "exec " + ([binary.path] + arguments).map(quote).joined(separator: " ")
+    }
+
+    /// `word` in single quotes for a POSIX shell (an embedded `'` becomes `'\''`).
+    static func quote(_ word: String) -> String {
+        "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// The agent's environment: the shell's, minus nesting markers, with config `env` then `agent.env` on top.

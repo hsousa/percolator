@@ -43,16 +43,20 @@ public struct Welcome: Codable, Hashable, Sendable {
     public var snapshot: Snapshot
     /// Seq of the last event already reflected in `snapshot`; later events have a greater seq.
     public var seq: UInt64
+    /// Identifies one run of the daemon: `seq` restarts at 0 with every run, so a client resuming from a seq it
+    /// remembers may only trust it when this matches the epoch it saw that seq under. `nil` from a daemon that predates it.
+    public var epoch: String?
 
-    public init(protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64) {
+    public init(protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64, epoch: String? = nil) {
         self.protocolVersion = protocolVersion
         self.daemonVersion = daemonVersion
         self.hostID = hostID
         self.snapshot = snapshot
         self.seq = seq
+        self.epoch = epoch
     }
 
-    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq }
+    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch }
 
     /// Tolerant: a daemon that predates `seq` decodes as 0, meaning "every event is newer".
     public init(from decoder: any Decoder) throws {
@@ -62,6 +66,7 @@ public struct Welcome: Codable, Hashable, Sendable {
         hostID = try container.decode(HostID.self, forKey: .hostID)
         snapshot = try container.decode(Snapshot.self, forKey: .snapshot)
         seq = try container.decodeIfPresent(UInt64.self, forKey: .seq) ?? 0
+        epoch = try container.decodeIfPresent(String.self, forKey: .epoch)
     }
 }
 

@@ -90,6 +90,58 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func followsTheDaemonEpochAcrossAReconnectToARestartedDaemon() async {
+        let first = ScriptedLink(welcome: Fixtures.welcome(seq: 40, epoch: "run-1"))
+        let second = ScriptedLink(welcome: Fixtures.welcome(seq: 2, epoch: "run-2"))
+        let connector = ScriptedConnector()
+        connector.enqueue(first)
+        connector.enqueue(second)
+        let gate = SleepGate()
+        let store = makeStore(connector, gate: gate)
+        #expect(store.epoch == nil)
+        store.start()
+        await waitUntil { store.epoch == "run-1" && store.lastSeq == 40 }
+
+        first.drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        #expect(store.epoch == "run-1")
+
+        gate.release()
+        await waitUntil { store.epoch == "run-2" && store.lastSeq == 2 }
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func keepsTheEpochWhenReconnectingToTheSameDaemonRun() async {
+        let first = ScriptedLink(welcome: Fixtures.welcome(seq: 5, epoch: "run-1"))
+        let second = ScriptedLink(welcome: Fixtures.welcome(seq: 9, epoch: "run-1"))
+        let connector = ScriptedConnector()
+        connector.enqueue(first)
+        connector.enqueue(second)
+        let gate = SleepGate()
+        let store = makeStore(connector, gate: gate)
+        store.start()
+        await waitUntil { store.epoch == "run-1" && store.lastSeq == 5 }
+        first.drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        gate.release()
+        await waitUntil { store.lastSeq == 9 }
+        #expect(store.epoch == "run-1")
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDaemonWithoutAnEpochLeavesItNil() async {
+        let connector = ScriptedConnector()
+        connector.enqueue(ScriptedLink(welcome: Fixtures.welcome(seq: 1)))
+        let store = makeStore(connector)
+        store.start()
+        await waitUntil { store.lastSeq == 1 }
+        #expect(store.epoch == nil)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func failedAttemptsBackOffAndASuccessResetsTheCount() async {
         let connector = ScriptedConnector()
         for _ in 0 ..< 3 { connector.enqueue(failure: ClientError.connectionClosed) }

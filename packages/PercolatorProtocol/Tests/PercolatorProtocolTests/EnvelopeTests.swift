@@ -16,7 +16,7 @@ import Testing
 
     @Test func helloRequestGolden() throws {
         let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":11},"type":"req"}"#)
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":12},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -95,6 +95,18 @@ import Testing
         let json = #"{"protocolVersion":1,"daemonVersion":"0.1.0","hostID":"h","snapshot":{"projects":[],"sessions":[]}}"#
         let welcome = try PercolatorJSON.decoder().decode(Welcome.self, from: Data(json.utf8))
         #expect(welcome.seq == 0)
+        #expect(welcome.epoch == nil)
+    }
+
+    @Test func welcomeEpochRoundTripsAndIsOmittedWhenNil() throws {
+        let host = HostID(rawValue: "h")
+        let snapshot = Snapshot(projects: [], sessions: [])
+        let withEpoch = Welcome(protocolVersion: 1, daemonVersion: "0.1.0", hostID: host, snapshot: snapshot, seq: 3, epoch: "run-1")
+        let data = try PercolatorJSON.encoder().encode(withEpoch)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""epoch":"run-1""#))
+        #expect(try PercolatorJSON.decoder().decode(Welcome.self, from: data) == withEpoch)
+        let without = Welcome(protocolVersion: 1, daemonVersion: "0.1.0", hostID: host, snapshot: snapshot, seq: 3)
+        #expect(!String(decoding: try PercolatorJSON.encoder().encode(without), as: UTF8.self).contains("epoch"))
     }
 }
 

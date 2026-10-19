@@ -15,6 +15,10 @@ public final class EventHub: Sendable {
     /// Events a subscriber may have queued before it is considered too slow and cut off.
     public static let defaultCapacity = 1024
 
+    /// Identifies this hub, hence one run of the daemon: `lastSeq` restarts at 0 with every new hub, so clients pair
+    /// a remembered seq with this epoch before trusting it.
+    public let epoch = UUID().uuidString
+
     public init() {}
 
     /// Seq of the most recently published event (0 before any).

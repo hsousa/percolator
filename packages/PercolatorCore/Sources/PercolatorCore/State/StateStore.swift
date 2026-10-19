@@ -255,9 +255,9 @@ public actor StateStore {
         hub.publish(event)
     }
 
-    /// Snapshot plus the seq of the last event it reflects, read in one actor turn.
-    public func welcomeState() -> (snapshot: Snapshot, seq: UInt64) {
-        (snapshot, hub.lastSeq)
+    /// Snapshot plus the seq of the last event it reflects (and the epoch that seq belongs to), read in one actor turn.
+    public func welcomeState() -> (snapshot: Snapshot, seq: UInt64, epoch: String) {
+        (snapshot, hub.lastSeq, hub.epoch)
     }
 
     private func projectFile(_ id: ProjectID) -> URL {

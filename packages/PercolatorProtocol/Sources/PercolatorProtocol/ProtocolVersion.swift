@@ -8,6 +8,7 @@
 /// 9: error code `accountInUse`
 /// 10: `account.login`/`account.loginSubmitCode`/`account.loginCancel`, the `accountLoginURL` result, the `account.loginNeedsCode`/`account.loginResult` events, `AccountLoginParams`/`AccountLoginCodeParams`/`AccountLoginResult`; `account.loginTerminal` removed
 /// 11: `Agent.turn`
+/// 12: `Welcome.epoch`
 public enum ProtocolVersion {
-    public static let current = 11
+    public static let current = 12
 }

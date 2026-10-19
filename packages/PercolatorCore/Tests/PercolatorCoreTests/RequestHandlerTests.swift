@@ -18,6 +18,7 @@ import PercolatorProtocol
         #expect(welcome.daemonVersion == "test")
         #expect(welcome.snapshot.projects == [project])
         #expect(welcome.seq == f.hub.lastSeq)
+        #expect(welcome.epoch == f.hub.epoch)
     }
 
     @Test func helloWithWrongVersionFails() async throws {

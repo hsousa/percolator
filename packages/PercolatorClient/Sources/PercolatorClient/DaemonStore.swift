@@ -26,6 +26,9 @@ public final class DaemonStore {
     public private(set) var sessionsByID: [SessionID: Session] = [:]
     /// Seq of the last event applied (or the Welcome's).
     public private(set) var lastSeq: UInt64 = 0
+    /// The daemon run `lastSeq` belongs to (`Welcome.epoch`); a different epoch after a reconnect means the daemon
+    /// restarted and any remembered seq is meaningless. `nil` before the first Welcome or from a daemon without one.
+    public private(set) var epoch: String?
     public private(set) var link: (any DaemonLink)?
     /// The replace hook already ran for this mismatch streak and the daemon still speaks another version, so it is
     /// not retried on its own: another copy of the app probably owns the daemon. Cleared on the next connection.
@@ -135,6 +138,7 @@ public final class DaemonStore {
         accountLogins = [:]
         sessionsByID = Dictionary(welcome.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
         lastSeq = welcome.seq
+        epoch = welcome.epoch
         connection = .connected(daemonVersion: welcome.daemonVersion)
         mismatchHookRan = false
         mismatchPersists = false

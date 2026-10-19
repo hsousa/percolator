@@ -66,7 +66,8 @@ public struct RequestHandler: RequestHandling {
                     daemonVersion: daemonVersion,
                     hostID: hostID,
                     snapshot: state.snapshot,
-                    seq: state.seq
+                    seq: state.seq,
+                    epoch: state.epoch
                 ))
             case .projectAdd(let params):
                 return .project(try await manager.addProject(path: params.path))

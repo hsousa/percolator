@@ -61,6 +61,7 @@ import PercolatorProtocol
         #expect(await iterator.next() == SequencedEvent(seq: 3, event: .sessionUpserted(updated)))
         let state = await store.welcomeState()
         #expect(state.seq == 3)
+        #expect(state.epoch == hub.epoch)
         #expect(state.snapshot.sessions == [updated])
     }
 

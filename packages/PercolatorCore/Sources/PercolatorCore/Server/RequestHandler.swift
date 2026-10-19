@@ -4,6 +4,16 @@ import PercolatorProtocol
 /// Maps one request to one response without throwing. `DaemonServer` depends on this, not the concrete handler.
 public protocol RequestHandling: Sendable {
     func handle(_ request: Request) async -> Response
+    /// `request` as sent on the connection `connection` names (`DaemonServer` gives each connection an id). Only
+    /// requests whose effect is tied to their connection use it (`account.login` of a new account).
+    func handle(_ request: Request, connection: UUID) async -> Response
+    /// The connection ended; every request it sent has returned.
+    func connectionEnded(_ connection: UUID) async
+}
+
+extension RequestHandling {
+    public func handle(_ request: Request, connection: UUID) async -> Response { await handle(request) }
+    public func connectionEnded(_ connection: UUID) async {}
 }
 
 /// The daemon's `RequestHandling`: routes each request to `SessionManager` / `StateStore`.
@@ -29,6 +39,18 @@ public struct RequestHandler: RequestHandling {
     }
 
     public func handle(_ request: Request) async -> Response {
+        await route(request, connection: nil)
+    }
+
+    public func handle(_ request: Request, connection: UUID) async -> Response {
+        await route(request, connection: connection)
+    }
+
+    public func connectionEnded(_ connection: UUID) async {
+        await accounts?.connectionEnded(connection)
+    }
+
+    private func route(_ request: Request, connection: UUID?) async -> Response {
         do {
             switch request {
             case .hello(let hello):
@@ -103,9 +125,9 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.setSessionAccount(params))
             case .projectSetDefaultAccount(let params):
                 return .project(try await manager.setProjectDefaultAccount(params))
-            case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLoginTerminal:
+            case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel:
                 guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }
-                return try await handle(request, accounts: accounts)
+                return try await handle(request, accounts: accounts, connection: connection)
             }
         } catch let error as ProtocolError {
             return .failure(error)
@@ -114,7 +136,7 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    private func handle(_ request: Request, accounts: AccountService) async throws -> Response {
+    private func handle(_ request: Request, accounts: AccountService, connection: UUID?) async throws -> Response {
         switch request {
         case .accountList:
             return .accounts(await accounts.list())
@@ -127,9 +149,14 @@ public struct RequestHandler: RequestHandling {
             return .accepted
         case .accountRefresh(let target):
             return .account(try await accounts.refresh(target.accountID))
-        case .accountLoginTerminal(let target):
-            // 80x24 until the client attaches and resizes, as for a restored terminal.
-            return .terminal(try await accounts.loginTerminal(target.accountID, cols: 80, rows: 24))
+        case .accountLogin(let params):
+            return .accountLoginURL(try await accounts.login(params.accountID, isNewAccount: params.isNewAccount, connection: connection))
+        case .accountLoginSubmitCode(let params):
+            try await accounts.submitLoginCode(params.accountID, code: params.code)
+            return .accepted
+        case .accountLoginCancel(let target):
+            await accounts.cancelLogin(target.accountID)
+            return .accepted
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't an account request"))
         }

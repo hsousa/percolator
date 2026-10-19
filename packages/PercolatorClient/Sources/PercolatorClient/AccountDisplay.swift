@@ -22,11 +22,13 @@ public enum AccountDisplay {
         return id == nil || id == Account.defaultID ? .ok : .unavailable
     }
 
-    /// Whether a session row or header names its account: once any account besides Default exists (the daemon never
-    /// lists Default), or when the pin isn't Default (a dangling pin must stay visible).
-    public static func showsBadge(for id: AccountID?, in accounts: [Account]) -> Bool {
-        !accounts.isEmpty || (id != nil && id != Account.defaultID)
+    /// Whether a session row names its account: only when it deviates from what the person chose as the default (the
+    /// project's default account, else Default), or when the account needs attention (signed out, or gone).
+    public static func showsBadge(for id: AccountID?, projectDefault: AccountID?, in accounts: [Account]) -> Bool {
+        normalized(id) != normalized(projectDefault) || status(for: id, in: accounts) != .ok
     }
+
+    private static func normalized(_ id: AccountID?) -> AccountID { id ?? Account.defaultID }
 
     /// Once Claude has a conversation the session's account can't change (it would lose the transcript).
     public static func isLocked(_ session: Session) -> Bool {

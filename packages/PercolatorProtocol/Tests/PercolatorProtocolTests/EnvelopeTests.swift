@@ -16,7 +16,7 @@ import Testing
 
     @Test func helloRequestGolden() throws {
         let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":9},"type":"req"}"#)
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":10},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -46,6 +46,30 @@ import Testing
         #expect(try json(envelope)
             == #"{"event":"project.upserted","payload":{"id":"studio:p1","isGitRepository":true,"name":"snout","path":"/Users/me/snout"},"seq":3,"type":"evt"}"#)
         #expect(try roundTrip(envelope) == envelope)
+    }
+
+    @Test func accountLoginRequestGolden() throws {
+        let envelope = Envelope.request(id: 4, .accountLogin(AccountLoginParams(accountID: "work", isNewAccount: true)))
+        #expect(try json(envelope) == #"{"id":4,"method":"account.login","params":{"accountID":"work","isNewAccount":true},"type":"req"}"#)
+        #expect(try roundTrip(envelope) == envelope)
+        // An older client's request without `isNewAccount` signs an existing account in.
+        let older = #"{"id":4,"method":"account.login","params":{"accountID":"work"},"type":"req"}"#
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: Data(older.utf8))
+            == .request(id: 4, .accountLogin(AccountLoginParams(accountID: "work", isNewAccount: false))))
+    }
+
+    @Test func accountLoginEventGoldens() throws {
+        let needsCode = Envelope.event(SequencedEvent(seq: 5, event: .accountLoginNeedsCode(AccountTarget(accountID: "work"))))
+        #expect(try json(needsCode) == #"{"event":"account.loginNeedsCode","payload":{"accountID":"work"},"seq":5,"type":"evt"}"#)
+        #expect(try roundTrip(needsCode) == needsCode)
+
+        let failed = Envelope.event(SequencedEvent(seq: 6, event: .accountLoginResult(AccountLoginResult(accountID: "work", ok: false, error: "Bad code"))))
+        #expect(try json(failed) == #"{"event":"account.loginResult","payload":{"accountID":"work","error":"Bad code","ok":false},"seq":6,"type":"evt"}"#)
+        #expect(try roundTrip(failed) == failed)
+
+        let succeeded = Envelope.event(SequencedEvent(seq: 7, event: .accountLoginResult(AccountLoginResult(accountID: "work", ok: true))))
+        #expect(try json(succeeded) == #"{"event":"account.loginResult","payload":{"accountID":"work","ok":true},"seq":7,"type":"evt"}"#)
+        #expect(try roundTrip(succeeded) == succeeded)
     }
 
     @Test func welcomeAndArchiveRoundTrip() throws {

@@ -75,6 +75,7 @@ public final class Daemon: Sendable {
     private let manager: SessionManager
     private let agents: AgentSupervisor
     private let terminals: TerminalSupervisor
+    private let accountService: AccountService
     /// Internal for tests (watch counts).
     let diffs: DiffService
     private let server: DaemonServer
@@ -159,10 +160,13 @@ public final class Daemon: Sendable {
         // Before any terminal is restored: an agent's TUI comes back with its command built again, and ends its hand-off on exit.
         await manager.installTerminalHooks()
         let loader = ConfigLoader(paths: paths)
+        let claudeBinary: AccountService.BinaryResolver = {
+            ClaudeLaunch.resolveBinary(configured: loader.load(repositoryRoot: nil).config.claudeBinaryPath, environment: await base())
+        }
         let accountService = AccountService(
-            store: accounts, state: store, terminals: terminals, sessions: manager,
-            binary: { ClaudeLaunch.resolveBinary(configured: loader.load(repositoryRoot: nil).config.claudeBinaryPath, environment: await base()) },
-            environment: base, hostID: hostID
+            store: accounts, state: store, sessions: manager,
+            logins: AccountLoginService(store: accounts, binary: claudeBinary, environment: base, registry: registry),
+            binary: claudeBinary, environment: base
         )
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, accounts: accountService,
@@ -177,6 +181,7 @@ public final class Daemon: Sendable {
         self.manager = manager
         self.agents = agents
         self.terminals = terminals
+        self.accountService = accountService
         self.diffs = diffs
         self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs)
     }
@@ -234,16 +239,19 @@ public final class Daemon: Sendable {
         agents.hub.subscriberCount(agent)
     }
 
-    /// Stops serving (waiting for in-flight requests), stops every agent and kills every terminal, then releases the
+    /// Stops serving (waiting for in-flight requests), stops every agent, sign-in and terminal, then releases the
     /// instance lock. Agents and terminals stop concurrently with the drain, not after it: a slow in-flight request
     /// must not use up the shutdown deadline while child processes keep running. Terminals record nothing, so sessions
     /// still list them as running on disk (as after a crash). Safe to call more than once.
     public func stop() async {
+        // First: once the server drains, its connections end, which must not read as clients abandoning new accounts.
+        await accountService.beginShutdown()
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()
         async let diffsDone: Void = diffs.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone)
+        async let loginsDone: Void = accountService.shutdown()
+        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }

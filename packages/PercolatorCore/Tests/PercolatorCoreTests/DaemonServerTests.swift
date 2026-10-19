@@ -56,7 +56,55 @@ struct PublishingHelloHandler: RequestHandling {
     }
 }
 
+/// Records which connection each request came from, and which connections ended.
+actor ConnectionRecorder: RequestHandling {
+    private(set) var requests: [UUID] = []
+    private(set) var ended: [UUID] = []
+
+    nonisolated func handle(_ request: Request) async -> Response {
+        guard case .hello = request else { return .accepted }
+        return .welcome(Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: HostID(rawValue: "t"), snapshot: Snapshot(projects: [], sessions: []), seq: 0))
+    }
+
+    func handle(_ request: Request, connection: UUID) async -> Response {
+        requests.append(connection)
+        return await handle(request)
+    }
+
+    func connectionEnded(_ connection: UUID) {
+        ended.append(connection)
+    }
+}
+
 @Suite struct DaemonServerTests {
+
+    @Test(.timeLimit(.minutes(1)))
+    func requestsCarryTheirConnectionAndItsEndIsReported() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let socket = temp.url.appending(path: "d.sock")
+        let recorder = ConnectionRecorder()
+        let server = DaemonServer(socketPath: socket, handler: recorder, hub: EventHub())
+        try await server.start()
+        defer { await server.stop() }
+
+        let (first, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+        let (second, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+        defer { Task { await second.close() } }
+        _ = try await first.request(.accountList)
+        _ = try await first.request(.accountList)
+        _ = try await second.request(.accountList)
+        let requests = await recorder.requests
+        #expect(requests.count == 3)
+        #expect(requests[0] == requests[1])
+        #expect(requests[0] != requests[2])
+        #expect(await recorder.ended.isEmpty)
+
+        await first.close()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await recorder.ended.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(await recorder.ended == [requests[0]])
+    }
     @Test(.timeLimit(.minutes(1)))
     func eventsAtOrBelowTheWelcomeWatermarkAreNotForwarded() async throws {
         let temp = try TempDir()

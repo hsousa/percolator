@@ -61,7 +61,9 @@ import Testing
             .accountRename(AccountRenameParams(accountID: "work", label: "W")),
             .accountRemove(AccountRemoveParams(accountID: "work", force: true)),
             .accountRefresh(AccountTarget(accountID: "work")),
-            .accountLoginTerminal(AccountTarget(accountID: "work")),
+            .accountLogin(AccountLoginParams(accountID: "work", isNewAccount: true)),
+            .accountLoginSubmitCode(AccountLoginCodeParams(accountID: "work", code: "abc#123")),
+            .accountLoginCancel(AccountTarget(accountID: "work")),
             .sessionSetAccount(SetAccountParams(sessionID: terminalSession, accountID: "work")),
             .sessionSetAccount(SetAccountParams(sessionID: terminalSession, accountID: nil)),
             .projectSetDefaultAccount(SetProjectAccountParams(projectID: Self.project, accountID: "work")),
@@ -87,5 +89,27 @@ import Testing
             let data = try PercolatorJSON.encoder().encode(ProtocolError(code: code, message: "m"))
             #expect(try PercolatorJSON.decoder().decode(ProtocolError.self, from: data).code == code)
         }
+    }
+
+    @Test func loginResultsAndEventsRoundTrip() throws {
+        let envelopes: [Envelope] = [
+            .response(id: 5, .accountLoginURL("https://claude.ai/oauth/authorize?code=true&state=s")),
+            .event(SequencedEvent(seq: 6, event: .accountLoginNeedsCode(AccountTarget(accountID: "work")))),
+            .event(SequencedEvent(seq: 7, event: .accountLoginResult(AccountLoginResult(accountID: "work", ok: true)))),
+            .event(SequencedEvent(seq: 8, event: .accountLoginResult(AccountLoginResult(accountID: "work", ok: false, error: "Invalid code")))),
+        ]
+        for envelope in envelopes { #expect(try Self.roundTrip(envelope) == envelope) }
+    }
+
+    @Test func loginParamsAndResultsDecodeWithoutTheirOptionalFields() throws {
+        let params = try PercolatorJSON.decoder().decode(AccountLoginParams.self, from: Data(#"{"accountID":"work"}"#.utf8))
+        #expect(params == AccountLoginParams(accountID: "work", isNewAccount: false))
+        let result = try PercolatorJSON.decoder().decode(AccountLoginResult.self, from: Data(#"{"accountID":"work","ok":true}"#.utf8))
+        #expect(result == AccountLoginResult(accountID: "work", ok: true, error: nil))
+    }
+
+    @Test func theLoginTerminalRequestIsGone() {
+        let json = Data(#"{"type":"req","id":1,"method":"account.loginTerminal","params":{"accountID":"work"}}"#.utf8)
+        #expect(throws: DecodingError.self) { try PercolatorJSON.decoder().decode(Envelope.self, from: json) }
     }
 }

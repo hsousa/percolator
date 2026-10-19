@@ -11,10 +11,14 @@ final class ScriptedLink: DaemonLink, Sendable {
     private let recorded = Mutex<[Request]>([])
     private let closedFlag = Mutex(false)
     private let responder: @Sendable (Request) -> Response
+    private let beforeAnswering: @Sendable (Request) async -> Void
 
-    init(welcome: Welcome, responder: @escaping @Sendable (Request) -> Response = { _ in .accepted }) {
+    /// `beforeAnswering` runs after the responder chose its answer and before it is returned (to let events overtake it).
+    init(welcome: Welcome, responder: @escaping @Sendable (Request) -> Response = { _ in .accepted },
+         beforeAnswering: @escaping @Sendable (Request) async -> Void = { _ in }) {
         self.welcome = welcome
         self.responder = responder
+        self.beforeAnswering = beforeAnswering
         (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
     }
 
@@ -28,7 +32,9 @@ final class ScriptedLink: DaemonLink, Sendable {
 
     func request(_ request: Request) async throws -> Response {
         recorded.withLock { $0.append(request) }
-        return responder(request)
+        let response = responder(request)
+        await beforeAnswering(request)
+        return response
     }
 
     func close() async {

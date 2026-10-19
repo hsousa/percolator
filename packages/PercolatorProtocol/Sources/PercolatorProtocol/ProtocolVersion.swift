@@ -6,6 +6,7 @@
 /// 7: `diff.subscribe`/`diff.unsubscribe`/`diff.file`, `diffSummary`/`diffFile` results, the `diff` envelope, `session.markSeen`, `agent.openInTerminal`/`agent.returnToRendered`, `project.setTint`; `Session.unread`, `Agent.mode`, `TerminalInfo.agentID`, `Project.tint`; error codes `notAGitRepo`, `turnActive`, `inTerminal`, `invalidTint`
 /// 8: `account.list`/`account.create`/`account.rename`/`account.remove`/`account.refresh`/`account.loginTerminal`, `session.setAccount`, `project.setDefaultAccount`, `accounts`/`account` results, the `accounts` event; `Account`, `Session.accountID`, `Project.defaultAccountID`, `Snapshot.accounts`, `SessionCreateParams.accountID`; error codes `accountLocked`, `accountUnavailable`, `accountExists`
 /// 9: error code `accountInUse`
+/// 10: `account.login`/`account.loginSubmitCode`/`account.loginCancel`, the `accountLoginURL` result, the `account.loginNeedsCode`/`account.loginResult` events, `AccountLoginParams`/`AccountLoginCodeParams`/`AccountLoginResult`; `account.loginTerminal` removed
 public enum ProtocolVersion {
-    public static let current = 9
+    public static let current = 10
 }

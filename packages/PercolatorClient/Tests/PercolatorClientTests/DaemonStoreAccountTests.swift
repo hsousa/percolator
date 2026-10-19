@@ -33,12 +33,10 @@ import PercolatorProtocol
         let project = Fixtures.project()
         let session = Fixtures.session("main", in: project)
         let work = Self.account("work")
-        let info = TerminalInfo(id: TerminalID(host: Fixtures.host, local: "t"), name: "Login", command: "claude", cwd: "/w", createdAt: Date(timeIntervalSince1970: 0))
         let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { request in
             switch request {
             case .accountCreate, .accountRename, .accountRefresh: .account(work)
             case .accountRemove: .accepted
-            case .accountLoginTerminal: .terminal(info)
             case .sessionSetAccount: .session(session)
             case .projectSetDefaultAccount: .project(project)
             case .sessionCreate: .session(session)
@@ -49,7 +47,6 @@ import PercolatorProtocol
         try await store.renameAccount("work", label: "Job")
         try await store.removeAccount("work", force: true)
         try await store.refreshAccount("work")
-        #expect(try await store.accountLoginTerminal("work") == info)
         try await store.setSessionAccount(session.id, accountID: "work")
         try await store.setProjectDefaultAccount(project.id, accountID: nil)
         try await store.createSession(projectID: project.id, name: "n", workspace: nil, accountID: "work")
@@ -58,7 +55,6 @@ import PercolatorProtocol
             .accountRename(AccountRenameParams(accountID: "work", label: "Job")),
             .accountRemove(AccountRemoveParams(accountID: "work", force: true)),
             .accountRefresh(AccountTarget(accountID: "work")),
-            .accountLoginTerminal(AccountTarget(accountID: "work")),
             .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: "work")),
             .projectSetDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil)),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil, accountID: "work")),
@@ -79,11 +75,20 @@ import PercolatorProtocol
         #expect(AccountDisplay.status(for: "gone", in: accounts) == .unavailable)
     }
 
-    @Test func theBadgeShowsOnceAnAccountExistsOrThePinIsntDefault() {
-        #expect(!AccountDisplay.showsBadge(for: nil, in: []))
-        #expect(!AccountDisplay.showsBadge(for: "default", in: []))
-        #expect(AccountDisplay.showsBadge(for: "gone", in: []))
-        #expect(AccountDisplay.showsBadge(for: nil, in: [Self.account("work", "Work")]))
+    @Test func theBadgeShowsOnlyWhenTheAccountDeviatesFromTheDefault() {
+        let work = Self.account("work", "Work")
+        #expect(!AccountDisplay.showsBadge(for: nil, projectDefault: nil, in: []))
+        #expect(!AccountDisplay.showsBadge(for: "default", projectDefault: nil, in: [work]))
+        #expect(!AccountDisplay.showsBadge(for: "work", projectDefault: "work", in: [work]))
+        #expect(AccountDisplay.showsBadge(for: "work", projectDefault: nil, in: [work]))
+        #expect(AccountDisplay.showsBadge(for: nil, projectDefault: "work", in: [work]))
+        #expect(AccountDisplay.showsBadge(for: "gone", projectDefault: "gone", in: []))
+    }
+
+    @Test func theBadgeShowsForAnAccountThatNeedsSigningInAgainEvenAsTheDefault() {
+        var work = Self.account("work", "Work")
+        work.needsReauth = true
+        #expect(AccountDisplay.showsBadge(for: "work", projectDefault: "work", in: [work]))
     }
 
     @Test func aSessionIsLockedOnceAnAgentHasAClaudeSession() {

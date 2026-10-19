@@ -122,7 +122,7 @@ import Testing
 
     @Test func aSessionWithoutALayoutDecodesAndGetsTheDefault() throws {
         let session = Self.session(terminals: [Self.terminalA])
-        var object = try #require(try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(session)) as? [String: Any])
+        let object = try #require(try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(session)) as? [String: Any])
         #expect(object["layout"] == nil)
         let decoded = try PercolatorJSON.decoder().decode(Session.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.layout == nil)

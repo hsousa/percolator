@@ -248,6 +248,13 @@ public actor StateStore {
         hub.publish(.accountsUpdated(accounts))
     }
 
+    /// Publishes an event that carries no state (`account.loginNeedsCode`, `account.loginResult`). Nothing in a snapshot
+    /// changes, so it needs none of a state event's watermark care, but publishing it here keeps `StateStore` the only
+    /// `EventHub` publisher.
+    public func publishNotice(_ event: Event) {
+        hub.publish(event)
+    }
+
     /// Snapshot plus the seq of the last event it reflects, read in one actor turn.
     public func welcomeState() -> (snapshot: Snapshot, seq: UInt64) {
         (snapshot, hub.lastSeq)

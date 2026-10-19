@@ -1,35 +1,31 @@
 import Foundation
 import PercolatorProtocol
-import Synchronization
 import Testing
 @testable import PercolatorCore
 
 extension ManagerFixture {
-    /// An `AccountService` over this fixture whose login terminals run `binary` (the fake shell unless given).
-    func accountService(binary: URL? = nil) -> AccountService {
-        let executable = binary ?? shell.executable
-        return AccountService(
-            store: accounts, state: store, terminals: terminals, sessions: manager, runner: ProcessRunner(),
-            binary: { executable }, hostID: ManagerFixture.host
+    /// Browser sign-ins for this fixture's accounts: the fake `claude` in the temp dir, on the fixture's private registry.
+    /// `binary` replaces the fake as the resolver.
+    func loginService(
+        urlTimeout: Duration = .seconds(10), lifetime: Duration = AccountLoginService.lifetime,
+        binary: AccountLoginService.BinaryResolver? = nil
+    ) -> AccountLoginService {
+        let executable = fake.executable
+        let resolver: AccountLoginService.BinaryResolver = binary ?? { executable }
+        let environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path]) { _, new in new }
+        return AccountLoginService(
+            store: accounts, binary: resolver, environment: { environment }, directory: temp.url, registry: registry,
+            urlTimeout: urlTimeout, lifetime: lifetime, killGrace: .milliseconds(500), pollInterval: .milliseconds(20)
         )
     }
-}
 
-/// Feeds a terminal attachment (replay, then live bytes) into a `TerminalProbe`.
-final class LoginWatch: Sendable {
-    let probe = TerminalProbe()
-    private let task: Mutex<Task<Void, Never>?> = Mutex(nil)
-
-    init(_ attachment: TerminalAttachment) {
-        probe.sink(attachment.replay)
-        let probe = probe, subscriber = attachment.subscriber
-        let task = Task {
-            await subscriber.drain { delivery in
-                if case let .bytes(_, data) = delivery { probe.sink(data) }
-            }
-            probe.finish()
-        }
-        self.task.withLock { $0 = task }
+    /// An `AccountService` over this fixture. `runner` answers `claude auth status`; by default it fails, so a refresh
+    /// falls back to the (absent) config file and leaves the account as it is.
+    func accountService(runner: any CommandRunning = StubRunner(status: 1, stdout: ""), logins: AccountLoginService? = nil) -> AccountService {
+        AccountService(
+            store: accounts, state: store, sessions: manager, logins: logins ?? loginService(), runner: runner,
+            binary: { URL(fileURLWithPath: "/opt/claude") }, environment: { ["PATH": "/usr/bin:/bin"] }
+        )
     }
 }
 
@@ -135,22 +131,6 @@ final class LoginWatch: Sendable {
         #expect(after.accountID == work.id)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func removeClosesTheAccountsLoginTerminals() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let service = f.accountService()
-        let work = try await service.create(label: "Work")
-        let other = try await service.create(label: "Other")
-        let login = try await service.loginTerminal(work.id, cols: 80, rows: 24)
-        let kept = try await service.loginTerminal(other.id, cols: 80, rows: 24)
-
-        try await service.remove(work.id, force: false)
-        await expectAccountError(.notFound) { try await f.terminals.attach(login.id) }
-        _ = try await f.terminals.attach(kept.id)
-        try await f.manager.closeTerminal(kept.id)
-    }
-
     @Test func refreshReturnsTheStoredAccount() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -171,111 +151,5 @@ final class LoginWatch: Sendable {
             #expect(error.code == .invalidRequest)
             #expect(error.message.contains("Default"))
         }
-    }
-
-    /// One login terminal per account: opening another closes the first (it may belong to a client that went away),
-    /// and leaves other accounts' alone.
-    @Test(.timeLimit(.minutes(1)))
-    func openingALoginTerminalAgainReplacesTheAccountsPreviousOne() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let service = f.accountService()
-        let work = try await service.create(label: "Work")
-        let other = try await service.create(label: "Other")
-        let first = try await service.loginTerminal(work.id, cols: 80, rows: 24)
-        let kept = try await service.loginTerminal(other.id, cols: 80, rows: 24)
-        #expect(f.registry.live.count == 2)
-
-        let second = try await service.loginTerminal(work.id, cols: 80, rows: 24)
-        #expect(second.id != first.id)
-        await expectAccountError(.notFound) { try await f.terminals.attach(first.id) }
-        _ = try await f.terminals.attach(second.id)
-        _ = try await f.terminals.attach(kept.id)
-        #expect(await TerminalProbe.eventually { f.registry.live.count == 2 })
-
-        try await f.manager.closeTerminal(second.id)
-        try await f.manager.closeTerminal(kept.id)
-        #expect(await TerminalProbe.eventually { f.registry.live.isEmpty })
-    }
-
-    /// A login terminal nobody closes (the app quit mid-login) closes itself after `loginLifetime`; one that is closed
-    /// first is simply gone (its deadline has nothing left to do).
-    @Test(.timeLimit(.minutes(1)))
-    func aLoginTerminalClosesItselfAfterItsLifetime() async throws {
-        let f = try await ManagerFixture.make(loginLifetime: .milliseconds(500))
-        defer { f.temp.remove() }
-        let service = f.accountService()
-        let work = try await service.create(label: "Work")
-        let login = try await service.loginTerminal(work.id, cols: 80, rows: 24)
-        #expect(await TerminalProbe.eventually { f.registry.live.isEmpty })
-        await expectAccountError(.notFound) { try await f.terminals.attach(login.id) }
-
-        let closed = try await service.loginTerminal(work.id, cols: 80, rows: 24)
-        try await f.terminals.close(closed.id)
-        #expect(await TerminalProbe.eventually { f.registry.live.isEmpty })
-    }
-
-    /// Two opens racing on one account leave exactly one live login terminal.
-    @Test(.timeLimit(.minutes(1)))
-    func concurrentLoginTerminalsForOneAccountLeaveOne() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let service = f.accountService()
-        let work = try await service.create(label: "Work")
-        async let a = service.loginTerminal(work.id, cols: 80, rows: 24)
-        async let b = service.loginTerminal(work.id, cols: 80, rows: 24)
-        let (first, second) = try await (a, b)
-        #expect(first.id != second.id)
-        var live: [TerminalID] = []
-        for id in [first.id, second.id] where (try? await f.terminals.attach(id)) != nil { live.append(id) }
-        #expect(live.count == 1)
-        #expect(await TerminalProbe.eventually { f.registry.live.count == 1 })
-        for id in live { try await f.terminals.close(id) }
-        #expect(await TerminalProbe.eventually { f.registry.live.isEmpty })
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func theLoginTerminalRunsClaudeUnderTheAccountAndBelongsToNoSession() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let service = f.accountService()
-        let work = try await service.create(label: "Work")
-        let session = try await f.rootSession()
-
-        let info = try await service.loginTerminal(work.id, cols: 100, rows: 30)
-        #expect(info.state == .running)
-        #expect(info.command == ClaudeLaunch.quote(f.shell.executable.path))
-        #expect(info.agentID == nil)
-
-        let watch = LoginWatch(try await f.terminals.attach(info.id))
-        await watch.probe.waitFor("READY")
-        // Spawned directly with no arguments; its environment carries the account.
-        _ = await f.terminals.write(Data("env \(AccountEnvironment.configVariable)\n".utf8), to: info.id)
-        await watch.probe.waitFor(await f.accounts.configDirectory(work.id).path)
-        _ = await f.terminals.write(Data("env \(AccountEnvironment.credentialVariable)\n".utf8), to: info.id)
-        await watch.probe.waitFor(await f.accounts.credentialDirectory(work.id).path)
-        _ = await f.terminals.write(Data("env TERM_PROGRAM\n".utf8), to: info.id)
-        await watch.probe.waitFor("Percolator")
-
-        // Not part of any session, so never in a snapshot, never persisted and never restored.
-        #expect(await f.store.session(containingTerminal: info.id) == nil)
-        #expect(await f.store.snapshot.sessions.allSatisfy { $0.terminals.isEmpty })
-        #expect(await f.store.session(session.id)?.terminals.isEmpty == true)
-
-        try await f.manager.closeTerminal(info.id)
-        await expectAccountError(.notFound) { try await f.terminals.attach(info.id) }
-    }
-
-    @Test func theLoginTerminalNeedsAKnownAccountAndClaude() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        await expectAccountError(.accountUnavailable) { try await f.accountService().loginTerminal("ghost", cols: 80, rows: 24) }
-
-        let work = try await f.accounts.create(label: "Work")
-        let missing = AccountService(
-            store: f.accounts, state: f.store, terminals: f.terminals, sessions: f.manager, runner: ProcessRunner(),
-            binary: { nil }, hostID: ManagerFixture.host
-        )
-        await expectAccountError(.launchFailed) { try await missing.loginTerminal(work.id, cols: 80, rows: 24) }
     }
 }

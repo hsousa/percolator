@@ -1,37 +1,38 @@
 import Foundation
+import os
 import PercolatorProtocol
 
 /// The `account.*` requests: changes the registry (`AccountStore`), mirrors it for clients (`StateStore.setAccounts`,
-/// which publishes the `accounts` event), opens login terminals (`TerminalSupervisor.openLogin`) and reads who an account
-/// is signed in as (`refresh`, also run when its login terminal exits).
+/// which publishes the `accounts` event), signs accounts in through the browser (`AccountLoginService`) and reads who an
+/// account is signed in as (`refresh`, also run when a sign-in succeeds).
 actor AccountService {
-    /// Finds `claude` for a login terminal (global config's `claude.binaryPath`, else the shell's `PATH`); nil if it can't.
+    /// Finds `claude` (global config's `claude.binaryPath`, else the shell's `PATH`); nil if it can't.
     typealias BinaryResolver = @Sendable () async -> URL?
+
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "accounts")
 
     private let store: AccountStore
     private let state: StateStore
-    private let terminals: TerminalSupervisor
     private let sessions: SessionManager
+    private let logins: AccountLoginService
     /// Reads an account's identity (`claude auth status`) on refresh.
     private let runner: any CommandRunning
     private let binary: BinaryResolver
     /// The shell environment `claude auth status` runs in, under the account's variables.
     private let environment: @Sendable () async -> [String: String]
-    private let hostID: HostID
 
     init(
-        store: AccountStore, state: StateStore, terminals: TerminalSupervisor, sessions: SessionManager,
+        store: AccountStore, state: StateStore, sessions: SessionManager, logins: AccountLoginService,
         runner: any CommandRunning = ProcessRunner(), binary: @escaping BinaryResolver,
-        environment: @escaping @Sendable () async -> [String: String] = { ProcessInfo.processInfo.environment }, hostID: HostID
+        environment: @escaping @Sendable () async -> [String: String] = { ProcessInfo.processInfo.environment }
     ) {
         self.store = store
         self.state = state
-        self.terminals = terminals
         self.sessions = sessions
+        self.logins = logins
         self.runner = runner
         self.binary = binary
         self.environment = environment
-        self.hostID = hostID
     }
 
     func list() async -> [Account] { await store.list() }
@@ -50,7 +51,7 @@ actor AccountService {
 
     /// Refused with `accountInUse` while non-archived sessions pin the account, unless `force`: those pins then dangle
     /// (their prompts fail with `accountUnavailable` until re-pinned) and their agents are stopped. Either way, projects
-    /// defaulting to it fall back to Default (`SessionManager.releaseAccount`) and its login terminals close.
+    /// defaulting to it fall back to Default (`SessionManager.releaseAccount`) and its sign-in stops.
     func remove(_ id: AccountID, force: Bool) async throws {
         if !force {
             let pinned = await state.snapshot.sessions.filter { $0.status != .archived && $0.accountID == id }.count
@@ -63,25 +64,7 @@ actor AccountService {
         try await store.remove(id)
         await publish()
         await sessions.releaseAccount(id)
-        await terminals.closeLogins(of: id)
-    }
-
-    /// A terminal running `claude` under the account's variables, where the person signs in with `/login`. It belongs to
-    /// no session and isn't restored after a restart (see `TerminalSupervisor.openLogin`); it starts in the home directory.
-    /// It replaces the account's previous login terminal and closes itself after `TerminalSupervisor.loginLifetime`. Its
-    /// exit (on its own or closed) refreshes the account, so clients needn't.
-    func loginTerminal(_ id: AccountID, cols: UInt16, rows: UInt16) async throws -> TerminalInfo {
-        let overlay = try await AccountEnvironment.overlay(for: id, store: store)
-        let label = id == Account.defaultID ? "Default" : await store.account(id)?.label ?? id
-        guard let executable = await binary() else {
-            throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
-        }
-        let program = TerminalProgram(executable: executable, arguments: [], accountOverlay: overlay)
-        // Off the terminal's exit path: the read runs `claude auth status`, which can take seconds.
-        return try await terminals.openLogin(
-            account: id, program: program, name: "Claude login (\(label))", directory: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true),
-            cols: cols, rows: rows, host: hostID, onExit: { [weak self] in _ = try? await self?.refresh(id) }
-        )
+        await logins.cancel(id, because: .accountRemoved)
     }
 
     /// Reads who the account is signed in as and stores it: `claude auth status --json` under the account's variables,
@@ -92,7 +75,8 @@ actor AccountService {
     @discardableResult
     func refresh(_ id: AccountID) async throws -> Account {
         guard id != Account.defaultID else {
-            throw ProtocolError(code: .invalidRequest, message: "Default is your own Claude login; Percolator doesn't store or refresh it.")
+            let message = "Default is your own Claude login; Percolator doesn't store or refresh it."
+            throw ProtocolError(code: .invalidRequest, message: message)
         }
         guard let account = await store.account(id) else {
             throw ProtocolError(code: .notFound, message: "No account \(id).")
@@ -134,5 +118,104 @@ actor AccountService {
     private func publish() async {
         let listing = await store.listing()
         await state.setAccounts(listing.accounts, revision: listing.revision)
+    }
+
+    // MARK: Browser sign-in
+
+    /// Starts `id`'s browser sign-in and returns Claude's sign-in link. With `isNewAccount` (the client created the
+    /// account for this sign-in) the account is removed if the sign-in fails, is cancelled or `connection` ends first,
+    /// but only while it has never signed in and no session uses it. Success refreshes the account, then publishes
+    /// `account.loginResult(ok: true)`; a failure publishes the CLI's message. Cancelling, replacing, removing the
+    /// account and shutdown publish nothing.
+    func login(_ id: AccountID, isNewAccount: Bool, connection: UUID?) async throws -> String {
+        let removable = await mayRemoveAfterLogin(id, isNewAccount: isNewAccount)
+        do {
+            return try await logins.start(
+                account: id, owner: removable ? connection : nil,
+                onNeedsCode: { [weak self] in
+                    await self?.notify(.accountLoginNeedsCode(AccountTarget(accountID: id)))
+                },
+                onEnd: { [weak self] end in await self?.loginEnded(id, end, removable: removable) }
+            )
+        } catch let interrupted as AccountLoginService.Interrupted {
+            if removable, interrupted.end.removesNewAccount { await removeAfterLogin(id) }
+            throw interrupted.end.interruption
+        } catch {
+            if removable { await removeAfterLogin(id) }
+            throw error
+        }
+    }
+
+    func submitLoginCode(_ id: AccountID, code: String) async throws {
+        try await logins.submitCode(id, code: code)
+    }
+
+    /// Stops `id`'s sign-in, if one runs. Never runs `claude auth logout`.
+    func cancelLogin(_ id: AccountID) async {
+        await logins.cancel(id)
+    }
+
+    /// A client's connection ended: the sign-ins of the new accounts it was adding stop (and the accounts go).
+    func connectionEnded(_ connection: UUID) async {
+        await logins.connectionEnded(connection)
+    }
+
+    /// Before the server drains (`Daemon.stop`): connections ending from here on don't stop sign-ins.
+    func beginShutdown() async {
+        await logins.beginShutdown()
+    }
+
+    func shutdown() async {
+        await logins.shutdown()
+    }
+
+    /// Whether a sign-in that doesn't finish may take `id` with it: the client says it created the account for this
+    /// sign-in, and the account looks it (never signed in, no session pins it).
+    private func mayRemoveAfterLogin(_ id: AccountID, isNewAccount: Bool) async -> Bool {
+        guard isNewAccount else { return false }
+        return await looksNew(id)
+    }
+
+    /// The account exists, has never signed in and no session pins it.
+    private func looksNew(_ id: AccountID) async -> Bool {
+        guard let account = await store.account(id), account.email == nil else { return false }
+        return await !state.snapshot.sessions.contains { $0.accountID == id }
+    }
+
+    private func loginEnded(_ id: AccountID, _ end: AccountLoginService.End, removable: Bool) async {
+        switch end {
+        case .succeeded:
+            // A refresh that finds no identity still reports success: the CLI signed in. An account removed meanwhile
+            // has nothing left to report on.
+            _ = try? await refresh(id)
+            guard await store.account(id) != nil else { return }
+            await notify(.accountLoginResult(AccountLoginResult(accountID: id, ok: true)))
+        case let .failed(message):
+            if removable { await removeAfterLogin(id) }
+            await notify(.accountLoginResult(AccountLoginResult(accountID: id, ok: false, error: message)))
+        case .cancelled, .connectionLost:
+            if removable { await removeAfterLogin(id) }
+        case .replaced, .accountRemoved, .shutdown:
+            break
+        }
+    }
+
+    /// Removes a new account whose sign-in didn't finish, checked again now: since the sign-in started, a session may
+    /// have pinned it or it may have signed in, and another sign-in for it may be running or starting (a start that
+    /// couldn't launch leaves an older one running). Any of those keeps it. Someone else removing it first is fine.
+    private func removeAfterLogin(_ id: AccountID) async {
+        guard await looksNew(id), await !logins.isActive(id) else { return }
+        do {
+            try await remove(id, force: true)
+        } catch let error as ProtocolError where error.code == .notFound {
+            return
+        } catch {
+            let reason = error.localizedDescription
+            Self.logger.error("Couldn't remove account \(id, privacy: .public) after its sign-in: \(reason, privacy: .public)")
+        }
+    }
+
+    private func notify(_ event: Event) async {
+        await state.publishNotice(event)
     }
 }

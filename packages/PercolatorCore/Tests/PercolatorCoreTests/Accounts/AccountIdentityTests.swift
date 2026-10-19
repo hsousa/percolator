@@ -154,9 +154,8 @@ func writeSignedInClaudeJSON(to directory: URL, email: String = "ada@example.com
 
     private func service(_ f: ManagerFixture, runner: any CommandRunning, binary: URL? = URL(fileURLWithPath: "/opt/claude")) -> AccountService {
         AccountService(
-            store: f.accounts, state: f.store, terminals: f.terminals, sessions: f.manager, runner: runner,
-            binary: { binary }, environment: { ["PATH": "/usr/bin:/bin", "HOME": "/Users/ada", "CLAUDECODE": "1"] },
-            hostID: ManagerFixture.host
+            store: f.accounts, state: f.store, sessions: f.manager, logins: f.loginService(), runner: runner,
+            binary: { binary }, environment: { ["PATH": "/usr/bin:/bin", "HOME": "/Users/ada", "CLAUDECODE": "1"] }
         )
     }
 
@@ -248,50 +247,6 @@ func writeSignedInClaudeJSON(to directory: URL, email: String = "ada@example.com
         #expect(refreshed == before)
         #expect(await f.accounts.account(work.id) == before)
         await expectAccountError(.notFound) { try await service(f, runner: StubRunner(status: 1, stdout: "")).refresh("ghost") }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func theLoginTerminalExitingRefreshesTheAccount() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let work = try await f.accounts.create(label: "Work")
-        let accountService = AccountService(
-            store: f.accounts, state: f.store, terminals: f.terminals, sessions: f.manager,
-            runner: StubRunner(status: 0, stdout: Self.signedIn), binary: { f.shell.executable }, hostID: ManagerFixture.host
-        )
-        var events = f.hub.subscribe().makeAsyncIterator()
-        let info = try await accountService.loginTerminal(work.id, cols: 80, rows: 24)
-        let watch = LoginWatch(try await f.terminals.attach(info.id))
-        await watch.probe.waitFor("READY")
-        _ = await f.terminals.write(Data("exit 0\n".utf8), to: info.id)
-
-        let published = await nextAccounts(&events)
-        #expect(published?.first?.email == "grace@example.com")
-        #expect(await f.accounts.account(work.id)?.email == "grace@example.com")
-        try await f.terminals.close(info.id)
-    }
-}
-
-extension AccountRefreshTests {
-    /// The Mac sheet's Done closes a login terminal that may still be running and no longer refreshes the account
-    /// itself: the close must refresh it in the daemon.
-    @Test(.timeLimit(.minutes(1)))
-    func closingARunningLoginTerminalRefreshesTheAccount() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let work = try await f.accounts.create(label: "Work")
-        let accountService = AccountService(
-            store: f.accounts, state: f.store, terminals: f.terminals, sessions: f.manager,
-            runner: StubRunner(status: 0, stdout: #"{"loggedIn": true, "email": "grace@example.com"}"#),
-            binary: { f.shell.executable }, hostID: ManagerFixture.host
-        )
-        var events = f.hub.subscribe().makeAsyncIterator()
-        let info = try await accountService.loginTerminal(work.id, cols: 80, rows: 24)
-        let watch = LoginWatch(try await f.terminals.attach(info.id))
-        await watch.probe.waitFor("READY")
-
-        try await f.terminals.close(info.id)
-        #expect(await nextAccounts(&events)?.first?.email == "grace@example.com")
     }
 }
 

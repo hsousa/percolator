@@ -5,6 +5,40 @@ import PercolatorClient
 @testable import PercolatorCore
 
 @Suite(.serialized) struct DaemonIntegrationTests {
+    /// `stop` tells sign-ins the daemon is stopping before the server drains: the connections ending then must not read as
+    /// clients abandoning the new accounts they were signing in.
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingKeepsANewAccountWhoseSignInWasRunning() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fake = try FakeClaude.make(in: temp.url)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createRoot()
+        try Data(#"{"claude": {"binaryPath": "\#(fake.executable.path)"}}"#.utf8).write(to: paths.configFile)
+        let environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path]) { _, new in new }
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry()
+        )
+        try await daemon.start()
+        let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        guard case let .account(work) = try await client.request(.accountCreate(AccountCreateParams(label: "Work"))) else {
+            Issue.record("expected an account"); await daemon.stop(); return
+        }
+        try fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
+        guard case .accountLoginURL = try await client.request(.accountLogin(AccountLoginParams(accountID: work.id, isNewAccount: true))) else {
+            Issue.record("expected a sign-in link"); await daemon.stop(); return
+        }
+
+        await daemon.stop()
+        let accounts = AccountStore(
+            root: paths.accountsRoot, sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            sharedClaudeJSON: temp.url.appending(path: "claude.json")
+        )
+        try await accounts.load()
+        #expect(await accounts.account(work.id) != nil)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func clientsCreateSessionsAndSeeEachOthersEvents() async throws {
         let temp = try TempDir()

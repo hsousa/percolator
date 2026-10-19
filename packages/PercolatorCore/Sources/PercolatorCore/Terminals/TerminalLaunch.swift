@@ -1,8 +1,8 @@
 import Foundation
 
-/// What a hand-off terminal or an account's login terminal (`AccountService.loginTerminal`) runs: the binary with
-/// explicit arguments, spawned directly as the terminal's process. No shell ever parses them, so nothing in a model name,
-/// a system prompt or a path can be read as shell syntax (fish, csh and others don't share POSIX quoting).
+/// What a hand-off terminal runs: the binary with explicit arguments, spawned directly as the terminal's process. No
+/// shell ever parses them, so nothing in a model name, a system prompt or a path can be read as shell syntax (fish, csh
+/// and others don't share POSIX quoting).
 struct TerminalProgram: Sendable, Equatable {
     let executable: URL
     let arguments: [String]
@@ -38,16 +38,6 @@ enum TerminalLaunch {
             for name in ClaudeLaunch.strippedVariables { environment[name] = nil }
             environment.merge(config.agentEnv) { _, new in new }
         }
-        setIdentity(&environment)
-        return environment
-    }
-
-    /// An account's login terminal (`TerminalSupervisor.openLogin`): the login-shell environment with the account overlay,
-    /// without the nesting markers, then the terminal identity. No project, so no config `env`.
-    static func loginEnvironment(base: [String: String], accountOverlay: [String: String]) -> [String: String] {
-        var environment = base
-        environment.merge(accountOverlay) { _, new in new }
-        for name in ClaudeLaunch.strippedVariables { environment[name] = nil }
         setIdentity(&environment)
         return environment
     }

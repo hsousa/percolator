@@ -321,10 +321,58 @@ public struct AccountRemoveParams: Codable, Hashable, Sendable {
     }
 }
 
-/// Params for requests that only name an account (`account.refresh`, `account.loginTerminal`).
+/// Params for requests and events that only name an account (`account.refresh`, `account.loginCancel`, the `account.loginNeedsCode` event).
 public struct AccountTarget: Codable, Hashable, Sendable {
     public var accountID: AccountID
     public init(accountID: AccountID) { self.accountID = accountID }
+}
+
+/// `account.login`: signs `accountID` in through the browser; the answer is Claude's sign-in link. `isNewAccount`: the
+/// client created the account for this sign-in, so the daemon removes it if the sign-in fails, is cancelled or the
+/// client's connection ends first (only while the account has never signed in and no session uses it).
+public struct AccountLoginParams: Codable, Hashable, Sendable {
+    public var accountID: AccountID
+    public var isNewAccount: Bool
+
+    public init(accountID: AccountID, isNewAccount: Bool) {
+        self.accountID = accountID
+        self.isNewAccount = isNewAccount
+    }
+
+    private enum CodingKeys: String, CodingKey { case accountID, isNewAccount }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        accountID = try container.decode(AccountID.self, forKey: .accountID)
+        isNewAccount = try container.decodeIfPresent(Bool.self, forKey: .isNewAccount) ?? false
+    }
+}
+
+/// `account.loginSubmitCode`: the code Claude's sign-in page showed, for a sign-in that asked for it to be pasted
+/// (`account.loginNeedsCode`).
+public struct AccountLoginCodeParams: Codable, Hashable, Sendable {
+    public var accountID: AccountID
+    public var code: String
+
+    public init(accountID: AccountID, code: String) {
+        self.accountID = accountID
+        self.code = code
+    }
+}
+
+/// The `account.loginResult` event: how a browser sign-in that handed out its link ended. Never sent for one that was
+/// cancelled, replaced, removed with its account or stopped by a daemon shutdown.
+public struct AccountLoginResult: Codable, Hashable, Sendable {
+    public var accountID: AccountID
+    public var ok: Bool
+    /// Why it failed (the CLI's last lines, or its exit status); nil when `ok`.
+    public var error: String?
+
+    public init(accountID: AccountID, ok: Bool, error: String? = nil) {
+        self.accountID = accountID
+        self.ok = ok
+        self.error = error
+    }
 }
 
 /// `session.setAccount`: nil goes back to the default account.

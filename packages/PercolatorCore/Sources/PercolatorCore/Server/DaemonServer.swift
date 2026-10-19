@@ -124,7 +124,7 @@ public final class DaemonServer: @unchecked Sendable {
             let task = Task { [handler, hub, conversations, terminals, diffs, streamStopTimeout, weak self] in
                 await Self.serve(
                     framed, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs,
-                    streamStopTimeout: streamStopTimeout
+                    connectionID: id, streamStopTimeout: streamStopTimeout
                 )
                 self?.lock.withLock { _ = self?.connections.removeValue(forKey: id) }
             }
@@ -368,9 +368,11 @@ public final class DaemonServer: @unchecked Sendable {
     /// so a long rebuild never holds up the loop.
     /// `diff.subscribe`/`diff.unsubscribe` work the same way per session (`followDiff`), so a slow first `git diff` never does.
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
+    /// Each request after hello goes to `handle(_:connection:)` with `connectionID`; once every request it sent has
+    /// returned, `connectionEnded(connectionID)` runs.
     static func serve(
         _ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
-        terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil,
+        terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout
     ) async {
         do {
@@ -597,7 +599,7 @@ public final class DaemonServer: @unchecked Sendable {
                     }
                     inFlight += 1
                     group.addTask {
-                        let response = await handler.handle(request)
+                        let response = await handler.handle(request, connection: connectionID)
                         _ = try? await send(response, id: id, on: connection)
                     }
                 }
@@ -606,5 +608,7 @@ public final class DaemonServer: @unchecked Sendable {
             }
             // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
+        // The group has waited for every request this connection sent, so a sign-in it started is registered by now.
+        await handler.connectionEnded(connectionID)
     }
 }

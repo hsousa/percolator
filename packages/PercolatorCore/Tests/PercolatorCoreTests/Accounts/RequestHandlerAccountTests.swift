@@ -48,12 +48,22 @@ import Testing
         }
         #expect(repinned.accountID == nil)
 
-        guard case let .terminal(login) = await h.handle(.accountLoginTerminal(AccountTarget(accountID: work.id))) else {
-            Issue.record("expected a terminal"); return
+        try f.fake.enqueue(FakeLine.loginOpening + ["#partial Paste code here if prompted > ", "#await", "#waitfile done", "#exit 0"])
+        guard case let .accountLoginURL(link) = await h.handle(.accountLogin(AccountLoginParams(accountID: work.id, isNewAccount: false))) else {
+            Issue.record("expected a sign-in link"); return
         }
-        guard case .accepted = await h.handle(.terminalClose(TerminalTarget(terminalID: login.id))) else {
-            Issue.record("expected the login terminal to close"); return
+        #expect(link == FakeLine.loginURL)
+        guard case .accepted = await h.handle(.accountLoginSubmitCode(AccountLoginCodeParams(accountID: work.id, code: "abc"))) else {
+            Issue.record("expected the code to go through"); return
         }
+        #expect(try await f.fake.waitForStdin(count: 1) == ["abc"])
+        guard case .accepted = await h.handle(.accountLoginCancel(AccountTarget(accountID: work.id))) else {
+            Issue.record("expected the cancel to go through"); return
+        }
+        guard case let .failure(defaultRefused) = await h.handle(.accountLogin(AccountLoginParams(accountID: Account.defaultID, isNewAccount: false))) else {
+            Issue.record("expected a refusal"); return
+        }
+        #expect(defaultRefused.code == .invalidRequest)
 
         _ = await h.handle(.sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: work.id)))
         guard case let .failure(refused) = await h.handle(.accountRemove(AccountRemoveParams(accountID: work.id, force: false))) else {
@@ -63,6 +73,30 @@ import Testing
         guard case .accepted = await h.handle(.accountRemove(AccountRemoveParams(accountID: work.id, force: true))) else {
             Issue.record("expected the removal to go through"); return
         }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aNewAccountsLoginEndsWithItsConnection() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let logins = f.loginService()
+        let h = RequestHandler(
+            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, accounts: f.accountService(logins: logins),
+            hostID: ManagerFixture.host, daemonVersion: "test"
+        )
+        guard case let .account(work) = await h.handle(.accountCreate(AccountCreateParams(label: "Work"))) else {
+            Issue.record("expected an account"); return
+        }
+        try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
+        let connection = UUID()
+        guard case .accountLoginURL = await h.handle(.accountLogin(AccountLoginParams(accountID: work.id, isNewAccount: true)), connection: connection) else {
+            Issue.record("expected a sign-in link"); return
+        }
+        await h.connectionEnded(UUID())
+        #expect(await logins.isRunning(work.id))
+        await h.connectionEnded(connection)
+        #expect(await !logins.isRunning(work.id))
+        #expect(await f.accounts.account(work.id) == nil)
     }
 
     @Test func accountRequestsFailWithoutAnAccountService() async throws {

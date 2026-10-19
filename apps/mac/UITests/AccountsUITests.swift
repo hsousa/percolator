@@ -3,7 +3,8 @@ import PercolatorProtocol
 import XCTest
 
 /// Accounts live in the harness daemon's throwaway `PERCOLATOR_HOME`, so nothing touches the real `~/.claude`. The real
-/// `/login` is never exercised: the login terminal runs the fake `claude`.
+/// browser is never opened (`-UITesting`): the fake `claude auth login` finishes when the test calls
+/// `finishBrowserLogin()`.
 final class AccountsUITests: PercolatorUITestCase {
     /// Registers an account through a client (as another Mac client would), returning its id.
     private func createAccount(_ label: String) async throws -> AccountID {
@@ -15,32 +16,101 @@ final class AccountsUITests: PercolatorUITestCase {
         return account.id
     }
 
-    @MainActor func testAddingAnAccountInSettingsListsItAndOpensItsLoginTerminal() async throws {
-        try installRecordedFakeClaude()
+    @MainActor private func openAccountsPane() {
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(element("accounts-pane").waitForExistence(timeout: 10))
+    }
+
+    @MainActor private func addAccount(_ label: String) {
+        element("add-account-button").click()
+        let field = element("account-label")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.click()
+        field.typeText(label)
+        element("add-account-confirm").click()
+    }
+
+    @MainActor private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
+    }
+
+    @MainActor func testAddingAnAccountSignsItInThroughTheBrowser() async throws {
+        try installLoginFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
-
-        app.typeKey(",", modifierFlags: .command)
-        XCTAssertTrue(element("accounts-pane").waitForExistence(timeout: 10))
+        openAccountsPane()
         XCTAssertTrue(element("account-row-default").exists)
 
-        element("add-account-button").click()
-        let label = element("account-label")
-        XCTAssertTrue(label.waitForExistence(timeout: 5))
-        label.click()
-        label.typeText("Work")
-        element("add-account-confirm").click()
+        addAccount("Work")
+        XCTAssertTrue(element("account-login-waiting").waitForExistence(timeout: 20))
+        XCTAssertTrue(element("account-login-open").exists)
+        XCTAssertTrue(element("account-login-copy").exists)
 
-        // The login terminal opens; cancel it (no real sign-in).
-        XCTAssertTrue(element("account-login-hint").waitForExistence(timeout: 20))
-        element("account-login-done").click()
-        XCTAssertTrue(element("account-row-work").waitForExistence(timeout: 10))
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element("account-login-hint"))
-        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed)
+        try finishBrowserLogin()
+        XCTAssertTrue(waitUntilGone(element("account-login-waiting"), timeout: 20))
+        XCTAssertTrue(element("account-row-work").staticTexts["ui@example.com"].waitForExistence(timeout: 10))
     }
 
-    @MainActor func testNewSessionOffersTheAccountAndTheSessionShowsItsPin() async throws {
+    @MainActor func testPastingTheCodeFinishesTheSignInAndAWrongCodeAsksAgain() async throws {
+        try installLoginFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
+        openAccountsPane()
+
+        addAccount("Work")
+        let code = element("account-login-code")
+        XCTAssertTrue(code.waitForExistence(timeout: 20))
+        code.click()
+        code.typeText("wrong-code\r")
+        let status = element("account-login-code-status")
+        let rejected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'didn' OR value CONTAINS 'didn'"), object: status)
+        XCTAssertEqual(XCTWaiter().wait(for: [rejected], timeout: 20), .completed)
+
+        code.click()
+        code.typeText("good-code\r")
+        XCTAssertTrue(waitUntilGone(element("account-login-waiting"), timeout: 20))
+        XCTAssertTrue(element("account-row-work").staticTexts["ui@example.com"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testCancellingANewAccountsSignInRemovesTheAccount() async throws {
+        try installLoginFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
+        openAccountsPane()
+
+        addAccount("Work")
+        XCTAssertTrue(element("account-login-waiting").waitForExistence(timeout: 20))
+        element("account-login-cancel").click()
+        XCTAssertTrue(waitUntilGone(element("account-login-waiting")))
+        XCTAssertTrue(waitUntilGone(element("account-row-work"), timeout: 20))
+        let (client, welcome) = try await daemon.connect()
+        await client.close()
+        XCTAssertTrue(welcome.snapshot.accounts.isEmpty)
+    }
+
+    @MainActor func testSigningAnExistingAccountInUsesTheSameSheetWithoutTheName() async throws {
+        try installLoginFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try await createAccount("Work")
+        launchApp()
+        XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
+        openAccountsPane()
+
+        let row = element("account-row-work")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.buttons["Sign In"].click()
+        XCTAssertTrue(element("account-login-waiting").waitForExistence(timeout: 20))
+        XCTAssertFalse(element("account-label").exists)
+        try finishBrowserLogin()
+        XCTAssertTrue(waitUntilGone(element("account-login-waiting"), timeout: 20))
+        XCTAssertTrue(row.staticTexts["ui@example.com"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testNewSessionOffersTheAccountAndTheRowNamesIt() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         _ = try await createAccount("Work")
         launchApp()
@@ -59,10 +129,9 @@ final class AccountsUITests: PercolatorUITestCase {
         element("new-session-create").click()
 
         XCTAssertTrue(element("session-row-billing").waitForExistence(timeout: 20))
-        let pin = element("session-account-pin")
-        XCTAssertTrue(pin.waitForExistence(timeout: 10))
-        XCTAssertTrue(pin.isEnabled)
-        let showsWork = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'Work'"), object: pin)
+        // The pick differs from the project's default, so the row names it.
+        let showsWork = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value CONTAINS 'Work'"), object: element("session-row-billing"))
         XCTAssertEqual(XCTWaiter().wait(for: [showsWork], timeout: 10), .completed)
         // The daemon holds the pin.
         let (client, welcome) = try await daemon.connect()
@@ -70,7 +139,7 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertEqual(welcome.snapshot.sessions.first { $0.name == "billing" }?.accountID, "work")
     }
 
-    @MainActor func testThePinLocksOnceTheSessionHasAConversation() async throws {
+    @MainActor func testTheAccountMenuLocksOnceTheSessionHasAConversation() async throws {
         try installRecordedFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let account = try await createAccount("Work")
@@ -98,10 +167,12 @@ final class AccountsUITests: PercolatorUITestCase {
 
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
-        let pin = element("session-account-pin")
-        XCTAssertTrue(pin.waitForExistence(timeout: 10))
-        let locked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: pin)
-        XCTAssertEqual(XCTWaiter().wait(for: [locked], timeout: 10), .completed)
+        element("session-row-main").rightClick()
+        let menu = app.menuItems["Account"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.click()
+        let choice = app.menuItems["Work"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        XCTAssertFalse(choice.isEnabled)
     }
 }

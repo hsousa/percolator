@@ -42,6 +42,30 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func keepsAStdoutTailWithThePartialLastLineWhenAsked() async throws {
+        let process = try ManagedProcess.launch(
+            ProcessConfiguration(
+                executable: Self.shell, arguments: ["-c", "printf 'one\\nPaste code > '; read line; echo got $line"],
+                environment: ["PATH": "/usr/bin:/bin"], currentDirectory: URL(fileURLWithPath: "/")
+            ),
+            keepsStdoutTail: true
+        )
+        let drain = Task.detached { for await _ in process.output {} }
+        #expect(await TerminalProbe.eventually { process.stdoutText.hasSuffix("Paste code > ") })
+        try process.write(Data("abc\n".utf8))
+        #expect(await process.waitForExit() == .exited(0))
+        #expect(process.stdoutText == "one\nPaste code > got abc\n")
+        drain.cancel()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func keepsNoStdoutTailByDefault() async throws {
+        let process = try launch("echo hello")
+        #expect(await collect(process) == ["hello"])
+        #expect(process.stdoutText.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func reportsLinesStderrAndExitStatus() async throws {
         let process = try launch(#"printf 'one\ntwo\n'; echo oops >&2; exit 3"#)
         #expect(await collect(process) == ["one", "two"])

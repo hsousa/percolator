@@ -31,16 +31,12 @@ actor TerminalSupervisor: TerminalAttaching {
 
     private struct Entry {
         let process: PTYProcess?
-        /// Nil for an account's login terminal (`openLogin`), which belongs to no session.
-        let sessionID: SessionID?
-        /// The account a login terminal signs in (`openLogin`); nil for every other terminal.
-        var loginAccount: AccountID?
+        /// The session the terminal belongs to.
+        let sessionID: SessionID
         var info: TerminalInfo
         var size: PTYSize
         var closing = false
         var watcher: Task<Void, Never>?
-        /// Closes a login terminal once `loginLifetime` has passed (`openLogin`).
-        var expiry: Task<Void, Never>?
         /// Why `restoreAll` couldn't bring this terminal back (it is then `exited(127)`); see `notRestoredReason(of:)`.
         var notRestoredReason: String?
         let scrollback: ScrollbackStore?
@@ -56,7 +52,6 @@ actor TerminalSupervisor: TerminalAttaching {
     private let scrollbackCapacity: Int
     private let flushInterval: Duration
     private let subscriberPendingLimit: Int
-    private let loginLifetime: Duration
     private let now: @Sendable () -> Date
     private var entries: [TerminalID: Entry] = [:]
     private var shuttingDown = false
@@ -87,7 +82,6 @@ actor TerminalSupervisor: TerminalAttaching {
         flushInterval: Duration = TerminalSupervisor.flushInterval,
         scrollbackCapacity: Int = TerminalOutputHub.defaultScrollbackCapacity,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
-        loginLifetime: Duration = TerminalSupervisor.loginLifetime,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.store = store
@@ -99,7 +93,6 @@ actor TerminalSupervisor: TerminalAttaching {
         self.flushInterval = flushInterval
         self.scrollbackCapacity = scrollbackCapacity
         self.subscriberPendingLimit = subscriberPendingLimit
-        self.loginLifetime = loginLifetime
         self.now = now
     }
 
@@ -143,62 +136,6 @@ actor TerminalSupervisor: TerminalAttaching {
             name: "Claude", program: .direct(program), preset: nil, agent: agent, size: PTYSize(cols: cols, rows: rows),
             session: session, project: project, config: config
         )
-    }
-
-    /// Starts an account's login terminal: `program` (claude under the account's variables) spawned directly in `directory`.
-    ///
-    /// It belongs to no session. Rather than a pseudo-session, the entry simply has no `sessionID`: it is never written to
-    /// a `Session.terminals` (so never in a snapshot, never persisted), keeps no scrollback on disk, and `restoreAll` only
-    /// walks sessions, so it doesn't survive a restart. Everything keyed by terminal id (`terminal.subscribe`, input,
-    /// resize, `terminal.close`) works as for any other; restart doesn't (it is session-scoped), so a new one is opened instead.
-    ///
-    /// An account has at most one: opening another closes the account's previous login terminal (running or exited),
-    /// since the client that opened it may be gone. Nothing else closes one if its client dies mid-login, so each also
-    /// closes itself `loginLifetime` after it opened (a sign-in takes minutes, not that long).
-    ///
-    /// `onExit` runs in its own task once the process has gone (on its own or closed), never on shutdown.
-    func openLogin(
-        account: AccountID, program: TerminalProgram, name: String, directory: URL, cols: UInt16, rows: UInt16, host: HostID,
-        onExit: (@Sendable () async -> Void)? = nil
-    ) async throws -> TerminalInfo {
-        try ensureRunning()
-        guard cols > 0, rows > 0 else {
-            throw ProtocolError(code: .invalidRequest, message: "Terminal size must be at least 1x1")
-        }
-        let environment = TerminalLaunch.loginEnvironment(base: await environment(), accountOverlay: program.accountOverlay)
-        let configuration = ptyConfiguration(.direct(program), environment: environment, workspace: directory, size: PTYSize(cols: cols, rows: rows))
-        let info = TerminalInfo(
-            id: TerminalID(host: host), name: name, command: program.displayCommand, cwd: directory.path, state: .running,
-            createdAt: now(), preset: nil, agentID: nil
-        )
-        // Shutdown may have run while the environment was read; nothing suspends from here to the entry being registered,
-        // so concurrent opens for one account see each other's entries and the last one wins.
-        try ensureRunning()
-        let replaced = loginTerminals(of: account)
-        hub.open(info.id, capacity: scrollbackCapacity)
-        do {
-            try launch(info, in: nil, projectID: nil, configuration, onExit: onExit)
-            entries[info.id]?.loginAccount = account
-            let id = info.id, lifetime = loginLifetime
-            entries[info.id]?.expiry = Task { [weak self] in
-                guard (try? await Task.sleep(for: lifetime)) != nil else { return }
-                await self?.expireLogin(id)
-            }
-        } catch {
-            hub.remove(info.id)
-            throw ProtocolError(code: .launchFailed, message: "Couldn't start \(configuration.executable.lastPathComponent): \(error)")
-        }
-        await stop(replaced)
-        return info
-    }
-
-    private func loginTerminals(of account: AccountID) -> [TerminalID] {
-        entries.filter { $0.value.loginAccount == account && !$0.value.closing }.map(\.key)
-    }
-
-    private func expireLogin(_ id: TerminalID) async {
-        guard !shuttingDown, let entry = entries[id], entry.loginAccount != nil, !entry.closing else { return }
-        await stop([id])
     }
 
     /// Persists and starts a terminal in `session`'s workspace: `open` and `openHandoff` differ only in what they pass.
@@ -299,16 +236,13 @@ actor TerminalSupervisor: TerminalAttaching {
 
     /// Starts the shell and registers the terminal (entry, watcher, output into the hub). Never suspends; the hub channel
     /// must already be open.
-    private func launch(
-        _ info: TerminalInfo, in sessionID: SessionID?, projectID: ProjectID?, _ configuration: PTYConfiguration,
-        onExit: (@Sendable () async -> Void)? = nil
-    ) throws {
+    private func launch(_ info: TerminalInfo, in sessionID: SessionID, projectID: ProjectID, _ configuration: PTYConfiguration) throws {
         let id = info.id
         let process = try PTYProcess.launch(configuration, registry: registry) { [hub] data in hub.append(data, to: id) }
         entries[id] = Entry(
-            process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: projectID.flatMap(scrollbackStore)
+            process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: scrollbackStore(projectID)
         )
-        entries[id]?.watcher = Task { await self.watch(id, process, onExit: onExit) }
+        entries[id]?.watcher = Task { await self.watch(id, process) }
     }
 
     /// Clients only ever see typed errors: a store failure (a session that vanished, a failed write) becomes one.
@@ -440,11 +374,9 @@ actor TerminalSupervisor: TerminalAttaching {
 
     // MARK: Exit
 
-    private func watch(_ id: TerminalID, _ process: PTYProcess, onExit: (@Sendable () async -> Void)?) async {
+    private func watch(_ id: TerminalID, _ process: PTYProcess) async {
         let termination = await process.waitForExit()
         await recordExit(of: id, termination)
-        // Not awaited: a close waits for this watcher.
-        if let onExit, !shuttingDown { Task { await onExit() } }
     }
 
     /// Records a natural exit. A terminal that is being closed, or a daemon that is stopping, records nothing; the
@@ -459,17 +391,15 @@ actor TerminalSupervisor: TerminalAttaching {
         entries[id] = entry
         flushDirty()
         let exitCode = entry.info.exitCode, signal = entry.info.signal
-        if let sessionID = entry.sessionID {
-            do {
-                try await store.updateSession(sessionID) { session in
-                    guard let index = session.terminals.firstIndex(where: { $0.id == id }), session.terminals[index].state == .running else { return }
-                    session.terminals[index].state = .exited
-                    session.terminals[index].exitCode = exitCode
-                    session.terminals[index].signal = signal
-                }
-            } catch {
-                Self.logger.error("Couldn't record exit of terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        do {
+            try await store.updateSession(entry.sessionID) { session in
+                guard let index = session.terminals.firstIndex(where: { $0.id == id }), session.terminals[index].state == .running else { return }
+                session.terminals[index].state = .exited
+                session.terminals[index].exitCode = exitCode
+                session.terminals[index].signal = signal
             }
+        } catch {
+            Self.logger.error("Couldn't record exit of terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
         if entries[id]?.closing == false, !shuttingDown {
             hub.finish(id, .exited)
@@ -496,11 +426,6 @@ actor TerminalSupervisor: TerminalAttaching {
             return
         }
         try await teardown(id)
-    }
-
-    /// Closes every login terminal of `account` (running or exited), e.g. once the account is removed.
-    func closeLogins(of account: AccountID) async {
-        await stop(loginTerminals(of: account))
     }
 
     /// Terminates and removes these terminals (archive). Failures to persist are logged; the processes are gone regardless.
@@ -541,15 +466,12 @@ actor TerminalSupervisor: TerminalAttaching {
         guard var entry = entries[id] else { return }
         entry.closing = true
         entries[id] = entry
-        entry.expiry?.cancel()
         await afterClosing?()
         var failure: (any Error)?
-        if let sessionID = entry.sessionID {
-            do {
-                try await store.updateSession(sessionID) { $0.terminals.removeAll { $0.id == id } }
-            } catch {
-                failure = error
-            }
+        do {
+            try await store.updateSession(entry.sessionID) { $0.terminals.removeAll { $0.id == id } }
+        } catch {
+            failure = error
         }
         await entry.process?.terminate()
         await entry.watcher?.value
@@ -571,7 +493,6 @@ actor TerminalSupervisor: TerminalAttaching {
         // A local file write per terminal, bounded in total so it can't eat the shutdown deadline.
         flushDirty(deadline: ContinuousClock.now + Self.shutdownFlushBudget)
         let all = Array(entries.values)
-        for entry in all { entry.expiry?.cancel() }
         await withTaskGroup(of: Void.self) { group in
             for entry in all {
                 group.addTask {
@@ -633,7 +554,6 @@ extension TerminalSupervisor {
 
 extension TerminalSupervisor {
     static let flushInterval: Duration = .seconds(5)
-    static let loginLifetime: Duration = .seconds(15 * 60)
     static let shutdownFlushBudget: Duration = .seconds(2)
     /// Each starts with `TerminalModeReset`: the program before it may have died with its modes on.
     static let restoredMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: daemon restarted, terminal restored]\u{1B}[0m\r\n"

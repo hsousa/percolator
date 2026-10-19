@@ -23,7 +23,7 @@ struct ManagerFixture {
     static let host = HostID(rawValue: "test")
     static let now = Date(timeIntervalSince1970: 1_792_000_000)
 
-    static func make(environment: (@Sendable () async -> [String: String])? = nil, subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit, flushInterval: Duration = TerminalSupervisor.flushInterval, conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(20), loginLifetime: Duration = TerminalSupervisor.loginLifetime) async throws -> ManagerFixture {
+    static func make(environment: (@Sendable () async -> [String: String])? = nil, subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit, flushInterval: Duration = TerminalSupervisor.flushInterval, conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(20)) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
@@ -55,7 +55,7 @@ struct ManagerFixture {
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },
             shell: shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, subscriberPendingLimit: subscriberPendingLimit,
-            loginLifetime: loginLifetime, now: { now }
+            now: { now }
         )
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,

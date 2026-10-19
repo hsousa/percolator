@@ -6,7 +6,7 @@ import Foundation
 ///
 /// Scenario steps are printed verbatim (one NDJSON line each), except for directives:
 /// `#await` reads one stdin line; `#hang` reads stdin until it closes, then exits 0;
-/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `@SESSION@` in a printed line becomes the session ID the fake was
+/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in); `#signal N` kills the fake with signal N; `#closestdin` closes its stdin (writes to it then fail). Each launch's working directory is logged (`launchDirectories()`). `@SESSION@` in a printed line becomes the session ID the fake was
 /// launched with (`--session-id` or `--resume`). After the last step the fake idles, logging stdin, until stdin closes.
 ///
 /// On a terminal (stdin is a tty) it is the TUI of a hand-off: it prints each argument as `TUI:<arg>`, then `READY`, and answers
@@ -23,6 +23,7 @@ struct FakeClaude {
     dir=$FAKE_CLAUDE_DIR
     { print -r -- '--- launch'; for arg in "$@"; do print -r -- "$arg"; done } >> "$dir/argv.log"
     { print -r -- '--- launch'; for name in CLAUDE_CONFIG_DIR CLAUDE_SECURESTORAGE_CONFIG_DIR; do [[ -n ${(P)name-} ]] && print -r -- "$name=${(P)name}"; done } >> "$dir/env.log"
+    print -r -- "$PWD" >> "$dir/cwd.log"
     if [[ -t 0 ]]; then
       stty -echo
       for arg in "$@"; do print -r -- "TUI:$arg"; done
@@ -51,6 +52,11 @@ struct FakeClaude {
         '#hang') while IFS= read -r input; do print -r -- "$input" >> "$dir/stdin.log"; done; exit 0 ;;
         '#holder '*) perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0]/holder.pid"); print $f $$; close $f; exec "sleep", $ARGV[1]' "$dir" ${step#'#holder '} </dev/null 2>/dev/null & ;;
         '#sleep '*) sleep ${step#'#sleep '} ;;
+        '#partial '*) print -rn -- "${step#'#partial '}" ;;
+        '#waitfile '*) while [[ ! -e $dir/${step#'#waitfile '} ]]; do sleep 0.05; done ;;
+        '#signal '*) kill -${step#'#signal '} $$ ;;
+        '#closestdin') exec 0<&- ;;
+        '#trapterm') trap 'print -r -- term >> "$dir/term.log"; exit 0' TERM ;;
         '#stderr '*) print -r -u2 -- "${step#'#stderr '}" ;;
         '#exit '*) exit ${step#'#exit '} ;;
         *) print -r -- "${step//@SESSION@/$session}" ;;
@@ -94,6 +100,20 @@ struct FakeClaude {
         }
     }
 
+    /// The working directory of each launch so far.
+    func launchDirectories() -> [String] {
+        guard let log = try? String(contentsOf: directory.appending(path: "cwd.log"), encoding: .utf8) else { return [] }
+        return log.split(separator: "\n").map(String.init)
+    }
+
+    /// Whether a `#trapterm` step's SIGTERM handler ran (the process got its grace before any SIGKILL).
+    var termHandled: Bool { FileManager.default.fileExists(atPath: directory.appending(path: "term.log").path) }
+
+    /// Creates `name` in the fake's directory, releasing a `#waitfile name` step (the browser finishing a sign-in).
+    func touch(_ name: String) throws {
+        try Data().write(to: directory.appending(path: name))
+    }
+
     /// Every line written to the fake's stdin so far, across launches.
     func stdinLines() -> [String] {
         guard let log = try? String(contentsOf: directory.appending(path: "stdin.log"), encoding: .utf8) else { return [] }
@@ -126,6 +146,11 @@ struct FakeClaude {
 
 /// Minimal Claude stream-json lines for fake scenarios.
 enum FakeLine {
+    /// The sign-in link `claude auth login` prints.
+    static let loginURL = "https://claude.ai/oauth/authorize?code=true&client_id=fake&state=s1"
+    /// What `claude auth login --claudeai` prints before it waits for the browser.
+    static let loginOpening = ["Opening your browser to sign in...", "If the browser didn't open, visit: \(loginURL)"]
+
     static func initialize(sessionID: String = "@SESSION@") -> String {
         #"{"type":"system","subtype":"init","session_id":"\#(sessionID)","model":"claude-test","cwd":"/work","permissionMode":"default","slash_commands":["compact"],"claude_code_version":"9.9.9"}"#
     }

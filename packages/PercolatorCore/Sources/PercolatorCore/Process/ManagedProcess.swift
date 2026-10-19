@@ -208,6 +208,7 @@ final class ManagedProcess: Sendable {
     /// Output bytes that may wait unread before the child is made to wait (see `OutputBuffer`).
     static let defaultOutputHighWater = 32 * 1024 * 1024
     static let stderrTailLength = 8 * 1024
+    static let stdoutTailLength = 8 * 1024
     /// Signals reset to their default action in the child.
     static let resetSignals: [Int32] = [SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGCHLD, SIGUSR1, SIGUSR2]
 
@@ -222,11 +223,17 @@ final class ManagedProcess: Sendable {
     private let input: Mutex<Int32>
     private let stderrTail = Mutex(Data())
     private let stderrDrained = Mutex(false)
+    /// Whether `stdoutTail` is kept (`launch(keepsStdoutTail:)`): a sign-in reads its link and prompt from it.
+    private let keepsStdoutTail: Bool
+    /// The last `stdoutTailLength` bytes of stdout, unterminated last line included (`output` only yields whole lines).
+    private let stdoutTail = Mutex(Data())
+    private let stdoutDrained = Mutex(false)
     /// Serialises writers; held for a whole write but never by `closeInput`, so closing can't wait on a stuck writer.
     private let writeGate = Mutex(())
 
-    private init(group: ProcessGroup, input: Int32, outputBuffer: OutputBuffer) {
+    private init(group: ProcessGroup, input: Int32, outputBuffer: OutputBuffer, keepsStdoutTail: Bool) {
         self.group = group
+        self.keepsStdoutTail = keepsStdoutTail
         self.input = Mutex(input)
         self.outputBuffer = outputBuffer
         self.output = outputBuffer.stream
@@ -331,7 +338,7 @@ final class ManagedProcess: Sendable {
         return pid
     }
 
-    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, outputHighWater: Int = defaultOutputHighWater, registry: ProcessGroupRegistry = .shared, onPipes: (([Int32]) throws -> Void)? = nil) throws -> ManagedProcess {
+    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, outputHighWater: Int = defaultOutputHighWater, registry: ProcessGroupRegistry = .shared, keepsStdoutTail: Bool = false, onPipes: (([Int32]) throws -> Void)? = nil) throws -> ManagedProcess {
         let pipes = try makePipes(onPipes: onPipes)
         let childPID: pid_t
         do {
@@ -343,12 +350,13 @@ final class ManagedProcess: Sendable {
         pipes.childEnds.forEach { close($0) }
 
         let buffer = OutputBuffer(highWater: outputHighWater)
-        let process = ManagedProcess(group: ProcessGroup(pid: childPID, registry: registry), input: pipes.inWrite, outputBuffer: buffer)
+        let process = ManagedProcess(group: ProcessGroup(pid: childPID, registry: registry), input: pipes.inWrite, outputBuffer: buffer, keepsStdoutTail: keepsStdoutTail)
         let stdout = pipes.outRead
         let stderr = pipes.errRead
         // Dedicated threads: these block in read(2)/waitpid(2) for the process's whole life.
         Thread.detachNewThread {
-            readLines(from: stdout, maxLineLength: maxLineLength, into: buffer)
+            readLines(from: stdout, maxLineLength: maxLineLength, into: buffer, onChunk: keepsStdoutTail ? { process.recordStdout($0) } : nil)
+            process.stdoutDrained.withLock { $0 = true }
         }
         Thread.detachNewThread {
             process.readStderr(from: stderr)
@@ -409,12 +417,25 @@ final class ManagedProcess: Sendable {
         String(decoding: stderrTail.withLock { $0 }, as: UTF8.self)
     }
 
-    /// Waits for the child to exit and, briefly, for its stderr to drain so `stderrText` is complete.
+    /// What the child last wrote to stdout (see `stdoutTail`); "" unless launched with `keepsStdoutTail`.
+    var stdoutText: String {
+        String(decoding: stdoutTail.withLock { $0 }, as: UTF8.self)
+    }
+
+    private func recordStdout(_ bytes: Data) {
+        stdoutTail.withLock { tail in
+            tail.append(bytes)
+            if tail.count > Self.stdoutTailLength { tail.removeFirst(tail.count - Self.stdoutTailLength) }
+        }
+    }
+
+    /// Waits for the child to exit and, briefly, for its stderr (and a kept stdout tail) to drain so `stderrText`
+    /// (and `stdoutText`) is complete.
     func waitForExit() async -> Termination {
         let termination = await group.waitForExit()
         // A surviving grandchild can hold stderr open, so don't wait for EOF forever.
         let deadline = ContinuousClock.now + .seconds(2)
-        while !stderrDrained.withLock({ $0 }), ContinuousClock.now < deadline {
+        while !(stderrDrained.withLock({ $0 }) && (!keepsStdoutTail || stdoutDrained.withLock({ $0 }))), ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
         }
         return termination
@@ -431,14 +452,16 @@ final class ManagedProcess: Sendable {
         return await waitForExit()
     }
 
-    private static func readLines(from fd: Int32, maxLineLength: Int, into buffer: OutputBuffer) {
+    private static func readLines(from fd: Int32, maxLineLength: Int, into buffer: OutputBuffer, onChunk: ((Data) -> Void)? = nil) {
         var splitter = LineSplitter(maxLineLength: maxLineLength)
         var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             let count = read(fd, &chunk, chunk.count)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { break }
-            for output in splitter.append(Data(chunk[0 ..< count])) {
+            let bytes = Data(chunk[0 ..< count])
+            onChunk?(bytes)
+            for output in splitter.append(bytes) {
                 buffer.push(output)
             }
         }

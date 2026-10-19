@@ -163,9 +163,12 @@ struct SidebarView: View {
         .accessibilityIdentifier("project-default-account")
     }
 
-    /// The session's account, shown once any account besides Default exists or the pin isn't Default.
+    /// The session's account, shown only when it isn't the project's default (or needs attention).
     private func accountBadge(for session: Session?, store: DaemonStore) -> SessionRow.AccountBadge? {
-        guard let session, AccountDisplay.showsBadge(for: session.accountID, in: store.accounts) else { return nil }
+        guard let session else { return nil }
+        let projectDefault = store.projects.first { $0.id == session.projectID }?.defaultAccountID
+        guard AccountDisplay.showsBadge(for: session.accountID, projectDefault: projectDefault, in: store.accounts)
+        else { return nil }
         return SessionRow.AccountBadge(
             label: AccountDisplay.label(for: session.accountID, in: store.accounts),
             needsAttention: AccountDisplay.status(for: session.accountID, in: store.accounts) != .ok
@@ -187,6 +190,9 @@ struct SidebarView: View {
                 Button("Reveal Worktree in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                 }
+            }
+            if !store.accounts.isEmpty || session.accountID != nil {
+                SessionAccountMenu(session: session, scene: scene)
             }
             Divider()
             Button("Archive…", role: .destructive) { confirmingArchive = session }

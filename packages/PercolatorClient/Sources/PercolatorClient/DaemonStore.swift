@@ -20,6 +20,9 @@ public final class DaemonStore {
     public private(set) var hostID: HostID?
     public private(set) var projects: [Project] = []
     public private(set) var accounts: [Account] = []
+    /// Browser sign-ins by account, from `startAccountLogin`'s answer and the `account.loginNeedsCode`/`account.loginResult`
+    /// events. Cleared on every (re)connect: a sign-in doesn't survive the daemon, and its events may have been missed.
+    public private(set) var accountLogins: [AccountID: AccountLoginState] = [:]
     public private(set) var sessionsByID: [SessionID: Session] = [:]
     /// Seq of the last event applied (or the Welcome's).
     public private(set) var lastSeq: UInt64 = 0
@@ -129,6 +132,7 @@ public final class DaemonStore {
         hostID = welcome.hostID
         projects = welcome.snapshot.projects
         accounts = welcome.snapshot.accounts
+        accountLogins = [:]
         sessionsByID = Dictionary(welcome.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
         lastSeq = welcome.seq
         connection = .connected(daemonVersion: welcome.daemonVersion)
@@ -143,7 +147,19 @@ public final class DaemonStore {
         switch sequenced.event {
         case .projectUpserted(let project): upsert(project)
         case .sessionUpserted(let session): sessionsByID[session.id] = session
-        case .accountsUpdated(let accounts): self.accounts = accounts
+        case .accountsUpdated(let accounts):
+            self.accounts = accounts
+            // A finished sign-in of an account the daemon removed (a new account whose sign-in failed) has nothing to show.
+            let known = Set(accounts.map(\.id))
+            accountLogins = accountLogins.filter { id, state in
+                if case .finished = state { known.contains(id) } else { true }
+            }
+        case .accountLoginNeedsCode(let target):
+            // Asked again after a submitted code: that code didn't work.
+            let asked = accountLogins[target.accountID]
+            accountLogins[target.accountID] = asked == .checkingCode || asked == .codeRejected ? .codeRejected : .needsCode
+        case .accountLoginResult(let result):
+            accountLogins[result.accountID] = .finished(error: result.ok ? nil : result.error ?? String(localized: "The sign-in failed."))
         }
     }
 
@@ -278,11 +294,44 @@ public final class DaemonStore {
         guard case .account = try await send(.accountRefresh(AccountTarget(accountID: id))) else { throw ClientError.unexpectedResponse }
     }
 
-    @discardableResult
-    public func accountLoginTerminal(_ id: AccountID) async throws -> TerminalInfo {
-        // The daemon opens it at 80x24; the client resizes when it attaches.
-        guard case .terminal(let info) = try await send(.accountLoginTerminal(AccountTarget(accountID: id))) else { throw ClientError.unexpectedResponse }
-        return info
+    /// Starts `id`'s browser sign-in and returns the link to open (http or https only; anything else is refused and that
+    /// sign-in cancelled). `isNew`: the account was created for this sign-in, so the daemon removes it if the sign-in
+    /// fails, is cancelled or this app's connection ends first. Its events may overtake this answer, so the answer only
+    /// sets `.waiting` when no event has set the state yet.
+    public func startAccountLogin(_ id: AccountID, isNew: Bool) async throws -> URL {
+        accountLogins[id] = nil
+        guard case .accountLoginURL(let link) = try await send(.accountLogin(AccountLoginParams(accountID: id, isNewAccount: isNew))) else {
+            throw ClientError.unexpectedResponse
+        }
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host != nil else {
+            _ = try? await send(.accountLoginCancel(AccountTarget(accountID: id)))
+            accountLogins[id] = nil
+            throw ClientError.unexpectedResponse
+        }
+        if accountLogins[id] == nil { accountLogins[id] = .waiting }
+        return url
+    }
+
+    /// The code the sign-in page showed, for a sign-in that takes one (`.needsCode`, `.codeRejected`): the state is
+    /// `.checkingCode` until the result, or `.codeRejected` when the CLI asks again. Set before the request goes out, so
+    /// an `account.loginNeedsCode` overtaking the answer still reads as a rejection; a refused submit restores it.
+    public func submitAccountLoginCode(_ id: AccountID, code: String) async throws {
+        let before = accountLogins[id]
+        if before?.takesCode == true { accountLogins[id] = .checkingCode }
+        do {
+            guard case .accepted = try await send(.accountLoginSubmitCode(AccountLoginCodeParams(accountID: id, code: code))) else {
+                throw ClientError.unexpectedResponse
+            }
+        } catch {
+            if accountLogins[id] == .checkingCode { accountLogins[id] = before }
+            throw error
+        }
+    }
+
+    /// Stops `id`'s sign-in (no result follows) and forgets its state.
+    public func cancelAccountLogin(_ id: AccountID) async throws {
+        guard case .accepted = try await send(.accountLoginCancel(AccountTarget(accountID: id))) else { throw ClientError.unexpectedResponse }
+        accountLogins[id] = nil
     }
 
     /// Pins the session to an account (nil: back to the default). Refused with `accountLocked` once Claude has a conversation.

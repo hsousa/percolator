@@ -26,6 +26,8 @@ actor AgentSupervisor {
     /// call that suspended meanwhile installs nothing.
     private var mirrorRequests: [AgentID: UUID] = [:]
     private var shuttingDown = false
+    /// Test seam: runs before a runner's update is recorded (a runner's `startTurn` waits for `.turnStarted` to be).
+    private var beforeRecord: (@Sendable (AgentRunnerUpdate) async -> Void)?
 
     init(
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
@@ -75,24 +77,51 @@ actor AgentSupervisor {
                 session.agents[index].claudeSessionID = claudeSessionID
             }
         }
-        // Shutdown may have run during the awaits above; it only stops runners that exist by now, so no
-        // runner may be created after this check (nothing suspends between it and `runner(for:in:)`).
-        try ensureRunning()
-        let launch: AgentRunner.Launcher = {
-            guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
-                throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
+        do {
+            // Shutdown may have run during the awaits above; it only stops runners that exist by now, so no
+            // runner may be created after this check (nothing suspends between it and `runner(for:in:)`).
+            try ensureRunning()
+            let launch: AgentRunner.Launcher = {
+                guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
+                    throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
+                }
+                // An ID made just now has no transcript anywhere, so the scan of every project folder would only ever miss.
+                let resume = ClaudeTranscripts.find(
+                    sessionID: claudeSessionID, workspace: workspace, environment: agentEnvironment, searchAllFolders: storedID != nil
+                ) != nil
+                return ClaudeLaunch.configuration(
+                    binary: binary, claudeSessionID: claudeSessionID, resume: resume, config: config,
+                    projectPath: project.path, workspace: workspace, baseEnvironment: shell, accountOverlay: accountOverlay
+                )
             }
-            // An ID made just now has no transcript anywhere, so the scan of every project folder would only ever miss.
-            let resume = ClaudeTranscripts.find(
-                sessionID: claudeSessionID, workspace: workspace, environment: agentEnvironment, searchAllFolders: storedID != nil
-            ) != nil
-            return ClaudeLaunch.configuration(
-                binary: binary, claudeSessionID: claudeSessionID, resume: resume, config: config,
-                projectPath: project.path, workspace: workspace, baseEnvironment: shell, accountOverlay: accountOverlay
-            )
+            // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
+            try await runner(for: agentID, in: session.id).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
+        } catch {
+            if storedID == nil {
+                await forgetUnusedSessionID(claudeSessionID, agent: agentID, in: session.id, workspace: workspace, environment: agentEnvironment)
+            }
+            throw error
         }
-        // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
-        try await runner(for: agentID, in: session.id).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
+    }
+
+    /// Undoes the id a first prompt wrote before launching when that prompt failed and Claude never recorded the
+    /// conversation (no transcript): an id on an agent locks the session's account pin
+    /// (`SessionManager.setSessionAccount`), and a launch that never ran must not. A stored id is never touched, so a
+    /// conversation that exists still resumes.
+    private func forgetUnusedSessionID(
+        _ claudeSessionID: String, agent agentID: AgentID, in sessionID: SessionID, workspace: URL, environment: [String: String]
+    ) async {
+        guard ClaudeTranscripts.find(sessionID: claudeSessionID, workspace: workspace, environment: environment) == nil
+        else { return }
+        do {
+            try await store.updateSession(sessionID) { session in
+                guard let index = session.agents.firstIndex(where: { $0.id == agentID }),
+                      session.agents[index].claudeSessionID == claudeSessionID else { return }
+                session.agents[index].claudeSessionID = nil
+            }
+        } catch {
+            Self.logger.error("Couldn't forget an unused Claude session id: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// The variables that run `sessionID`'s agents under its pinned account: `[:]` for the default account, and
@@ -321,6 +350,7 @@ actor AgentSupervisor {
     }
 
     private func record(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
+        await beforeRecord?(update)
         guard !shuttingDown else { return }
         if update == .authFailed {
             await flagNeedsReauth(pinnedBy: sessionID)
@@ -370,7 +400,8 @@ actor AgentSupervisor {
               let account = await accounts.account(id), !account.needsReauth else { return }
         do {
             _ = try await accounts.update(id) { $0.needsReauth = true }
-            await store.setAccounts(await accounts.list())
+            let listing = await accounts.listing()
+            await store.setAccounts(listing.accounts, revision: listing.revision)
         } catch {
             Self.logger.error("Couldn't flag account \(id, privacy: .public) for a new login: \(error.localizedDescription, privacy: .public)")
         }
@@ -428,3 +459,7 @@ actor AgentSupervisor {
 }
 
 extension AgentSupervisor: ConversationSubscribing {}
+
+extension AgentSupervisor {
+    func setBeforeRecordForTesting(_ hook: (@Sendable (AgentRunnerUpdate) async -> Void)?) { beforeRecord = hook }
+}

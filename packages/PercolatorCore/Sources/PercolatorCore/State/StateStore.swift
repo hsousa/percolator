@@ -41,6 +41,8 @@ public actor StateStore {
     private var sessionsByID: [SessionID: Session] = [:]
     /// Mirrors `AccountStore`'s registry for snapshots; persisted there, not here.
     public private(set) var accounts: [Account] = []
+    /// The `AccountStore` revision `accounts` came from (`setAccounts`).
+    private var accountsRevision: UInt64 = 0
 
     public init(paths: PercolatorPaths, hub: EventHub) {
         self.paths = paths
@@ -236,7 +238,11 @@ public actor StateStore {
     }
 
     /// Replaces the account list mirrored for clients (`AccountStore` owns it) and publishes it unless nothing changed.
-    public func setAccounts(_ accounts: [Account]) async {
+    /// `revision` is `AccountStore.listing()`'s: a list older than the last one applied is dropped, since publishers read
+    /// the list on the store's actor and apply it here, and two of them can arrive out of order.
+    public func setAccounts(_ accounts: [Account], revision: UInt64) async {
+        guard revision >= accountsRevision else { return }
+        accountsRevision = revision
         guard accounts != self.accounts else { return }
         self.accounts = accounts
         hub.publish(.accountsUpdated(accounts))

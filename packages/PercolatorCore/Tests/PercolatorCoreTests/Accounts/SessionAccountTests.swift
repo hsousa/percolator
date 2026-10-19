@@ -90,6 +90,89 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         #expect(await f.store.session(session.id)?.accountID == work.id)
     }
 
+    /// A first prompt that never launches Claude records no conversation, so the pin stays changeable.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aFirstPromptThatFailsToLaunchLeavesThePinUnlocked(spawnFails: Bool) async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let binary: String
+        if spawnFails {
+            // Found and executable, but not something the kernel can run: the spawn itself fails.
+            let bogus = f.temp.url.appending(path: "not-claude")
+            try Data([0, 1, 2, 3]).write(to: bogus)
+            #expect(chmod(bogus.path, 0o755) == 0)
+            binary = bogus.path
+        } else {
+            binary = "/nonexistent/claude"
+        }
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: binary)
+        let work = try await f.accounts.create(label: "Work")
+        let session = try await f.rootSession()
+        _ = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: work.id))
+
+        await expectAccountError(.launchFailed) {
+            try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
+        }
+        #expect(await f.store.session(session.id)?.agents[0].claudeSessionID == nil)
+        let repinned = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil))
+        #expect(repinned.accountID == nil)
+    }
+
+    /// Claude starts but exits before the prompt is written (the runner's flush of `.turnStarted` is held until it
+    /// has): the prompt fails, and with no transcript the fresh id is cleared, so the pin stays changeable. With a
+    /// transcript (Claude recorded the conversation before dying) the id is kept and the pin locked.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func claudeExitingBeforeThePromptIsWritten(transcriptWritten: Bool) async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let work = try await f.accounts.create(label: "Work")
+        let session = try await f.rootSession()
+        _ = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: work.id))
+        let agent = session.agents[0].id
+        try f.fake.enqueue(["#exit 1"])
+        let agents = f.agents, store = f.store, fixture = f
+        await f.agents.setBeforeRecordForTesting { update in
+            guard update == .turnStarted else { return }
+            if transcriptWritten, let id = await store.session(session.id)?.agents[0].claudeSessionID {
+                let transcript = fixture.transcriptURL(for: id)
+                try? FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? Data().write(to: transcript)
+            }
+            for _ in 0 ..< 500 where await agents.isProcessRunning(agent) { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+
+        await expectAccountError(.launchFailed) {
+            try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        }
+        let stored = await f.store.session(session.id)?.agents[0].claudeSessionID
+        if transcriptWritten {
+            #expect(stored != nil)
+            await expectAccountError(.accountLocked) {
+                try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil))
+            }
+        } else {
+            #expect(stored == nil)
+            #expect(try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil)).accountID == nil)
+        }
+        await f.agents.setBeforeRecordForTesting(nil)
+    }
+
+    /// A conversation that already exists keeps its id through a failed launch, so the next prompt still resumes it.
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedLaunchKeepsAStoredConversation() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
+        let session = try await f.rootSession()
+        let stored = UUID().uuidString.lowercased()
+        _ = try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = stored }
+
+        await expectAccountError(.launchFailed) {
+            try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
+        }
+        #expect(await f.store.session(session.id)?.agents[0].claudeSessionID == stored)
+    }
+
     @Test func settingTheAccountOfAnUnknownSessionIsNotFound() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

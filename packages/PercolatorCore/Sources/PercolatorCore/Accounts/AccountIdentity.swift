@@ -59,15 +59,32 @@ enum AccountIdentityReader {
 }
 
 /// Recognises Claude's "your login is no longer valid" failures in a run's result or stderr. Narrow on purpose: a
-/// false positive tells the person to sign in again for nothing.
+/// false positive tells the person to sign in again for nothing. So it only judges short, error-like text (at most
+/// `maxLength` characters; stderr by its tail), ignores anything that names an MCP server (their own OAuth failures
+/// read the same), and takes the ambiguous "failed to authenticate" / "could not be refreshed" only next to a marker
+/// of Claude's own login (`API Error: 401`, OAuth, `/login`).
 enum AuthFailureDetector {
+    /// Longer text is prose (the model explaining something), not Claude's own one-line error.
+    static let maxLength = 600
+
     private static let phrases = [
-        "oauth token expired", "oauth token has expired", "oauth session expired", "invalid_grant", "failed to authenticate",
-        "authentication_error", "please run /login", "please run `/login`", "token has been revoked", "could not be refreshed",
+        "oauth token expired", "oauth token has expired", "oauth session expired", "invalid_grant",
+        "authentication_error", "please run /login", "please run `/login`", "token has been revoked",
     ]
+    private static let ambiguousPhrases = ["failed to authenticate", "could not be refreshed"]
+    private static let claudeLoginMarkers = ["api error: 401", "oauth", "/login"]
 
     static func isAuthFailure(_ text: String) -> Bool {
-        let lowered = text.lowercased()
-        return phrases.contains { lowered.contains($0) }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= maxLength else { return false }
+        let lowered = trimmed.lowercased()
+        guard !lowered.contains("mcp") else { return false }
+        if phrases.contains(where: lowered.contains) { return true }
+        return ambiguousPhrases.contains(where: lowered.contains) && claudeLoginMarkers.contains(where: lowered.contains)
+    }
+
+    /// Judges a process's stderr by its last `maxLength` characters, where Claude prints the error it exits with.
+    static func isAuthFailure(stderr: String) -> Bool {
+        isAuthFailure(String(stderr.trimmingCharacters(in: .whitespacesAndNewlines).suffix(maxLength)))
     }
 }

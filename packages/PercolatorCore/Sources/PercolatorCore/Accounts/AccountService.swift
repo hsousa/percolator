@@ -68,6 +68,8 @@ actor AccountService {
 
     /// A terminal running `claude` under the account's variables, where the person signs in with `/login`. It belongs to
     /// no session and isn't restored after a restart (see `TerminalSupervisor.openLogin`); it starts in the home directory.
+    /// It replaces the account's previous login terminal and closes itself after `TerminalSupervisor.loginLifetime`. Its
+    /// exit (on its own or closed) refreshes the account, so clients needn't.
     func loginTerminal(_ id: AccountID, cols: UInt16, rows: UInt16) async throws -> TerminalInfo {
         let overlay = try await AccountEnvironment.overlay(for: id, store: store)
         let label = id == Account.defaultID ? "Default" : await store.account(id)?.label ?? id
@@ -86,8 +88,12 @@ actor AccountService {
     /// else (the command is missing, fails, times out or prints something unparsable) the `oauthAccount` in its config
     /// directory's `.claude.json`. A successful read clears `needsReauth`. An explicit `"loggedIn": false` is final (the
     /// config file may hold a stale login), and like an unreadable identity leaves the stored account as it was.
+    /// `invalidRequest` for Default (never stored, nothing to refresh), `notFound` for an unknown id.
     @discardableResult
     func refresh(_ id: AccountID) async throws -> Account {
+        guard id != Account.defaultID else {
+            throw ProtocolError(code: .invalidRequest, message: "Default is your own Claude login; Percolator doesn't store or refresh it.")
+        }
         guard let account = await store.account(id) else {
             throw ProtocolError(code: .notFound, message: "No account \(id).")
         }
@@ -126,6 +132,7 @@ actor AccountService {
     }
 
     private func publish() async {
-        await state.setAccounts(await store.list())
+        let listing = await store.listing()
+        await state.setAccounts(listing.accounts, revision: listing.revision)
     }
 }

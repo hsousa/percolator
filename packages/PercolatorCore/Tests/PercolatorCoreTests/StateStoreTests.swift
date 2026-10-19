@@ -334,14 +334,32 @@ import PercolatorProtocol
         defer { temp.remove() }
         let events = hub.subscribe()
         let accounts = [Account(id: "work", label: "Work", createdAt: Date(timeIntervalSince1970: 1))]
-        await store.setAccounts(accounts)
+        await store.setAccounts(accounts, revision: 1)
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next() == SequencedEvent(seq: 1, event: .accountsUpdated(accounts)))
         let state = await store.welcomeState()
         #expect(state.seq == 1)
         #expect(state.snapshot.accounts == accounts)
         // The same list again changes nothing and publishes nothing.
-        await store.setAccounts(accounts)
+        await store.setAccounts(accounts, revision: 1)
         #expect(hub.lastSeq == 1)
+    }
+
+    /// Publishers read the list on one actor and apply it on this one, so an older list can arrive after a newer one:
+    /// it must not revert the mirror.
+    @Test(.timeLimit(.minutes(1))) func aStaleAccountListNeverRevertsANewerOne() async throws {
+        let (temp, _, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let older = [Account(id: "work", label: "Work", createdAt: Date(timeIntervalSince1970: 1))]
+        var newer = older
+        newer[0].needsReauth = true
+        await store.setAccounts(newer, revision: 5)
+        let seq = hub.lastSeq
+        await store.setAccounts(older, revision: 4)
+        #expect(await store.welcomeState().snapshot.accounts == newer)
+        #expect(hub.lastSeq == seq)
+        // A later revision still applies.
+        await store.setAccounts(older, revision: 6)
+        #expect(await store.welcomeState().snapshot.accounts == older)
     }
 }

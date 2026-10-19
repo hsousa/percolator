@@ -4,8 +4,9 @@ import PercolatorUI
 import SwiftUI
 
 /// Adds an account (asks for its name, then signs in) or signs an existing one in again: a terminal running `claude`
-/// under the account, where the person runs `/login`. The terminal belongs to no session; closing the sheet closes it,
-/// and the account's identity is read again once it's gone.
+/// under the account, where the person runs `/login`. The terminal belongs to no session; closing the sheet closes it.
+/// The daemon reads the account's identity again whenever the terminal goes (claude exits or the sheet closes it) and
+/// publishes it, so the sheet never refreshes it itself.
 struct AccountLoginSheet: View {
     enum Start: Identifiable, Hashable {
         case add
@@ -36,7 +37,7 @@ struct AccountLoginSheet: View {
     var body: some View {
         Group {
             if let login {
-                LoginTerminalView(terminal: login.terminal) { refresh(login.account) }
+                LoginTerminalView(terminal: login.terminal)
                     .frame(minWidth: 680, minHeight: 440)
             } else {
                 naming
@@ -118,26 +119,17 @@ struct AccountLoginSheet: View {
         }
     }
 
-    /// Closes a terminal that's still running (an exited one is already gone) and reads the account's identity again.
+    /// Closes the terminal, running or exited; its exit refreshes the account in the daemon.
     private func close(_ login: Login) {
         let store = app.store
-        Task {
-            try? await store.closeTerminal(login.terminal.id)
-            try? await store.refreshAccount(login.account)
-        }
-    }
-
-    private func refresh(_ account: AccountID) {
-        let store = app.store
-        Task { try? await store.refreshAccount(account) }
+        Task { try? await store.closeTerminal(login.terminal.id) }
     }
 }
 
-/// The login terminal's output, on the shared `TerminalSession`; tells the sheet once `claude` has exited.
+/// The login terminal's output, on the shared `TerminalSession`.
 private struct LoginTerminalView: View {
     @Environment(AppModel.self) private var app
     let terminal: TerminalInfo
-    let onExit: () -> Void
     @State private var session: TerminalSession?
 
     var body: some View {
@@ -163,9 +155,6 @@ private struct LoginTerminalView: View {
             guard session != nil else { return }
             session = nil
             app.terminalSessions.release(terminal.id)
-        }
-        .onChange(of: hasEnded) { _, ended in
-            if ended { onExit() }
         }
     }
 

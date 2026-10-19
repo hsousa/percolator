@@ -664,6 +664,8 @@ public actor SessionManager {
     /// and the agent is rendered again. A TUI that couldn't start is recorded as the agent's last exit, so the rendered view
     /// says why the hand-off ended.
     private func endHandoff(_ agentID: AgentID, terminal: TerminalInfo?, in sessionID: SessionID) async {
+        // Read before the close forgets it.
+        let notRestored: String? = if let terminal { await terminals.notRestoredReason(of: terminal.id) } else { nil }
         if let terminal {
             do {
                 try await terminals.close(terminal.id)
@@ -681,9 +683,15 @@ public actor SessionManager {
         } else {
             nil
         }
-        let failure: AgentExit? = terminal?.exitCode == 127
-            ? AgentExit(reason: .launchFailed, message: "Claude couldn't be started in its terminal (exit status 127); check claude.binaryPath.", at: now())
-            : nil
+        // A restore that refused to relaunch says why (a removed account, a missing claude…); a bare 127 from the
+        // terminal itself most likely means the binary couldn't be run.
+        let failure: AgentExit? = if let notRestored {
+            AgentExit(reason: .launchFailed, message: "Claude couldn't be restarted in its terminal: \(notRestored)", at: now())
+        } else if terminal?.exitCode == 127 {
+            AgentExit(reason: .launchFailed, message: "Claude couldn't be started in its terminal (exit status 127); check claude.binaryPath.", at: now())
+        } else {
+            nil
+        }
         do {
             try await store.updateSession(sessionID) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }

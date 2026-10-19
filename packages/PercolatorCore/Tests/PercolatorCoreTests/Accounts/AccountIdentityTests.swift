@@ -123,6 +123,30 @@ func writeSignedInClaudeJSON(to directory: URL, email: String = "ada@example.com
     func ignoresOtherFailures(_ text: String) {
         #expect(!AuthFailureDetector.isAuthFailure(text))
     }
+
+    /// Phrases that also turn up in MCP servers' and tools' own errors, or in the model's prose, must not ask the person
+    /// to sign in again.
+    @Test(arguments: [
+        "MCP server \"github\": OAuth token expired",
+        "mcp__linear__list_issues failed: invalid_grant",
+        "Failed to authenticate with the GitHub API",
+        "Tool error: failed to authenticate (ssh key rejected)",
+        "Your Google Drive token could not be refreshed",
+        "Error: connect ECONNREFUSED; could not be refreshed",
+        String(repeating: "I looked into the login flow and the issue seems unrelated. ", count: 12) + "OAuth token expired",
+        "OAuth token expired " + String(repeating: "and here is a long explanation of what went wrong. ", count: 14),
+    ])
+    func ignoresLookalikes(_ text: String) {
+        #expect(!AuthFailureDetector.isAuthFailure(text))
+    }
+
+    @Test func stderrIsJudgedByItsTail() {
+        let noise = String(repeating: "debug: loading plugin cache\n", count: 60)
+        #expect(AuthFailureDetector.isAuthFailure(stderr: noise + "API Error: 401 OAuth token has expired. Please run /login\n"))
+        #expect(!AuthFailureDetector.isAuthFailure(stderr: "OAuth token expired\n" + noise))
+        #expect(!AuthFailureDetector.isAuthFailure(stderr: noise + "MCP server slack: Failed to authenticate (OAuth)\n"))
+        #expect(!AuthFailureDetector.isAuthFailure(stderr: ""))
+    }
 }
 
 @Suite struct AccountRefreshTests {
@@ -245,6 +269,29 @@ func writeSignedInClaudeJSON(to directory: URL, email: String = "ada@example.com
         #expect(published?.first?.email == "grace@example.com")
         #expect(await f.accounts.account(work.id)?.email == "grace@example.com")
         try await f.terminals.close(info.id)
+    }
+}
+
+extension AccountRefreshTests {
+    /// The Mac sheet's Done closes a login terminal that may still be running and no longer refreshes the account
+    /// itself: the close must refresh it in the daemon.
+    @Test(.timeLimit(.minutes(1)))
+    func closingARunningLoginTerminalRefreshesTheAccount() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let work = try await f.accounts.create(label: "Work")
+        let accountService = AccountService(
+            store: f.accounts, state: f.store, terminals: f.terminals, sessions: f.manager,
+            runner: StubRunner(status: 0, stdout: #"{"loggedIn": true, "email": "grace@example.com"}"#),
+            binary: { f.shell.executable }, hostID: ManagerFixture.host
+        )
+        var events = f.hub.subscribe().makeAsyncIterator()
+        let info = try await accountService.loginTerminal(work.id, cols: 80, rows: 24)
+        let watch = LoginWatch(try await f.terminals.attach(info.id))
+        await watch.probe.waitFor("READY")
+
+        try await f.terminals.close(info.id)
+        #expect(await nextAccounts(&events)?.first?.email == "grace@example.com")
     }
 }
 

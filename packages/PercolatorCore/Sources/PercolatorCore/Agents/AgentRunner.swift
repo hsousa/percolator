@@ -401,7 +401,7 @@ actor AgentRunner {
         }
         let tail = source.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = tail.isEmpty ? nil : String(tail.suffix(2000))
-        if let detail, AuthFailureDetector.isAuthFailure(detail) { enqueue(.authFailed) }
+        if AuthFailureDetector.isAuthFailure(stderr: tail) { enqueue(.authFailed) }
         let exit = switch termination {
         case .exited(let code): ProcessExit(status: code, signaled: false, message: detail)
         case .signaled(let signal): ProcessExit(status: signal, signaled: true, message: detail)

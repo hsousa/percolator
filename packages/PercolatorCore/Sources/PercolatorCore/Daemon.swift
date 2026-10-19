@@ -127,7 +127,8 @@ public final class Daemon: Sendable {
             sharedClaudeJSON: home.appending(path: ".claude.json")
         )
         try await accounts.load()
-        await store.setAccounts(await accounts.list())
+        let listing = await accounts.listing()
+        await store.setAccounts(listing.accounts, revision: listing.revision)
         let shell = ShellEnvironment()
         let inherited = environment ?? { await shell.environment() }
         let accountsRoot = paths.accountsRoot

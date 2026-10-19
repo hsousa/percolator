@@ -9,7 +9,7 @@ public struct CommandResult: Sendable, Equatable {
 
 public protocol CommandRunning: Sendable {
     /// Runs `executable` to completion. `environment` nil inherits the daemon's; a `timeout` kills a command still running
-    /// after it and throws `CommandTimedOut`.
+    /// after it (with its process group, so a grandchild holding the output can't outlive it) and throws `CommandTimedOut`.
     func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
     ) async throws -> CommandResult
@@ -65,13 +65,27 @@ public struct ProcessRunner: CommandRunning {
             throw error
         }
 
+        let pid = process.processIdentifier
+        // Foundation's `Process` spawns the child as the leader of its own process group; the timeout signals the whole
+        // group so a grandchild holding a pipe (`sleep … &`) can't keep `drain` blocked. A leader that already exited
+        // (ESRCH) still had its own group, which may live on in that grandchild. Fall back to the pid alone only if the
+        // child demonstrably shares another group.
+        // Not covered: a pipe holder that left the group (`setsid`, its own job control) is out of reach, and `drain`
+        // waits for it to close the pipe. No drain deadline: commands run here don't do that.
+        let pgid = getpgid(pid)
+        let ownGroup = pgid == pid || (pgid == -1 && errno == ESRCH)
         let watchdog = timeout.map { timeout in
-            let pid = process.processIdentifier
-            // Signals the pid only, not its process group: a grandchild the command spawned may outlive the timeout.
-            return Task {
+            Task {
                 guard (try? await Task.sleep(for: timeout)) != nil else { return }
                 for signal in [SIGTERM, SIGKILL] {
                     let signalled = flags.state.withLock { state -> Bool in
+                        // The group outlives its leader while a member holds a pipe, so keep signalling until both pipes
+                        // close; the pid alone is never signalled after its exit (it may be reused).
+                        if ownGroup {
+                            guard !(state.exited && state.drained) else { return false }
+                            state.timedOut = true
+                            return killpg(pid, signal) == 0
+                        }
                         guard !state.exited else { return false }
                         state.timedOut = true
                         return kill(pid, signal) == 0
@@ -85,6 +99,7 @@ public struct ProcessRunner: CommandRunning {
         async let stdout = Self.drain(outPipe.fileHandleForReading)
         async let stderr = Self.drain(errPipe.fileHandleForReading)
         let (out, err) = try await (stdout, stderr)
+        flags.state.withLock { $0.drained = true }
         var status: Int32 = -1
         for await code in exits { status = code }
         if let timeout, flags.state.withLock({ $0.timedOut }) { throw CommandTimedOut(timeout: timeout) }
@@ -109,5 +124,5 @@ public struct ProcessRunner: CommandRunning {
 
 /// What `ProcessRunner.run` shares with its termination handler and timeout.
 private final class RunFlags: Sendable {
-    let state = Mutex((exited: false, timedOut: false))
+    let state = Mutex((exited: false, drained: false, timedOut: false))
 }

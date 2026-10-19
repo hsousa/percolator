@@ -39,6 +39,8 @@ actor AccountStore {
     private let now: @Sendable () -> Date
     private var accounts: [Account] = []
     private var retiredIDs: Set<AccountID> = []
+    /// Bumped by every change to `accounts` (load, create, rename, update, remove); see `listing()`.
+    private var revision: UInt64 = 0
 
     init(root: URL, sharedClaudeDirectory: URL, sharedClaudeJSON: URL, now: @Sendable @escaping () -> Date = Date.init) {
         self.root = root
@@ -53,6 +55,7 @@ actor AccountStore {
     func load() throws {
         accounts = []
         retiredIDs = []
+        revision += 1
         guard let data = try? Data(contentsOf: file) else { return }
         do {
             let decoded = try PercolatorJSON.decoder().decode(File.self, from: data)
@@ -68,6 +71,10 @@ actor AccountStore {
     }
 
     func list() -> [Account] { accounts }
+
+    /// The list with its revision, read in one actor turn: publish through this (`StateStore.setAccounts`) so a list
+    /// read before a later change can't overwrite the newer one when it arrives late.
+    func listing() -> (accounts: [Account], revision: UInt64) { (accounts, revision) }
 
     func account(_ id: AccountID) -> Account? { accounts.first { $0.id == id } }
 
@@ -94,6 +101,7 @@ actor AccountStore {
             try? FileManager.default.removeItem(at: credentialDirectory(id))
             throw error
         }
+        revision += 1
         return account
     }
 
@@ -116,6 +124,7 @@ actor AccountStore {
             if newlyRetired { retiredIDs.remove(id) }
             throw error
         }
+        revision += 1
     }
 
     func update(_ id: AccountID, _ change: (inout Account) -> Void) throws -> Account {
@@ -129,6 +138,7 @@ actor AccountStore {
             accounts[index] = before
             throw error
         }
+        revision += 1
         return updated
     }
 

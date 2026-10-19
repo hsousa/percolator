@@ -385,6 +385,8 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         #expect(stored.agents[0].mode == .rendered)
         #expect(stored.terminals.isEmpty)
         #expect(stored.agents[0].lastExit?.reason == .launchFailed)
+        // The restore's own reason: claude can't be found.
+        #expect(stored.agents[0].lastExit?.message?.contains("Can't find claude; set claude.binaryPath") == true)
     }
 
     @Test(.timeLimit(.minutes(1)))

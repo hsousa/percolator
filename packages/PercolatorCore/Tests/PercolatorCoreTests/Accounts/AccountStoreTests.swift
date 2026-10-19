@@ -230,6 +230,30 @@ struct AccountFixture {
         #expect(await s2.account(a.id)?.email == "a@b.c")
     }
 
+    /// Every mutation bumps the revision handed out with the list, so a publisher can tell a stale list from a newer one.
+    @Test func everyMutationBumpsTheListingRevision() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        let s = f.store(); try await s.load()
+        var last = await s.listing().revision
+        func expectBumped(_ step: String) async {
+            let now = await s.listing().revision
+            #expect(now > last, "\(step) didn't bump the revision")
+            last = now
+        }
+        let a = try await s.create(label: "A")
+        await expectBumped("create")
+        _ = try await s.rename(a.id, label: "B")
+        await expectBumped("rename")
+        _ = try await s.update(a.id) { $0.needsReauth = true }
+        await expectBumped("update")
+        try await s.remove(a.id)
+        await expectBumped("remove")
+        #expect(await s.listing().accounts.isEmpty)
+        // A refused change leaves it alone.
+        await #expect(throws: ProtocolError.self) { try await s.rename("missing", label: "C") }
+        #expect(await s.listing().revision == last)
+    }
+
     @Test func listExcludesDefault() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         let s = f.store(); try await s.load()

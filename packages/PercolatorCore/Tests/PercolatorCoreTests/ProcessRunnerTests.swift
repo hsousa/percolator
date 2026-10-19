@@ -28,4 +28,80 @@ import Testing
         )
         #expect(result == CommandResult(status: 0, stdout: "hi\n", stderr: ""))
     }
+
+    /// A grandchild holding the output pipe (`sleep … &`) used to keep `drain` blocked past the timeout: the timeout
+    /// must take the whole process group down, so the run throws promptly and leaves no `sleep` behind.
+    @Test(.timeLimit(.minutes(1)))
+    func aTimeoutKillsAGrandchildHoldingThePipe() async throws {
+        let marker = "31.\(Int.random(in: 100...999))"
+        let start = ContinuousClock.now
+        await #expect(throws: CommandTimedOut(timeout: .seconds(1))) {
+            try await ProcessRunner().run(
+                URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep \(marker) & wait"], currentDirectory: nil,
+                environment: nil, timeout: .seconds(1)
+            )
+        }
+        #expect(ContinuousClock.now - start < .seconds(5))
+        var survivor = true
+        for _ in 0..<20 {
+            let found = try await ProcessRunner().run(
+                URL(fileURLWithPath: "/usr/bin/pgrep"), arguments: ["-f", "sleep \(marker)"], currentDirectory: nil
+            )
+            survivor = found.status == 0
+            if !survivor { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(!survivor)
+    }
+
+    /// A grandchild that ignores SIGTERM still goes with the SIGKILL that follows.
+    @Test(.timeLimit(.minutes(1)))
+    func aTimeoutKillsAGrandchildThatIgnoresSIGTERM() async throws {
+        let start = ContinuousClock.now
+        await #expect(throws: CommandTimedOut(timeout: .milliseconds(300))) {
+            try await ProcessRunner().run(
+                URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "(trap '' TERM; sleep 30) & wait"], currentDirectory: nil,
+                environment: nil, timeout: .milliseconds(300)
+            )
+        }
+        #expect(ContinuousClock.now - start < .seconds(5))
+    }
+
+    /// The command itself exits at once and leaves a grandchild holding the pipe: the timeout must still take the
+    /// group down (the leader being gone can't stop it).
+    @Test(.timeLimit(.minutes(1)))
+    func aTimeoutKillsAGrandchildWhoseParentAlreadyExited() async throws {
+        let marker = "32.\(Int.random(in: 100...999))"
+        let start = ContinuousClock.now
+        await #expect(throws: CommandTimedOut(timeout: .seconds(1))) {
+            try await ProcessRunner().run(
+                URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep \(marker) &"], currentDirectory: nil,
+                environment: nil, timeout: .seconds(1)
+            )
+        }
+        #expect(ContinuousClock.now - start < .seconds(5))
+        let gone = await Self.eventuallyGone("sleep \(marker)")
+        #expect(gone)
+    }
+
+    /// A command that finishes before its deadline is a normal result, not a timeout.
+    @Test(.timeLimit(.minutes(1)))
+    func aCommandFinishingJustBeforeItsDeadlineIsNotTimedOut() async throws {
+        let result = try await ProcessRunner().run(
+            URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep 0.6; echo done"], currentDirectory: nil,
+            environment: nil, timeout: .milliseconds(1500)
+        )
+        #expect(result == CommandResult(status: 0, stdout: "done\n", stderr: ""))
+    }
+
+    private static func eventuallyGone(_ pattern: String) async -> Bool {
+        for _ in 0..<20 {
+            let found = try? await ProcessRunner().run(
+                URL(fileURLWithPath: "/usr/bin/pgrep"), arguments: ["-f", pattern], currentDirectory: nil
+            )
+            if found?.status != 0 { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
+    }
 }

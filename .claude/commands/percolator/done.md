@@ -1,13 +1,85 @@
 ---
-description: Finish a branch: verify, squash per issue, rebase on main, then ask before pushing and before closing issues.
+description: Finish a branch: verify, squash per issue, rebase on main, fast-forward main, push, close the issues, clean up. Never a PR, no confirmation prompts.
 ---
 
 # Done
 
-1. Require a clean tree (offer `/percolator:commit`). Refuse on `main`.
-2. Issue numbers come from the branch and the `(#N)` in commit subjects. If there are none, propose `/percolator:create-issue` and ask before rewriting subjects.
-3. Verify: `scripts/test.sh 2>&1 | xcsift -f toon -E` and `scripts/build.sh 2>&1 | xcsift -f toon -E`; add `scripts/test.sh --mac` if the app changed. Run `--ui` only as the AGENTS.md run policy allows (scoped, once, announced).
-4. Squash to one commit per issue, then `git fetch` and rebase onto `origin/main`. Stop on conflicts.
-5. **Ask before integrating.** Options: push the branch and `gh pr create`, or (only with explicit approval) fast-forward `main` and push it. Never push to `main` unasked; never auto-push.
-6. **Ask before closing issues.** After merge, `gh issue close <n>` without a comment (no other GitHub comments without approval). Report, don't act on, epics whose children are all closed.
-7. Delete the merged branch/worktree you created.
+Integrate the current branch straight into `main` and push. **Never open a PR. Do not ask for confirmation** before squashing, pushing or closing issues: invoking this command is the approval. Stop only on the failure conditions below.
+
+## 1. Preconditions
+
+- `git status`: a dirty tree stops here (offer `/percolator:commit`).
+- `git branch --show-current`: refuse on `main`/`master`. Never integrate a branch you didn't create (`claude/<n>-…`).
+- Issue numbers: from the branch name (`claude/<n>-…`) and every `(#N)` in `git log --oneline main..HEAD`. If none, create the issue with `/percolator:create-issue`, then add `(#N)` to each subject via the squash in step 4.
+
+## 2. Worktree or main checkout?
+
+```bash
+TOPLEVEL=$(git rev-parse --show-toplevel)
+COMMON=$(git rev-parse --git-common-dir)   # inside TOPLEVEL => main checkout; outside => worktree
+```
+
+In a **worktree**, `main` is checked out elsewhere: never `git switch main`, never `cd` or `git -C` into the main checkout. Everything below works from inside the worktree with `origin/main` and a direct push, so the main checkout's branch and working state are never touched.
+
+## 3. Verify
+
+`scripts/test.sh 2>&1 | xcsift -f toon -E` and `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings); add `scripts/test.sh --mac` if `apps/mac` changed. A failing test: re-run just that suite once; a known flake (#111 `TerminalServerTests`, shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once, announced), and never auto-run it from here.
+
+## 4. Squash, then rebase
+
+Squash first so conflicts surface on one commit.
+
+```bash
+git fetch origin main
+BASE=$(git merge-base HEAD origin/main)
+git log --oneline "$BASE"..HEAD
+```
+
+One commit per issue: group commits by `(#N)` (fold obviously related untagged ones; leave unrelated ones standalone). `git reset --soft "$BASE"`, then per group stage by name and commit `type: summary of the whole body of work (#N)` (feat > fix > refactor > chore) with a why-body, via HEREDOC. Add no attribution lines unless the harness reminder asks for them. Verify nothing is left unstaged, then:
+
+```bash
+git rebase origin/main
+```
+
+Conflicts: stop and show the files; don't auto-resolve.
+
+## 5. Integrate and push
+
+**Main checkout:**
+```bash
+BRANCH=$(git branch --show-current)
+git switch main && git pull --ff-only
+git merge --ff-only "$BRANCH"
+git push origin main
+```
+
+**Worktree:** push the tip straight to the remote `main` (a fast-forward, guaranteed by the rebase):
+```bash
+SHA=$(git rev-parse HEAD)
+git push origin "$SHA":main
+```
+
+Push failure (hook, network, non-fast-forward): stop and report; no retry loops, no `--no-verify`, and do NOT delete the branch or close issues.
+
+## 6. Close issues
+
+For every issue in the squashed history: `gh issue close <n> -R hsousa/percolator` (no comment). Report, don't close, epics whose children are now all closed.
+
+## 7. Clean up
+
+**Main checkout:** `git branch -d "$BRANCH"`.
+
+**Worktree:** return to the worktree's base branch (`worktree-<dirname>`; if it doesn't exist, `git switch --detach origin/main`), then:
+```bash
+git fetch origin main
+git switch "worktree-$(basename "$TOPLEVEL")"
+git branch -D "$BRANCH"
+git reset --hard origin/main
+```
+The main checkout's local `main` stays behind `origin/main` until someone pulls there; mention it, it's cosmetic.
+
+Delete a remote copy of the branch if one exists (`git push origin --delete "$BRANCH"`, ignore "not found").
+
+## 8. Report
+
+Issues closed, commits merged, push range (`old..new main -> main`), and the state of `main`. Hand-off notes (manual checks) from the issue's Phase G stay in the issue summary, not here.

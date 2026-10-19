@@ -13,7 +13,9 @@ Read AGENTS.md first; its rules (layering, wire/protocol, daemon-only side effec
 
 1. `gh issue view <n> -R hsousa/percolator` (body, labels, comments; download attached images/logs and use them). Use only `gh` (private repo).
 2. Dependencies: if the issue is blocked by or sub-issue-ordered after open issues, say so and wait for direction.
-3. Branch: if on `main`, `git switch -c claude/<n>-<slug>`. Never commit to a branch you didn't create. If already on a feature branch, ask whether to continue on it.
+3. Worktree check: `git rev-parse --show-toplevel` vs `git rev-parse --git-common-dir` (common dir outside the toplevel = worktree). In a worktree never `cd`/`git -C` into the main checkout, and never `git switch main` (it is checked out elsewhere); work only with `main`/`origin/main` refs from inside this worktree. Each worktree has its own git-ignored `.superpowers/` ledger, its own DerivedData (Xcode keys it by project path) and a freshly generated `Percolator.xcodeproj` (the scripts run `xcodegen`). Debug state is shared (`~/.percolator-dev`, the `.debug` LaunchAgent label and the one "Percolator Dev" app), so never run two Debug apps or `--ui` lanes at once across worktrees, and never run `--ui` while another session may be using the screen.
+4. Branch: `git fetch origin main`. On `main` (main checkout): `git pull --ff-only`, then `git switch -c claude/<n>-<slug>`. On a worktree's base branch (`worktree-<dir>`, not a `claude/` branch): `git reset --hard origin/main` first (it holds nothing of value), then `git switch -c claude/<n>-<slug>`. Never commit to a branch you didn't create. If already on a `claude/` branch, ask whether to continue on it.
+5. Progress ledger: `.superpowers/sdd/progress.md` (git-ignored, per worktree). Check it first (`cat`); tasks listed complete are DONE. Append one line per completed task so a compaction can't make you redo work.
 4. Progress ledger: `.superpowers/sdd/progress.md` (git-ignored). Check it first (`cat`); tasks listed complete are DONE. Append one line per completed task so a compaction can't make you redo work.
 
 ## Phase B — Understand and classify
@@ -73,4 +75,4 @@ First, a **test coverage audit**: enumerate every behaviour this issue added or 
 
 Summarise: issue and title, class and scope, files by area (daemon / client / UI / app / tests), tests added with paths, skipped sub-steps with justification, build/test status (counts, zero warnings), review findings and dispositions (each Minor: fixed, dropped with reason, or filed with the reason it qualifies as a follow-up), deviations from the issue/spec, and a manual-check list limited to what is genuinely manual (real `claude`, notifications, visual feel). Anything automatable gets a test, not a checklist line.
 
-Do NOT push or close issues. Hand off to `/percolator:commit` for stray changes and `/percolator:done` to squash, rebase, and (with approval) push and close.
+Do NOT push or close issues from here. Hand off to `/percolator:commit` for stray changes and `/percolator:done` to squash, rebase, fast-forward `main`, push, close the issues and clean up (no PR, no prompts; it works in a worktree too).

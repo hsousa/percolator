@@ -21,7 +21,7 @@ public enum TerminalEvent: Sendable, Equatable {
 
 /// Connection to `percolatord`: correlated request/response plus a stream of pushed events.
 public actor DaemonClient {
-    private let connection: FramedConnection
+    private let connection: any FrameTransport
     private var nextID: UInt64 = 1
     private var pending: [UInt64: CheckedContinuation<Response, any Error>] = [:]
     private var readerTask: Task<Void, Never>?
@@ -107,7 +107,7 @@ public actor DaemonClient {
     public static let defaultHeldByteCapacity = 8 * 1024 * 1024
 
     init(
-        connection: FramedConnection,
+        connection: any FrameTransport,
         eventCapacity: Int = DaemonClient.defaultEventCapacity,
         inputCapacity: Int = DaemonClient.defaultInputCapacity,
         inputByteCapacity: Int = DaemonClient.defaultInputByteCapacity,
@@ -132,8 +132,13 @@ public actor DaemonClient {
     }
 
     public static func connect(socketPath: URL, clientKind: ClientKind, eventCapacity: Int = defaultEventCapacity) async throws -> (client: DaemonClient, welcome: Welcome) {
-        precondition(eventCapacity > 0, "eventCapacity must be positive")
         let connection = try await FramedConnection.connect(unixPath: socketPath.path)
+        return try await connect(transport: connection, clientKind: clientKind, eventCapacity: eventCapacity)
+    }
+
+    /// Says hello over an already started transport (the dialers return started ones).
+    public static func connect(transport connection: any FrameTransport, clientKind: ClientKind, eventCapacity: Int = defaultEventCapacity) async throws -> (client: DaemonClient, welcome: Welcome) {
+        precondition(eventCapacity > 0, "eventCapacity must be positive")
         let client = DaemonClient(connection: connection, eventCapacity: eventCapacity)
         await client.startReading()
         do {

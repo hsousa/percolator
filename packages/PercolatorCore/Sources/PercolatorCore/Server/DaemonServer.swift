@@ -33,7 +33,7 @@ public final class DaemonServer: @unchecked Sendable {
     private let lock = NSLock()
     private var listener: NWListener?
     private var stopped = false
-    private var connections: [UUID: (connection: FramedConnection, task: Task<Void, Never>)] = [:]
+    private var connections: [UUID: (connection: any FrameTransport, task: Task<Void, Never>)] = [:]
 
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
@@ -116,29 +116,36 @@ public final class DaemonServer: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
-        let framed = FramedConnection(connection)
+        adopt(FramedConnection(connection))
+    }
+
+    /// Serves any transport. If the server is already stopped the transport is cancelled and not served.
+    func adopt(_ transport: any FrameTransport) {
         let id = UUID()
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
             let task = Task { [handler, hub, conversations, terminals, diffs, streamStopTimeout, weak self] in
                 await Self.serve(
-                    framed, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs,
+                    transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs,
                     connectionID: id, streamStopTimeout: streamStopTimeout
                 )
                 self?.lock.withLock { _ = self?.connections.removeValue(forKey: id) }
             }
-            connections[id] = (framed, task)
+            connections[id] = (transport, task)
             return true
         }
         // A connection arriving after stop() would otherwise be served by a dead daemon.
-        if !accepted { connection.cancel() }
+        if !accepted { transport.cancel() }
     }
+
+    /// Live connections, for tests.
+    var connectionCount: Int { lock.withLock { connections.count } }
 
     /// Sends a response, swapping in an error if it's too big for one frame so the requester isn't left waiting.
     /// Returns false when it had to swap.
     @discardableResult
-    static func send(_ response: Response, id: UInt64, on connection: FramedConnection) async throws -> Bool {
+    static func send(_ response: Response, id: UInt64, on connection: any FrameTransport) async throws -> Bool {
         var frame = try Envelope.response(id: id, response).frame()
         let fits = FrameCodec.fits(frame)
         if !fits {
@@ -152,7 +159,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// Feeds one terminal stream to the client: the replay as contiguous data frames, then live output, then the end
     /// notice. Always detaches. A transport failure drops the connection; a slow consumer only loses its own stream
     /// (the hub ends it with an `.overflow` notice).
-    static func forward(_ attachment: TerminalAttachment, terminal: TerminalID, streamID: UInt32, on connection: FramedConnection) async {
+    static func forward(_ attachment: TerminalAttachment, terminal: TerminalID, streamID: UInt32, on connection: any FrameTransport) async {
         defer { attachment.detach() }
         do {
             var offset = attachment.replayStart
@@ -221,7 +228,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// subscribe and the replaced stream's.
     static func follow(
         _ agent: AgentID, requestID: UInt64, replacing previous: AgentStream?, subscribed: Latch,
-        conversations: any ConversationSubscribing, on connection: FramedConnection, stopTimeout: Duration
+        conversations: any ConversationSubscribing, on connection: any FrameTransport, stopTimeout: Duration
     ) async {
         defer { subscribed.open() }
         await withTaskCancellationHandler {
@@ -262,7 +269,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// Sends one agent's events until its stream ends. An event too big for a frame goes out as `truncated` (same seq).
     /// A stream the hub ended (the client fell behind, or the agent was removed) ends with `streamDropped`, and only this
     /// agent's stream ends. A transport failure drops the connection.
-    static func forward(_ events: AsyncStream<AgentStreamEvent>, of agent: AgentID, after seq: UInt64, on connection: FramedConnection) async {
+    static func forward(_ events: AsyncStream<AgentStreamEvent>, of agent: AgentID, after seq: UInt64, on connection: any FrameTransport) async {
         var last = seq
         do {
             for await event in events {
@@ -286,7 +293,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// the client's request isn't left waiting and no summary of a stream nobody follows goes out.
     static func followDiff(
         _ session: SessionID, requestID: UInt64, replacing previous: Task<Void, Never>?, diffs: any DiffSubscribing,
-        on connection: FramedConnection
+        on connection: any FrameTransport
     ) async {
         // The replaced stream must be fully done before the answer goes out, or one of its pushes could land after it.
         await previous?.value
@@ -371,7 +378,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// Each request after hello goes to `handle(_:connection:)` with `connectionID`; once every request it sent has
     /// returned, `connectionEnded(connectionID)` runs.
     static func serve(
-        _ connection: FramedConnection, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
+        _ connection: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout
     ) async {

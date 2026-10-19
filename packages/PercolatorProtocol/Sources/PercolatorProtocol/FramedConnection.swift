@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 
 /// Thread-safe "first caller wins" flag for resuming a continuation exactly once.
 public final class ResumeOnce: @unchecked Sendable {
@@ -28,6 +29,20 @@ public final class FramedConnection: @unchecked Sendable {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "percolator.framed-connection")
     private var decoder = FrameDecoder()
+
+    private enum Phase {
+        case idle
+        case starting
+        case ready
+        case failed(any Error)
+    }
+
+    private struct StartState {
+        var phase = Phase.idle
+        var waiters: [CheckedContinuation<Void, any Error>] = []
+    }
+
+    private let startState = Mutex(StartState())
     private let continuation: AsyncThrowingStream<Frame, any Error>.Continuation
     public let frames: AsyncThrowingStream<Frame, any Error>
 
@@ -49,31 +64,71 @@ public final class FramedConnection: @unchecked Sendable {
         return connection
     }
 
-    /// Starts the connection and begins delivering `frames` once it is ready.
+    /// Starts the connection and begins delivering `frames` once it is ready. Safe to call again (or
+    /// concurrently): later calls wait for the same outcome, and a failed or cancelled connection throws.
     public func start() async throws {
         try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, any Error>) in
-            let once = ResumeOnce()
-            connection.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .ready:
-                    if once.claim() { ready.resume() }
-                    self?.receiveNext()
-                case .waiting(let error):
-                    // For a local socket "waiting" means the daemon isn't there; fail fast.
-                    if once.claim() { ready.resume(throwing: error) }
-                    self?.connection.cancel()
-                case .failed(let error):
-                    if once.claim() { ready.resume(throwing: error) }
-                    self?.continuation.finish(throwing: error)
-                    self?.connection.cancel()
-                case .cancelled:
-                    if once.claim() { ready.resume(throwing: CancellationError()) }
-                    self?.continuation.finish()
-                default:
-                    break
+            enum Action { case resume, fail(any Error), begin, wait }
+            let action = startState.withLock { state -> Action in
+                switch state.phase {
+                case .ready: return .resume
+                case .failed(let error): return .fail(error)
+                case .starting:
+                    state.waiters.append(ready)
+                    return .wait
+                case .idle:
+                    state.phase = .starting
+                    state.waiters.append(ready)
+                    return .begin
                 }
             }
-            connection.start(queue: queue)
+            switch action {
+            case .resume: ready.resume()
+            case .fail(let error): ready.resume(throwing: error)
+            case .wait: break
+            case .begin:
+                connection.stateUpdateHandler = { [weak self] state in self?.handle(state) }
+                connection.start(queue: queue)
+            }
+        }
+    }
+
+    private func settle(_ result: Result<Void, any Error>) {
+        let waiters = startState.withLock { state -> [CheckedContinuation<Void, any Error>] in
+            switch result {
+            case .success:
+                if case .starting = state.phase { state.phase = .ready }
+            case .failure(let error):
+                if case .failed = state.phase {} else { state.phase = .failed(error) }
+            }
+            defer { state.waiters = [] }
+            return state.waiters
+        }
+        for waiter in waiters { waiter.resume(with: result) }
+    }
+
+    private func handle(_ newState: NWConnection.State) {
+        switch newState {
+        case .ready:
+            let first = startState.withLock { state -> Bool in
+                if case .starting = state.phase { return true }
+                return false
+            }
+            settle(.success(()))
+            if first { receiveNext() }
+        case .waiting(let error):
+            // For a local socket "waiting" means the daemon isn't there; fail fast.
+            settle(.failure(error))
+            connection.cancel()
+        case .failed(let error):
+            settle(.failure(error))
+            continuation.finish(throwing: error)
+            connection.cancel()
+        case .cancelled:
+            settle(.failure(CancellationError()))
+            continuation.finish()
+        default:
+            break
         }
     }
 

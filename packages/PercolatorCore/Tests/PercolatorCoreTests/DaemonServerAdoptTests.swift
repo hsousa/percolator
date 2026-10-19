@@ -1,0 +1,52 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+@Suite struct DaemonServerAdoptTests {
+    private func makeServer() throws -> (DaemonServer, TempDir) {
+        let temp = try TempDir()
+        let server = DaemonServer(socketPath: temp.url.appending(path: "d.sock"), handler: GatedHandler(), hub: EventHub())
+        return (server, temp)
+    }
+
+    private func hello() throws -> Frame {
+        try Envelope.request(id: 0, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))).frame()
+    }
+
+    @Test func adoptServesHelloAndDropsTheConnectionWhenItEnds() async throws {
+        let (server, _) = try makeServer()
+        let (clientEnd, serverEnd) = LoopbackTransport.pair()
+        server.adopt(serverEnd)
+        #expect(server.connectionCount == 1)
+
+        var frames = clientEnd.frames.makeAsyncIterator()
+        try await clientEnd.send(hello())
+        let frame = try #require(try await frames.next())
+        guard case .response(0, .welcome(_)) = try Envelope(frame: frame) else {
+            Issue.record("expected welcome")
+            return
+        }
+        #expect(serverEnd.startCount == 1)
+
+        clientEnd.cancel()
+        for _ in 0..<1000 where server.connectionCount > 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(server.connectionCount == 0)
+        #expect(serverEnd.cancelCount >= 1)
+        await server.stop()
+    }
+
+    @Test func adoptAfterStopCancelsWithoutServing() async throws {
+        let (server, _) = try makeServer()
+        await server.stop()
+        let (clientEnd, serverEnd) = LoopbackTransport.pair()
+        server.adopt(serverEnd)
+        #expect(serverEnd.cancelCount >= 1)
+        #expect(serverEnd.startCount == 0)
+        #expect(server.connectionCount == 0)
+
+        try? await clientEnd.send(hello())
+        var frames = clientEnd.frames.makeAsyncIterator()
+        #expect(try await frames.next() == nil)
+    }
+}

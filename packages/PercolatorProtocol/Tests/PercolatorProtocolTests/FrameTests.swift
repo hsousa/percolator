@@ -98,4 +98,16 @@ import Testing
         #expect(decoder.bufferedByteCount == cut - (try FrameCodec.encode(big).count + FrameCodec.encode(small).count))
         #expect(try decoder.append(wire.dropFirst(cut)) == [big])
     }
+
+    @Test func bodyCodecRoundTripsAndRejectsBadInput() throws {
+        let frame = Frame(kind: .data, payload: Data([1, 2, 3]))
+        #expect(try FrameCodec.decodeBody(FrameCodec.encodeBody(frame)) == frame)
+        #expect(try FrameCodec.decodeBody(FrameCodec.encodeBody(Frame(kind: .control, payload: Data()))) == Frame(kind: .control, payload: Data()))
+        #expect(throws: FrameError.emptyFrame) { try FrameCodec.decodeBody(Data()) }
+        #expect(throws: FrameError.unknownKind(9)) { try FrameCodec.decodeBody(Data([9, 1])) }
+        #expect(throws: FrameError.frameTooLarge(FrameCodec.maxFrameLength + 1)) { try FrameCodec.decodeBody(Data(count: FrameCodec.maxFrameLength + 1)) }
+        #expect(throws: FrameError.frameTooLarge(FrameCodec.maxFrameLength + 1)) {
+            try FrameCodec.encodeBody(Frame(kind: .data, payload: Data(count: FrameCodec.maxFrameLength)))
+        }
+    }
 }

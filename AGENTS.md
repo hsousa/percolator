@@ -40,6 +40,7 @@ Debug and Release never share state: a Debug build (`swift run`, `swift test`, t
 ## Layout
 
 - `packages/PercolatorProtocol` — wire models, envelopes, frame codec, transport. No dependencies.
+  - `Noise/` (`SecureTransport`, `HandshakeState`): `Noise_XX_25519_ChaChaPoly_SHA256` on CryptoKit, a `FrameTransport` decorator for remote connections (never the local socket); verified against cacophony's vector.
 - `packages/PercolatorCore` — daemon logic + `percolatord` executable. Depends on PercolatorProtocol only.
   - `Diff/` (`DiffService`, `DiffComputer`, `FileWatcher`): the read-only diff, one FSEvents watcher per followed session.
 - `packages/PercolatorClient` — client connection + the observable `DaemonStore` (and `TrustCenter`), and `AgentSession` (one agent's followed conversation, shared per agent through `AgentSessionRegistry`). Depends on PercolatorProtocol only.

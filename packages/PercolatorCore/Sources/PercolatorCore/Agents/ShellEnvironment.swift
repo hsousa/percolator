@@ -1,7 +1,7 @@
 import Foundation
 
 /// The user's login-shell environment, so agents get the same PATH and tools as a terminal. It is captured on first use
-/// and kept until a shell startup file changes (or `maxAge` passes), so a profile edit reaches terminals and agents
+/// and kept until a shell startup file changes (or `maxAge` passes; a fallback only lasts `retryAfter`), so a profile edit reaches terminals and agents
 /// started afterwards without restarting the daemon. Files a startup file merely sources aren't watched; `maxAge` bounds that.
 /// launchd starts the daemon with an almost empty environment, and a daemon started from a terminal
 /// (or from inside Claude Code) has one that shouldn't leak into agents, so neither is used.
@@ -19,23 +19,27 @@ actor ShellEnvironment {
         let environment: [String: String]
         let fingerprint: [String: Date?]
         let at: ContinuousClock.Instant
+        let failed: Bool
     }
 
     private let shell: String
     private let timeout: Duration
     private let startupFiles: [URL]
     private let maxAge: Duration
+    private let retryAfter: Duration
     private var cached: Capture?
     private var inFlight: Task<Capture, Never>?
 
     init(
         shell: String = ShellEnvironment.loginShell(), timeout: Duration = .seconds(10),
-        startupFiles: [URL] = ShellEnvironment.defaultStartupFiles(), maxAge: Duration = .seconds(3600)
+        startupFiles: [URL] = ShellEnvironment.defaultStartupFiles(), maxAge: Duration = .seconds(3600),
+        retryAfter: Duration = .seconds(30)
     ) {
         self.shell = shell
         self.timeout = timeout
         self.startupFiles = startupFiles
         self.maxAge = maxAge
+        self.retryAfter = retryAfter
     }
 
     /// Modification time of each startup file (nil: absent), so an edit, a new file or a deletion all change it.
@@ -49,13 +53,17 @@ actor ShellEnvironment {
     }
 
     /// The captured environment, or `fallback()` if the shell failed or took longer than `timeout`. Captured again when a
-    /// startup file changed since, or the capture is older than `maxAge`.
+    /// startup file changed since, or the capture is older than `maxAge`
+    /// (a failed capture's fallback is only kept for `retryAfter`, so a transient failure heals).
     func environment() async -> [String: String] {
-        if let cached, ContinuousClock.now - cached.at < maxAge, cached.fingerprint == fingerprint() { return cached.environment }
+        if let cached, ContinuousClock.now - cached.at < (cached.failed ? retryAfter : maxAge), cached.fingerprint == fingerprint() { return cached.environment }
         if let inFlight { return await inFlight.value.environment }
         // The fingerprint is taken before the capture: an edit that lands while the shell runs triggers another capture.
         let before = fingerprint()
-        let task = Task { Capture(environment: await self.capture() ?? Self.fallback(), fingerprint: before, at: .now) }
+        let task = Task {
+            let captured = await self.capture()
+            return Capture(environment: captured ?? Self.fallback(), fingerprint: before, at: .now, failed: captured == nil)
+        }
         inFlight = task
         let result = await task.value
         cached = result
@@ -79,33 +87,34 @@ actor ShellEnvironment {
             currentDirectory: URL(fileURLWithPath: home, isDirectory: true)
         )) else { return nil }
         process.closeInput()
-        // Race the read against the deadline: a descendant that outlives the process group kill (a daemonizing
-        // helper started by an rc file) keeps the pipe open, so the output stream alone may never end.
+        // Race the whole capture against the deadline: a descendant that outlives the process group kill (a daemonizing
+        // helper started by an rc file) keeps the pipe open, so the output stream alone may never end. The reader stops at
+        // the marker line, so such a descendant can't discard a capture the shell already printed.
         let timeout = self.timeout
-        let (encoded, timedOut) = await withTaskGroup(of: (String?, Bool).self) { group in
+        let captured = await withTaskGroup(of: String?.self) { group in
             group.addTask {
                 var encoded: String?
                 for await output in process.output {
                     guard case let .line(data) = output, let line = String(data: data, encoding: .utf8),
                           let range = line.range(of: Self.marker) else { continue }
                     encoded = String(line[range.upperBound...])
+                    break
                 }
-                return (encoded, false)
+                guard let encoded, await process.waitForExit() == .exited(0) else { return nil }
+                return encoded
             }
             group.addTask {
                 try? await Task.sleep(for: timeout)
-                return (nil, !Task.isCancelled)
+                return nil
             }
-            let first = await group.next() ?? (nil, false)
+            let first = await group.next() ?? nil
             group.cancelAll()
             return first
         }
-        if timedOut {
-            await process.terminate(grace: .seconds(1))
-            return nil
-        }
-        let termination = await process.waitForExit()
-        guard termination == .exited(0), let encoded, let data = Data(base64Encoded: encoded) else { return nil }
+        // Always reap the group (it also holds any leftover descendant), even when this task was cancelled: an
+        // unstructured task isn't cancelled with us, so the SIGKILL escalation still runs.
+        await Task { await process.terminate(grace: .seconds(1)) }.value
+        guard let encoded = captured, let data = Data(base64Encoded: encoded) else { return nil }
         var environment = Self.parse(data)
         for junk in ["PWD", "OLDPWD", "SHLVL", "_"] { environment[junk] = nil }
         if environment["TERM"] == nil || environment["TERM"] == seed["TERM"] { environment["TERM"] = "xterm-256color" }

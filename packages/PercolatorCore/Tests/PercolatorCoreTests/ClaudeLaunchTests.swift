@@ -271,6 +271,75 @@ import Testing
     }
 }
 
+extension ShellEnvironmentTests {
+    @Test(.timeLimit(.minutes(1)))
+    func aNonZeroExitIsAFailedCapture() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let shell = try fakeShell(in: temp, body: #"eval "$4"; exit 3"#)
+        #expect(await ShellEnvironment(shell: shell).capture() == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func invalidBase64IsAFailedCapture() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let shell = try fakeShell(in: temp, body: "printf '\\n%s!!not base64!!\\n' \(ShellEnvironment.marker)")
+        let environment = ShellEnvironment(shell: shell)
+        #expect(await environment.capture() == nil)
+        #expect(await environment.environment() == ShellEnvironment.fallback())
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDescendantHoldingStdoutDoesNotDiscardAGoodCapture() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let shell = try fakeShell(in: temp, body: #"export FROM_RC=yes; sleep 20 & eval "$4"; exit 0"#)
+        let start = ContinuousClock.now
+        let environment = await ShellEnvironment(shell: shell, timeout: .seconds(15)).capture()
+        #expect(environment?["FROM_RC"] == "yes")
+        #expect(ContinuousClock.now - start < .seconds(10))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledCaptureStillKillsTheShell() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let pidFile = temp.url.appending(path: "shell.pid").path
+        let shell = try fakeShell(in: temp, body: "echo $$ > '\(pidFile)'; sleep 30")
+        let task = Task { await ShellEnvironment(shell: shell).capture() }
+        var pid: pid_t?
+        for _ in 0 ..< 200 where pid == nil {
+            pid = (try? String(contentsOfFile: pidFile, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            if pid == nil { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        let shellPID = try #require(pid)
+        defer { kill(shellPID, SIGKILL) }
+        task.cancel()
+        #expect(await task.value == nil)
+        var alive = true
+        for _ in 0 ..< 200 where alive {
+            alive = kill(shellPID, 0) == 0
+            if alive { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        #expect(!alive)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedCaptureIsRetriedAfterTheRetryInterval() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let flag = temp.url.appending(path: "ran").path
+        // Fails (exit 1) the first time, works afterwards.
+        let shell = try fakeShell(in: temp, body: #"if [ ! -e '\#(flag)' ]; then touch '\#(flag)'; exit 1; fi; export FROM_RC=yes; eval "$4""#)
+        let environment = ShellEnvironment(shell: shell, startupFiles: [], retryAfter: .milliseconds(200))
+        #expect(await environment.environment() == ShellEnvironment.fallback())
+        #expect(await environment.environment() == ShellEnvironment.fallback())  // still inside the retry interval
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await environment.environment()["FROM_RC"] == "yes")
+    }
+}
+
 @Suite struct ShellEnvironmentRefreshTests {
     /// A shell that exports whatever `$HOME/.marker` holds, and counts its spawns.
     func fixture() throws -> (temp: TempDir, shell: String, rc: URL, spawns: String) {

@@ -243,6 +243,43 @@ import PercolatorProtocol
         #expect(interrupted.agents[0].lastExit == AgentExit(reason: .daemonRestart, message: "percolatord stopped during this turn", at: ManagerFixture.now))
     }
 
+    @Test func reconcileInterruptsOnlyTheAgentsThatWereMidTurn() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+        let idleAgent = Agent(id: AgentID(host: ManagerFixture.host, local: "idle"), claudeSessionID: "c2", previousClaudeSessionIDs: [])
+        try await f.store.updateSession(created.id) {
+            $0.status = .waiting
+            $0.agents[0].claudeSessionID = "c1"
+            $0.agents[0].turn = .waiting
+            $0.agents.append(idleAgent)
+        }
+
+        try await f.manager.reconcile()
+        let stored = try #require(await f.store.session(created.id))
+        #expect(stored.status == .stopped)
+        #expect(stored.agents[0].turn == nil)
+        #expect(stored.agents[0].lastExit?.reason == .daemonRestart)
+        #expect(stored.agents[1].lastExit == nil, "an agent between turns wasn't interrupted")
+    }
+
+    @Test func reconcileClearsAMidTurnAgentEvenWhenItsWorktreeIsGone() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        try await f.store.updateSession(wt.id) { $0.status = .running; $0.agents[0].claudeSessionID = "c1"; $0.agents[0].turn = .running }
+        guard case let .worktree(path, _, _, _) = wt.workspace else { Issue.record("expected worktree"); return }
+        try FileManager.default.removeItem(atPath: path)
+
+        try await f.manager.reconcile()
+        let stored = try #require(await f.store.session(wt.id))
+        #expect(stored.status == .missing)
+        #expect(stored.agents[0].turn == nil, "a stale turn would make every later status derivation read running")
+        #expect(stored.agents[0].lastExit?.reason == .daemonRestart)
+    }
+
     @Test func mutationsPublishEvents() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

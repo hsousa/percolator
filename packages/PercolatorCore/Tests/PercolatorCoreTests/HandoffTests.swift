@@ -306,6 +306,7 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         })
         let exit = try #require(await f.store.session(idle.session.id)?.agents[0].lastExit)
         #expect(exit.reason == .launchFailed)
+        #expect(await f.store.session(idle.session.id)?.status == .stopped, "the session shows the failure like any other launch failure")
     }
 
     @Test(.timeLimit(.minutes(1)))

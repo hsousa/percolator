@@ -205,7 +205,11 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)))
     func terminateDoesNotHangBehindABlockedWriter() async throws {
-        let process = try launch("sleep 60")
+        // The whole group ignores SIGTERM and never reads stdin, so the child is still alive (its stdin's read end open)
+        // when `terminate` closes our end: the writer can only see `inputClosed`, never EPIPE from a dead child.
+        let process = try launch(#"trap "" TERM; echo ready; while :; do sleep 0.1; done"#)
+        var lines = process.output.makeAsyncIterator()
+        _ = await lines.next()
         let writer = Task.detached { () -> ManagedProcessError? in
             do {
                 try process.write(Data(repeating: 0x61, count: 1 << 20))
@@ -214,9 +218,9 @@ import Testing
                 return error as? ManagedProcessError
             }
         }
-        try await Task.sleep(for: .milliseconds(300)) // let the writer fill the pipe and block
+        try await Task.sleep(for: .milliseconds(300)) // let the writer fill the pipe and block (it fails the same way if not yet)
         let started = ContinuousClock.now
-        #expect(await process.terminate(grace: .seconds(1)) == .signaled(SIGTERM))
+        #expect(await process.terminate(grace: .milliseconds(500)) == .signaled(SIGKILL))
         #expect(ContinuousClock.now - started < .seconds(3))
         #expect(await writer.value == .inputClosed)
     }
@@ -250,9 +254,23 @@ import Testing
         let process = try launch(#"trap "" TERM; echo ready; while :; do sleep 0.1; done"#)
         var lines = process.output.makeAsyncIterator()
         _ = await lines.next()
+        let started = ContinuousClock.now
         let task = Task { await process.terminate(grace: .seconds(30)) }
         task.cancel()
         #expect(await task.value == .signaled(SIGKILL))
+        // Cancelling skips the grace: the kill comes at once, not after 30 s.
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aChildFloodingStderrIsDrainedAndStillExits() async throws {
+        // 4 MiB of stderr, far past the pipe's buffer: without a reader the child would block on write forever.
+        let process = try launch(#"head -c 4194304 /dev/zero | tr '\0' e >&2; echo >&2; echo END >&2; echo done"#)
+        #expect(await collect(process) == ["done"])
+        #expect(await process.waitForExit() == .exited(0))
+        // Only the tail is kept, and it runs to the very end of the stream.
+        #expect(process.stderrText.utf8.count == ManagedProcess.stderrTailLength)
+        #expect(process.stderrText.hasSuffix("eee\nEND\n"))
     }
 }
 

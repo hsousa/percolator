@@ -331,8 +331,10 @@ final class OrderedLog: Sendable {
         }
     }
 
-    func wait(for count: Int) async {
-        while updates.count < count { try? await Task.sleep(for: .milliseconds(5)) }
+    /// Waits (bounded) until at least `count` updates were reported; records an issue on timeout.
+    func wait(for count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+        let reached = await TerminalProbe.eventually { self.updates.count >= count }
+        if !reached { Issue.record("expected \(count) updates, got \(updates)", sourceLocation: sourceLocation) }
     }
 }
 
@@ -346,8 +348,9 @@ final class OrderedLog: Sendable {
         return (temp, fake, runner, { [fake, temp] in fake.configuration(workspace: temp.url) })
     }
 
-    func waitUntil(_ condition: () async -> Bool) async {
-        while !(await condition()) { try? await Task.sleep(for: .milliseconds(2)) }
+    /// Waits (bounded) for `condition`; records an issue on timeout so a regression fails instead of hanging.
+    func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ condition: @Sendable () async -> Bool) async {
+        if !(await TerminalProbe.eventually(condition)) { Issue.record("condition never held", sourceLocation: sourceLocation) }
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -464,16 +467,152 @@ final class OrderedLog: Sendable {
         let log = OrderedLog()
         let (temp, fake, runner, launch) = try make(log)
         defer { temp.remove() }
-        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), FakeLine.result("a"), "#await", "#hang"])
-        try await runner.startTurn("one", idleTimeout: .milliseconds(40), launch: launch)
+        // The second turn outlasts the first turn's 150 ms idle timer, then ends: its `.turnEnded` is the sentinel. Had the
+        // timer retired the process mid-turn, the reply would come from a detached process and never be reported.
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), FakeLine.result("a"), "#await", "#sleep 0.6", FakeLine.result("b")])
+        try await runner.startTurn("one", idleTimeout: .milliseconds(150), launch: launch)
         await waitUntil { await !runner.isInTurn }
-        try await runner.startTurn("two", idleTimeout: .milliseconds(40), launch: launch)
-        try await Task.sleep(for: .milliseconds(250))
+        try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
+        await log.wait(for: 5)
+        #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded, .turnStarted, .turnEnded])
         #expect(await runner.isProcessRunning)
-        #expect(await runner.isInTurn)
-        #expect(!log.updates.contains(.exited(nil)))
         #expect(fake.launches().count == 1)
         await runner.stop()
+    }
+}
+
+/// Holds the reporter on the first update matching `holding` until `release()`, so a test can act while the runner
+/// waits for that update's delivery (a `startTurn` waits for its `.turnStarted` before writing the prompt).
+final class ReportGate: Sendable {
+    private struct State {
+        var entered = false
+        var released = false
+        var waiter: CheckedContinuation<Void, Never>?
+    }
+
+    private let state = Mutex(State())
+    private let holding: @Sendable (AgentRunnerUpdate) -> Bool
+
+    init(holding: @escaping @Sendable (AgentRunnerUpdate) -> Bool) { self.holding = holding }
+
+    /// Whether the reporter is (or was) held.
+    var entered: Bool { state.withLock { $0.entered } }
+
+    func pass(_ update: AgentRunnerUpdate) async {
+        guard holding(update) else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let go = state.withLock { state -> Bool in
+                state.entered = true
+                if state.released { return true }
+                state.waiter = continuation
+                return false
+            }
+            if go { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let waiter = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.released = true
+            defer { state.waiter = nil }
+            return state.waiter
+        }
+        waiter?.resume()
+    }
+}
+
+@Suite struct AgentRunnerEdgeTests {
+    static let agent = AgentRunnerTests.agent
+    static let stamp = AgentRunnerTests.stamp
+    static let sessionID = "00000000-0000-4000-8000-000000000001"
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPromptClaudeCannotReadKillsTheProcessAndReportsACrash() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fake = try FakeClaude.make(in: temp.url)
+        let hub = ConversationHub()
+        let log = OrderedLog()
+        let gate = ReportGate { $0 == .turnStarted }
+        let runner = AgentRunner(agentID: Self.agent, hub: hub, now: { Self.stamp }) { update in
+            await gate.pass(update)
+            await log.reporter(update)
+        }
+        // Claude closes its stdin but stays alive, so the prompt write fails with EPIPE.
+        try fake.enqueue(["#closestdin", FakeLine.initialize(sessionID: Self.sessionID), "#sleep 30"])
+        let start = Task { try await runner.startTurn("hi", idleTimeout: .seconds(60), launch: { fake.configuration(workspace: temp.url) }) }
+        // The init line is printed after the close: once the hub has it, the write can only fail.
+        #expect(await TerminalProbe.eventually { gate.entered && hub.conversation(Self.agent).info != nil })
+        gate.release()
+
+        let error = await #expect(throws: ProtocolError.self) { try await start.value }
+        #expect(error?.code == .launchFailed)
+        #expect(error?.message.hasPrefix("Claude stopped accepting input") == true)
+        // The runner killed the process; its exit ended the turn through the crash path.
+        await log.wait(for: 3)
+        #expect(log.updates == [
+            .turnStarted, .sessionIdentified(Self.sessionID),
+            .exited(AgentExit(reason: .crashed, message: "Claude was killed by signal \(SIGTERM)", at: Self.stamp)),
+        ])
+        #expect(hub.conversation(Self.agent).items.last == .processExit(ProcessExit(status: SIGTERM, signaled: true, message: nil)))
+        #expect(await !runner.isProcessRunning)
+        #expect(await !runner.isInTurn)
+        #expect(fake.stdinLines().isEmpty)
+        await runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stopWhileTheTurnStartIsBeingReportedFailsThePromptWithoutWritingIt() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fake = try FakeClaude.make(in: temp.url)
+        let hub = ConversationHub()
+        let log = OrderedLog()
+        let gate = ReportGate { $0 == .turnStarted }
+        let runner = AgentRunner(agentID: Self.agent, hub: hub, now: { Self.stamp }) { update in
+            await gate.pass(update)
+            await log.reporter(update)
+        }
+        try fake.enqueue(["#await", FakeLine.initialize(sessionID: Self.sessionID), "#hang"])
+        let start = Task { try await runner.startTurn("hi", idleTimeout: .seconds(60), launch: { fake.configuration(workspace: temp.url) }) }
+        // The start is waiting for `.turnStarted` to be reported (the flush before the write).
+        #expect(await TerminalProbe.eventually { gate.entered })
+        let stop = Task { await runner.stop() }
+        // The stop ends the process mid-flush; only then does the flush complete.
+        #expect(await TerminalProbe.eventually { await !runner.isProcessRunning })
+        gate.release()
+        await stop.value
+
+        let error = await #expect(throws: ProtocolError.self) { try await start.value }
+        #expect(error == ProtocolError(code: .launchFailed, message: "Claude exited before the prompt was sent"))
+        #expect(log.updates == [.turnStarted, .exited(nil)])
+        #expect(fake.stdinLines().isEmpty)
+        #expect(hub.conversation(Self.agent).items.last
+            == .turnResult(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)))
+        #expect(await !runner.isInTurn)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stopDuringAnIdleRetirementWaitsForItAndReportsOneExit() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let log = OrderedLog()
+        let runner = AgentRunner(agentID: Self.agent, hub: ConversationHub(), now: { Self.stamp }, report: log.reporter)
+        let pidFile = temp.url.appending(path: "pid")
+        // Ignores SIGTERM, so a retirement lasts until its SIGKILL (`ManagedProcess.terminate`'s grace).
+        let script = #"trap '' TERM; echo $$ > "$PID_FILE"; echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; while :; do sleep 0.1; done"#
+        let launch: AgentRunner.Launcher = {
+            ProcessConfiguration(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: ["PATH": "/usr/bin:/bin", "PID_FILE": pidFile.path], currentDirectory: temp.url)
+        }
+        try await runner.startTurn("one", idleTimeout: .milliseconds(50), launch: launch)
+        // The retirement has begun once the runner has let go of the process.
+        #expect(await TerminalProbe.eventually { await !runner.isProcessRunning })
+        let pid = try #require(pid_t(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(kill(pid, 0) == 0, "still retiring: SIGTERM is ignored")
+
+        await runner.stop()
+        #expect(kill(pid, 0) != 0 && errno == ESRCH, "stop returned only once the retirement had ended the process")
+        #expect(log.updates == [.turnStarted, .turnEnded, .exited(nil)])
     }
 }
 

@@ -115,6 +115,16 @@ import Testing
         let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(#"{"id":"studio:a1","mode":"hologram","previousClaudeSessionIDs":[]}"#.utf8))
         #expect(agent.mode == .rendered)
     }
+
+    @Test func agentTurnIsOptionalTolerantAndRoundTrips() throws {
+        let decoder = PercolatorJSON.decoder()
+        let old = try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","previousClaudeSessionIDs":[]}"#.utf8))
+        #expect(old.turn == nil)
+        let newer = try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","turn":"thinking","previousClaudeSessionIDs":[]}"#.utf8))
+        #expect(newer.turn == nil)
+        let waiting = Agent(id: AgentID(host: Self.host, local: "a1"), claudeSessionID: nil, previousClaudeSessionIDs: [], turn: .waiting)
+        #expect(try decoder.decode(Agent.self, from: PercolatorJSON.encoder().encode(waiting)) == waiting)
+    }
 }
 
 @Test func unknownErrorCodeDecodesAsInternalError() throws {

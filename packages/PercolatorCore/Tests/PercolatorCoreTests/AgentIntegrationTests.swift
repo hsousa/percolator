@@ -129,9 +129,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         _ = try await client.subscribe(agent: agent)
         #expect(daemon.conversationSubscriberCount(agent) == 1)
         await client.close()
-        while daemon.conversationSubscriberCount(agent) != 0 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        #expect(await TerminalProbe.eventually { daemon.conversationSubscriberCount(agent) == 0 })
     }
 
     @Test(.timeLimit(.minutes(1)))

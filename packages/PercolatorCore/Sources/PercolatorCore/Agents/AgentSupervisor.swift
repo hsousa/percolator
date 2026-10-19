@@ -10,7 +10,7 @@ actor AgentSupervisor {
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
 
-    nonisolated let hub = ConversationHub()
+    nonisolated let hub: ConversationHub
     private let store: StateStore
     private let accounts: AccountStore
     private let configs: ProjectConfigs
@@ -31,8 +31,10 @@ actor AgentSupervisor {
 
     init(
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
-        conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300)
+        conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
+        hub: ConversationHub = ConversationHub()
     ) {
+        self.hub = hub
         self.registry = registry
         self.conversationIdleTimeout = conversationIdleTimeout
         self.transcriptPollInterval = transcriptPollInterval
@@ -204,17 +206,28 @@ actor AgentSupervisor {
     }
 
     /// The agent's newest conversation items (rebuilt from Claude's transcript after a restart or an eviction) and every
-    /// later event.
-    func subscribe(_ agentID: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
-        try await ensureLoaded(agentID)
-        // Nothing suspends between the load above and this, so the snapshot always includes the loaded history.
-        return hub.subscribe(agentID)
+    /// later event. The cut runs on the caller's executor, not the actor, so a huge conversation doesn't hold up other
+    /// agents' prompts and responses.
+    nonisolated func subscribe(_ agentID: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
+        let attachment = try await attach(agentID)
+        return (attachment.snapshot(), attachment.events)
     }
 
-    /// The page of the agent's conversation just before absolute index `before`.
-    func history(_ agentID: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {
+    /// The page of the agent's conversation just before absolute index `before`; cut off the actor like `subscribe`.
+    nonisolated func history(_ agentID: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage {
+        try await pendingHistory(agentID, before: before, limit: limit).page()
+    }
+
+    /// Loads the agent and registers a subscriber, leaving the cut to the caller.
+    func attach(_ agentID: AgentID) async throws -> ConversationHub.Attachment {
         try await ensureLoaded(agentID)
-        return hub.page(agentID, before: before, limit: limit)
+        // Nothing suspends between the load above and this, so the snapshot always includes the loaded history.
+        return hub.attach(agentID)
+    }
+
+    func pendingHistory(_ agentID: AgentID, before: Int, limit: Int?) async throws -> ConversationHub.PendingPage {
+        try await ensureLoaded(agentID)
+        return hub.pendingPage(agentID, before: before, limit: limit)
     }
 
     /// Drops the conversations nobody follows: no subscriber, no running process, unused for `conversationIdleTimeout`.
@@ -362,16 +375,21 @@ actor AgentSupervisor {
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
                 switch update {
                 case .turnStarted:
-                    session.status = .running
+                    session.agents[index].turn = .running
                     session.agents[index].lastExit = nil
+                    session.status = Self.status(of: session.agents)
                     session.lastActivityAt = timestamp
                     session.unread = false
                 case .waitingForUser:
-                    session.status = .waiting
+                    session.agents[index].turn = .waiting
+                    session.status = Self.status(of: session.agents)
                 case .resumed:
-                    if session.status == .waiting { session.status = .running }
+                    guard session.agents[index].turn == .waiting else { return }
+                    session.agents[index].turn = .running
+                    session.status = Self.status(of: session.agents)
                 case .turnEnded:
-                    session.status = .idle
+                    session.agents[index].turn = nil
+                    session.status = Self.status(of: session.agents)
                     session.lastActivityAt = timestamp
                     session.unread = true
                 case .sessionIdentified(let id):
@@ -380,10 +398,13 @@ actor AgentSupervisor {
                     if let current { session.agents[index].previousClaudeSessionIDs.append(current) }
                     session.agents[index].claudeSessionID = id
                 case .exited(let exit?):
-                    session.status = .stopped
+                    session.agents[index].turn = nil
                     session.agents[index].lastExit = exit
+                    session.status = Self.status(of: session.agents)
                 case .exited(nil):
-                    if session.status == .running || session.status == .waiting { session.status = .idle }
+                    guard session.agents[index].turn != nil else { return }
+                    session.agents[index].turn = nil
+                    session.status = Self.status(of: session.agents)
                 case .authFailed:
                     break
                 }
@@ -391,6 +412,15 @@ actor AgentSupervisor {
         } catch {
             Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// A session's status from its agents: someone waiting on the person first, then a turn running, then a failed exit
+    /// that nothing has superseded, else idle. One agent ending its turn never hides another's running one.
+    static func status(of agents: [Agent]) -> SessionStatus {
+        if agents.contains(where: { $0.turn == .waiting }) { return .waiting }
+        if agents.contains(where: { $0.turn == .running }) { return .running }
+        if agents.contains(where: { $0.lastExit != nil }) { return .stopped }
+        return .idle
     }
 
     /// Marks the account `sessionID` is pinned to as needing a new login, and publishes the accounts. The default account
@@ -437,17 +467,20 @@ actor AgentSupervisor {
     /// Transcripts bigger than this are read from the end; older history is left out of the rebuilt view.
     static let transcriptReadLimit = 32 * 1024 * 1024
 
-    /// The last `limit` bytes of `url`, starting at a line boundary.
+    /// The whole lines within the last `limit` bytes of `url` (all of it when it fits): never a fragment of a line cut at
+    /// the start, and a line that starts exactly at the cut is kept.
     static func readTail(of url: URL, limit: Int = transcriptReadLimit) -> Data {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return Data() }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd() else { return Data() }
-        let start = size > UInt64(limit) ? size - UInt64(limit) : 0
-        guard (try? handle.seek(toOffset: start)) != nil, var data = try? handle.readToEnd() else { return Data() }
-        if start > 0, let newline = data.firstIndex(of: 0x0A) {
-            data = Data(data[data.index(after: newline)...])
+        guard size > UInt64(limit) else {
+            guard (try? handle.seek(toOffset: 0)) != nil, let data = try? handle.readToEnd() else { return Data() }
+            return data
         }
-        return data
+        // One byte before the cut: if it is a newline, the line at the cut is whole.
+        guard (try? handle.seek(toOffset: size - UInt64(limit) - 1)) != nil, let data = try? handle.readToEnd(),
+              let newline = data.firstIndex(of: 0x0A) else { return Data() }
+        return Data(data[data.index(after: newline)...])
     }
 
     static func workspace(of session: Session, in project: Project) -> URL {

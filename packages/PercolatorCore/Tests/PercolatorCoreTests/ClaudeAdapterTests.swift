@@ -87,6 +87,79 @@ import PercolatorProtocol
         #expect(tool.name == "ToolSearch")
     }
 
+    @Test func streamEventsBecomeMessageStartsBlocksAndDeltasPerThread() {
+        var adapter = ClaudeAdapter()
+        func stream(_ event: String, parent: String? = nil) -> [ClaudeOutput] {
+            let parentJSON = parent.map { #""\#($0)""# } ?? "null"
+            return adapter.decode(Data(#"{"type":"stream_event","event":\#(event),"parent_tool_use_id":\#(parentJSON)}"#.utf8))
+        }
+        let textDelta = #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}}"#
+        // Nothing to attach a delta to before its message starts.
+        #expect(stream(textDelta).isEmpty)
+
+        #expect(stream(#"{"type":"message_start","message":{"id":"msg_1"}}"#) == [.event(.messageStarted(MessageStart(messageID: "msg_1", parentToolUseID: nil)))])
+        #expect(stream(#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#)
+            == [.event(.blockStarted(BlockStart(messageID: "msg_1", index: 0, block: .text(""))))])
+        #expect(stream(textDelta) == [.event(.blockDelta(BlockDelta(messageID: "msg_1", index: 0, kind: .text, text: "Hel")))])
+        #expect(stream(#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}"#)
+            == [.event(.blockDelta(BlockDelta(messageID: "msg_1", index: 0, kind: .text, text: "lo")))])
+        #expect(stream(#"{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"hmm"}}"#)
+            == [.event(.blockDelta(BlockDelta(messageID: "msg_1", index: 1, kind: .thinking, text: "hmm")))])
+        // Tool input and signature deltas wait for the final block; stops and message deltas carry nothing to show.
+        for skipped in [
+            #"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"a\""}}"#,
+            #"{"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"sig"}}"#,
+            #"{"type":"content_block_delta","delta":{"type":"text_delta","text":"no index"}}"#,
+            #"{"type":"content_block_stop","index":0}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#,
+            #"{"type":"message_stop"}"#,
+        ] {
+            #expect(stream(skipped).isEmpty, "\(skipped)")
+        }
+
+        // A subagent's message streams on its own thread without taking over the main one.
+        #expect(stream(#"{"type":"message_start","message":{"id":"msg_sub"}}"#, parent: "toolu_p")
+            == [.event(.messageStarted(MessageStart(messageID: "msg_sub", parentToolUseID: "toolu_p")))])
+        #expect(stream(#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"sub"}}"#, parent: "toolu_p")
+            == [.event(.blockDelta(BlockDelta(messageID: "msg_sub", index: 0, kind: .text, text: "sub")))])
+        #expect(stream(#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"!"}}"#)
+            == [.event(.blockDelta(BlockDelta(messageID: "msg_1", index: 0, kind: .text, text: "!")))])
+    }
+
+    @Test func streamedDeltasFoldIntoTheMessage() {
+        var adapter = ClaudeAdapter()
+        let lines = [
+            #"{"type":"message_start","message":{"id":"msg_1"}}"#,
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}"#,
+        ].map { #"{"type":"stream_event","event":\#($0),"parent_tool_use_id":null}"# }
+        let conversation = folded(lines.flatMap { adapter.decode(Data($0.utf8)) })
+        #expect(conversation.items == [.assistant(AssistantMessage(id: "msg_1", parentToolUseID: nil, blocks: [.text("Hello")]))])
+    }
+
+    @Test func userTextAndToolResultsInOneLineAreBothKept() {
+        var adapter = ClaudeAdapter()
+        let line = #"{"type":"user","uuid":"u9","parent_tool_use_id":"toolu_p","message":{"role":"user","content":["#
+            + #"{"type":"tool_result","tool_use_id":"t1","content":"ok","is_error":false},"#
+            + #"{"type":"text","text":"also this"},"#
+            + #"{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"line"},{"type":"image"}],"is_error":true},"#
+            + #"{"type":"tool_result","content":"no id"},"#
+            + #"{"type":"text","text":"<local-command-stdout>hidden</local-command-stdout>"},"#
+            + #"{"type":"text","text":"and that"}]}}"#
+        // The text (joined, local-command output dropped) comes first, then each identified result in order.
+        #expect(events(adapter.decode(Data(line.utf8))) == [
+            .userMessage(UserMessage(id: "u9", text: "also this\nand that", parentToolUseID: "toolu_p")),
+            .toolResult(ToolResult(toolUseID: "t1", content: "ok", isError: false, truncated: false)),
+            .toolResult(ToolResult(toolUseID: "t2", content: "line\n[image]", isError: true, truncated: false)),
+        ])
+        // With no text left, only the results remain.
+        let resultsOnly = #"{"type":"user","uuid":"u10","message":{"role":"user","content":["#
+            + #"{"type":"text","text":"<local-command-caveat>x</local-command-caveat>"},"#
+            + #"{"type":"tool_result","tool_use_id":"t3","content":"done"}]}}"#
+        #expect(events(adapter.decode(Data(resultsOnly.utf8))) == [.toolResult(ToolResult(toolUseID: "t3", content: "done", isError: false, truncated: false))])
+    }
+
     @Test func transcriptRebuildsTheThread() throws {
         let conversation = folded(try ClaudeFixtures.decode("transcript-interrupt-then-deny", mode: .transcript))
         let userTexts = conversation.items.compactMap { if case let .user(message) = $0 { message.text } else { nil } }

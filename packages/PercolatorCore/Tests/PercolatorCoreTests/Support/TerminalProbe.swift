@@ -103,4 +103,14 @@ final class TerminalProbe: Sendable {
         }
         return true
     }
+
+    /// `eventually` for a condition that has to await (an actor's state).
+    static func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable () async -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while !(await condition()) {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
 }

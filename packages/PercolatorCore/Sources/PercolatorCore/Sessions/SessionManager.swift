@@ -696,7 +696,10 @@ public actor SessionManager {
             try await store.updateSession(sessionID) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
                 session.agents[index].mode = .rendered
-                if let failure { session.agents[index].lastExit = failure }
+                if let failure {
+                    session.agents[index].lastExit = failure
+                    if session.status != .missing, session.status != .archived { session.status = AgentSupervisor.status(of: session.agents) }
+                }
                 if let newer, session.agents[index].claudeSessionID != newer {
                     if let current = session.agents[index].claudeSessionID { session.agents[index].previousClaudeSessionIDs.append(current) }
                     session.agents[index].claudeSessionID = newer
@@ -744,15 +747,23 @@ public actor SessionManager {
             try await store.updateSession(session.id) { [worktreeExists] session in
                 // Re-check against the stored copy: it may have been archived since the snapshot.
                 guard session.status != .archived else { return }
+                // Read before the worktree check below can change the status: a turn that died with the previous daemon
+                // is interrupted whether or not the worktree survived.
+                let statusWasActive = session.status == .running || session.status == .waiting
+                let inTurn = session.agents.indices.filter { session.agents[$0].turn != nil }
                 if worktreeExists == false {
                     session.status = .missing
                 } else if worktreeExists == true, session.status == .missing {
                     session.status = .idle
                 }
-                if session.status == .running || session.status == .waiting {
-                    // The turn died with the previous daemon; Claude's transcript keeps what it had produced.
-                    session.status = .stopped
-                    for index in session.agents.indices where session.agents[index].claudeSessionID != nil {
+                if statusWasActive || !inTurn.isEmpty {
+                    // Claude's transcript keeps what the turn had produced.
+                    if session.status != .missing { session.status = .stopped }
+                    // Only agents that were mid-turn. A state file from before per-agent turns has none marked: then
+                    // every agent that ever ran is treated as interrupted, as it always was.
+                    let interrupted = !inTurn.isEmpty ? inTurn : session.agents.indices.filter { session.agents[$0].claudeSessionID != nil }
+                    for index in interrupted {
+                        session.agents[index].turn = nil
                         session.agents[index].lastExit = AgentExit(
                             reason: .daemonRestart, message: "percolatord stopped during this turn", at: timestamp
                         )

@@ -37,6 +37,14 @@ import Testing
         ), registry: registry)
     }
 
+    /// `launchSleep` once both children exist: a fork racing the group SIGKILL would escape it and keep the group alive for its full 60 s.
+    private func launchGroup(registry: ProcessGroupRegistry, in directory: URL) async throws -> ManagedProcess {
+        let ready = directory.appending(path: "ready-\(UUID().uuidString)")
+        let process = try launchSleep(registry: registry, script: "sleep 60 & sleep 60 & : > '\(ready.path)'; wait")
+        #expect(await TerminalProbe.eventually { FileManager.default.fileExists(atPath: ready.path) })
+        return process
+    }
+
     private func groupExists(_ group: pid_t) -> Bool {
         kill(-group, 0) == 0
     }
@@ -211,7 +219,7 @@ import Testing
         defer { rig.temp.remove() }
         let registry = ProcessGroupRegistry()
         registry.observe(rig.ledger())
-        let process = try launchSleep(registry: registry)
+        let process = try await launchGroup(registry: registry, in: rig.temp.url)
         let group = process.pid
         #expect(groupExists(group))
 
@@ -231,7 +239,7 @@ import Testing
         // The previous daemon's (private) registry left a live group in the ledger.
         let previous = ProcessGroupRegistry()
         previous.observe(ProcessGroupLedger(url: paths.processGroupsFile))
-        let orphan = try launchSleep(registry: previous)
+        let orphan = try await launchGroup(registry: previous, in: temp.url)
         let group = orphan.pid
 
         // Another test's group in a different registry is untouched: only the ledger's file decides.

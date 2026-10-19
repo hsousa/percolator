@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
@@ -59,6 +60,67 @@ import PercolatorProtocol
         #expect(items == full.items)
         guard case let .user(first)? = items.first else { Issue.record("expected the first prompt"); return }
         #expect(first.text == "prompt 0")
+    }
+
+    /// Holds a snapshot cut until released, standing in for the ~136 ms a 60k-item conversation takes.
+    private final class CutGate: Sendable {
+        private let released = DispatchSemaphore(value: 0)
+        let entered = Mutex(false)
+        /// Set when nobody released the cut in time: the actor was stuck behind it. Bounded so a regression fails instead of hanging.
+        let timedOut = Mutex(false)
+        func cut(_ conversation: Conversation) -> (conversation: Conversation, hasMore: Bool) {
+            entered.withLock { $0 = true }
+            if released.wait(timeout: .now() + .seconds(5)) == .timedOut { timedOut.withLock { $0 = true } }
+            return ConversationWindow.latest(of: conversation)
+        }
+        func release() { released.signal() }
+        func pageCut(_ conversation: Conversation, _ agent: AgentID, _ before: Int, _ limit: Int?) -> AgentHistoryPage {
+            entered.withLock { $0 = true }
+            if released.wait(timeout: .now() + .seconds(5)) == .timedOut { timedOut.withLock { $0 = true } }
+            return ConversationWindow.page(of: conversation, agent: agent, before: before, limit: limit)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSlowHistoryCutDoesNotHoldUpTheSupervisor() async throws {
+        let gate = CutGate()
+        let f = try await ManagerFixture.make(pageCut: gate.pageCut)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try await Self.install(Self.transcript(turns: 2, answerLength: 10), for: session, in: f)
+
+        let paging = Task { try await f.agents.history(agent, before: 4, limit: nil) }
+        #expect(await TerminalProbe.eventually { gate.entered.withLock { $0 } })
+        #expect(await f.agents.isProcessRunning(agent) == false)
+        #expect(!gate.timedOut.withLock { $0 }, "the supervisor answered only after the cut gave up")
+
+        gate.release()
+        #expect(try await paging.value.items.count == 4)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSlowSnapshotCutDoesNotHoldUpTheSupervisor() async throws {
+        let gate = CutGate()
+        let f = try await ManagerFixture.make(conversationCut: gate.cut)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try await Self.install(Self.transcript(turns: 2, answerLength: 10), for: session, in: f)
+
+        let subscribing = Task { try await f.agents.subscribe(agent) }
+        #expect(await TerminalProbe.eventually { gate.entered.withLock { $0 } })
+
+        // The cut is stuck, yet the actor still answers (every agent's prompts and responds go through it) ...
+        #expect(await f.agents.isProcessRunning(agent) == false)
+        #expect(await f.agents.conversation(of: agent).items.count == 4)
+        // ... and the subscriber is already registered, so nothing published meanwhile is missed.
+        #expect(f.agents.hub.subscriberCount(agent) == 1)
+        #expect(!gate.timedOut.withLock { $0 }, "the supervisor answered only after the cut gave up")
+
+        gate.release()
+        let (snapshot, _) = try await subscribing.value
+        #expect(snapshot.conversation.items.count == 4)
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -62,7 +62,52 @@ final class ConversationHub: Sendable {
         }
     }
 
+    /// Cuts a conversation into a window; `ConversationWindow.latest` unless a test holds it up.
+    typealias WindowCut = @Sendable (Conversation) -> (conversation: Conversation, hasMore: Bool)
+
+    /// A subscription before its snapshot is cut: the stream is live and `conversation` is a copy taken at `seq`, so
+    /// `snapshot()` matches the stream exactly. Cutting JSON-encodes up to `ConversationWindow.byteBudget` of items, so
+    /// callers run it off the `AgentSupervisor` actor.
+    struct Attachment: Sendable {
+        let agentID: AgentID
+        let conversation: Conversation
+        let seq: UInt64
+        let events: AsyncStream<AgentStreamEvent>
+        fileprivate let cut: WindowCut
+
+        func snapshot() -> ConversationSnapshot {
+            let window = cut(conversation)
+            return ConversationSnapshot(agentID: agentID, conversation: window.conversation, seq: seq, hasMore: window.hasMore)
+        }
+    }
+
+    /// A history page before it is cut (`page()`), for the same reason as `Attachment`.
+    struct PendingPage: Sendable {
+        let agentID: AgentID
+        let conversation: Conversation
+        let before: Int
+        let limit: Int?
+        fileprivate let cut: PageCut
+
+        func page() -> AgentHistoryPage {
+            cut(conversation, agentID, before, limit)
+        }
+    }
+
     private let channels = Mutex<[AgentID: Channel]>([:])
+    typealias PageCut = @Sendable (Conversation, AgentID, Int, Int?) -> AgentHistoryPage
+
+    private let cut: WindowCut
+    private let pageCut: PageCut
+
+    /// The cuts are injectable so a test can hold one up.
+    init(
+        cut: @escaping WindowCut = { ConversationWindow.latest(of: $0) },
+        pageCut: @escaping PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3) }
+    ) {
+        self.cut = cut
+        self.pageCut = pageCut
+    }
 
     /// Whether `agent` has state (an event was published or a transcript seeded) until evicted (`evictIdleConversations`).
     func isLoaded(_ agent: AgentID) -> Bool {
@@ -96,6 +141,12 @@ final class ConversationHub: Sendable {
     /// The newest part of the conversation (`ConversationWindow.latest`) and a stream of every later event. The stream
     /// ends if the subscriber falls more than `capacity` events behind; it should then resubscribe for a fresh snapshot.
     func subscribe(_ agent: AgentID, capacity: Int = ConversationHub.defaultCapacity) -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) {
+        let attachment = attach(agent, capacity: capacity)
+        return (attachment.snapshot(), attachment.events)
+    }
+
+    /// Registers a subscriber and copies the conversation at the same instant, without cutting it.
+    func attach(_ agent: AgentID, capacity: Int = ConversationHub.defaultCapacity) -> Attachment {
         precondition(capacity > 0, "capacity must be positive")
         let (subscriber, stream) = HubSubscriber<AgentStreamEvent>.make(capacity: capacity)
         let (conversation, seq) = channels.withLock { channels in
@@ -105,9 +156,7 @@ final class ConversationHub: Sendable {
             let channel = channels[agent, default: Channel()]
             return (channel.conversation, channel.seq)
         }
-        // Cut outside the lock: `conversation` is a value copy taken at `seq`, so it matches the stream exactly.
-        let window = ConversationWindow.latest(of: conversation)
-        return (ConversationSnapshot(agentID: agent, conversation: window.conversation, seq: seq, hasMore: window.hasMore), stream)
+        return Attachment(agentID: agent, conversation: conversation, seq: seq, events: stream, cut: cut)
     }
 
     func subscriberCount(_ agent: AgentID) -> Int {
@@ -119,11 +168,16 @@ final class ConversationHub: Sendable {
 
     /// The page of items just before absolute index `before` (`ConversationWindow.page`).
     func page(_ agent: AgentID, before: Int, limit: Int?) -> AgentHistoryPage {
+        pendingPage(agent, before: before, limit: limit).page()
+    }
+
+    /// Copies the conversation for a page without cutting it.
+    func pendingPage(_ agent: AgentID, before: Int, limit: Int?) -> PendingPage {
         let conversation = channels.withLock { channels -> Conversation in
             channels[agent]?.lastUsed = .now
             return channels[agent]?.conversation ?? Conversation()
         }
-        return ConversationWindow.page(of: conversation, agent: agent, before: before, limit: limit)
+        return PendingPage(agentID: agent, conversation: conversation, before: before, limit: limit, cut: pageCut)
     }
 
     /// Marks the channel as used now, so eviction leaves it alone for another timeout.

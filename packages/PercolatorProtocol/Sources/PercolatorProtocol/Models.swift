@@ -123,6 +123,11 @@ public enum AgentMode: String, Codable, Hashable, Sendable {
     }
 }
 
+/// Where an agent is in a turn; an agent between turns has none (`Agent.turn == nil`).
+public enum AgentTurnState: String, Codable, Hashable, Sendable {
+    case running, waiting
+}
+
 public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var id: AgentID
     /// The Claude Code session currently backing this agent (nil until the first prompt).
@@ -133,18 +138,21 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var lastExit: AgentExit?
     /// `.terminal` while the agent's conversation runs in a hand-off terminal; the rendered view is read-only then.
     public var mode: AgentMode
+    /// Set while a turn is in flight (running, or waiting on the person); the session's status follows its agents'.
+    public var turn: AgentTurnState?
 
-    public init(id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered) {
+    public init(id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered, turn: AgentTurnState? = nil) {
         self.id = id
         self.claudeSessionID = claudeSessionID
         self.previousClaudeSessionIDs = previousClaudeSessionIDs
         self.lastExit = lastExit
         self.mode = mode
+        self.turn = turn
     }
 
-    private enum CodingKeys: String, CodingKey { case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode }
+    private enum CodingKeys: String, CodingKey { case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode, turn }
 
-    /// Tolerant: state files and peers that predate `mode` decode it as `.rendered`.
+    /// Tolerant: state files and peers that predate `mode` decode it as `.rendered`, and ones that predate `turn` as between turns.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(AgentID.self, forKey: .id)
@@ -152,6 +160,8 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         previousClaudeSessionIDs = try container.decodeIfPresent([String].self, forKey: .previousClaudeSessionIDs) ?? []
         lastExit = try container.decodeIfPresent(AgentExit.self, forKey: .lastExit)
         mode = try container.decodeIfPresent(AgentMode.self, forKey: .mode) ?? .rendered
+        // A state a newer peer added reads as between turns rather than failing the whole snapshot.
+        turn = (try? container.decodeIfPresent(AgentTurnState.self, forKey: .turn)) ?? nil
     }
 }
 

@@ -35,7 +35,8 @@ extension DaemonError {
 /// Closing the descriptor (explicitly or at exit/crash) releases it.
 final class SingleInstanceLock: @unchecked Sendable {
     private let lock = NSLock()
-    private var descriptor: Int32
+    /// Internal so tests can stand in for a forked child's copy (`dup`); -1 once released.
+    private(set) var descriptor: Int32
 
     init(path: String) throws {
         // O_CLOEXEC: children (git, later Claude) must not inherit the lock.
@@ -47,11 +48,6 @@ final class SingleInstanceLock: @unchecked Sendable {
             throw code == EWOULDBLOCK ? DaemonError.alreadyRunning(lockPath: path) : DaemonError.lockFailed(lockPath: path, errno: code)
         }
         descriptor = fd
-    }
-
-    /// A `dup` of the held descriptor, standing in for a forked child's copy (tests only).
-    func duplicateDescriptorForTesting() -> Int32 {
-        lock.withLock { dup(descriptor) }
     }
 
     func release() {
@@ -73,7 +69,8 @@ public final class Daemon: Sendable {
     public let paths: PercolatorPaths
     public let hostID: HostID
     private let manager: SessionManager
-    private let agents: AgentSupervisor
+    /// Internal for tests (conversation subscribers).
+    let agents: AgentSupervisor
     private let terminals: TerminalSupervisor
     private let accountService: AccountService
     /// Internal for tests (watch counts).
@@ -232,11 +229,6 @@ public final class Daemon: Sendable {
             }
         }
         sweeper.withLock { $0?.cancel(); $0 = task }
-    }
-
-    /// Conversation streams the server currently feeds for `agent` (for tests of subscription cleanup).
-    func conversationSubscriberCount(_ agent: AgentID) -> Int {
-        agents.hub.subscriberCount(agent)
     }
 
     /// Stops serving (waiting for in-flight requests), stops every agent, sign-in and terminal, then releases the

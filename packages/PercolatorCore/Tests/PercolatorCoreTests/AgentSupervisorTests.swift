@@ -26,6 +26,63 @@ import PercolatorProtocol
         await f.agents.stop([agent])
     }
 
+    /// A second agent in `session`, as sessions will have once they hold several.
+    private func addSecondAgent(to session: Session, in f: ManagerFixture) async throws -> AgentID {
+        let second = AgentID(host: ManagerFixture.host, local: "second")
+        try await f.store.updateSession(session.id) {
+            $0.agents.append(Agent(id: second, claudeSessionID: nil, previousClaudeSessionIDs: []))
+        }
+        return second
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func oneAgentEndingItsTurnDoesNotHideAnotherRunning() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let first = session.agents[0].id
+        let second = try await addSecondAgent(to: session, in: f)
+        try f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        try f.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.manager.prompt(AgentPromptParams(agentID: first, text: "long"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .running)
+        // Launches race for the queue: the second starts only once the first has taken its scenario.
+        let taken = f.fake.directory.appending(path: "001.scenario.used")
+        #expect(await TerminalProbe.eventually { FileManager.default.fileExists(atPath: taken.path) })
+        try await f.manager.prompt(AgentPromptParams(agentID: second, text: "short"))
+        // The second agent's turn ran and ended (its stored turn went running → nil); the first is still going.
+        var ended = false
+        for _ in 0 ..< 500 where !ended {
+            let agents = await f.store.session(session.id)?.agents
+            let replied = await f.agents.conversation(of: second).items.count == 3
+            ended = replied && agents?[1].turn == nil && f.fake.launches().count == 2
+            if !ended { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        #expect(ended)
+        let stored = try #require(await f.store.session(session.id))
+        #expect(stored.agents[0].turn == .running)
+        #expect(stored.agents[1].turn == nil)
+        #expect(stored.status == .running)
+        await f.agents.stop([first, second])
+    }
+
+    @Test func aSessionIsWaitingWhileAnyAgentWaitsAndStoppedOnlyWhenNothingElseRuns() {
+        func agent(_ turn: AgentTurnState?, exit: Bool = false) -> Agent {
+            Agent(
+                id: AgentID(host: ManagerFixture.host, local: UUID().uuidString), claudeSessionID: nil, previousClaudeSessionIDs: [],
+                lastExit: exit ? AgentExit(reason: .crashed, message: "x", at: ManagerFixture.now) : nil, turn: turn
+            )
+        }
+        #expect(AgentSupervisor.status(of: []) == .idle)
+        #expect(AgentSupervisor.status(of: [agent(nil), agent(nil)]) == .idle)
+        #expect(AgentSupervisor.status(of: [agent(.running), agent(nil)]) == .running)
+        #expect(AgentSupervisor.status(of: [agent(.running), agent(.waiting)]) == .waiting)
+        #expect(AgentSupervisor.status(of: [agent(nil, exit: true), agent(.running)]) == .running)
+        #expect(AgentSupervisor.status(of: [agent(nil, exit: true), agent(nil)]) == .stopped)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func permissionRequestsMoveTheSessionThroughWaiting() async throws {
         let f = try await ManagerFixture.make()
@@ -339,10 +396,89 @@ import PercolatorProtocol
         _ = try? await prompt.value
         await f.agents.shutdown()
 
+        // A launch that raced ahead of shutdown was stopped with it: the prompt has returned, so no launch is still in
+        // flight, and a shut-down supervisor refuses new turns, so nothing can spawn later.
         #expect(await !f.agents.isProcessRunning(agent))
-        // A launch that raced ahead of shutdown must have been stopped with it.
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(await !f.agents.isProcessRunning(agent))
+        let stored = try #require(await f.store.session(session.id))
+        let late = await #expect(throws: ProtocolError.self) {
+            try await f.agents.startTurn("x", agent: agent, in: stored, project: try #require(await f.store.project(session.projectID)))
+        }
+        #expect(late?.code == .internalError)
+        #expect(f.fake.launches().count <= 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theNextTurnClearsAPreviousCrash() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(["#await", FakeLine.initialize(), "#exit 2"])
+        try f.fake.enqueue(FakeLine.textTurn(reply: "back"))
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .stopped)
+        #expect(await f.store.session(session.id)?.agents[0].lastExit?.reason == .crashed)
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "again"))
+        #expect(await events.statuses(of: session.id, from: .stopped, until: .idle) == [.running, .idle])
+        let stored = try #require(await f.store.session(session.id))
+        #expect(stored.agents[0].lastExit == nil)
+        #expect(stored.agents[0].turn == nil)
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anExpectedExitClearsTheTurnButRecordsNoFailure() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        // Idle, then a clean exit: the runner reports it as `.exited(nil)`, exactly as it does an idle retirement (whose
+        // shortest configurable timeout, 30 s, is too long for a test; `AgentRunnerTests` covers the retirement itself).
+        try f.fake.enqueue(FakeLine.textTurn(reply: "ok") + ["#exit 0"])
+        var events = f.hub.subscribe().makeAsyncIterator()
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .idle)
+        #expect(await TerminalProbe.eventually { await !f.agents.isProcessRunning(agent) })
+        await f.agents.stop([agent]) // returns once every update so far has been recorded
+        var stored = try #require(await f.store.session(session.id))
+        #expect(stored.agents[0].lastExit == nil)
+        #expect(stored.agents[0].turn == nil)
+        #expect(stored.status == .idle)
+        #expect(stored.unread, "an idle exit leaves the finished turn unread")
+
+        // Mid-turn, a stop's `.exited(nil)` ends the turn without a failure either.
+        try f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "long"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .running)
+        await f.agents.stop([agent])
+        stored = try #require(await f.store.session(session.id))
+        #expect(stored.agents[0].lastExit == nil)
+        #expect(stored.agents[0].turn == nil)
+        #expect(stored.status == .idle)
+    }
+
+    @Test func transcriptTailsKeepWholeLinesOnly() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = temp.url.appending(path: "t.jsonl")
+        // Offsets: "line1\n" 0..<6, "line2\n" 6..<12, "line3\n" 12..<18.
+        try Data("line1\nline2\nline3\n".utf8).write(to: url)
+        #expect(AgentSupervisor.readTail(of: url, limit: 18) == Data("line1\nline2\nline3\n".utf8))
+        #expect(AgentSupervisor.readTail(of: url, limit: 100) == Data("line1\nline2\nline3\n".utf8))
+        // A cut exactly at a line start keeps that line.
+        #expect(AgentSupervisor.readTail(of: url, limit: 12) == Data("line2\nline3\n".utf8))
+        // A cut inside a line drops its fragment.
+        #expect(AgentSupervisor.readTail(of: url, limit: 13) == Data("line2\nline3\n".utf8))
+        #expect(AgentSupervisor.readTail(of: url, limit: 11) == Data("line3\n".utf8))
+        // A last line longer than the limit leaves nothing whole to show.
+        #expect(AgentSupervisor.readTail(of: url, limit: 4).isEmpty)
+        // So does an unterminated last line (a write in progress) longer than the limit: never a fragment.
+        try Data("line1\nunterminated-line".utf8).write(to: url)
+        #expect(AgentSupervisor.readTail(of: url, limit: 8).isEmpty)
+        #expect(AgentSupervisor.readTail(of: temp.url.appending(path: "missing.jsonl")).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -365,6 +501,33 @@ import PercolatorProtocol
         #expect(f.fake.launches().isEmpty)
         #expect(await !f.agents.isProcessRunning(agent))
         #expect(try #require(await f.store.session(session.id)).status == .idle)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func subscribingRebuildsTheConversationFromTheTranscript() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = "00000000-0000-4000-8000-000000000002" }
+        let transcript = f.transcriptURL(for: "00000000-0000-4000-8000-000000000002")
+        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: ClaudeFixtures.url("transcript-interrupt-then-deny"), to: transcript)
+
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        let prompts = snapshot.conversation.items.compactMap { if case let .user(message) = $0 { message.text } else { nil } }
+        #expect(prompts.first == "Write a 400-word story about a lighthouse.")
+        #expect(prompts.count == 4)
+        #expect(snapshot.seq == 0)
+    }
+
+    @Test func transcriptTailsStartAtALineBoundary() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = temp.url.appending(path: "t.jsonl")
+        try Data("line1\nline2\nline3\n".utf8).write(to: url)
+        #expect(AgentSupervisor.readTail(of: url, limit: 10) == Data("line3\n".utf8))
+        #expect(AgentSupervisor.readTail(of: url) == Data("line1\nline2\nline3\n".utf8))
     }
 }
 
@@ -395,32 +558,5 @@ private actor EnvironmentGate {
         released = true
         releaseWaiters.forEach { $0.resume() }
         releaseWaiters = []
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func subscribingRebuildsTheConversationFromTheTranscript() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let session = try await f.rootSession()
-        let agent = session.agents[0].id
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = "00000000-0000-4000-8000-000000000002" }
-        let transcript = f.transcriptURL(for: "00000000-0000-4000-8000-000000000002")
-        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: ClaudeFixtures.url("transcript-interrupt-then-deny"), to: transcript)
-
-        let (snapshot, _) = try await f.agents.subscribe(agent)
-        let prompts = snapshot.conversation.items.compactMap { if case let .user(message) = $0 { message.text } else { nil } }
-        #expect(prompts.first == "Write a 400-word story about a lighthouse.")
-        #expect(prompts.count == 4)
-        #expect(snapshot.seq == 0)
-    }
-
-    @Test func transcriptTailsStartAtALineBoundary() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        let url = temp.url.appending(path: "t.jsonl")
-        try Data("line1\nline2\nline3\n".utf8).write(to: url)
-        #expect(AgentSupervisor.readTail(of: url, limit: 10) == Data("line3\n".utf8))
-        #expect(AgentSupervisor.readTail(of: url) == Data("line1\nline2\nline3\n".utf8))
     }
 }

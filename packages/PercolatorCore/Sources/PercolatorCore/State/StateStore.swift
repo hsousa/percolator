@@ -39,6 +39,8 @@ public actor StateStore {
     private let hub: EventHub
     private var projectsByID: [ProjectID: Project] = [:]
     private var sessionsByID: [SessionID: Session] = [:]
+    /// Mirrors `AccountStore`'s registry for snapshots; persisted there, not here.
+    public private(set) var accounts: [Account] = []
 
     public init(paths: PercolatorPaths, hub: EventHub) {
         self.paths = paths
@@ -162,7 +164,7 @@ public actor StateStore {
     }
 
     public var snapshot: Snapshot {
-        Snapshot(projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt })
+        Snapshot(projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts)
     }
 
     private func save(_ project: Project) throws {
@@ -231,6 +233,13 @@ public actor StateStore {
         try save(updated)
         hub.publish(.sessionUpserted(updated))
         return updated
+    }
+
+    /// Replaces the account list mirrored for clients (`AccountStore` owns it) and publishes it unless nothing changed.
+    public func setAccounts(_ accounts: [Account]) async {
+        guard accounts != self.accounts else { return }
+        self.accounts = accounts
+        hub.publish(.accountsUpdated(accounts))
     }
 
     /// Snapshot plus the seq of the last event it reflects, read in one actor turn.

@@ -24,6 +24,8 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var hostFile: URL { root.appending(path: "host.json") }
     public var projectsRoot: URL { root.appending(path: "projects", directoryHint: .isDirectory) }
     public var worktreesRoot: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
+    public var accountsRoot: URL { root.appending(path: "accounts", directoryHint: .isDirectory) }
+    public var accountsFile: URL { accountsRoot.appending(path: "accounts.json") }
     public var logsRoot: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
 
     /// True for a name that is safe as one path component under the root: not empty, at most 128 bytes, not starting with

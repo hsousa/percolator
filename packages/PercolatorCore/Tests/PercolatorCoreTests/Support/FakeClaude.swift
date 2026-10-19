@@ -2,7 +2,7 @@ import Foundation
 @testable import PercolatorCore
 
 /// A stand-in `claude` executable. Each launch replays the next queued scenario and logs its arguments
-/// and everything written to its stdin, so tests can drive a whole agent turn without spending tokens.
+/// (and its account variables, `launchEnvironments()`) and everything written to its stdin, so tests can drive a whole agent turn without spending tokens.
 ///
 /// Scenario steps are printed verbatim (one NDJSON line each), except for directives:
 /// `#await` reads one stdin line; `#hang` reads stdin until it closes, then exits 0;
@@ -22,6 +22,7 @@ struct FakeClaude {
     #!/bin/zsh -f
     dir=$FAKE_CLAUDE_DIR
     { print -r -- '--- launch'; for arg in "$@"; do print -r -- "$arg"; done } >> "$dir/argv.log"
+    { print -r -- '--- launch'; for name in CLAUDE_CONFIG_DIR CLAUDE_SECURESTORAGE_CONFIG_DIR; do [[ -n ${(P)name-} ]] && print -r -- "$name=${(P)name}"; done } >> "$dir/env.log"
     if [[ -t 0 ]]; then
       stty -echo
       for arg in "$@"; do print -r -- "TUI:$arg"; done
@@ -80,6 +81,19 @@ struct FakeClaude {
         return log.components(separatedBy: "--- launch\n").dropFirst().map { $0.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).dropLast() }.map(Array.init)
     }
 
+    /// The account-related variables (`CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`) each launch had, when set.
+    func launchEnvironments() -> [[String: String]] {
+        guard let log = try? String(contentsOf: directory.appending(path: "env.log"), encoding: .utf8) else { return [] }
+        return log.components(separatedBy: "--- launch\n").dropFirst().map { block in
+            var environment: [String: String] = [:]
+            for line in block.split(separator: "\n") {
+                guard let equals = line.firstIndex(of: "=") else { continue }
+                environment[String(line[..<equals])] = String(line[line.index(after: equals)...])
+            }
+            return environment
+        }
+    }
+
     /// Every line written to the fake's stdin so far, across launches.
     func stdinLines() -> [String] {
         guard let log = try? String(contentsOf: directory.appending(path: "stdin.log"), encoding: .utf8) else { return [] }
@@ -134,6 +148,11 @@ enum FakeLine {
 
     static func result(_ text: String) -> String {
         #"{"type":"result","subtype":"success","is_error":false,"result":"\#(text)","duration_ms":5,"total_cost_usd":0}"#
+    }
+
+    /// A turn that failed with `text`, as `claude -p` reports an API error (an expired login, say).
+    static func errorResult(_ text: String) -> String {
+        #"{"type":"result","subtype":"success","is_error":true,"result":"\#(text)","duration_ms":5,"total_cost_usd":0}"#
     }
 
     static let interrupted = #"{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":5,"total_cost_usd":0}"#

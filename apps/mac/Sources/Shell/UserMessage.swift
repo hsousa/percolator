@@ -31,7 +31,18 @@ enum UserMessage {
         case .turnActive: String(localized: "The agent is working.")
         case .inTerminal: String(localized: "The agent's conversation is open in a terminal.")
         case .invalidTint: String(localized: "That isn't a valid colour.")
+        case .accountLocked: String(localized: "The session's account can't change once it has a conversation.")
+        case .accountUnavailable: String(localized: "The session's Claude account isn't available.")
+        case .accountExists: String(localized: "An account with that name already exists.")
+        case .accountInUse: String(localized: "Sessions still use this account.")
         }
+    }
+
+    /// The daemon's refusal to remove an account that sessions still pin (`accountInUse`, e.g. "2 sessions use this
+    /// account"): its message, for a second confirmation that removes it anyway. Nil for any other error.
+    static func pinnedAccountRefusal(_ error: any Error) -> String? {
+        guard let error = error as? ProtocolError, error.code == .accountInUse else { return nil }
+        return error.message
     }
 
     private static func text(for error: ClientError) -> String {

@@ -11,6 +11,7 @@ public actor SessionManager {
     private let configs: ProjectConfigs
     private let agents: AgentSupervisor
     private let terminals: TerminalSupervisor
+    private let accounts: AccountStore
     private let paths: PercolatorPaths
     private let hostID: HostID
     private let now: @Sendable () -> Date
@@ -29,6 +30,7 @@ public actor SessionManager {
         configLoader: ConfigLoader,
         agents: AgentSupervisor,
         terminals: TerminalSupervisor,
+        accounts: AccountStore,
         paths: PercolatorPaths,
         hostID: HostID,
         now: @escaping @Sendable () -> Date = { Date() }
@@ -38,6 +40,7 @@ public actor SessionManager {
         self.configs = ProjectConfigs(loader: configLoader, worktrees: worktrees)
         self.agents = agents
         self.terminals = terminals
+        self.accounts = accounts
         self.paths = paths
         self.hostID = hostID
         self.now = now
@@ -111,6 +114,74 @@ public actor SessionManager {
         }
     }
 
+    // MARK: Accounts
+
+    /// The pin to store for a requested account: nil for none or the default account (the person's own login), the id
+    /// for a registered account, and `accountUnavailable` for anything else (a pin never falls back to the default).
+    private func validatedAccount(_ id: AccountID?) async throws -> AccountID? {
+        guard let id, id != Account.defaultID else { return nil }
+        guard await accounts.account(id) != nil else {
+            throw ProtocolError(code: .accountUnavailable, message: "Account \(id) doesn't exist.")
+        }
+        return id
+    }
+
+    /// After `id` has been removed from the registry: projects defaulting to it fall back to Default, and the agents of
+    /// non-archived sessions pinned to it are stopped, since their processes run under the removed login. Stopping is what
+    /// archive does to idle agents (the process goes, a turn in flight ends interrupted); nothing is archived and the pins
+    /// stay, dangling, so prompts fail with `accountUnavailable` until the session is re-pinned. Hand-off terminals (the
+    /// person's own `claude --resume` TUI) are left alone: closing one would end their terminal under them.
+    func releaseAccount(_ id: AccountID) async {
+        for project in await store.snapshot.projects where project.defaultAccountID == id {
+            do {
+                _ = try await store.updateProject(project.id) { if $0.defaultAccountID == id { $0.defaultAccountID = nil } }
+            } catch {
+                Self.logger.error("Couldn't clear the default account of \(project.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        let pinned = await store.snapshot.sessions.filter { $0.status != .archived && $0.accountID == id }
+        await agents.stop(pinned.flatMap { $0.agents.map(\.id) })
+    }
+
+    /// Sets the account new sessions in the project pin unless they ask for another; nil or `default` clears it.
+    public func setProjectDefaultAccount(_ params: SetProjectAccountParams) async throws -> Project {
+        guard await store.project(params.projectID) != nil else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        let account = try await validatedAccount(params.accountID)
+        do {
+            return try await store.updateProject(params.projectID) { $0.defaultAccountID = account }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the project's account: \(error.localizedDescription)")
+        }
+    }
+
+    /// Re-pins the session. Only until its first prompt: once any agent has a Claude conversation, that conversation
+    /// belongs to the account's login, so the pin is locked. Takes the session's operation guard, so it can't slip in
+    /// between a first prompt reading the pin and recording its conversation.
+    public func setSessionAccount(_ params: SetAccountParams) async throws -> Session {
+        guard await store.session(params.sessionID) != nil else {
+            throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
+        let account = try await validatedAccount(params.accountID)
+        try await beginOperation(on: params.sessionID)
+        defer { endOperation(on: params.sessionID) }
+        guard let current = await store.session(params.sessionID) else {
+            throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
+        guard current.status != .archived else {
+            throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
+        }
+        guard !current.agents.contains(where: { $0.claudeSessionID != nil }) else {
+            throw ProtocolError(code: .accountLocked, message: "\(current.name) already has a conversation; its account can't change.")
+        }
+        do {
+            return try await store.updateSession(current.id) { $0.accountID = account }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the session's account: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: Sessions
 
     public func createSession(_ params: SessionCreateParams) async throws -> Session {
@@ -121,6 +192,8 @@ public actor SessionManager {
         guard !name.isEmpty else {
             throw ProtocolError(code: .invalidRequest, message: "Session name is empty")
         }
+        // Before any worktree exists: a refused pin leaves nothing behind.
+        let accountID = try await validatedAccount(params.accountID ?? project.defaultAccountID)
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
         let config = await configs.config(for: project)
         let useRoot = config.defaultWorkspace == .root || !project.isGitRepository
@@ -176,7 +249,8 @@ public actor SessionManager {
             status: .idle,
             agents: [Agent(id: AgentID(host: hostID), claudeSessionID: nil, previousClaudeSessionIDs: [])],
             createdAt: timestamp,
-            lastActivityAt: timestamp
+            lastActivityAt: timestamp,
+            accountID: accountID
         )
         do {
             try await store.insert(session)

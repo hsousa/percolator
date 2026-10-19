@@ -120,17 +120,32 @@ public final class Daemon: Sendable {
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub)
         try await store.load()
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let accounts = AccountStore(
+            root: paths.accountsRoot,
+            sharedClaudeDirectory: home.appending(path: ".claude", directoryHint: .isDirectory),
+            sharedClaudeJSON: home.appending(path: ".claude.json")
+        )
+        try await accounts.load()
+        await store.setAccounts(await accounts.list())
         let shell = ShellEnvironment()
+        let inherited = environment ?? { await shell.environment() }
+        let accountsRoot = paths.accountsRoot
+        // A daemon started from an account's terminal must not run default-account agents and terminals under that account.
+        let base: @Sendable () async -> [String: String] = {
+            AccountEnvironment.clearingInherited(await inherited(), accountsRoot: accountsRoot)
+        }
         let agents = AgentSupervisor(
             store: store,
+            accounts: accounts,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: environment ?? { await shell.environment() },
+            environment: base,
             registry: registry
         )
         let terminals = TerminalSupervisor(
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: environment ?? { await shell.environment() },
+            environment: base,
             shell: terminalShell ?? URL(filePath: ShellEnvironment.loginShell()),
             registry: registry,
             paths: paths
@@ -138,11 +153,20 @@ public final class Daemon: Sendable {
         let diffs = DiffService(store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()))
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            terminals: terminals, paths: paths, hostID: hostID
+            terminals: terminals, accounts: accounts, paths: paths, hostID: hostID
         )
         // Before any terminal is restored: an agent's TUI comes back with its command built again, and ends its hand-off on exit.
         await manager.installTerminalHooks()
-        let handler = RequestHandler(manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, hostID: hostID, daemonVersion: version)
+        let loader = ConfigLoader(paths: paths)
+        let accountService = AccountService(
+            store: accounts, state: store, terminals: terminals, sessions: manager,
+            binary: { ClaudeLaunch.resolveBinary(configured: loader.load(repositoryRoot: nil).config.claudeBinaryPath, environment: await base()) },
+            environment: base, hostID: hostID
+        )
+        let handler = RequestHandler(
+            manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, accounts: accountService,
+            hostID: hostID, daemonVersion: version
+        )
         self.instanceLock = instanceLock
         self.registry = registry
         self.ledger = ledger

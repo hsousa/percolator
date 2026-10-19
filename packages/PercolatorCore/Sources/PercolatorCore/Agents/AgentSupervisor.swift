@@ -12,6 +12,7 @@ actor AgentSupervisor {
 
     nonisolated let hub = ConversationHub()
     private let store: StateStore
+    private let accounts: AccountStore
     private let configs: ProjectConfigs
     private let environment: EnvironmentProvider
     private let now: @Sendable () -> Date
@@ -27,13 +28,14 @@ actor AgentSupervisor {
     private var shuttingDown = false
 
     init(
-        store: StateStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
+        store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300)
     ) {
         self.registry = registry
         self.conversationIdleTimeout = conversationIdleTimeout
         self.transcriptPollInterval = transcriptPollInterval
         self.store = store
+        self.accounts = accounts
         self.configs = configs
         self.environment = environment
         self.now = now
@@ -46,9 +48,20 @@ actor AgentSupervisor {
         guard let agent = session.agents.first(where: { $0.id == agentID }) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
         }
+        // Before anything is written: a prompt on a pin to a removed account never records a conversation (which would
+        // lock the pin) and never launches under the default account instead.
+        let accountOverlay: [String: String]
+        do {
+            accountOverlay = try await self.accountOverlay(for: session.id)
+        } catch let error as ProtocolError where error.code == .accountUnavailable {
+            if await runners[agentID]?.isProcessRunning != true {
+                await record(.exited(AgentExit(reason: .launchFailed, message: error.message, at: now())), agent: agentID, session: session.id)
+            }
+            throw error
+        }
         let config = await configs.config(for: project)
         let shell = await environment()
-        let agentEnvironment = ClaudeLaunch.environment(base: shell, config: config)
+        let agentEnvironment = ClaudeLaunch.environment(base: shell, config: config, accountOverlay: accountOverlay)
         let workspace = Self.workspace(of: session, in: project)
         await loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
 
@@ -75,11 +88,27 @@ actor AgentSupervisor {
             ) != nil
             return ClaudeLaunch.configuration(
                 binary: binary, claudeSessionID: claudeSessionID, resume: resume, config: config,
-                projectPath: project.path, workspace: workspace, baseEnvironment: shell
+                projectPath: project.path, workspace: workspace, baseEnvironment: shell, accountOverlay: accountOverlay
             )
         }
         // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
         try await runner(for: agentID, in: session.id).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
+    }
+
+    /// The variables that run `sessionID`'s agents under its pinned account: `[:]` for the default account, and
+    /// `accountUnavailable` for a pin to an account that no longer exists.
+    func accountOverlay(for sessionID: SessionID) async throws -> [String: String] {
+        guard let session = await store.session(sessionID) else {
+            throw ProtocolError(code: .notFound, message: "No such session \(sessionID)")
+        }
+        return try await AccountEnvironment.overlay(for: session.accountID, store: accounts)
+    }
+
+    /// The agent environment for reading `sessionID`'s transcripts. A pin to a removed account reads the default
+    /// account's: every account's `projects/` is the shared one, so the transcripts are the same.
+    private func readingEnvironment(for sessionID: SessionID, config: ResolvedConfig) async -> [String: String] {
+        let overlay = (try? await accountOverlay(for: sessionID)) ?? [:]
+        return ClaudeLaunch.environment(base: await environment(), config: config, accountOverlay: overlay)
     }
 
     private func ensureRunning() throws {
@@ -91,13 +120,14 @@ actor AgentSupervisor {
         guard let claudeID = agent.claudeSessionID, ClaudeLaunch.isValidSessionID(claudeID) else {
             throw ProtocolError(code: .invalidRequest, message: "There's no conversation to resume yet: send a prompt first.")
         }
+        let accountOverlay = try await self.accountOverlay(for: session.id)
         let config = await configs.config(for: project)
-        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
+        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config, accountOverlay: accountOverlay)
         guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
             throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
         }
         let arguments = ClaudeLaunch.terminalArguments(claudeSessionID: claudeID, config: config, projectPath: project.path)
-        return TerminalProgram(executable: binary, arguments: arguments)
+        return TerminalProgram(executable: binary, arguments: arguments, accountOverlay: accountOverlay)
     }
 
     func interrupt(_ agentID: AgentID) async throws {
@@ -200,7 +230,7 @@ actor AgentSupervisor {
         let request = UUID()
         mirrorRequests[agentID] = request
         let config = await configs.config(for: project)
-        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
+        let agentEnvironment = await readingEnvironment(for: session.id, config: config)
         let workspace = Self.workspace(of: session, in: project)
         await loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
         // A newer call, `stopMirroring`, `forget` or shutdown during the awaits above wins.
@@ -233,7 +263,7 @@ actor AgentSupervisor {
     /// agent then keeps its conversation rather than adopting someone else's.
     func newerTranscriptID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
         let config = await configs.config(for: project)
-        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
+        let agentEnvironment = await readingEnvironment(for: session.id, config: config)
         var known: Set<String> = []
         for stored in await store.snapshot.sessions {
             for other in stored.agents {
@@ -277,7 +307,7 @@ actor AgentSupervisor {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
         }
         let config = await configs.config(for: project)
-        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config)
+        let agentEnvironment = await readingEnvironment(for: session.id, config: config)
         await loadConversation(of: agent, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment)
     }
 
@@ -292,6 +322,10 @@ actor AgentSupervisor {
 
     private func record(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
         guard !shuttingDown else { return }
+        if update == .authFailed {
+            await flagNeedsReauth(pinnedBy: sessionID)
+            return
+        }
         let timestamp = now()
         do {
             try await store.updateSession(sessionID) { session in
@@ -320,10 +354,25 @@ actor AgentSupervisor {
                     session.agents[index].lastExit = exit
                 case .exited(nil):
                     if session.status == .running || session.status == .waiting { session.status = .idle }
+                case .authFailed:
+                    break
                 }
             }
         } catch {
             Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Marks the account `sessionID` is pinned to as needing a new login, and publishes the accounts. The default account
+    /// (the person's own `~/.claude` login) and a pin to a removed account have nothing to mark.
+    private func flagNeedsReauth(pinnedBy sessionID: SessionID) async {
+        guard let id = await store.session(sessionID)?.accountID, id != Account.defaultID,
+              let account = await accounts.account(id), !account.needsReauth else { return }
+        do {
+            _ = try await accounts.update(id) { $0.needsReauth = true }
+            await store.setAccounts(await accounts.list())
+        } catch {
+            Self.logger.error("Couldn't flag account \(id, privacy: .public) for a new login: \(error.localizedDescription, privacy: .public)")
         }
     }
 

@@ -53,3 +53,8 @@ public typealias ProjectID = QualifiedID<ProjectTag>
 public typealias SessionID = QualifiedID<SessionTag>
 public typealias AgentID = QualifiedID<AgentTag>
 public typealias TerminalID = QualifiedID<TerminalTag>
+
+/// Identifier of a Claude account in the host's registry: a slug of `[a-z0-9-]` (at most 64 characters, plus a `-N`
+/// suffix when that slug is taken or was retired), `"default"` for the machine's own login. Deliberately not a
+/// `QualifiedID`: accounts are per-host registry entries, never addressed across hosts.
+public typealias AccountID = String

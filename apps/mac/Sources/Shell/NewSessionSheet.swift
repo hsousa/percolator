@@ -1,5 +1,6 @@
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 
 struct NewSessionSheet: View {
@@ -12,8 +13,17 @@ struct NewSessionSheet: View {
     @State private var name = ""
     @State private var choice = WorkspaceChoice.projectDefault
     @State private var branch = ""
+    /// nil is Default. Starts at the project's default account.
+    @State private var accountID: AccountID?
     @State private var isCreating = false
     @State private var errorMessage: String?
+
+    /// `accounts` is the daemon's list when the sheet opens: a default whose account is gone starts on Default instead.
+    init(project: Project, accounts: [Account], onCreated: @escaping (Session) -> Void) {
+        self.project = project
+        self.onCreated = onCreated
+        self.accountID = project.defaultAccountID.flatMap { id in accounts.contains { $0.id == id } ? id : nil }
+    }
 
     var body: some View {
         Form {
@@ -26,6 +36,10 @@ struct NewSessionSheet: View {
             }
             if choice == .newWorktree {
                 TextField("Branch (optional)", text: $branch)
+            }
+            if !app.store.accounts.isEmpty || project.defaultAccountID != nil {
+                AccountPicker(accounts: app.store.accounts, selection: $accountID)
+                    .accessibilityIdentifier("account-picker")
             }
             if let errorMessage {
                 Text(errorMessage).foregroundStyle(.red)
@@ -56,7 +70,11 @@ struct NewSessionSheet: View {
         isCreating = true
         Task {
             do {
-                let session = try await app.store.createSession(projectID: project.id, name: name, workspace: workspace)
+                let session = try await app.store.createSession(
+                    projectID: project.id, name: name, workspace: workspace,
+                    // Default is sent explicitly: nil would mean the project's default account.
+                    accountID: accountID ?? Account.defaultID
+                )
                 onCreated(session)
                 dismiss()
             } catch {

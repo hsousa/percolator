@@ -1,0 +1,27 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import Percolator_Dev
+
+@Suite struct UserMessageTests {
+    @Test func accountErrorsHaveTheirOwnTextAndKeepTheDaemonsDetail() {
+        let locked = UserMessage.text(for: ProtocolError(code: .accountLocked, message: "main already has a conversation"))
+        #expect(locked.hasPrefix("The session's account can't change"))
+        #expect(locked.hasSuffix("(main already has a conversation)"))
+        #expect(UserMessage.text(for: ProtocolError(code: .accountUnavailable, message: "")) == "The session's Claude account isn't available.")
+        #expect(UserMessage.text(for: ProtocolError(code: .accountExists, message: "")) == "An account with that name already exists.")
+    }
+
+    @Test func onlyThePinnedRefusalAsksToRemoveAnyway() {
+        #expect(UserMessage.pinnedAccountRefusal(ProtocolError(code: .accountInUse, message: "2 sessions use this account")) == "2 sessions use this account")
+        #expect(UserMessage.pinnedAccountRefusal(ProtocolError(code: .accountInUse, message: "1 session uses this account")) == "1 session uses this account")
+        // Detected by the code, never by the daemon's wording.
+        #expect(UserMessage.pinnedAccountRefusal(ProtocolError(code: .invalidRequest, message: "2 sessions use this account")) == nil)
+        #expect(UserMessage.pinnedAccountRefusal(ProtocolError(code: .notFound, message: "No account work.")) == nil)
+    }
+
+    @Test func accountInUseHasItsOwnText() {
+        #expect(UserMessage.text(for: ProtocolError(code: .accountInUse, message: "2 sessions use this account"))
+            == "Sessions still use this account. (2 sessions use this account)")
+    }
+}

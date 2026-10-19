@@ -16,3 +16,9 @@ extension ShapeStyle where Self == Color {
     /// Removed lines in a diff (used at low opacity behind a `−` gutter; never the only cue).
     public static var diffRemoved: Color { Color("DiffRemoved", bundle: .module) }
 }
+
+extension ShapeStyle where Self == Color {
+    /// Status that needs the person's attention (waiting on them, an account to sign in again or re-pin). A fixed system
+    /// colour, never tinted (design system: status colours).
+    public static var statusWaiting: Color { .orange }
+}

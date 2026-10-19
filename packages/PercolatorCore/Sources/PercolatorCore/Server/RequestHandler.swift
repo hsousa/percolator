@@ -13,15 +13,17 @@ public struct RequestHandler: RequestHandling {
     let agents: AgentSupervisor
     let terminals: TerminalSupervisor
     let diffs: (any DiffSubscribing)?
+    let accounts: AccountService?
     let hostID: HostID
     let daemonVersion: String
 
-    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor, diffs: (any DiffSubscribing)? = nil, hostID: HostID, daemonVersion: String) {
+    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor, diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, hostID: HostID, daemonVersion: String) {
         self.manager = manager
         self.store = store
         self.agents = agents
         self.terminals = terminals
         self.diffs = diffs
+        self.accounts = accounts
         self.hostID = hostID
         self.daemonVersion = daemonVersion
     }
@@ -97,11 +99,39 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.returnAgentToRendered(target))
             case .projectSetTint(let params):
                 return .project(try await manager.setProjectTint(params))
+            case .sessionSetAccount(let params):
+                return .session(try await manager.setSessionAccount(params))
+            case .projectSetDefaultAccount(let params):
+                return .project(try await manager.setProjectDefaultAccount(params))
+            case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLoginTerminal:
+                guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }
+                return try await handle(request, accounts: accounts)
             }
         } catch let error as ProtocolError {
             return .failure(error)
         } catch {
             return .failure(ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+    }
+
+    private func handle(_ request: Request, accounts: AccountService) async throws -> Response {
+        switch request {
+        case .accountList:
+            return .accounts(await accounts.list())
+        case .accountCreate(let params):
+            return .account(try await accounts.create(label: params.label))
+        case .accountRename(let params):
+            return .account(try await accounts.rename(params.accountID, label: params.label))
+        case .accountRemove(let params):
+            try await accounts.remove(params.accountID, force: params.force)
+            return .accepted
+        case .accountRefresh(let target):
+            return .account(try await accounts.refresh(target.accountID))
+        case .accountLoginTerminal(let target):
+            // 80x24 until the client attaches and resizes, as for a restored terminal.
+            return .terminal(try await accounts.loginTerminal(target.accountID, cols: 80, rows: 24))
+        default:
+            return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't an account request"))
         }
     }
 }

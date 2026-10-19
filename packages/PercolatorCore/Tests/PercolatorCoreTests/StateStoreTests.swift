@@ -329,4 +329,19 @@ import PercolatorProtocol
         #expect(await store.session(session.id) == nil)
         #expect(hub.lastSeq == seqBefore)
     }
+    @Test(.timeLimit(.minutes(1))) func settingAccountsPublishesThemAndTheWelcomeSnapshotIncludesThem() async throws {
+        let (temp, _, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let events = hub.subscribe()
+        let accounts = [Account(id: "work", label: "Work", createdAt: Date(timeIntervalSince1970: 1))]
+        await store.setAccounts(accounts)
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next() == SequencedEvent(seq: 1, event: .accountsUpdated(accounts)))
+        let state = await store.welcomeState()
+        #expect(state.seq == 1)
+        #expect(state.snapshot.accounts == accounts)
+        // The same list again changes nothing and publishes nothing.
+        await store.setAccounts(accounts)
+        #expect(hub.lastSeq == 1)
+    }
 }

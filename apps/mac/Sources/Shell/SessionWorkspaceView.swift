@@ -55,6 +55,11 @@ struct SessionWorkspaceView: View {
         .tint(projectColor)
         .environment(\.projectTint, projectColor)
         .toolbar(id: "session") {
+            if AccountDisplay.showsBadge(for: session.accountID, in: app.store.accounts) {
+                ToolbarItem(id: "account", placement: .primaryAction) {
+                    SessionAccountPin(session: session, scene: scene)
+                }
+            }
             ToolbarItem(id: "new-terminal", placement: .primaryAction) {
                 Button("New Terminal", systemImage: "plus.rectangle.on.rectangle") {
                     Task { await actions.openTerminal(in: session) }

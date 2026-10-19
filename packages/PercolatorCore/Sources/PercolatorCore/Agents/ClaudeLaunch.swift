@@ -18,7 +18,8 @@ enum ClaudeLaunch {
 
     /// - Parameters:
     ///   - resume: true to continue `claudeSessionID` (`--resume`), false to start it (`--session-id`).
-    ///   - baseEnvironment: the user's shell environment; config `env` then `agent.env` are layered on top.
+    ///   - baseEnvironment: the user's shell environment; the account overlay, config `env` then `agent.env` are layered on top.
+    ///   - accountOverlay: the session's account variables (`AccountEnvironment.overlay`), `[:]` for the default account.
     static func configuration(
         binary: URL,
         claudeSessionID: String,
@@ -26,7 +27,8 @@ enum ClaudeLaunch {
         config: ResolvedConfig,
         projectPath: String,
         workspace: URL,
-        baseEnvironment: [String: String]
+        baseEnvironment: [String: String],
+        accountOverlay: [String: String] = [:]
     ) -> ProcessConfiguration {
         var arguments = baseArguments
         // Repo-controlled values never reach argv unvalidated: an ID that isn't a UUID starts a fresh session.
@@ -37,7 +39,7 @@ enum ClaudeLaunch {
 
         return ProcessConfiguration(
             executable: binary, arguments: arguments,
-            environment: environment(base: baseEnvironment, config: config), currentDirectory: workspace
+            environment: environment(base: baseEnvironment, config: config, accountOverlay: accountOverlay), currentDirectory: workspace
         )
     }
 
@@ -64,9 +66,11 @@ enum ClaudeLaunch {
         "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// The agent's environment: the shell's, minus nesting markers, with config `env` then `agent.env` on top.
-    static func environment(base: [String: String], config: ResolvedConfig) -> [String: String] {
+    /// The agent's environment: the shell's, minus nesting markers, with the account overlay, config `env` then `agent.env`
+    /// on top (so config can still override what the account sets).
+    static func environment(base: [String: String], config: ResolvedConfig, accountOverlay: [String: String] = [:]) -> [String: String] {
         var environment = base.filter { !strippedVariables.contains($0.key) }
+        environment.merge(accountOverlay) { _, new in new }
         environment.merge(config.env) { _, new in new }
         environment.merge(config.agentEnv) { _, new in new }
         return environment

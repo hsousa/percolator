@@ -44,6 +44,14 @@ import Testing
         case .diffSubscribe: "diff.subscribe"
         case .diffUnsubscribe: "diff.unsubscribe"
         case .diffFile: "diff.file"
+        case .accountList: "account.list"
+        case .accountCreate: "account.create"
+        case .accountRename: "account.rename"
+        case .accountRemove: "account.remove"
+        case .accountRefresh: "account.refresh"
+        case .accountLoginTerminal: "account.loginTerminal"
+        case .sessionSetAccount: "session.setAccount"
+        case .projectSetDefaultAccount: "project.setDefaultAccount"
         }
     }
 
@@ -60,6 +68,8 @@ import Testing
         case .terminalStream: "terminalStream"
         case .diffSummary: "diffSummary"
         case .diffFile: "diffFile"
+        case .accounts: "accounts"
+        case .account: "account"
         case .failure: "failure"
         }
     }
@@ -68,6 +78,7 @@ import Testing
         switch event {
         case .projectUpserted: "project.upserted"
         case .sessionUpserted: "session.upserted"
+        case .accountsUpdated: "accounts"
         }
     }
 
@@ -126,6 +137,10 @@ import Testing
             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
         7: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
+        8: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+            "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
+        9: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+            "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -167,6 +182,14 @@ import Testing
             .diffSubscribe(SessionTarget(sessionID: session.id)),
             .diffUnsubscribe(SessionTarget(sessionID: session.id)),
             .diffFile(DiffFileParams(sessionID: session.id, path: "a")),
+            .accountList,
+            .accountCreate(AccountCreateParams(label: "l")),
+            .accountRename(AccountRenameParams(accountID: "a", label: "l")),
+            .accountRemove(AccountRemoveParams(accountID: "a", force: false)),
+            .accountRefresh(AccountTarget(accountID: "a")),
+            .accountLoginTerminal(AccountTarget(accountID: "a")),
+            .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: nil)),
+            .projectSetDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil)),
         ]
     }
 
@@ -183,11 +206,13 @@ import Testing
             .terminalStream(TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: 0, cols: 80, rows: 24, info: info)),
             .diffSummary(DiffSummary(sessionID: session.id, revision: 0, base: nil, files: [], truncated: false)),
             .diffFile(DiffFile(sessionID: session.id, path: "a", hash: "h", isBinary: false, tooLarge: false, hunks: [])),
+            .accounts([]),
+            .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
             .failure(ProtocolError(code: .internalError, message: "")),
         ]
     }
 
-    static func allEvents() -> [Event] { [.projectUpserted(project), .sessionUpserted(session)] }
+    static func allEvents() -> [Event] { [.projectUpserted(project), .sessionUpserted(session), .accountsUpdated([])] }
 
     static func allEnvelopes() -> [Envelope] {
         [
@@ -222,6 +247,18 @@ import Testing
             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "terminal.open",
             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
             "diff.subscribe", "diff.unsubscribe", "diff.file"],
+        8: ["hello", "project.add", "project.trust", "project.setTrust", "project.setTint", "session.create", "session.archive",
+            "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+            "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "terminal.open",
+            "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+            "diff.subscribe", "diff.unsubscribe", "diff.file", "account.list", "account.create", "account.rename",
+            "account.remove", "account.refresh", "account.loginTerminal", "session.setAccount", "project.setDefaultAccount"],
+        9: ["hello", "project.add", "project.trust", "project.setTrust", "project.setTint", "session.create", "session.archive",
+            "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+            "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "terminal.open",
+            "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+            "diff.subscribe", "diff.unsubscribe", "diff.file", "account.list", "account.create", "account.rename",
+            "account.remove", "account.refresh", "account.loginTerminal", "session.setAccount", "project.setDefaultAccount"],
     ]
     static let responseSurfaces: [Int: [String]] = [
         1: ["welcome", "project", "session", "accepted", "failure"],
@@ -231,6 +268,8 @@ import Testing
         5: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "terminal", "terminalStream", "failure"],
         6: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "failure"],
         7: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "failure"],
+        8: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "failure"],
+        9: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -240,6 +279,8 @@ import Testing
         5: ["project.upserted", "session.upserted"],
         6: ["project.upserted", "session.upserted"],
         7: ["project.upserted", "session.upserted"],
+        8: ["project.upserted", "session.upserted", "accounts"],
+        9: ["project.upserted", "session.upserted", "accounts"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -249,12 +290,25 @@ import Testing
         5: ["req", "res", "evt", "stream", "tnote"],
         6: ["req", "res", "evt", "stream", "tnote"],
         7: ["req", "res", "evt", "stream", "tnote", "diff"],
+        8: ["req", "res", "evt", "stream", "tnote", "diff"],
+        9: ["req", "res", "evt", "stream", "tnote", "diff"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12]
+    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12]
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
-    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 6: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 7: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
+    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 6: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 7: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 8: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 9: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
+
+    /// `ProtocolError.Code` raw values, in declaration order; pinned from version 9.
+    static let errorCodeSurfaces: [Int: [String]] = [
+        9: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+            "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+            "accountExists", "accountInUse"],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedErrorCodes() {
+        #expect(Self.errorCodeSurfaces[ProtocolVersion.current] == ProtocolError.Code.allCases.map(\.rawValue))
+    }
 
     @Test func currentVersionMatchesItsPinnedRequests() {
         #expect(Self.requestSurfaces[ProtocolVersion.current] == Self.allRequests().map(Self.method))
@@ -295,7 +349,7 @@ import Testing
         let pinned: [Set<Int>] = [
             Set(Self.requestSurfaces.keys), Set(Self.responseSurfaces.keys), Set(Self.eventSurfaces.keys),
             Set(Self.envelopeSurfaces.keys), Set(Self.dataHeaderLengths.keys), Set(Self.dataHeaderGolden.keys),
-            Set(Self.agentEventSurfaces.keys),
+            Set(Self.agentEventSurfaces.keys), Set(Self.errorCodeSurfaces.keys),
         ]
         for versions in pinned {
             for version in versions { #expect(version <= ProtocolVersion.current) }

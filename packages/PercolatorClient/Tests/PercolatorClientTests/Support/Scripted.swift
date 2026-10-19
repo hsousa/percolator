@@ -112,8 +112,8 @@ enum Fixtures {
         )
     }
 
-    static func welcome(projects: [Project] = [], sessions: [Session] = [], seq: UInt64 = 0) -> Welcome {
-        Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host, snapshot: Snapshot(projects: projects, sessions: sessions), seq: seq)
+    static func welcome(projects: [Project] = [], sessions: [Session] = [], accounts: [Account] = [], seq: UInt64 = 0) -> Welcome {
+        Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host, snapshot: Snapshot(projects: projects, sessions: sessions, accounts: accounts), seq: seq)
     }
 }
 

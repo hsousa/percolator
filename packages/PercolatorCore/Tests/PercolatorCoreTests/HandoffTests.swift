@@ -12,7 +12,7 @@ private func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable
     return await condition()
 }
 
-private struct Idle {
+struct Idle {
     let session: Session
     let agent: AgentID
     let claudeID: String
@@ -20,7 +20,7 @@ private struct Idle {
 
 /// A root session whose agent has had one turn (so it has a Claude id) and whose transcript file exists, empty: what the TUI
 /// would append to.
-private func idleAgent(_ f: ManagerFixture) async throws -> Idle {
+func idleAgent(_ f: ManagerFixture) async throws -> Idle {
     let session = try await f.rootSession()
     let agent = session.agents[0].id
     try f.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
@@ -36,7 +36,7 @@ private func idleAgent(_ f: ManagerFixture) async throws -> Idle {
     return Idle(session: session, agent: agent, claudeID: claudeID)
 }
 
-private func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) async throws -> TerminalInfo {
+func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) async throws -> TerminalInfo {
     try await f.manager.openAgentInTerminal(OpenInTerminalParams(agentID: agent, interrupt: interrupt, cols: 100, rows: 30))
 }
 
@@ -410,7 +410,7 @@ private func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = fa
     }
 }
 
-private struct Restarted {
+struct Restarted {
     let agents: AgentSupervisor
     let terminals: TerminalSupervisor
     let manager: SessionManager
@@ -418,13 +418,13 @@ private struct Restarted {
 
 /// What a daemon restart over the fixture's home does: the old supervisors stop (terminals stay `running` on disk), new ones
 /// start, hand-offs are prepared, terminals restored and hand-offs resumed, in `Daemon.start`'s order.
-private func restartDaemon(_ f: ManagerFixture) async -> Restarted {
+func restartDaemon(_ f: ManagerFixture) async -> Restarted {
     await f.terminals.shutdown()
     await f.agents.shutdown()
     let home = f.temp.url.path
     let environment: @Sendable () async -> [String: String] = { ["PATH": "/usr/bin:/bin", "HOME": home] }
     let agents = AgentSupervisor(
-        store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+        store: f.store, accounts: f.accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
         environment: environment, now: { ManagerFixture.now }, transcriptPollInterval: .milliseconds(20)
     )
     let terminals = TerminalSupervisor(
@@ -433,7 +433,7 @@ private func restartDaemon(_ f: ManagerFixture) async -> Restarted {
     )
     let manager = SessionManager(
         store: f.store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: f.paths), agents: agents,
-        terminals: terminals, paths: f.paths, hostID: ManagerFixture.host, now: { ManagerFixture.now }
+        terminals: terminals, accounts: f.accounts, paths: f.paths, hostID: ManagerFixture.host, now: { ManagerFixture.now }
     )
     await manager.installTerminalHooks()
     await manager.prepareHandoffs()

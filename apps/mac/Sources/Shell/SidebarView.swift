@@ -31,7 +31,8 @@ struct SidebarView: View {
                     ForEach(section.rows) { row in
                         SessionRow(
                             name: row.name, kind: row.kind, badge: row.badge,
-                            sharedWorkspace: row.sharedWorkspace, isArchived: row.isArchived
+                            sharedWorkspace: row.sharedWorkspace, isArchived: row.isArchived,
+                            account: accountBadge(for: store.session(row.id), store: store)
                         )
                             .accessibilityIdentifier("session-row-\(row.name)")
                             .tag(row.id)
@@ -65,7 +66,9 @@ struct SidebarView: View {
             addProject(result)
         }
         .sheet(item: newSessionProjectBinding(in: store)) { project in
-            NewSessionSheet(project: project) { created in scene.selectedSessionID = created.id }
+            NewSessionSheet(project: project, accounts: store.accounts) { created in
+                scene.selectedSessionID = created.id
+            }
         }
         .confirmationDialog("Archive this session?", item: $confirmingArchive) { session in
             Button("Archive") { archive(session, removeWorktree: false, force: false) }
@@ -92,7 +95,8 @@ struct SidebarView: View {
     private func color(of project: Project?) -> Color { ProjectTint.color(hex: project?.tint) }
 
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
-        let project = app.store.projects.first { $0.id == section.id }
+        let store = app.store
+        let project = store.projects.first { $0.id == section.id }
         return HStack(spacing: Spacing.m) {
             HStack(spacing: Spacing.m) {
                 Circle().fill(color(of: project)).frame(width: 8, height: 8)
@@ -112,6 +116,9 @@ struct SidebarView: View {
         }
         .contextMenu {
             Button("Tint…") { scene.tintProject = section.id }
+            if let project, !store.accounts.isEmpty || project.defaultAccountID != nil {
+                defaultAccountPicker(project, store: store)
+            }
             if app.trust.needsReview(section.id), let status = app.trust.status(for: section.id) {
                 Button("Review Commands…") { scene.trustReview = SceneModel.TrustReview(status: status) }
             }
@@ -128,6 +135,41 @@ struct SidebarView: View {
         .popover(isPresented: tintBinding(section.id)) {
             if let project { TintPopover(project: project, scene: scene) }
         }
+    }
+
+    /// The account new sessions in the project start with (nil is Default).
+    private func defaultAccountPicker(_ project: Project, store: DaemonStore) -> some View {
+        let selection = Binding<AccountID?>(
+            get: { AccountPickerModel.tag(for: project.defaultAccountID) },
+            set: { id in
+                Task {
+                    do { try await store.setProjectDefaultAccount(project.id, accountID: id) } catch {
+                        scene.errorMessage = UserMessage.text(for: error)
+                    }
+                }
+            }
+        )
+        return Picker("Default Account", selection: selection) {
+            // A default whose account is gone still has a tag (an "Unavailable account" entry) until another is picked.
+            let entries = AccountPickerModel.entries(accounts: store.accounts, selection: project.defaultAccountID)
+            ForEach(entries) { entry in
+                if entry.isUnavailable {
+                    Label(entry.title, systemImage: "exclamationmark.triangle.fill").tag(entry.accountID)
+                } else {
+                    Text(verbatim: entry.title).tag(entry.accountID)
+                }
+            }
+        }
+        .accessibilityIdentifier("project-default-account")
+    }
+
+    /// The session's account, shown once any account besides Default exists or the pin isn't Default.
+    private func accountBadge(for session: Session?, store: DaemonStore) -> SessionRow.AccountBadge? {
+        guard let session, AccountDisplay.showsBadge(for: session.accountID, in: store.accounts) else { return nil }
+        return SessionRow.AccountBadge(
+            label: AccountDisplay.label(for: session.accountID, in: store.accounts),
+            needsAttention: AccountDisplay.status(for: session.accountID, in: store.accounts) != .ok
+        )
     }
 
     @ViewBuilder

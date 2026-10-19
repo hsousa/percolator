@@ -31,7 +31,10 @@ actor TerminalSupervisor: TerminalAttaching {
 
     private struct Entry {
         let process: PTYProcess?
-        let sessionID: SessionID
+        /// Nil for an account's login terminal (`openLogin`), which belongs to no session.
+        let sessionID: SessionID?
+        /// The account a login terminal signs in (`openLogin`); nil for every other terminal.
+        var loginAccount: AccountID?
         var info: TerminalInfo
         var size: PTYSize
         var closing = false
@@ -135,6 +138,41 @@ actor TerminalSupervisor: TerminalAttaching {
         )
     }
 
+    /// Starts an account's login terminal: `program` (claude under the account's variables) spawned directly in `directory`.
+    ///
+    /// It belongs to no session. Rather than a pseudo-session, the entry simply has no `sessionID`: it is never written to
+    /// a `Session.terminals` (so never in a snapshot, never persisted), keeps no scrollback on disk, and `restoreAll` only
+    /// walks sessions, so it doesn't survive a restart. Everything keyed by terminal id (`terminal.subscribe`, input,
+    /// resize, `terminal.close`) works as for any other; restart doesn't (it is session-scoped), so a new one is opened instead.
+    ///
+    /// `onExit` runs in its own task once the process has gone (on its own or closed), never on shutdown.
+    func openLogin(
+        account: AccountID, program: TerminalProgram, name: String, directory: URL, cols: UInt16, rows: UInt16, host: HostID,
+        onExit: (@Sendable () async -> Void)? = nil
+    ) async throws -> TerminalInfo {
+        try ensureRunning()
+        guard cols > 0, rows > 0 else {
+            throw ProtocolError(code: .invalidRequest, message: "Terminal size must be at least 1x1")
+        }
+        let environment = TerminalLaunch.loginEnvironment(base: await environment(), accountOverlay: program.accountOverlay)
+        let configuration = ptyConfiguration(.direct(program), environment: environment, workspace: directory, size: PTYSize(cols: cols, rows: rows))
+        let info = TerminalInfo(
+            id: TerminalID(host: host), name: name, command: program.displayCommand, cwd: directory.path, state: .running,
+            createdAt: now(), preset: nil, agentID: nil
+        )
+        // Shutdown may have run while the environment was read; nothing suspends from here to the entry being registered.
+        try ensureRunning()
+        hub.open(info.id, capacity: scrollbackCapacity)
+        do {
+            try launch(info, in: nil, projectID: nil, configuration, onExit: onExit)
+            entries[info.id]?.loginAccount = account
+        } catch {
+            hub.remove(info.id)
+            throw ProtocolError(code: .launchFailed, message: "Couldn't start \(configuration.executable.lastPathComponent): \(error)")
+        }
+        return info
+    }
+
     /// Persists and starts a terminal in `session`'s workspace: `open` and `openHandoff` differ only in what they pass.
     private func start(
         name: String, program: Launch, preset: String?, agent: AgentID?, size: PTYSize,
@@ -147,7 +185,7 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let base = await environment()
         let configuration = ptyConfiguration(
-            program, environment: TerminalLaunch.environment(base: base, config: config, isAgent: agent != nil),
+            program, environment: TerminalLaunch.environment(base: base, config: config, isAgent: agent != nil, accountOverlay: program.accountOverlay),
             workspace: workspace, size: size
         )
         let info = TerminalInfo(
@@ -206,6 +244,14 @@ actor TerminalSupervisor: TerminalAttaching {
             case let .direct(program): program.displayCommand
             }
         }
+
+        /// The agent's account variables: a hand-off program carries its session's (`AgentSupervisor.terminalCommand`).
+        var accountOverlay: [String: String] {
+            switch self {
+            case .shell: [:]
+            case let .direct(program): program.accountOverlay
+            }
+        }
     }
 
     private func ptyConfiguration(_ launch: Launch, environment: [String: String], workspace: URL, size: PTYSize) -> PTYConfiguration {
@@ -225,11 +271,16 @@ actor TerminalSupervisor: TerminalAttaching {
 
     /// Starts the shell and registers the terminal (entry, watcher, output into the hub). Never suspends; the hub channel
     /// must already be open.
-    private func launch(_ info: TerminalInfo, in sessionID: SessionID, projectID: ProjectID, _ configuration: PTYConfiguration) throws {
+    private func launch(
+        _ info: TerminalInfo, in sessionID: SessionID?, projectID: ProjectID?, _ configuration: PTYConfiguration,
+        onExit: (@Sendable () async -> Void)? = nil
+    ) throws {
         let id = info.id
         let process = try PTYProcess.launch(configuration, registry: registry) { [hub] data in hub.append(data, to: id) }
-        entries[id] = Entry(process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: scrollbackStore(projectID))
-        entries[id]?.watcher = Task { await self.watch(id, process) }
+        entries[id] = Entry(
+            process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: projectID.flatMap(scrollbackStore)
+        )
+        entries[id]?.watcher = Task { await self.watch(id, process, onExit: onExit) }
     }
 
     /// Clients only ever see typed errors: a store failure (a session that vanished, a failed write) becomes one.
@@ -306,7 +357,9 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let base = await environment()
         let configuration = ptyConfiguration(
-            program, environment: TerminalLaunch.environment(base: base, config: config, isAgent: info.agentID != nil),
+            program, environment: TerminalLaunch.environment(
+                base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay
+            ),
             workspace: workspace, size: PTYSize(cols: cols, rows: rows)
         )
         info.state = .running
@@ -359,9 +412,11 @@ actor TerminalSupervisor: TerminalAttaching {
 
     // MARK: Exit
 
-    private func watch(_ id: TerminalID, _ process: PTYProcess) async {
+    private func watch(_ id: TerminalID, _ process: PTYProcess, onExit: (@Sendable () async -> Void)?) async {
         let termination = await process.waitForExit()
         await recordExit(of: id, termination)
+        // Not awaited: a close waits for this watcher.
+        if let onExit, !shuttingDown { Task { await onExit() } }
     }
 
     /// Records a natural exit. A terminal that is being closed, or a daemon that is stopping, records nothing; the
@@ -376,15 +431,17 @@ actor TerminalSupervisor: TerminalAttaching {
         entries[id] = entry
         flushDirty()
         let exitCode = entry.info.exitCode, signal = entry.info.signal
-        do {
-            try await store.updateSession(entry.sessionID) { session in
-                guard let index = session.terminals.firstIndex(where: { $0.id == id }), session.terminals[index].state == .running else { return }
-                session.terminals[index].state = .exited
-                session.terminals[index].exitCode = exitCode
-                session.terminals[index].signal = signal
+        if let sessionID = entry.sessionID {
+            do {
+                try await store.updateSession(sessionID) { session in
+                    guard let index = session.terminals.firstIndex(where: { $0.id == id }), session.terminals[index].state == .running else { return }
+                    session.terminals[index].state = .exited
+                    session.terminals[index].exitCode = exitCode
+                    session.terminals[index].signal = signal
+                }
+            } catch {
+                Self.logger.error("Couldn't record exit of terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
-        } catch {
-            Self.logger.error("Couldn't record exit of terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
         if entries[id]?.closing == false, !shuttingDown {
             hub.finish(id, .exited)
@@ -411,6 +468,11 @@ actor TerminalSupervisor: TerminalAttaching {
             return
         }
         try await teardown(id)
+    }
+
+    /// Closes every login terminal of `account` (running or exited), e.g. once the account is removed.
+    func closeLogins(of account: AccountID) async {
+        await stop(entries.filter { $0.value.loginAccount == account && !$0.value.closing }.map(\.key))
     }
 
     /// Terminates and removes these terminals (archive). Failures to persist are logged; the processes are gone regardless.
@@ -453,10 +515,12 @@ actor TerminalSupervisor: TerminalAttaching {
         entries[id] = entry
         await afterClosing?()
         var failure: (any Error)?
-        do {
-            try await store.updateSession(entry.sessionID) { $0.terminals.removeAll { $0.id == id } }
-        } catch {
-            failure = error
+        if let sessionID = entry.sessionID {
+            do {
+                try await store.updateSession(sessionID) { $0.terminals.removeAll { $0.id == id } }
+            } catch {
+                failure = error
+            }
         }
         await entry.process?.terminate()
         await entry.watcher?.value
@@ -653,7 +717,9 @@ extension TerminalSupervisor {
                 if failure == nil {
                     info.command = program.displayCommand
                     configuration = ptyConfiguration(
-                        program, environment: TerminalLaunch.environment(base: base, config: config, isAgent: info.agentID != nil),
+                        program, environment: TerminalLaunch.environment(
+                            base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay
+                        ),
                         workspace: workspace, size: PTYSize(cols: 80, rows: 24)
                     )
                 }

@@ -19,6 +19,7 @@ public final class DaemonStore {
     public private(set) var connection: Connection = .connecting
     public private(set) var hostID: HostID?
     public private(set) var projects: [Project] = []
+    public private(set) var accounts: [Account] = []
     public private(set) var sessionsByID: [SessionID: Session] = [:]
     /// Seq of the last event applied (or the Welcome's).
     public private(set) var lastSeq: UInt64 = 0
@@ -127,6 +128,7 @@ public final class DaemonStore {
         self.link = link
         hostID = welcome.hostID
         projects = welcome.snapshot.projects
+        accounts = welcome.snapshot.accounts
         sessionsByID = Dictionary(welcome.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
         lastSeq = welcome.seq
         connection = .connected(daemonVersion: welcome.daemonVersion)
@@ -141,6 +143,7 @@ public final class DaemonStore {
         switch sequenced.event {
         case .projectUpserted(let project): upsert(project)
         case .sessionUpserted(let session): sessionsByID[session.id] = session
+        case .accountsUpdated(let accounts): self.accounts = accounts
         }
     }
 
@@ -178,8 +181,8 @@ public final class DaemonStore {
     }
 
     @discardableResult
-    public func createSession(projectID: ProjectID, name: String, workspace: WorkspaceRequest?) async throws -> Session {
-        let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace)
+    public func createSession(projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil) async throws -> Session {
+        let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace, accountID: accountID)
         guard case .session(let session) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
         if sessionsByID[session.id] == nil { sessionsByID[session.id] = session }
         return session
@@ -253,5 +256,43 @@ public final class DaemonStore {
         guard case .project(let project) = try await send(.projectSetTint(SetTintParams(projectID: id, tint: tint))) else { throw ClientError.unexpectedResponse }
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
         return project
+    }
+
+    // MARK: Accounts (the list itself changes only through the `accounts` event)
+
+    @discardableResult
+    public func createAccount(label: String) async throws -> Account {
+        guard case .account(let account) = try await send(.accountCreate(AccountCreateParams(label: label))) else { throw ClientError.unexpectedResponse }
+        return account
+    }
+
+    public func renameAccount(_ id: AccountID, label: String) async throws {
+        guard case .account = try await send(.accountRename(AccountRenameParams(accountID: id, label: label))) else { throw ClientError.unexpectedResponse }
+    }
+
+    public func removeAccount(_ id: AccountID, force: Bool) async throws {
+        guard case .accepted = try await send(.accountRemove(AccountRemoveParams(accountID: id, force: force))) else { throw ClientError.unexpectedResponse }
+    }
+
+    public func refreshAccount(_ id: AccountID) async throws {
+        guard case .account = try await send(.accountRefresh(AccountTarget(accountID: id))) else { throw ClientError.unexpectedResponse }
+    }
+
+    @discardableResult
+    public func accountLoginTerminal(_ id: AccountID) async throws -> TerminalInfo {
+        // The daemon opens it at 80x24; the client resizes when it attaches.
+        guard case .terminal(let info) = try await send(.accountLoginTerminal(AccountTarget(accountID: id))) else { throw ClientError.unexpectedResponse }
+        return info
+    }
+
+    /// Pins the session to an account (nil: back to the default). Refused with `accountLocked` once Claude has a conversation.
+    public func setSessionAccount(_ sessionID: SessionID, accountID: AccountID?) async throws {
+        guard case .session(let session) = try await send(.sessionSetAccount(SetAccountParams(sessionID: sessionID, accountID: accountID))) else { throw ClientError.unexpectedResponse }
+        if sessionsByID[session.id] != nil { sessionsByID[session.id] = session }
+    }
+
+    public func setProjectDefaultAccount(_ projectID: ProjectID, accountID: AccountID?) async throws {
+        guard case .project(let project) = try await send(.projectSetDefaultAccount(SetProjectAccountParams(projectID: projectID, accountID: accountID))) else { throw ClientError.unexpectedResponse }
+        if projects.contains(where: { $0.id == project.id }) { upsert(project) }
     }
 }

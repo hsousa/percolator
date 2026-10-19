@@ -8,6 +8,8 @@ struct ManagerFixture {
     let store: StateStore
     let hub: EventHub
     let agents: AgentSupervisor
+    /// The agents' account registry, linking accounts' config directories to `claudeHome`.
+    let accounts: AccountStore
     let terminals: TerminalSupervisor
     let shell: FakeShell
     /// Private to this fixture, so a test can assert on exactly its own process groups.
@@ -31,8 +33,13 @@ struct ManagerFixture {
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub)
         let home = temp.url.path
+        let accounts = AccountStore(
+            root: paths.accountsRoot, sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json")
+        )
+        try await accounts.load()
         let agents = AgentSupervisor(
             store: store,
+            accounts: accounts,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: environment ?? { ["PATH": "/usr/bin:/bin", "HOME": home] },
             now: { now },
@@ -51,11 +58,11 @@ struct ManagerFixture {
         )
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            terminals: terminals, paths: paths, hostID: host, now: { now }
+            terminals: terminals, accounts: accounts, paths: paths, hostID: host, now: { now }
         )
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         return ManagerFixture(
-            temp: temp, paths: paths, store: store, hub: hub, agents: agents, terminals: terminals, shell: shell, registry: registry, manager: manager,
+            temp: temp, paths: paths, store: store, hub: hub, agents: agents, accounts: accounts, terminals: terminals, shell: shell, registry: registry, manager: manager,
             repo: repo, fake: fake, claudeHome: claudeHome
         )
     }

@@ -43,6 +43,7 @@ Mixed issues take the most rigorous class (bug > new-flow > new-logic > polish).
 - **Implementation**: always via `superpowers:subagent-driven-development` — never do a multi-task implementation inline. Per task: brief (`scripts/task-brief`), implementer, task reviewer (spec + quality) via the review package, fix subagent for Critical/Important, ledger line. Pick models per the skill's model-selection guidance, always explicit.
 - Small single-file fixes: one implementer and one combined reviewer are enough.
 - Every dispatch brief ends with: *Run builds/tests in the foreground with a timeout, or wait on a background job in ONE Bash call. Never poll a log or status file per turn. If not done after ~30 minutes or ~150 turns, stop and report what's left.* Subagents never run `--ui` and never push.
+- **Edge-path tests are part of every task, not polish.** Each plan task (and each brief) lists the failure-path tests it needs, beyond the happy path: removal/deletion and what dangles afterwards, restore/restart, concurrency and races, persisted-format loading (older, newer, hostile input), error codes and their consumers. Briefs state that missing tests for code written in the task are an Important finding, overriding the task-reviewer template's "coverage could be broader = Minor". A task is not marked complete in the ledger while a reviewer-named test gap is open.
 - Write the UI test while implementing (new accessibility ids, launch args), but do not run it yet.
 
 ## Phase E — Verify
@@ -56,12 +57,20 @@ Never proceed with a failing target. Fix root causes; a flaky test gets its own 
 ## Phase F — Review
 
 - `small`: one combined reviewer on `scripts/review-package <base> HEAD`.
+- Test posture is part of every review (task and final): bug → regression test present; new-logic → unit tests present; new-flow → UI test present (compiled or run); wire/persisted change → `WireSurfaceTests`/decoding tests; any skipped sub-step has its justification. A missing mandated test is Important.
 - `large`: the final whole-branch reviewer (`superpowers:requesting-code-review` template), most capable model, given the diff package, the spec/plan, the ledger's Minor findings to triage, and AGENTS.md. Read-only on the checkout.
 - Critical/Important findings go to ONE fix subagent with the full list; re-run the covering tests, and re-run UI suites it names.
-- File remaining Minors as one follow-up issue (`/percolator:create-issue`); don't silently drop them.
+- **Strict gate (from `/snout:issue`): every finding is fixed or dismissed.** Verify each finding against the code first (a fresh reviewer can misread scope); never fix on trust alone. Then:
+  - **Fix now** (one fix subagent, tests included) anything that is a defect or rough edge in behaviour this issue introduced (dangling references, leaked processes/files, blank or broken UI states, missing cleanup on remove/delete), contradicts a spec or AGENTS.md rule, is a wire change that is free while the version is unreleased on this branch (brittle string matching, ignored parameters), is cheap polish in code this issue wrote, or is small in files the branch already touches. "Minor", "nit" and "cosmetic" are not reasons to defer.
+  - **Dismiss** with a one-line technical justification when the finding is wrong, moot, already handled elsewhere, or scope-expanding with no caller (YAGNI). Record every dismissal in Phase G.
+  - **Follow-up issue** is the exception, not an outlet for loose ends. Allowed only when ALL hold: the problem is not caused by this issue's behaviour (pre-existing, or an unrelated flake: its own bug issue); it needs something unavailable now (real `claude`, a device, a design decision) or would widen scope into new subsystems; and leaving it open cannot produce wrong behaviour, data loss or a broken UI for the person using the merged feature. State in Phase G why each filed item qualifies. If the follow-up lists more than a handful of items, re-triage before filing.
+  - **Missing tests are never a follow-up.** A test gap for code this issue wrote is a blocker: write the test.
+- Single pass: after remediation re-run only the affected verifiers; no second multi-agent review.
 
 ## Phase G — Present
 
-Summarise: issue and title, class and scope, files by area (daemon / client / UI / app / tests), tests added with paths, skipped sub-steps with justification, build/test status (counts, zero warnings), review findings and dispositions, deviations from the issue/spec, and a manual-check list limited to what is genuinely manual (real `claude`, notifications, visual feel). Anything automatable gets a test, not a checklist line.
+First, a **test coverage audit**: enumerate every behaviour this issue added or changed and mark it unit-testable, UI-testable or manual-only. Write all unit/UI-testable tests now (dispatch a subagent for non-trivial ones), re-run the affected targets, and re-run the full package lane once. A behaviour is NOT manual-only because a test doesn't exist yet or is inconvenient to write; "we don't have a test for this yet" is the prompt to write one.
+
+Summarise: issue and title, class and scope, files by area (daemon / client / UI / app / tests), tests added with paths, skipped sub-steps with justification, build/test status (counts, zero warnings), review findings and dispositions (each Minor: fixed, dropped with reason, or filed with the reason it qualifies as a follow-up), deviations from the issue/spec, and a manual-check list limited to what is genuinely manual (real `claude`, notifications, visual feel). Anything automatable gets a test, not a checklist line.
 
 Do NOT push or close issues. Hand off to `/percolator:commit` for stray changes and `/percolator:done` to squash, rebase, and (with approval) push and close.

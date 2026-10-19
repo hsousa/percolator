@@ -14,6 +14,8 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case sessionIdentified(String)
     /// The process is gone. Non-nil when it ended abnormally (crash, or mid-turn).
     case exited(AgentExit?)
+    /// A turn failed, or the process died, because Claude's login is no longer valid (`AuthFailureDetector`).
+    case authFailed
 }
 
 /// Updates (and barriers) waiting for the pump, in order. Bounded by coalescing instead of by dropping: an update identical
@@ -346,7 +348,8 @@ actor AgentRunner {
             switch event {
             case .sessionStarted(let info) where ClaudeLaunch.isValidSessionID(info.claudeSessionID):
                 enqueue(.sessionIdentified(info.claudeSessionID))
-            case .turnCompleted:
+            case .turnCompleted(let result):
+                if result.isError, let text = result.text, AuthFailureDetector.isAuthFailure(text) { enqueue(.authFailed) }
                 // The conversation drops pending requests at the end of a turn; so does the runner.
                 pending.removeAll()
                 guard inTurn else { return }
@@ -398,6 +401,7 @@ actor AgentRunner {
         }
         let tail = source.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = tail.isEmpty ? nil : String(tail.suffix(2000))
+        if let detail, AuthFailureDetector.isAuthFailure(detail) { enqueue(.authFailed) }
         let exit = switch termination {
         case .exited(let code): ProcessExit(status: code, signaled: false, message: detail)
         case .signaled(let signal): ProcessExit(status: signal, signaled: true, message: detail)

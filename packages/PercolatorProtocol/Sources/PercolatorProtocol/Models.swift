@@ -11,14 +11,66 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var trustedConfigHash: String?
     /// The person's chosen tint (`#RRGGBB`); nil means Percolator crimson (config `appearance.tint` is reserved and unread).
     public var tint: String?
+    /// The account new sessions in this project start with; nil means the default account.
+    public var defaultAccountID: AccountID?
 
-    public init(id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil) {
+    public init(
+        id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
+        defaultAccountID: AccountID? = nil
+    ) {
         self.id = id
         self.name = name
         self.path = path
         self.isGitRepository = isGitRepository
         self.trustedConfigHash = trustedConfigHash
         self.tint = tint
+        self.defaultAccountID = defaultAccountID
+    }
+}
+
+/// A Claude account the daemon can run agents under (its own config directory and keychain login).
+public struct Account: Codable, Hashable, Sendable, Identifiable {
+    public static let defaultID: AccountID = "default"
+
+    public var id: AccountID
+    public var provider: String
+    public var label: String
+    public var email: String?
+    public var orgName: String?
+    public var subscriptionType: String?
+    /// The login expired or was revoked; the person must sign in again.
+    public var needsReauth: Bool
+    public var createdAt: Date
+
+    public init(
+        id: AccountID, provider: String = "claude", label: String, email: String? = nil, orgName: String? = nil,
+        subscriptionType: String? = nil, needsReauth: Bool = false, createdAt: Date
+    ) {
+        self.id = id
+        self.provider = provider
+        self.label = label
+        self.email = email
+        self.orgName = orgName
+        self.subscriptionType = subscriptionType
+        self.needsReauth = needsReauth
+        self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, provider, label, email, orgName, subscriptionType, needsReauth, createdAt
+    }
+
+    /// Tolerant: `provider` defaults to `"claude"` and `needsReauth` to false.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(AccountID.self, forKey: .id)
+        provider = try container.decodeIfPresent(String.self, forKey: .provider) ?? "claude"
+        label = try container.decode(String.self, forKey: .label)
+        email = try container.decodeIfPresent(String.self, forKey: .email)
+        orgName = try container.decodeIfPresent(String.self, forKey: .orgName)
+        subscriptionType = try container.decodeIfPresent(String.self, forKey: .subscriptionType)
+        needsReauth = try container.decodeIfPresent(Bool.self, forKey: .needsReauth) ?? false
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
     }
 }
 
@@ -117,6 +169,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var layout: SessionLayout?
     /// A turn finished that no client has viewed yet; `session.markSeen` clears it.
     public var unread: Bool
+    /// The account this session's agents run under; nil means the default account.
+    public var accountID: AccountID?
 
     public init(
         id: SessionID,
@@ -129,7 +183,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         createdAt: Date,
         lastActivityAt: Date,
         layout: SessionLayout? = nil,
-        unread: Bool = false
+        unread: Bool = false,
+        accountID: AccountID? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -142,10 +197,11 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.lastActivityAt = lastActivityAt
         self.layout = layout
         self.unread = unread
+        self.accountID = accountID
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread
+        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -162,6 +218,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         lastActivityAt = try container.decode(Date.self, forKey: .lastActivityAt)
         layout = try container.decodeIfPresent(SessionLayout.self, forKey: .layout)
         unread = try container.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+        accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
     }
 }
 

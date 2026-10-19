@@ -17,10 +17,22 @@ public struct Hello: Codable, Hashable, Sendable {
 public struct Snapshot: Codable, Hashable, Sendable {
     public var projects: [Project]
     public var sessions: [Session]
+    public var accounts: [Account]
 
-    public init(projects: [Project], sessions: [Session]) {
+    public init(projects: [Project], sessions: [Session], accounts: [Account] = []) {
         self.projects = projects
         self.sessions = sessions
+        self.accounts = accounts
+    }
+
+    private enum CodingKeys: String, CodingKey { case projects, sessions, accounts }
+
+    /// Tolerant: a daemon that predates accounts sends none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projects = try container.decode([Project].self, forKey: .projects)
+        sessions = try container.decode([Session].self, forKey: .sessions)
+        accounts = try container.decodeIfPresent([Account].self, forKey: .accounts) ?? []
     }
 }
 
@@ -69,11 +81,14 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
     public var projectID: ProjectID
     public var name: String
     public var workspace: WorkspaceRequest?
+    /// Nil means the project's default account (else the default account).
+    public var accountID: AccountID?
 
-    public init(projectID: ProjectID, name: String, workspace: WorkspaceRequest?) {
+    public init(projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil) {
         self.projectID = projectID
         self.name = name
         self.workspace = workspace
+        self.accountID = accountID
     }
 }
 
@@ -90,9 +105,10 @@ public struct SessionArchiveParams: Codable, Hashable, Sendable {
 }
 
 public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringConvertible {
-    public enum Code: String, Codable, Hashable, Sendable {
+    public enum Code: String, Codable, Hashable, Sendable, CaseIterable {
         case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError, sessionBusy, launchFailed
         case notAGitRepo, turnActive, inTerminal, invalidTint
+        case accountLocked, accountUnavailable, accountExists, accountInUse
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {
@@ -276,5 +292,59 @@ public struct SetTintParams: Codable, Hashable, Sendable {
     public init(projectID: ProjectID, tint: String?) {
         self.projectID = projectID
         self.tint = tint
+    }
+}
+
+/// `account.create`: registers a new account (a config directory) under this label.
+public struct AccountCreateParams: Codable, Hashable, Sendable {
+    public var label: String
+    public init(label: String) { self.label = label }
+}
+
+public struct AccountRenameParams: Codable, Hashable, Sendable {
+    public var accountID: AccountID
+    public var label: String
+
+    public init(accountID: AccountID, label: String) {
+        self.accountID = accountID
+        self.label = label
+    }
+}
+
+public struct AccountRemoveParams: Codable, Hashable, Sendable {
+    public var accountID: AccountID
+    public var force: Bool
+
+    public init(accountID: AccountID, force: Bool) {
+        self.accountID = accountID
+        self.force = force
+    }
+}
+
+/// Params for requests that only name an account (`account.refresh`, `account.loginTerminal`).
+public struct AccountTarget: Codable, Hashable, Sendable {
+    public var accountID: AccountID
+    public init(accountID: AccountID) { self.accountID = accountID }
+}
+
+/// `session.setAccount`: nil goes back to the default account.
+public struct SetAccountParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var accountID: AccountID?
+
+    public init(sessionID: SessionID, accountID: AccountID?) {
+        self.sessionID = sessionID
+        self.accountID = accountID
+    }
+}
+
+/// `project.setDefaultAccount`: nil clears the project's default.
+public struct SetProjectAccountParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var accountID: AccountID?
+
+    public init(projectID: ProjectID, accountID: AccountID?) {
+        self.projectID = projectID
+        self.accountID = accountID
     }
 }

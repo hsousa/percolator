@@ -27,6 +27,14 @@ public enum Request: Sendable, Equatable {
     case diffSubscribe(SessionTarget)
     case diffUnsubscribe(SessionTarget)
     case diffFile(DiffFileParams)
+    case accountList
+    case accountCreate(AccountCreateParams)
+    case accountRename(AccountRenameParams)
+    case accountRemove(AccountRemoveParams)
+    case accountRefresh(AccountTarget)
+    case accountLoginTerminal(AccountTarget)
+    case sessionSetAccount(SetAccountParams)
+    case projectSetDefaultAccount(SetProjectAccountParams)
 
     public var method: String {
         switch self {
@@ -56,6 +64,14 @@ public enum Request: Sendable, Equatable {
         case .diffSubscribe: "diff.subscribe"
         case .diffUnsubscribe: "diff.unsubscribe"
         case .diffFile: "diff.file"
+        case .accountList: "account.list"
+        case .accountCreate: "account.create"
+        case .accountRename: "account.rename"
+        case .accountRemove: "account.remove"
+        case .accountRefresh: "account.refresh"
+        case .accountLoginTerminal: "account.loginTerminal"
+        case .sessionSetAccount: "session.setAccount"
+        case .projectSetDefaultAccount: "project.setDefaultAccount"
         }
     }
 
@@ -87,6 +103,14 @@ public enum Request: Sendable, Equatable {
         case .diffSubscribe(let params): try container.encode(params, forKey: key)
         case .diffUnsubscribe(let params): try container.encode(params, forKey: key)
         case .diffFile(let params): try container.encode(params, forKey: key)
+        case .accountList: break
+        case .accountCreate(let params): try container.encode(params, forKey: key)
+        case .accountRename(let params): try container.encode(params, forKey: key)
+        case .accountRemove(let params): try container.encode(params, forKey: key)
+        case .accountRefresh(let params): try container.encode(params, forKey: key)
+        case .accountLoginTerminal(let params): try container.encode(params, forKey: key)
+        case .sessionSetAccount(let params): try container.encode(params, forKey: key)
+        case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
         }
     }
 
@@ -118,6 +142,14 @@ public enum Request: Sendable, Equatable {
         case "diff.subscribe": .diffSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "diff.unsubscribe": .diffUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "diff.file": .diffFile(try container.decode(DiffFileParams.self, forKey: key))
+        case "account.list": .accountList
+        case "account.create": .accountCreate(try container.decode(AccountCreateParams.self, forKey: key))
+        case "account.rename": .accountRename(try container.decode(AccountRenameParams.self, forKey: key))
+        case "account.remove": .accountRemove(try container.decode(AccountRemoveParams.self, forKey: key))
+        case "account.refresh": .accountRefresh(try container.decode(AccountTarget.self, forKey: key))
+        case "account.loginTerminal": .accountLoginTerminal(try container.decode(AccountTarget.self, forKey: key))
+        case "session.setAccount": .sessionSetAccount(try container.decode(SetAccountParams.self, forKey: key))
+        case "project.setDefaultAccount": .projectSetDefaultAccount(try container.decode(SetProjectAccountParams.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
         }
     }
@@ -136,6 +168,8 @@ public enum Response: Sendable, Equatable {
     case terminalStream(TerminalSubscription)
     case diffSummary(DiffSummary)
     case diffFile(DiffFile)
+    case accounts([Account])
+    case account(Account)
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -172,6 +206,12 @@ public enum Response: Sendable, Equatable {
         case .diffFile(let value):
             try container.encode("diffFile", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .accounts(let value):
+            try container.encode("accounts", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .account(let value):
+            try container.encode("account", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -190,6 +230,8 @@ public enum Response: Sendable, Equatable {
         case "terminalStream": .terminalStream(try container.decode(TerminalSubscription.self, forKey: key))
         case "diffSummary": .diffSummary(try container.decode(DiffSummary.self, forKey: key))
         case "diffFile": .diffFile(try container.decode(DiffFile.self, forKey: key))
+        case "accounts": .accounts(try container.decode([Account].self, forKey: key))
+        case "account": .account(try container.decode(Account.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }
     }
@@ -198,11 +240,14 @@ public enum Response: Sendable, Equatable {
 public enum Event: Sendable, Equatable {
     case projectUpserted(Project)
     case sessionUpserted(Session)
+    /// The full account list, sent whenever any account changes.
+    case accountsUpdated([Account])
 
     public var name: String {
         switch self {
         case .projectUpserted: "project.upserted"
         case .sessionUpserted: "session.upserted"
+        case .accountsUpdated: "accounts"
         }
     }
 
@@ -210,6 +255,7 @@ public enum Event: Sendable, Equatable {
         switch self {
         case .projectUpserted(let project): try container.encode(project, forKey: key)
         case .sessionUpserted(let session): try container.encode(session, forKey: key)
+        case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
         }
     }
 
@@ -217,6 +263,7 @@ public enum Event: Sendable, Equatable {
         switch name {
         case "project.upserted": .projectUpserted(try container.decode(Project.self, forKey: key))
         case "session.upserted": .sessionUpserted(try container.decode(Session.self, forKey: key))
+        case "accounts": .accountsUpdated(try container.decode([Account].self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

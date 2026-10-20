@@ -1,0 +1,47 @@
+# UI tests in a macOS VM
+
+`scripts/test-vm.sh` runs `scripts/test.sh --ui` inside a throwaway clone of a golden [Tart](https://github.com/openai/tart) VM. The VM has its own screen, apps and `~/.percolator-dev`, so the run never touches the host, can run from a background agent, and works while the host is locked.
+
+```bash
+scripts/test-vm.sh -only-testing:PercolatorMacUITests/SidebarUITests   # one suite
+scripts/test-vm.sh                                                      # the whole UI lane
+```
+
+Arguments go to `scripts/test.sh --ui` in the guest; results land in `<worktree>/.build/vm-results/<stamp>-slotN/` (`summary.txt` = the `xcsift` output, `ui.log` = the raw log, `results.xcresult`). The exit status is the tests' own, `3` if the lane ran zero tests (a wrong `-only-testing` name or a file missing from the project), `4` if no slot freed up in time, `5` if the VM wouldn't boot. Environment knobs are listed at the top of the script.
+
+## How a run works
+
+1. **Slot.** Apple's license allows two macOS VMs per host, so a run first takes one of `PERCOLATOR_VM_SLOTS` (2) lock directories in `~/.percolator-vm/slots/`. Each holds the owner's pid and worktree; a dead owner's lock is reclaimed. When both are busy the run queues and prints who holds them. Any number of worktrees can call the script; no flagging or coordinator.
+2. **Clone.** `tart clone percolator-golden percolator-run-<slot>` (APFS copy-on-write, about a second, almost no disk), booted headless. Every run starts from the golden image, so `~/.percolator-dev`, window-restoration data and Keychain entries cannot leak between runs. The golden image itself is never booted by the script.
+3. **Copy in.** The worktree as git sees it (tracked and untracked, never ignored) is streamed into the guest with `tar` over `tart exec`.
+4. **Run.** `scripts/test.sh --ui …` in the guest, ad-hoc signed (`CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=`), because the guest has no signing certificate; `project.yml` is untouched.
+5. **Collect and clean up.** The result bundle and log are copied out; the clone is stopped and deleted and the slot released, also on failure or Ctrl-C. `PERCOLATOR_VM_KEEP=1` stops but keeps the clone for debugging (`tart run percolator-run-<slot>`; delete it by hand).
+
+Tests for the script: `scripts/tests/test-vm.sh` (stub `tart`, no VM).
+
+## Rebuilding the golden image
+
+The image is `percolator-golden`: Cirrus Labs' macOS 27 Xcode image plus our tools. Host requirements: Apple Silicon, macOS 27, Tart 2.33 or newer, about 150 GB free (the image is 85 GB on disk).
+
+```bash
+brew tap openai/tools    # needs the formulae trusted: brew trust --formula openai/tools/tart openai/tools/softnet
+brew install openai/tools/tart    # also needs the Command Line Tools for Xcode 27 (xcode-select --install)
+
+tart pull ghcr.io/cirruslabs/macos-golden-gate-xcode:27     # macOS 27 with Xcode 27.0, brew, auto-login, SSH (admin/admin)
+tart clone ghcr.io/cirruslabs/macos-golden-gate-xcode:27 percolator-golden
+tart set percolator-golden --cpu 4 --memory 8192            # two VMs at once = 16 GB of host RAM
+tart run percolator-golden --no-graphics &
+tart exec percolator-golden sh -c 'eval "$(/opt/homebrew/bin/brew shellenv)"; brew install xcodegen xcsift'
+tart exec percolator-golden sh -c 'xcodebuild -version; swift --version'   # Xcode 27.0, Swift 6.4
+tart stop percolator-golden
+```
+
+Before using it for real, run one suite by hand in the VM window (`tart run percolator-golden`, then in the guest `scripts/test.sh --ui -only-testing:PercolatorMacUITests/SidebarUITests …`) to see whether macOS asks for Accessibility or Automation access. As built, `SidebarUITests` ran without any prompt; the base image appears to carry the grants. Those grants cannot be set from the command line (`tccutil` only resets), so if a future image asks, click Allow once in the VM window, then stop the VM; the grant is saved in the image.
+
+Rebuild when Xcode or the macOS version moves (the Cirrus tag follows their builds) or when `xcodegen`/`xcsift` need a bump. Pulling a newer `:27` tag and repeating the steps above is the whole procedure.
+
+## Acceptance checks
+
+- A suite passes through `scripts/test-vm.sh` with the host locked.
+- Two worktrees running at once both finish; a third waits for a slot.
+- `RestoreUITests` is the open one. On the first VM runs (fresh macOS 27 clone, 1024x768 and 1920x1080 displays) both tests failed: `testRelaunchAfterTheDaemonWasKilledBringsEverythingBack` times out waiting for the restored window title, which is #108's symptom, so #108 is not stuck state on the author's Mac; `testRelaunchRestoresTheSelectedSessionAndItsTabs` fails earlier, before any quit, on `tab-diff` being "Not hittable", which #108 does not describe. #108 also asks for a check across logout and reboot: boot a kept clone (`PERCOLATOR_VM_KEEP=1`), run the suite, `tart stop` and `tart run` it (the image auto-logs in), run it again.

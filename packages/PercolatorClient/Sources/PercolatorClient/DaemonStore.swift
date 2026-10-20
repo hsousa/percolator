@@ -317,6 +317,7 @@ public final class DaemonStore {
         case .pairingRequested(let info): pendingPairing = info
         case .pairingResult(let result): if result.id == pendingPairing?.id { pendingPairing = nil }
         case .devicesUpdated(let list): devices = list
+        case .invitationResult: break
         }
     }
 

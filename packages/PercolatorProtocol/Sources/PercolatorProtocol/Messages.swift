@@ -11,12 +11,15 @@ public struct Hello: Codable, Hashable, Sendable {
     public var transport: String?
     /// The paired device's display name (remote clients); nil otherwise.
     public var deviceName: String?
+    /// The invitation proof of a device pairing from a link (remote clients); nil otherwise.
+    public var invitation: InvitationProof?
 
-    public init(protocolVersion: Int, clientKind: ClientKind, transport: String? = nil, deviceName: String? = nil) {
+    public init(protocolVersion: Int, clientKind: ClientKind, transport: String? = nil, deviceName: String? = nil, invitation: InvitationProof? = nil) {
         self.protocolVersion = protocolVersion
         self.clientKind = clientKind
         self.transport = transport
         self.deviceName = deviceName
+        self.invitation = invitation
     }
 }
 
@@ -121,6 +124,7 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case notAGitRepo, turnActive, inTerminal, invalidTint
         case accountLocked, accountUnavailable, accountExists, accountInUse
         case pairingBusy, notPaired
+        case invitationInvalid, invitationExpired, invitationUsed, remoteUnavailable
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

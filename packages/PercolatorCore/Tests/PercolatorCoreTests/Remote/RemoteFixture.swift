@@ -55,7 +55,10 @@ struct RemoteFixture {
         limiter: ConnectionLimiter = ConnectionLimiter(), handshakeTimeout: Duration = .seconds(10), enabled: Bool = true,
         conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
         diffs: (any DiffSubscribing)? = nil, sessions: (any SessionResolving)? = nil,
-        beforeAdmission: (@Sendable (RemoteService, String) async -> Void)? = nil
+        beforeAdmission: (@Sendable (RemoteService, String) async -> Void)? = nil,
+        invitationOnly: Bool = false, invitationLifetime: Duration = .seconds(300),
+        listening: [String]? = ["127.0.0.1:7777"], interfaceAddresses: @escaping @Sendable () -> [String] = { [] },
+        startupFailure: String? = nil, withHostKey: Bool = true
     ) async throws {
         temp = try TempDir()
         store = StateStore(paths: PercolatorPaths(root: temp.url), hub: hub)
@@ -63,9 +66,13 @@ struct RemoteFixture {
         await devices.load()
         self.limiter = limiter
         remote = RemoteService(
-            enabled: enabled, hostKey: enabled ? hostKey : nil, devices: devices, state: store, limiter: limiter,
-            handshakeTimeout: handshakeTimeout, clock: clock
+            enabled: enabled, hostKey: enabled && withHostKey ? hostKey : nil, devices: devices, state: store, limiter: limiter,
+            handshakeTimeout: handshakeTimeout, clock: clock, startupFailure: startupFailure, invitationOnly: invitationOnly,
+            invitationLifetime: invitationLifetime, interfaceAddresses: interfaceAddresses
         )
+        if let listening, enabled {
+            await remote.recordListener(listening: listening, failure: nil, sequence: 1)
+        }
         handler = RemoteTestHandler(store: store, remote: remote)
         var seam: (@Sendable (String) async -> Void)?
         if let beforeAdmission {
@@ -100,6 +107,12 @@ struct RemoteFixture {
     func pair(_ key: Curve25519.KeyAgreement.PrivateKey, name: String = "Phone") async throws -> Device {
         let device = try await devices.add(name: name, key: key.publicKey.rawRepresentation)
         return device
+    }
+
+    /// Creates an invitation through the local request path.
+    func invite() async throws -> (Invitation, PairingLink) {
+        guard case .invitation(let invitation) = await remote.handle(.invitationCreate) else { throw PeerError.unexpected("no invitation") }
+        return (invitation, try PairingLink.parse(invitation.link))
     }
 
     func finish() async {
@@ -174,8 +187,8 @@ final class Peer {
         return sequenced.event
     }
 
-    func hello(transport claimed: String? = nil, deviceName: String? = nil, version: Int = ProtocolVersion.current) async throws {
-        let response = try await request(.hello(Hello(protocolVersion: version, clientKind: .test, transport: claimed, deviceName: deviceName)))
+    func hello(transport claimed: String? = nil, deviceName: String? = nil, version: Int = ProtocolVersion.current, invitation: InvitationProof? = nil) async throws {
+        let response = try await request(.hello(Hello(protocolVersion: version, clientKind: .test, transport: claimed, deviceName: deviceName, invitation: invitation)))
         guard case .welcome = response else { throw PeerError.unexpected(String(describing: response)) }
     }
 

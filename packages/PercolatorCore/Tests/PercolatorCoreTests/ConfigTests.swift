@@ -357,6 +357,33 @@ import Testing
         #expect(issues.allSatisfy { $0.message == #""remote" is only allowed in the global config; ignored"# })
     }
 
+    @Test func remoteInvitationOnlyParsesFromTheGlobalConfigAndDefaultsToFalse() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"], "invitationOnly": true}}"#, to: f.global)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.remote.invitationOnly)
+        try f.write(#"{"remote": {"enabled": true, "bind": ["127.0.0.1"]}}"#, to: f.global)
+        #expect(!ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.remote.invitationOnly)
+    }
+
+    @Test func invitationOnlyLayersOverlayOverBaseAndNilFallsThrough() {
+        let base = PercolatorConfig(remote: RemoteConfig(invitationOnly: true))
+        #expect(base.merging(PercolatorConfig(remote: RemoteConfig(invitationOnly: false))).remote?.invitationOnly == false)
+        #expect(base.merging(PercolatorConfig(remote: RemoteConfig(enabled: true))).remote?.invitationOnly == true)
+        #expect(base.merging(PercolatorConfig()).remote?.invitationOnly == true)
+        #expect(PercolatorConfig().merging(PercolatorConfig(remote: RemoteConfig(invitationOnly: true))).remote?.invitationOnly == true)
+    }
+
+    @Test func remoteInvitationOnlyIsIgnoredInRepoLayers() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"remote": {"invitationOnly": true}}"#, to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(!config.remote.invitationOnly)
+        #expect(issues.count == 1)
+        #expect(issues.allSatisfy { $0.message == #""remote" is only allowed in the global config; ignored"# })
+    }
+
     @Test(arguments: [#"{"remote": {"enabled": true, "bind": []}}"#, #"{"remote": {"enabled": true}}"#])
     func remoteEnabledWithoutABindAddressIsReported(json: String) throws {
         let f = try Fixture()

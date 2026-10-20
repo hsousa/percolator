@@ -97,6 +97,7 @@ actor RemoteListener {
         }
         // Every task this listener ran ends now: nothing new starts once `stopped` is set.
         while let task = tasks.any { await task.value }
+        await service.listenerStopped()
         server.disconnectRemote()
         await publish()
     }

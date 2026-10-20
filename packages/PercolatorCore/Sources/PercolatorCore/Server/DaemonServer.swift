@@ -372,10 +372,10 @@ public final class DaemonServer: @unchecked Sendable {
         return frame
     }
 
-    /// Events only local connections receive: pairing prompts and results, and the device list.
+    /// Events only local connections receive: pairing prompts and results, invitation results and the device list.
     static func isLocalOnly(_ event: Event) -> Bool {
         switch event {
-        case .pairingRequested, .pairingResult, .devicesUpdated: true
+        case .pairingRequested, .pairingResult, .devicesUpdated, .invitationResult: true
         default: false
         }
     }
@@ -385,6 +385,7 @@ public final class DaemonServer: @unchecked Sendable {
     static func forRemote(_ response: Response) -> Response {
         guard case .remoteStatus(var status) = response else { return response }
         status.pendingPairing = nil
+        status.invitation = nil  // The link holds the invitation's secret.
         return .remoteStatus(status)
     }
 
@@ -541,6 +542,12 @@ public final class DaemonServer: @unchecked Sendable {
     /// Returns the device and the hello frame once a hello finds the key paired (approved: the client says hello
     /// again), or nil to close: denied, expired, busy, or the connection ended (which drops the pending request).
     /// `deadline` is lifted once the pairing is pending and armed with `approvedHelloGrace` once it is approved.
+    /// Checks, per hello: version, then a key paired meanwhile, then this connection's pending pairing (a later hello's
+    /// invitation is ignored). Otherwise a hello carrying an invitation redeems it (`InvitationCoordinator`, bound to this
+    /// connection's handshake hash) without the pending slot: paired, it is returned like an approved device's hello (a
+    /// normal welcome follows); refused (`invitationInvalid`/`Expired`/`Used`, or the store failing), it is answered with
+    /// the failure and the connection closes. A hello without one is refused with `notPaired` and closed when
+    /// `remote.invitationOnly`, and asks for a pairing otherwise. The hello deadline bounds all of it until pending.
     private static func pendingPairing(
         _ connection: any FrameTransport, frames: inout AsyncThrowingStream<Frame, any Error>.AsyncIterator, key: Data,
         hash: Data, remote: RemoteService, deadline: ConnectionDeadline
@@ -578,6 +585,29 @@ public final class DaemonServer: @unchecked Sendable {
                 if let pending {
                     try await send(.pairing(pending), id: id, on: connection)
                     continue
+                }
+                if let proof = hello.invitation {
+                    // Never touches the pending slot: answered here, a failure closes the connection.
+                    do {
+                        guard let invitations = remote.invitations else {
+                            throw ProtocolError(code: .invitationInvalid, message: "This invitation isn't valid.")
+                        }
+                        let device = try await invitations.redeem(proof, handshakeHash: hash, deviceName: hello.deviceName, key: key)
+                        // The result reaches local clients before the new device list.
+                        await invitations.drainNotices()
+                        await remote.publishDevices()
+                        // Paired: `serveRemote` handles this hello as a known device's, so the answer is a normal welcome.
+                        result = (device, frame)
+                    } catch {
+                        // A store error carries file paths: the redeeming peer gets a generic message instead.
+                        let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: "Couldn't save the device.")
+                        try await send(.failure(failure), id: id, on: connection)
+                    }
+                    break reading
+                }
+                if remote.invitationOnly {
+                    try await send(.failure(ProtocolError(code: .notPaired, message: "This Mac only accepts invited devices.")), id: id, on: connection)
+                    break reading
                 }
                 let pairing: (info: PairingInfo, outcome: AsyncStream<PairingOutcome>)
                 do {
@@ -773,8 +803,9 @@ public final class DaemonServer: @unchecked Sendable {
                         continue
                     }
                     switch request {
-                    case .pairingApprove where kind.isRemote, .pairingDeny where kind.isRemote:
-                        // Approval must come from a person at the host.
+                    case .pairingApprove where kind.isRemote, .pairingDeny where kind.isRemote,
+                        .invitationCreate where kind.isRemote, .invitationCancel where kind.isRemote:
+                        // Approval and invitations must come from a person at the host.
                         let failure = ProtocolError(code: .invalidRequest, message: "\(request.method) is only accepted from this Mac")
                         try await send(.failure(failure), id: id, on: connection)
                         continue

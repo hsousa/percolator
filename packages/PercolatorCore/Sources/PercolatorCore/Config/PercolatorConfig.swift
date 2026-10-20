@@ -46,6 +46,7 @@ public struct RemoteConfig: Codable, Sendable, Equatable {
     public var enabled: Bool?
     public var bind: [String]?
     public var port: UInt16?
+    public var invitationOnly: Bool?
 }
 
 /// One config layer as written on disk; every field optional.
@@ -149,7 +150,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             remote: RemoteConfig(
                 enabled: overlay.remote?.enabled ?? remote?.enabled,
                 bind: overlay.remote?.bind ?? remote?.bind,
-                port: overlay.remote?.port ?? remote?.port
+                port: overlay.remote?.port ?? remote?.port,
+                invitationOnly: overlay.remote?.invitationOnly ?? remote?.invitationOnly
             )
         )
     }

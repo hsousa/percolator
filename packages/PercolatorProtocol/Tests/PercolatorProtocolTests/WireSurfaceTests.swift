@@ -60,6 +60,8 @@ import Testing
         case .deviceList: "device.list"
         case .deviceRevoke: "device.revoke"
         case .remoteStatus: "remote.status"
+        case .invitationCreate: "invitation.create"
+        case .invitationCancel: "invitation.cancel"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -84,6 +86,7 @@ import Testing
         case .pairing: "pairing"
         case .devices: "devices"
         case .remoteStatus: "remoteStatus"
+        case .invitation: "invitation"
         case .failure: "failure"
         }
     }
@@ -98,6 +101,7 @@ import Testing
         case .pairingRequested: "pairing.requested"
         case .pairingResult: "pairing.result"
         case .devicesUpdated: "devices"
+        case .invitationResult: "invitation.result"
         }
     }
 
@@ -174,6 +178,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
         16: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
+        17: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -230,6 +236,7 @@ import Testing
             .deviceList,
             .deviceRevoke(id: "d-00000000"),
             .remoteStatus,
+            .invitationCreate, .invitationCancel(id: "i"),
             .sub(.session(session.id)),
             .unsub(.session(session.id)),
         ]
@@ -254,6 +261,7 @@ import Testing
             .pairing(PairingInfo(id: "p", code: "123456", deviceName: nil, expiresAt: Date(timeIntervalSince1970: 0))),
             .devices([]),
             .remoteStatus(RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0)),
+            .invitation(Invitation(id: "i", link: "percolator://pair", urls: [], hostKey: "k", expiresAt: Date(timeIntervalSince1970: 0))),
             .failure(ProtocolError(code: .internalError, message: "")),
         ]
     }
@@ -264,6 +272,7 @@ import Testing
             .accountLoginNeedsCode(AccountTarget(accountID: "a")), .accountLoginResult(AccountLoginResult(accountID: "a", ok: true)),
             .pairingRequested(PairingInfo(id: "p", code: "123456", deviceName: "iPhone", expiresAt: Date(timeIntervalSince1970: 0))),
             .pairingResult(PairingResult(id: "p", outcome: .approved)), .devicesUpdated([]),
+            .invitationResult(InvitationResult(id: "i", outcome: .paired)),
         ]
     }
 
@@ -365,6 +374,15 @@ import Testing
              "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
              "session.setAccount", "project.setDefaultAccount",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "sub", "unsub"],
+        17: ["hello", "project.add", "project.trust", "project.setTrust", "project.setTint", "session.create", "session.archive",
+             "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status",
+             "invitation.create", "invitation.cancel", "sub", "unsub"],
     ]
     static let responseSurfaces: [Int: [String]] = [
         1: ["welcome", "project", "session", "accepted", "failure"],
@@ -383,6 +401,7 @@ import Testing
         14: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "failure"],
         15: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "failure"],
         16: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "failure"],
+        17: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "invitation", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -401,6 +420,7 @@ import Testing
         14: ["project.upserted", "session.upserted", "accounts", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices"],
         15: ["project.upserted", "session.upserted", "accounts", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices"],
         16: ["project.upserted", "session.upserted", "accounts", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices"],
+        17: ["project.upserted", "session.upserted", "accounts", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -419,9 +439,10 @@ import Testing
         14: ["req", "res", "evt", "stream", "tnote", "diff"],
         15: ["req", "res", "evt", "stream", "tnote", "diff"],
         16: ["req", "res", "evt", "stream", "tnote", "diff"],
+        17: ["req", "res", "evt", "stream", "tnote", "diff"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, 11: 12, 12: 12, 13: 12, 14: 12, 15: 12, 16: 12]
+    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, 11: 12, 12: 12, 13: 12, 14: 12, 15: 12, 16: 12, 17: 12]
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
     static let dataHeaderGolden: [Int: [UInt8]] = [
@@ -440,6 +461,7 @@ import Testing
         14: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         15: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         16: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        17: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
     ]
 
     /// `ProtocolError.Code` raw values, in declaration order; pinned from version 9.
@@ -472,6 +494,10 @@ import Testing
              "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired"],
+        17: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable"],
     ]
 
     /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
@@ -481,6 +507,7 @@ import Testing
         14: [32, 96, 64],
         15: [64, 96, 96],
         16: [64, 96, 96],
+        17: [64, 96, 96],
     ]
 
     @Test func currentVersionMatchesItsPinnedHandshake() async throws {

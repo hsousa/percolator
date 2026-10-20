@@ -230,7 +230,7 @@ public final class Daemon: Sendable {
             }
         }
         if let failure, failure != rootFailure { logger.error("\(failure, privacy: .public)") }
-        return RemoteService(enabled: enabled, hostKey: hostKey, devices: devices, state: store, startupFailure: failure)
+        return RemoteService(enabled: enabled, hostKey: hostKey, devices: devices, state: store, startupFailure: failure, invitationOnly: config.invitationOnly)
     }
 
     public func start() async throws {

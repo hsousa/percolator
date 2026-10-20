@@ -38,6 +38,10 @@ enum UserMessage {
         case .accountInUse: String(localized: "Sessions still use this account.")
         case .pairingBusy: String(localized: "Another device is already pairing.")
         case .notPaired: String(localized: "This device isn't paired with the Mac.")
+        case .invitationInvalid: String(localized: "That pairing invitation isn't valid.")
+        case .invitationExpired: String(localized: "That pairing invitation has expired.")
+        case .invitationUsed: String(localized: "That pairing invitation was already used.")
+        case .remoteUnavailable: String(localized: "Remote access isn't available on this Mac.")
         }
     }
 

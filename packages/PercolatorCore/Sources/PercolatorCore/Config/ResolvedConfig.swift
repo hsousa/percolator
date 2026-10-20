@@ -4,6 +4,7 @@ public struct ResolvedRemote: Sendable, Equatable {
     public var enabled: Bool
     public var bind: [String]
     public var port: UInt16
+    public var invitationOnly: Bool = false
 }
 
 /// Config with every default applied. Produced by `ConfigLoader`.
@@ -44,7 +45,8 @@ public struct ResolvedConfig: Sendable, Equatable {
         claudeBinaryPath = config.claude?.binaryPath
         claudeSettings = config.claude?.settings ?? [:]
         remote = ResolvedRemote(
-            enabled: config.remote?.enabled ?? false, bind: config.remote?.bind ?? [], port: config.remote?.port ?? 7777
+            enabled: config.remote?.enabled ?? false, bind: config.remote?.bind ?? [], port: config.remote?.port ?? 7777,
+            invitationOnly: config.remote?.invitationOnly ?? false
         )
     }
 

@@ -24,6 +24,11 @@ actor RemoteService {
     nonisolated let devices: DeviceStore
     nonisolated let pairing: PairingCoordinator
     nonisolated let limiter: ConnectionLimiter
+    /// Whether an unknown device may pair only with an invitation (the gate enforces it).
+    nonisolated let invitationOnly: Bool
+    /// The open pairing invitation; nil when there is no host key.
+    nonisolated let invitations: InvitationCoordinator?
+    private let interfaceAddresses: @Sendable () -> [String]
     nonisolated let handshakeTimeout: Duration
     /// How long a handshaken connection has to send its first valid hello (unknown and paired devices alike). Once a
     /// pairing is pending the pairing timeout bounds it instead.
@@ -48,7 +53,8 @@ actor RemoteService {
         limiter: ConnectionLimiter = ConnectionLimiter(), pairingTimeout: Duration = .seconds(120),
         handshakeTimeout: Duration = .seconds(10), helloTimeout: Duration = .seconds(15),
         approvedHelloGrace: Duration = .seconds(15), clock: any Clock<Duration> = ContinuousClock(),
-        startupFailure: String? = nil
+        startupFailure: String? = nil, invitationOnly: Bool = false, hostName: String = ProcessInfo.processInfo.hostName,
+        invitationLifetime: Duration = .seconds(300), interfaceAddresses: @escaping @Sendable () -> [String] = { [] }
     ) {
         self.enabled = enabled
         self.startupFailure = startupFailure
@@ -60,10 +66,18 @@ actor RemoteService {
         self.helloTimeout = helloTimeout
         self.approvedHelloGrace = approvedHelloGrace
         self.clock = clock
+        self.invitationOnly = invitationOnly
+        self.interfaceAddresses = interfaceAddresses
         // Pairing notices carry no state: they go to clients as notices (DaemonServer keeps them from remote ones).
         pairing = PairingCoordinator(
             timeout: pairingTimeout, notify: { await state.publishNotice($0) }, deviceStore: devices, clock: clock
         )
+        invitations = hostKey.map { key in
+            InvitationCoordinator(
+                hostKey: key.publicKey.rawRepresentation, hostName: hostName, lifetime: invitationLifetime,
+                notify: { await state.publishNotice($0) }, deviceStore: devices, clock: clock
+            )
+        }
     }
 
     nonisolated func onDisconnect(_ disconnect: @escaping @Sendable (String) -> Void) {
@@ -95,6 +109,16 @@ actor RemoteService {
                 return .accepted
             case .remoteStatus:
                 return .remoteStatus(await status())
+            case .invitationCreate:
+                if let reason = unavailableReason() { throw ProtocolError(code: .remoteUnavailable, message: reason) }
+                guard let invitations else { throw ProtocolError(code: .remoteUnavailable, message: "Remote access isn't running.") }
+                let urls = InvitationURLs.build(listening: listening, interfaces: interfaceAddresses())
+                guard !urls.isEmpty else { throw ProtocolError(code: .remoteUnavailable, message: "No address to put in an invitation.") }
+                return .invitation(try await invitations.create(urls: urls))
+            case .invitationCancel(let id):
+                guard let invitations else { throw ProtocolError(code: .notFound, message: "No such invitation.") }
+                try await invitations.cancel(id: id)
+                return .accepted
             default:
                 return nil
             }
@@ -109,7 +133,8 @@ actor RemoteService {
     func status() async -> RemoteStatus {
         RemoteStatus(
             enabled: enabled, listening: listening, failure: startupFailure ?? listenerFailure,
-            connections: await limiter.adoptedCount, pendingPairing: await pairing.pending
+            connections: await limiter.adoptedCount, pendingPairing: await pairing.pending,
+            invitation: await invitations?.open, invitationOnly: invitationOnly
         )
     }
 
@@ -125,9 +150,26 @@ actor RemoteService {
     /// Ends the pending pairing (its device is told it expired) and refuses new ones.
     func shutdown() async {
         await pairing.shutdown()
+        await invitations?.shutdown()
     }
 
-    private func publishDevices() async {
+    /// The listener stopped: an invitation (it names addresses) can no longer be redeemed.
+    func listenerStopped() async {
+        await invitations?.cancelOpen()
+    }
+
+    /// Why an invitation can't be made now, or nil.
+    private func unavailableReason() -> String? {
+        if !enabled { return "Remote access is off." }
+        if let startupFailure { return "Remote access isn't running: \(startupFailure)" }
+        if hostKey == nil { return "Remote access isn't running." }
+        if listening.isEmpty {
+            return listenerFailure.map { "No remote address is listening: \($0)" } ?? "No remote address is listening."
+        }
+        return nil
+    }
+
+    func publishDevices() async {
         let (list, revision) = await devices.listing()
         await state.setDevices(list, revision: revision)
     }

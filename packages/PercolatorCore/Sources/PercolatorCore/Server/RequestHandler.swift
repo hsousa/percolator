@@ -132,9 +132,9 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.setSessionAccount(params))
             case .projectSetDefaultAccount(let params):
                 return .project(try await manager.setProjectDefaultAccount(params))
-            case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus:
+            case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus, .invitationCreate, .invitationCancel:
                 if let remote, let response = await remote.handle(request) { return response }
-                if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0)) }
+                if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)) }
                 return .failure(ProtocolError(code: .invalidRequest, message: "remote access is not available"))
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel:
                 guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// A device paired with this Mac for remote access. `id` is file-name safe ("d-" + 8 hex).
-public struct Device: Codable, Sendable, Equatable, Identifiable {
+public struct Device: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
     /// Base64 of the device's 32 raw Noise static public key bytes.
@@ -56,12 +56,17 @@ public struct RemoteStatus: Codable, Sendable, Equatable {
     public var connections: Int
     /// The single pending pairing request, if a device is waiting for approval.
     public var pendingPairing: PairingInfo?
+    /// The open invitation, if any; contains the secret, so local callers only.
+    public var invitation: Invitation?
+    public var invitationOnly: Bool?
 
-    public init(enabled: Bool, listening: [String], failure: String? = nil, connections: Int, pendingPairing: PairingInfo? = nil) {
+    public init(enabled: Bool, listening: [String], failure: String? = nil, connections: Int, pendingPairing: PairingInfo? = nil, invitation: Invitation? = nil, invitationOnly: Bool? = nil) {
         self.enabled = enabled
         self.listening = listening
         self.failure = failure
         self.connections = connections
         self.pendingPairing = pendingPairing
+        self.invitation = invitation
+        self.invitationOnly = invitationOnly
     }
 }

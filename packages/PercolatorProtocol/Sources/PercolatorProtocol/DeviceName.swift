@@ -3,16 +3,26 @@ import Foundation
 /// What a device calls itself (`Hello.deviceName`) is peer-controlled and shown in the host's pairing prompt, so it is
 /// cleaned before use: control characters (C0, C1) and bidi marks, embeddings, overrides and isolates (which could
 /// make the prompt read differently from what it says) are removed, then it is trimmed and cut to 100 characters.
-enum DeviceName {
-    static let maxLength = 100
-    static let fallback = "Device"
+public enum DeviceName {
+    public static let maxLength = 100
+    public static let fallback = "Device"
 
-    static func sanitized(_ raw: String) -> String {
+    public static func sanitized(_ raw: String) -> String {
+        let cut = cleaned(raw)
+        return cut.isEmpty ? fallback : cut
+    }
+
+    /// The stripping, trimming and cutting of `sanitized`, without the fallback: empty when nothing is left.
+    public static func cleaned(_ raw: String) -> String {
+        let trimmed = stripped(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.prefix(maxLength)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `raw` without control characters and bidi marks (not trimmed or cut).
+    static func stripped(_ raw: String) -> String {
         var scalars = String.UnicodeScalarView()
         scalars.append(contentsOf: raw.unicodeScalars.filter { !isStripped($0) })
-        let trimmed = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
-        let cut = String(trimmed.prefix(maxLength)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return cut.isEmpty ? fallback : cut
+        return String(scalars)
     }
 
     private static func isStripped(_ scalar: Unicode.Scalar) -> Bool {

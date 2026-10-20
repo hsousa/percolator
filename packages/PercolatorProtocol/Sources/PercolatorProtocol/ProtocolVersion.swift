@@ -13,6 +13,7 @@
 /// 14: `AgentSessionInfo.effort`
 /// 15: the remote Noise handshake carries the initiator's nonce commitment (`SHA256(n)` in message 1, `n` in message 3); a 13 peer fails the handshake
 /// 16: `RemoteStatus.pendingPairing`
+/// 17: `invitation.create`/`invitation.cancel`, the `invitation` result, the `invitation.result` event; `Invitation`, `InvitationProof`, `InvitationResult`, `Hello.invitation`, `RemoteStatus.invitation`/`invitationOnly`; error codes `invitationInvalid`, `invitationExpired`, `invitationUsed`, `remoteUnavailable`
 public enum ProtocolVersion {
-    public static let current = 16
+    public static let current = 17
 }

@@ -105,10 +105,22 @@ private func portIsFree(_ port: UInt16) async -> Bool {
         let port = try #require(await listener.boundPorts.first)
         #expect(port != 0)
         let status = await listener.status
-        #expect(status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0))
+        #expect(status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false))
         // `remote.status` answers the same.
         #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(status))
         await listener.stop()
+        await f.finish()
+    }
+
+    @Test func invitationCreateAfterStopIsUnavailable() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let listener = listener(f)
+        await listener.start()
+        #expect(await f.remote.handle(.invitationCreate) != nil)
+        await listener.stop()
+        guard case .failure(let error)? = await f.remote.handle(.invitationCreate) else { Issue.record("expected a failure"); return }
+        #expect(error.code == .remoteUnavailable)
+        #expect(await f.remote.invitations?.open == nil)
         await f.finish()
     }
 
@@ -155,7 +167,7 @@ private func portIsFree(_ port: UInt16) async -> Bool {
         blocker.stop()
         // Recovery: bound on the same port, failure cleared.
         #expect(await pollUntil { await listener.boundPorts == [taken] })
-        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(taken)"], failure: nil, connections: 0))
+        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(taken)"], failure: nil, connections: 0, invitationOnly: false))
         await listener.stop()
         await f.finish()
     }
@@ -262,12 +274,24 @@ private func portIsFree(_ port: UInt16) async -> Bool {
         await listener.stop()
         #expect(await peer.closes())
         #expect(await portIsFree(port))
-        #expect(await pollUntil { await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0) })
+        #expect(await pollUntil { await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false) })
         // Local connections are untouched.
         #expect(try await local.request(.deviceList) == .devices(await f.devices.all()))
         // Final: a later start binds nothing.
         await listener.start()
         #expect(await listener.boundPorts.isEmpty)
+        await f.finish()
+    }
+
+    @Test func stopCancelsTheOpenInvitation() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let listener = listener(f)
+        await listener.start()
+        let local = try await f.local()
+        let (invitation, _) = try await f.invite()
+        await listener.stop()
+        #expect(try await local.event() == .invitationResult(InvitationResult(id: invitation.id, outcome: .cancelled)))
+        #expect(await f.remote.status().invitation == nil)
         await f.finish()
     }
 
@@ -302,7 +326,7 @@ private func portIsFree(_ port: UInt16) async -> Bool {
         #expect(listener.liveTaskCount == 0)
         #expect(await portIsFree(port))
         #expect(await listener.boundPorts.isEmpty)
-        #expect(await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0))
+        #expect(await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false))
         await starting.value
         #expect(made.count == 1)
         await f.finish()

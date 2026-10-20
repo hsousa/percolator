@@ -42,6 +42,8 @@ public enum Request: Sendable, Equatable {
     case deviceList
     case deviceRevoke(id: String)
     case remoteStatus
+    case invitationCreate
+    case invitationCancel(id: String)
     case sub(Topic)
     case unsub(Topic)
 
@@ -88,6 +90,8 @@ public enum Request: Sendable, Equatable {
         case .deviceList: "device.list"
         case .deviceRevoke: "device.revoke"
         case .remoteStatus: "remote.status"
+        case .invitationCreate: "invitation.create"
+        case .invitationCancel: "invitation.cancel"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -131,9 +135,9 @@ public enum Request: Sendable, Equatable {
         case .accountLoginCancel(let params): try container.encode(params, forKey: key)
         case .sessionSetAccount(let params): try container.encode(params, forKey: key)
         case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
-        case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id): try container.encode(id, forKey: key)
+        case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id), .invitationCancel(let id): try container.encode(id, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
-        case .deviceList, .remoteStatus: break
+        case .deviceList, .remoteStatus, .invitationCreate: break
         }
     }
 
@@ -180,6 +184,8 @@ public enum Request: Sendable, Equatable {
         case "device.list": .deviceList
         case "device.revoke": .deviceRevoke(id: try container.decode(String.self, forKey: key))
         case "remote.status": .remoteStatus
+        case "invitation.create": .invitationCreate
+        case "invitation.cancel": .invitationCancel(id: try container.decode(String.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
@@ -208,6 +214,8 @@ public enum Response: Sendable, Equatable {
     case pairing(PairingInfo)
     case devices([Device])
     case remoteStatus(RemoteStatus)
+    /// `invitation.create`'s answer: the open invitation.
+    case invitation(Invitation)
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -262,6 +270,9 @@ public enum Response: Sendable, Equatable {
         case .remoteStatus(let value):
             try container.encode("remoteStatus", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .invitation(let value):
+            try container.encode("invitation", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -286,6 +297,7 @@ public enum Response: Sendable, Equatable {
         case "pairing": .pairing(try container.decode(PairingInfo.self, forKey: key))
         case "devices": .devices(try container.decode([Device].self, forKey: key))
         case "remoteStatus": .remoteStatus(try container.decode(RemoteStatus.self, forKey: key))
+        case "invitation": .invitation(try container.decode(Invitation.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }
     }
@@ -306,6 +318,8 @@ public enum Event: Sendable, Equatable {
     case pairingResult(PairingResult)
     /// The full paired-device list, sent whenever it changes.
     case devicesUpdated([Device])
+    /// An invitation ended (see `InvitationResult`). Carries no state.
+    case invitationResult(InvitationResult)
 
     public var name: String {
         switch self {
@@ -317,6 +331,7 @@ public enum Event: Sendable, Equatable {
         case .pairingRequested: "pairing.requested"
         case .pairingResult: "pairing.result"
         case .devicesUpdated: "devices"
+        case .invitationResult: "invitation.result"
         }
     }
 
@@ -330,6 +345,7 @@ public enum Event: Sendable, Equatable {
         case .pairingRequested(let info): try container.encode(info, forKey: key)
         case .pairingResult(let result): try container.encode(result, forKey: key)
         case .devicesUpdated(let devices): try container.encode(devices, forKey: key)
+        case .invitationResult(let result): try container.encode(result, forKey: key)
         }
     }
 
@@ -343,6 +359,7 @@ public enum Event: Sendable, Equatable {
         case "pairing.requested": .pairingRequested(try container.decode(PairingInfo.self, forKey: key))
         case "pairing.result": .pairingResult(try container.decode(PairingResult.self, forKey: key))
         case "devices": .devicesUpdated(try container.decode([Device].self, forKey: key))
+        case "invitation.result": .invitationResult(try container.decode(InvitationResult.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

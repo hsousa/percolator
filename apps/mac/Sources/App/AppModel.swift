@@ -50,6 +50,11 @@ final class AppModel {
     @ObservationIgnored var bringForward: (@MainActor () -> Void)?
     /// nil under `-SkipDaemonRegistration`.
     let launcher: DaemonLauncher?
+    /// Each window's state copy, restored from after a force-kill (`WindowStateStore`).
+    let windows: WindowStateStore
+    /// The app is quitting: a window disappearing then was not closed by the person, so its state copy stays.
+    private(set) var isTerminating = false
+    @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
     var launchState: DaemonLauncher.State? { launcher?.state }
 
     /// `service`, `connector` and `hosts` default to the real LaunchAgent, the daemon's socket and the hosts in
@@ -63,6 +68,7 @@ final class AppModel {
         self.options = options
         let launcher = options.registersDaemon ? (service.map { DaemonLauncher(service: $0) } ?? DaemonLauncher()) : nil
         self.launcher = launcher
+        windows = WindowStateStore(file: Self.windowsFile(options: options))
         self.hosts = hosts ?? Self.makeHosts(
             options: options,
             local: connector ?? SocketConnector(socket: PercolatorHome.socket()),
@@ -85,6 +91,9 @@ final class AppModel {
         reconcileScopes()
         followHosts()
         followPairing()
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.isTerminating = true } }
     }
 
     /// Set once `start()` has registered and connected; every window asks, only the first one acts.
@@ -127,6 +136,11 @@ final class AppModel {
         return FileManager.default.temporaryDirectory
             .appending(path: "percolator-unit-\(UUID().uuidString)", directoryHint: .isDirectory)
             .appending(path: "hosts.json")
+    }
+
+    /// `<home>/windows.json`; a hosted unit-test run gets a fresh temporary path, like `registryFile`.
+    static func windowsFile(options: LaunchOptions, home: URL = PercolatorHome.root()) -> URL {
+        registryFile(options: options, home: home).deletingLastPathComponent().appending(path: "windows.json")
     }
 
     /// The scope of `ref`'s host: This Mac for nil or `.local`, nil for a host that isn't known (any more). A pure

@@ -1,3 +1,4 @@
+import Darwin
 import PercolatorProtocol
 import XCTest
 
@@ -8,8 +9,8 @@ final class RestoreUITests: PercolatorUITestCase {
     // OS-side state: validate after a logout or reboot, and if they pass, close #108 as environmental.
 
     /// Quits with Cmd-Q rather than `terminate()`: a window's `@SceneStorage` is written when the app quits normally,
-    /// so a force-killed app restores nothing. The app registers `NSQuitAlwaysKeepsWindows` itself, so these cover the
-    /// macOS default ("Close windows when quitting an app" on). Restoring after a force kill is out of scope (tracked as a follow-up).
+    /// so a force-killed app restores nothing from it (see the force-kill tests below). The app registers
+    /// `NSQuitAlwaysKeepsWindows` itself, so these cover the macOS default ("Close windows when quitting an app" on).
     @MainActor private func quitGracefully() {
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 20))
@@ -40,6 +41,66 @@ final class RestoreUITests: PercolatorUITestCase {
         waitForWindowTitle("feature")
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10), "open tabs come back from the daemon's layout")
         XCTAssertTrue(element("tab-diff").isSelected, "tab selection comes back from the window's state")
+    }
+
+    /// SIGKILL: no quit, so `@SceneStorage` is never flushed; the window restores from `<home>/windows.json`.
+    @MainActor private func forceKill() throws {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.butitworks.percolator.debug")
+        let pid = try XCTUnwrap(running.first?.processIdentifier)
+        XCTAssertEqual(kill(pid, SIGKILL), 0)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 20))
+    }
+
+    /// Waits until the app's copy of the window state (`windows.json`) mentions `needles`.
+    private func waitForWindowCopy(containing needles: [String]) async throws {
+        let file = daemon.home.appending(path: "windows.json")
+        for _ in 0..<100 {
+            if let text = try? String(contentsOf: file, encoding: .utf8), needles.allSatisfy(text.contains) { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("windows.json never mentioned \(needles)")
+    }
+
+    @MainActor func testRelaunchAfterAForceKillRestoresTheSelectedSessionAndItsTabs() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        launchApp()
+        XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
+        element("session-row-feature").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        app.typeKey("d", modifierFlags: .command)
+        XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
+        element("tab-diff").click()
+        try await waitForWindowCopy(containing: ["feature", "diff"])
+
+        try forceKill()
+        launchApp()
+
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 20), "a session is selected again")
+        waitForWindowTitle("feature")
+        XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("tab-diff").isSelected, "tab selection comes back from the app's copy")
+    }
+
+    @MainActor func testRelaunchAfterAForceKillForgetsAClosedWindow() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        launchApp()
+        XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
+        element("session-row-feature").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        try await waitForWindowCopy(containing: ["feature"])
+
+        // Closing the only window (⌘W) leaves the app running with no window state worth restoring.
+        app.typeKey("w", modifierFlags: .command)
+        let file = daemon.home.appending(path: "windows.json")
+        for _ in 0..<100 {
+            if let text = try? String(contentsOf: file, encoding: .utf8), !text.contains("feature") { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try forceKill()
+        launchApp()
+
+        XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
+        XCTAssertFalse(element("workspace").exists, "the closed window's selection is not restored")
     }
 
     @MainActor func testRelaunchAfterTheDaemonWasKilledBringsEverythingBack() async throws {

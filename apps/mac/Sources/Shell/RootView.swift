@@ -6,6 +6,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var app
     @SceneStorage("windowState") private var storedState = ""
+    @SceneStorage("windowID") private var storedWindowID = ""
     @State private var scene = SceneModel()
 
     /// The scope of the host this window shows (This Mac unless the window selected a known remote).
@@ -47,7 +48,12 @@ struct RootView: View {
         .task {
             // A restored host that was removed meanwhile falls back to This Mac; then the sessions of the host shown
             // (only once that host is connected: until then its sessions are unknown).
-            scene.restore(from: storedState, knownHosts: app.knownHostRefs) { ref in
+            // A window with no `@SceneStorage` (the app was force-killed) restores from `WindowStateStore`'s copy.
+            let resolved = scene.windowID.map { WindowStateStore.Resolved(id: $0, state: storedState) }
+                ?? app.windows.resolve(storedID: storedWindowID, storedState: storedState)
+            scene.windowID = resolved.id
+            storedWindowID = resolved.id.uuidString
+            scene.restore(from: resolved.state, knownHosts: app.knownHostRefs) { ref in
                 guard let store = app.scope(for: ref)?.store, case .connected = store.connection else { return nil }
                 return store.sessions
             }
@@ -153,7 +159,10 @@ private struct SceneSideEffects: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: scene.encoded) { _, encoded in storedState = encoded }
+            .onChange(of: scene.encoded) { _, encoded in
+                storedState = encoded
+                if let id = scene.windowID { app.windows.save(encoded, for: id) }
+            }
             // A removed selected host falls back to This Mac (nothing selected).
             .onChange(of: app.knownHostRefs) { _, known in scene.reconcile(withHosts: known) }
             // Keyed on the store too: switching between two connected hosts reconciles the new host's sessions and
@@ -184,6 +193,7 @@ private struct SceneSideEffects: View {
                 app.pairingWindowChanged(scene.id, active: report.active, canPresent: report.canPresent)
             }
             .onDisappear {
+                if !app.isTerminating, let id = scene.windowID { app.windows.remove(id) }
                 app.setViewing(scene.id, nil)
                 app.pairingWindowClosed(scene.id)
             }

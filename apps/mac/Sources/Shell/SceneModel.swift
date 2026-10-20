@@ -9,6 +9,8 @@ import PercolatorUI
 final class SceneModel {
     /// This window's identity for `AppModel.setViewing`.
     let id = UUID()
+    /// What `WindowStateStore` and `@SceneStorage` know this window by; survives a relaunch (`id` does not).
+    var windowID: UUID?
     var state = ClientSceneState()
     var errorMessage: String?
     /// A hand-off was refused because the agent is working: asks whether to interrupt it.

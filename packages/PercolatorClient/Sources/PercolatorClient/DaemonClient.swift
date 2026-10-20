@@ -89,6 +89,15 @@ public actor DaemonClient {
     private var gateBusy: Set<TerminalID> = []
     private var gateWaiters: [TerminalID: [CheckedContinuation<Void, Never>]] = [:]
     public nonisolated let events: AsyncStream<SequencedEvent>
+    /// Events received before the first welcome, held for `nextPreludeEvent()` (clients made by `open` only; nil
+    /// otherwise and once a welcome arrives). A pending remote pairing's `pairing.result` (seq 0) arrives here, so
+    /// whoever reads `events` never sees it.
+    private var prelude: Prelude?
+    private struct Prelude {
+        var held: [SequencedEvent] = []
+        var waiter: (id: UInt64, continuation: CheckedContinuation<SequencedEvent, any Error>)?
+        var nextWaiterID: UInt64 = 0
+    }
 
     /// Events that may queue unread before the client gives up and closes.
     public static let defaultEventCapacity = 4096
@@ -106,6 +115,9 @@ public actor DaemonClient {
     /// Bytes held for a terminal subscribe whose response hasn't arrived yet, before the stream is ended.
     public static let defaultHeldByteCapacity = 8 * 1024 * 1024
 
+    /// Events held before the welcome (`open`) before the client gives up and closes: a pending peer gets one.
+    public static let preludeCapacity = 16
+
     init(
         connection: any FrameTransport,
         eventCapacity: Int = DaemonClient.defaultEventCapacity,
@@ -113,6 +125,7 @@ public actor DaemonClient {
         inputByteCapacity: Int = DaemonClient.defaultInputByteCapacity,
         heldFrameCapacity: Int = DaemonClient.defaultHeldFrameCapacity,
         heldByteCapacity: Int = DaemonClient.defaultHeldByteCapacity,
+        holdsPrelude: Bool = false,
         inputSender: (@Sendable (Frame) async throws -> Void)? = nil
     ) {
         precondition(eventCapacity > 0, "eventCapacity must be positive")
@@ -129,6 +142,7 @@ public actor DaemonClient {
         let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self, bufferingPolicy: .bufferingOldest(eventCapacity))
         self.events = stream
         self.eventsContinuation = continuation
+        self.prelude = holdsPrelude ? Prelude() : nil
     }
 
     public static func connect(socketPath: URL, clientKind: ClientKind, eventCapacity: Int = defaultEventCapacity) async throws -> (client: DaemonClient, welcome: Welcome) {
@@ -155,6 +169,70 @@ public actor DaemonClient {
             await client.close()
             throw error
         }
+    }
+
+    /// Starts reading an already started transport without saying hello, for a caller that runs the hello itself
+    /// (`request(.hello(…))`): events that arrive before the first welcome are held for `nextPreludeEvent()` and any
+    /// left unread are dropped at the welcome; from the welcome on, events go to `events` as usual.
+    public static func open(transport connection: any FrameTransport, eventCapacity: Int = defaultEventCapacity) async -> DaemonClient {
+        precondition(eventCapacity > 0, "eventCapacity must be positive")
+        let client = DaemonClient(connection: connection, eventCapacity: eventCapacity, holdsPrelude: true)
+        await client.startReading()
+        return client
+    }
+
+    /// The next event received before the first welcome (see `open`). Throws `connectionClosed` once the client is
+    /// closed and nothing is held, `unexpectedResponse` once a welcome arrived (or for a client made by `connect`), and
+    /// `CancellationError` when the caller is cancelled (the client stays open). One waiter at a time: a new wait
+    /// replaces the current one, which throws `CancellationError` (a timed-out wait whose cancellation hasn't landed
+    /// yet is the usual case). A cancellation only ever ends the wait it belongs to.
+    public func nextPreludeEvent() async throws -> SequencedEvent {
+        // Held events are handed out even after a close: a denial arrives just before the host hangs up.
+        if var prelude, !prelude.held.isEmpty {
+            let event = prelude.held.removeFirst()
+            self.prelude = prelude
+            return event
+        }
+        guard !closed else { throw ClientError.connectionClosed }
+        guard var prelude else { throw ClientError.unexpectedResponse }
+        let id = prelude.nextWaiterID
+        prelude.nextWaiterID += 1
+        self.prelude = prelude
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else if closed {
+                    continuation.resume(throwing: ClientError.connectionClosed)
+                } else if self.prelude == nil {
+                    continuation.resume(throwing: ClientError.unexpectedResponse)
+                } else {
+                    let replaced = self.prelude?.waiter
+                    self.prelude?.waiter = (id, continuation)
+                    replaced?.continuation.resume(throwing: CancellationError())
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelPreludeWait(id) }
+        }
+    }
+
+    /// Tests: a wait is registered.
+    var hasPreludeWaiter: Bool { prelude?.waiter != nil }
+
+    /// Runs in a task the cancellation handler starts, so it may land after a newer wait registered: the id keeps it
+    /// to its own wait.
+    private func cancelPreludeWait(_ id: UInt64) {
+        guard let waiter = prelude?.waiter, waiter.id == id else { return }
+        prelude?.waiter = nil
+        waiter.continuation.resume(throwing: CancellationError())
+    }
+
+    /// The first welcome ends the prelude: a waiter fails, unread events are dropped.
+    private func endPrelude() {
+        let waiter = prelude?.waiter
+        prelude = nil
+        waiter?.continuation.resume(throwing: ClientError.unexpectedResponse)
     }
 
     public func request(_ request: Request) async throws -> Response {
@@ -764,8 +842,23 @@ public actor DaemonClient {
     private func receive(_ envelope: Envelope) {
         switch envelope {
         case let .response(id, response):
+            // Before resuming the hello, so events right after the welcome already go to `events`.
+            if case .welcome = response, prelude != nil { endPrelude() }
             pending.removeValue(forKey: id)?.resume(returning: response)
         case let .event(event):
+            if var prelude {
+                if let waiter = prelude.waiter {
+                    prelude.waiter = nil
+                    self.prelude = prelude
+                    waiter.continuation.resume(returning: event)
+                } else if prelude.held.count < Self.preludeCapacity {
+                    prelude.held.append(event)
+                    self.prelude = prelude
+                } else {
+                    finishAll(with: ClientError.eventBufferOverflow)
+                }
+                return
+            }
             if case .dropped = eventsContinuation.yield(event) {
                 // The consumer fell behind; better to drop the connection and resync than show stale state.
                 finishAll(with: ClientError.eventBufferOverflow)
@@ -818,6 +911,9 @@ public actor DaemonClient {
             continuation.resume(throwing: error)
         }
         eventsContinuation.finish()
+        let preludeWaiter = prelude?.waiter
+        prelude?.waiter = nil
+        preludeWaiter?.continuation.resume(throwing: error)
         inputWaiter?.resume(returning: nil)
         inputWaiter = nil
         inputQueue.removeAll()

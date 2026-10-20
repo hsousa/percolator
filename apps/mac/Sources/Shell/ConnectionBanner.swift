@@ -60,6 +60,8 @@ struct ConnectionBanner: View {
         case .connected, .connecting: return nil
         case .reconnecting: return "Reconnecting to the daemon…"
         case .versionMismatch: return "Restarting the daemon: it is a different version."
+        // Only a remote host's store blocks (#158 words it); kept neutral for completeness.
+        case .blocked: return "Can't connect to the daemon."
         }
     }
 }

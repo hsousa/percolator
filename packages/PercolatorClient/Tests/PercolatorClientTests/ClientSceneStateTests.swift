@@ -79,4 +79,47 @@ import PercolatorProtocol
         state.selectedSession = Self.session.id
         #expect(state.reconciled(with: [Self.session]).selectedSession == Self.session.id)
     }
+
+    @Test func theSelectedHostRoundTripsAndAnOldStringStillDecodes() throws {
+        var state = ClientSceneState()
+        state.selectedHost = .remote("h-0a1b2c3d")
+        state.selectedSession = Self.session.id
+        let decoded = try #require(ClientSceneState(encoded: state.encoded()))
+        #expect(decoded == state)
+        #expect(state.encoded().contains(#""selectedHost":"remote:h-0a1b2c3d""#))
+        // Written before hosts existed: no selectedHost key, so This Mac.
+        let old = try #require(ClientSceneState(encoded: #"{"selectedSession":"\#(Self.session.id.description)","sidebarFilter":"x"}"#))
+        #expect(old.selectedHost == nil)
+        #expect(old.selectedSession == Self.session.id)
+        #expect(old.sidebarFilter == "x")
+        // A host in a form this version can't read falls back to This Mac and keeps the rest.
+        let odd = try #require(ClientSceneState(encoded: #"{"selectedHost":"cloud:x","sidebarFilter":"y"}"#))
+        #expect(odd.selectedHost == nil)
+        #expect(odd.sidebarFilter == "y")
+    }
+
+    @Test func aSelectedHostThatIsNoLongerKnownResetsToThisMac() {
+        var state = ClientSceneState()
+        state.selectedHost = .remote("h-0a1b2c3d")
+        state.selectedSession = Self.session.id
+        #expect(state.reconciled(withHosts: [.local, .remote("h-0a1b2c3d")]).selectedHost == .remote("h-0a1b2c3d"))
+        let reset = state.reconciled(withHosts: [.local, .remote("h-ffffffff")])
+        #expect(reset.selectedHost == nil)
+        // The session is reconciled against the newly selected host's sessions, not here.
+        #expect(reset.selectedSession == Self.session.id)
+        // Reconciling sessions keeps the host.
+        #expect(state.reconciled(with: [Self.session]).selectedHost == .remote("h-0a1b2c3d"))
+        #expect(ClientSceneState().reconciled(withHosts: []).selectedHost == nil)
+    }
+
+    @Test func thisMacHasOneForm() throws {
+        var state = ClientSceneState()
+        state.selectedHost = .local
+        #expect(state.selectedHost == nil)
+        #expect(state == ClientSceneState())
+        #expect(ClientSceneState(selectedHost: .local).selectedHost == nil)
+        let decoded = try #require(ClientSceneState(encoded: #"{"selectedHost":"local"}"#))
+        #expect(decoded.selectedHost == nil)
+        #expect(decoded == ClientSceneState())
+    }
 }

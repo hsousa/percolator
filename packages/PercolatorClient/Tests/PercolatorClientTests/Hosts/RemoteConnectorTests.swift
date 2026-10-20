@@ -1,0 +1,535 @@
+import CryptoKit
+import Foundation
+import Synchronization
+import Testing
+import PercolatorProtocol
+@testable import PercolatorClient
+
+/// Records what the connector reports and lets a test wait for a given status.
+private final class StatusLog: Sendable {
+    private let log = Mutex<[RemoteHostStatus]>([])
+    let stream: AsyncStream<RemoteHostStatus>
+    private let continuation: AsyncStream<RemoteHostStatus>.Continuation
+
+    init() { (stream, continuation) = AsyncStream.makeStream(of: RemoteHostStatus.self) }
+
+    var all: [RemoteHostStatus] { log.withLock { $0 } }
+    var callback: @Sendable (RemoteHostStatus) -> Void {
+        { [self] status in
+            log.withLock { $0.append(status) }
+            continuation.yield(status)
+        }
+    }
+
+    func waitFor(_ match: (RemoteHostStatus) -> Bool) async {
+        for await status in stream where match(status) { return }
+    }
+}
+
+/// A pin store the test controls: `reads` are returned in order (the last one repeats).
+private final class PinBox: Sendable {
+    private struct State {
+        var reads: [String?]
+        var written: [String] = []
+        var failure: (any Error)?
+    }
+    private let state: Mutex<State>
+
+    init(_ reads: [String?] = [nil], failure: (any Error)? = nil) {
+        state = Mutex(State(reads: reads, failure: failure))
+    }
+
+    var written: [String] { state.withLock { $0.written } }
+
+    func read() -> String? {
+        state.withLock { state in
+            if let written = state.written.last { return written }
+            return state.reads.count > 1 ? state.reads.removeFirst() : state.reads.first ?? nil
+        }
+    }
+
+    func write(_ key: String) throws {
+        try state.withLock { state in
+            if let failure = state.failure { throw failure }
+            state.written.append(key)
+        }
+    }
+}
+
+@Suite struct RemoteConnectorTests {
+    private static let url = URL(string: "wss://studio.example.com/percolator")!
+    private static let pairingID = "pair-1"
+
+    private static func info(expiresIn seconds: TimeInterval = 120) -> PairingInfo {
+        // Whole seconds: the wire's ISO 8601 dates drop fractions, and the tests compare what the connector reports.
+        PairingInfo(id: pairingID, code: "123456", deviceName: "Laptop", expiresAt: Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + seconds).rounded()))
+    }
+
+    private static func result(_ outcome: PairingOutcome) -> FakeRemoteDaemon.Action {
+        .event(SequencedEvent(seq: 0, event: .pairingResult(PairingResult(id: pairingID, outcome: outcome))))
+    }
+
+    private static func failure(_ code: ProtocolError.Code) -> FakeRemoteDaemon.Action {
+        .respond(.failure(ProtocolError(code: code, message: code.rawValue)))
+    }
+
+    private static func connector(
+        _ daemon: FakeRemoteDaemon, pins: PinBox = PinBox(), identity: DeviceIdentity = DeviceIdentity(secrets: InMemorySecretStore()),
+        headers: @escaping @Sendable () async throws -> [String: String] = { [:] },
+        handshakeTimeout: Duration = .seconds(10), responseTimeout: Duration = .seconds(10), pairingGrace: Duration = .seconds(10),
+        pairingTimeout: Duration = .seconds(120), status: StatusLog = StatusLog(),
+        onStatus: @escaping @Sendable (RemoteHostStatus) -> Void = { _ in }
+    ) -> RemoteConnector {
+        let log = status.callback
+        return RemoteConnector(
+            hostID: "h-00000001", url: url, identity: identity,
+            pinnedKey: { pins.read() }, pin: { try pins.write($0) }, headers: headers,
+            deviceName: "Laptop", clientKind: .test,
+            handshakeTimeout: handshakeTimeout, responseTimeout: responseTimeout, pairingGrace: pairingGrace, pairingTimeout: pairingTimeout,
+            dialer: daemon.dialer, status: { log($0); onStatus($0) }
+        )
+    }
+
+    /// The attempt task, for a status callback that cancels the attempt it is part of.
+    private final class AttemptBox: Sendable {
+        private let task = Mutex<Task<any DaemonLink, any Error>?>(nil)
+        func set(_ attempt: Task<any DaemonLink, any Error>) { task.withLock { $0 = attempt } }
+        func cancel() { task.withLock { $0 }?.cancel() }
+    }
+
+    /// Every connection the connector dialled has been closed from the client end.
+    private static func allClosed(_ daemon: FakeRemoteDaemon) -> Bool {
+        daemon.clientEnds.allSatisfy { $0.cancelCount > 0 }
+    }
+
+    // MARK: Host key
+
+    @Test(.timeLimit(.minutes(1)))
+    func firstConnectPinsTheHostKeyAndSecondConnectMatchesIt() async throws {
+        let daemon = FakeRemoteDaemon.welcoming()
+        let pins = PinBox()
+        let connector = Self.connector(daemon, pins: pins)
+        let first = try await connector.connect()
+        #expect(pins.written == [daemon.hostKeyBase64])
+        #expect(first.welcome == FakeRemoteDaemon.welcome())
+        await first.close()
+        let second = try await connector.connect()
+        #expect(pins.written == [daemon.hostKeyBase64], "an existing pin is never written again")
+        await second.close()
+        #expect(daemon.dials.count == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aChangedHostKeyFailsBeforeHelloAndClosesTheConnection() async throws {
+        let daemon = FakeRemoteDaemon.welcoming()
+        let pinned = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        let pins = PinBox([pinned])
+        let status = StatusLog()
+        await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: pinned, actual: daemon.hostKeyBase64)) {
+            _ = try await Self.connector(daemon, pins: pins, status: status).connect()
+        }
+        await daemon.settle()
+        #expect(daemon.hellos(0).isEmpty)
+        #expect(pins.written.isEmpty)
+        #expect(Self.allClosed(daemon))
+        #expect(status.all == [.connecting, .hostKeyChanged(expected: pinned, actual: daemon.hostKeyBase64)])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func hostKeyMismatchIsPermanentAndRetryableErrorsAreNot() {
+        // As `DaemonStore` sees them: an `any Error` from `connect()`.
+        let permanent: [any Error] = [RemoteTrustError.hostKeyMismatch(expected: "a", actual: "b"), RemoteTrustError.pairingDenied, RemoteTrustError.pairingExpired]
+        let retryable: [any Error] = [RemoteConnectError.pairingBusy, RemoteConnectError.notPaired,
+                                      RemoteConnectError.unexpectedResponse, RemoteConnectError.timedOut]
+        #expect(permanent.allSatisfy { $0 is any PermanentConnectError })
+        #expect(retryable.allSatisfy { !($0 is any PermanentConnectError) })
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func reTrustingThroughTheRegistryLetsTheNextConnectThrough() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-connector-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let registry = HostRegistry(file: directory.appending(path: "hosts.json"), secrets: secrets)
+        let host = try registry.add(name: "Studio", url: Self.url, headers: ["CF-Access-Client-Id": "abc"])
+        let identity = DeviceIdentity(secrets: secrets)
+        let original = FakeRemoteDaemon.welcoming()
+        let replaced = FakeRemoteDaemon.welcoming()
+
+        let first = RemoteConnector(host: host.id, registry: registry, identity: identity, deviceName: "Laptop", clientKind: .test, dialer: original.dialer)
+        try await first.connect().close()
+        #expect(registry.host(host.id)?.pinnedHostKey == original.hostKeyBase64)
+        #expect(original.dials.first?.headers == ["CF-Access-Client-Id": "abc"])
+        #expect(original.dials.first?.url == Self.url)
+
+        let moved = RemoteConnector(host: host.id, registry: registry, identity: identity, deviceName: "Laptop", clientKind: .test, dialer: replaced.dialer)
+        await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: original.hostKeyBase64, actual: replaced.hostKeyBase64)) {
+            _ = try await moved.connect()
+        }
+        #expect(registry.host(host.id)?.pinnedHostKey == original.hostKeyBase64, "a mismatch never re-pins")
+
+        try registry.trust(host.id, newKey: replaced.hostKeyBase64)
+        try await moved.connect().close()
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func aRemovedHostFailsWithoutDialling() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-connector-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let registry = HostRegistry(file: directory.appending(path: "hosts.json"), secrets: secrets)
+        let host = try registry.add(name: "Studio", url: Self.url)
+        let daemon = FakeRemoteDaemon.welcoming()
+        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, dialer: daemon.dialer)
+        try registry.remove(host.id)
+        await #expect(throws: HostRegistryError.unknownHost) { _ = try await connector.connect() }
+        #expect(daemon.dials.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aConcurrentPinOfTheSameKeyIsFine() async throws {
+        let daemon = FakeRemoteDaemon.welcoming()
+        // Unpinned when checked; by the time the pin is written someone else pinned the same key.
+        let pins = PinBox([nil, daemon.hostKeyBase64], failure: HostRegistryError.alreadyPinned)
+        try await Self.connector(daemon, pins: pins).connect().close()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aConcurrentPinOfAnotherKeyIsAMismatch() async throws {
+        let daemon = FakeRemoteDaemon.welcoming()
+        let other = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        let pins = PinBox([nil, other], failure: HostRegistryError.alreadyPinned)
+        await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: other, actual: daemon.hostKeyBase64)) {
+            _ = try await Self.connector(daemon, pins: pins).connect()
+        }
+        await daemon.settle()
+        #expect(daemon.hellos(0).isEmpty)
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPinThatCannotBeStoredFailsBeforeHello() async throws {
+        let daemon = FakeRemoteDaemon.welcoming()
+        let pins = PinBox([nil], failure: HostRegistryError.readOnly)
+        await #expect(throws: HostRegistryError.readOnly) { _ = try await Self.connector(daemon, pins: pins).connect() }
+        await daemon.settle()
+        #expect(daemon.hellos(0).isEmpty)
+        #expect(Self.allClosed(daemon))
+    }
+
+    // MARK: Hello
+
+    @Test(.timeLimit(.minutes(1)))
+    func aKnownDeviceIsWelcomedWithARemoteHello() async throws {
+        let daemon = FakeRemoteDaemon { _, _, _ in
+            [.respond(.welcome(FakeRemoteDaemon.welcome(seq: 4))), .event(SequencedEvent(seq: 5, event: .accountsUpdated([])))]
+        }
+        let secrets = InMemorySecretStore()
+        let identity = DeviceIdentity(secrets: secrets)
+        let status = StatusLog()
+        let link = try await Self.connector(daemon, identity: identity, status: status).connect()
+        #expect(link.welcome.seq == 4)
+        var events = link.events.makeAsyncIterator()
+        #expect(await events.next() == SequencedEvent(seq: 5, event: .accountsUpdated([])))
+        #expect(daemon.hellos(0) == [Hello(protocolVersion: ProtocolVersion.current, clientKind: .test, transport: "remote", deviceName: "Laptop")])
+        #expect(daemon.deviceKey(0) == (try await identity.privateKey()).publicKey.rawRepresentation, "the handshake uses the device key")
+        #expect(status.all == [.connecting, .connected])
+        await link.close()
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func headersFromTheProviderReachTheDialer() async throws {
+        let daemon = FakeRemoteDaemon.welcoming()
+        let headers = ["CF-Access-Client-Id": "id", "CF-Access-Client-Secret": "secret"]
+        try await Self.connector(daemon, headers: { headers }).connect().close()
+        #expect(daemon.dials.map(\.headers) == [headers])
+        #expect(daemon.dials.map(\.url) == [Self.url])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aHeaderProviderFailureFailsWithoutDialling() async throws {
+        let daemon = FakeRemoteDaemon.welcoming()
+        await #expect(throws: HostRegistryError.missingSecret) {
+            _ = try await Self.connector(daemon, headers: { throw HostRegistryError.missingSecret }).connect()
+        }
+        #expect(daemon.dials.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDialFailurePassesThrough() async throws {
+        let status = StatusLog()
+        let connector = RemoteConnector(
+            hostID: "h-00000001", url: Self.url, identity: DeviceIdentity(secrets: InMemorySecretStore()),
+            pinnedKey: { nil }, pin: { _ in }, deviceName: "Laptop", clientKind: .test,
+            dialer: { _, _ in throw URLError(.cannotConnectToHost) }, status: status.callback
+        )
+        await #expect(throws: URLError.self) { _ = try await connector.connect() }
+        #expect(status.all == [.connecting])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSilentHandshakeTimesOutAndCloses() async throws {
+        let daemon = FakeRemoteDaemon(handshakes: false) { _, _, _ in [] }
+        await #expect(throws: SecureTransportError.handshakeTimeout) {
+            _ = try await Self.connector(daemon, handshakeTimeout: .milliseconds(200)).connect()
+        }
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnansweredHelloTimesOutAndCloses() async throws {
+        let daemon = FakeRemoteDaemon { _, _, _ in [] }
+        await #expect(throws: RemoteConnectError.timedOut) {
+            _ = try await Self.connector(daemon, responseTimeout: .milliseconds(200)).connect()
+        }
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func versionMismatchPassesThroughAsTheProtocolError() async throws {
+        let daemon = FakeRemoteDaemon { _, _, _ in [Self.failure(.versionMismatch)] }
+        let status = StatusLog()
+        await #expect(throws: ProtocolError(code: .versionMismatch, message: "versionMismatch")) {
+            _ = try await Self.connector(daemon, status: status).connect()
+        }
+        #expect(status.all == [.connecting, .versionMismatch])
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func pairingBusyAndNotPairedMapToTypedErrors() async throws {
+        for (code, expected) in [(ProtocolError.Code.pairingBusy, RemoteConnectError.pairingBusy), (.notPaired, .notPaired)] {
+            let daemon = FakeRemoteDaemon { _, _, _ in [Self.failure(code), .close] }
+            await #expect(throws: expected) { _ = try await Self.connector(daemon).connect() }
+            #expect(Self.allClosed(daemon))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func otherFailuresPassThrough() async throws {
+        let daemon = FakeRemoteDaemon { _, _, _ in [Self.failure(.internalError)] }
+        await #expect(throws: ProtocolError(code: .internalError, message: "internalError")) {
+            _ = try await Self.connector(daemon).connect()
+        }
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnexpectedAnswerToHelloFails() async throws {
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.accepted)] }
+        await #expect(throws: RemoteConnectError.unexpectedResponse) { _ = try await Self.connector(daemon).connect() }
+        #expect(Self.allClosed(daemon))
+    }
+
+    // MARK: Pairing
+
+    @Test(.timeLimit(.minutes(1)))
+    func approvedPairingSaysHelloAgainAndTheResultNeverReachesTheLink() async throws {
+        let info = Self.info()
+        let daemon = FakeRemoteDaemon { _, hello, _ in
+            hello == 0
+                ? [.respond(.pairing(info)), Self.result(.approved)]
+                : [.respond(.welcome(FakeRemoteDaemon.welcome(seq: 7))), .event(SequencedEvent(seq: 8, event: .accountsUpdated([])))]
+        }
+        let status = StatusLog()
+        let link = try await Self.connector(daemon, status: status).connect()
+        #expect(status.all == [.connecting, .awaitingPairing(info), .connected])
+        #expect(daemon.dials.count == 1, "pairing completes on the same connection")
+        #expect(daemon.hellos(0).count == 2)
+        #expect(daemon.hellos(0).allSatisfy { $0.transport == "remote" && $0.deviceName == "Laptop" })
+        var events = link.events.makeAsyncIterator()
+        #expect(await events.next()?.seq == 8, "the seq-0 pairing result is consumed by the connector")
+        await link.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func deniedPairingIsPermanent() async throws {
+        let info = Self.info()
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(info)), Self.result(.denied), .close] }
+        let status = StatusLog()
+        await #expect(throws: RemoteTrustError.pairingDenied) { _ = try await Self.connector(daemon, status: status).connect() }
+        #expect(status.all == [.connecting, .awaitingPairing(info), .pairingDenied])
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["12345", "1234567", "12345a", "12 456", "١٢٣٤٥٦", ""])
+    func aPairingCodeThatIsNotSixASCIIDigitsIsRefused(code: String) async throws {
+        var odd = Self.info()
+        odd.code = code
+        let info = odd
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(info))] }
+        let status = StatusLog()
+        await #expect(throws: RemoteConnectError.unexpectedResponse) { _ = try await Self.connector(daemon, status: status).connect() }
+        // Never shown to the person.
+        #expect(!status.all.contains { if case .awaitingPairing = $0 { true } else { false } })
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func expiredPairingIsPermanent() async throws {
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(Self.info())), Self.result(.expired), .close] }
+        let status = StatusLog()
+        await #expect(throws: RemoteTrustError.pairingExpired) { _ = try await Self.connector(daemon, status: status).connect() }
+        #expect(status.all.last == .pairingExpired)
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPairingThatOutlivesItsExpiryTimesOut() async throws {
+        // Already expired by the host's clock, and the host never says so: the grace bounds the wait.
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(Self.info(expiresIn: -1)))] }
+        let status = StatusLog()
+        await #expect(throws: RemoteTrustError.pairingExpired) {
+            _ = try await Self.connector(daemon, pairingGrace: .milliseconds(200), status: status).connect()
+        }
+        #expect(status.all.last == .pairingExpired)
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aResultForAnotherPairingIsIgnored() async throws {
+        let info = Self.info()
+        let daemon = FakeRemoteDaemon { _, hello, _ in
+            hello == 0
+                ? [.respond(.pairing(info)), .event(SequencedEvent(seq: 0, event: .pairingResult(PairingResult(id: "other", outcome: .denied)))), Self.result(.approved)]
+                : [.respond(.welcome(FakeRemoteDaemon.welcome()))]
+        }
+        try await Self.connector(daemon).connect().close()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func approvedButAskedToPairAgainFails() async throws {
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(Self.info())), Self.result(.approved)] }
+        let status = StatusLog()
+        await #expect(throws: RemoteConnectError.unexpectedResponse) { _ = try await Self.connector(daemon, status: status).connect() }
+        #expect(daemon.hellos(0).count == 2)
+        #expect(Self.allClosed(daemon))
+        #expect(status.all.last == .connecting, "the pairing code is no longer shown")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func approvedButClosedBeforeTheSecondHelloFails() async throws {
+        let daemon = FakeRemoteDaemon { _, hello, _ in
+            hello == 0 ? [.respond(.pairing(Self.info())), Self.result(.approved)] : [.close]
+        }
+        let status = StatusLog()
+        await #expect(throws: ClientError.connectionClosed) { _ = try await Self.connector(daemon, status: status).connect() }
+        #expect(Self.allClosed(daemon))
+        #expect(status.all.last == .connecting)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func approvedButTheSecondHelloIsNeverAnsweredTimesOut() async throws {
+        let daemon = FakeRemoteDaemon { _, hello, _ in
+            hello == 0 ? [.respond(.pairing(Self.info())), Self.result(.approved)] : []
+        }
+        let status = StatusLog()
+        await #expect(throws: RemoteConnectError.timedOut) {
+            _ = try await Self.connector(daemon, responseTimeout: .milliseconds(200), status: status).connect()
+        }
+        #expect(daemon.hellos(0).count == 2)
+        #expect(Self.allClosed(daemon))
+        #expect(status.all.last == .connecting)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theConnectionClosingWhilePendingFails() async throws {
+        let info = Self.info()
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(info)), .close] }
+        let status = StatusLog()
+        await #expect(throws: ClientError.connectionClosed) { _ = try await Self.connector(daemon, status: status).connect() }
+        #expect(Self.allClosed(daemon))
+        #expect(status.all == [.connecting, .awaitingPairing(info), .connecting])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFarFutureExpiryNeverExtendsThePairingTimeout() async throws {
+        // The host's expiry is not trusted to lengthen the wait: the client's own pairing timeout bounds it.
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(Self.info(expiresIn: 365 * 24 * 3600)))] }
+        let status = StatusLog()
+        await #expect(throws: RemoteTrustError.pairingExpired) {
+            _ = try await Self.connector(daemon, pairingGrace: .milliseconds(100), pairingTimeout: .milliseconds(100), status: status).connect()
+        }
+        #expect(status.all.last == .pairingExpired)
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingAsTheHostKeyMismatchIsReportedStillThrowsTheMismatch() async throws {
+        let daemon = FakeRemoteDaemon.welcoming()
+        let pinned = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        let box = AttemptBox()
+        let connector = Self.connector(daemon, pins: PinBox([pinned]), onStatus: { status in
+            if case .hostKeyChanged = status { box.cancel() }
+        })
+        let (start, starter) = AsyncStream.makeStream(of: Void.self)
+        let attempt = Task<any DaemonLink, any Error> {
+            for await _ in start { break }
+            return try await connector.connect()
+        }
+        box.set(attempt)
+        starter.yield()
+        await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: pinned, actual: daemon.hostKeyBase64)) {
+            _ = try await attempt.value
+        }
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingOnceConnectedNeverReturnsADeadLink() async throws {
+        let daemon = FakeRemoteDaemon.welcoming()
+        let box = AttemptBox()
+        let connector = Self.connector(daemon, onStatus: { status in
+            if status == .connected { box.cancel() }
+        })
+        let (start, starter) = AsyncStream.makeStream(of: Void.self)
+        let attempt = Task<any DaemonLink, any Error> {
+            for await _ in start { break }
+            return try await connector.connect()
+        }
+        box.set(attempt)
+        starter.yield()
+        let link = try #require(try await attempt.value as? DaemonClientLink)
+        #expect(await !link.client.isClosed)
+        #expect(daemon.clientEnds.allSatisfy { $0.cancelCount == 0 })
+        await link.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingWhilePairingClosesTheConnection() async throws {
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(Self.info()))] }
+        let status = StatusLog()
+        let connector = Self.connector(daemon, status: status)
+        let attempt = Task { try await connector.connect() }
+        await status.waitFor { if case .awaitingPairing = $0 { true } else { false } }
+        attempt.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await attempt.value }
+        await daemon.settle()
+        #expect(Self.allClosed(daemon))
+        #expect(status.all.last == .connecting, "the pairing code is no longer shown")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingBeforeTheDialReturnsClosesWhatItReturns() async throws {
+        let (clientEnd, serverEnd) = LoopbackTransport.pair()
+        defer { serverEnd.cancel() }
+        let dialing = AsyncStream.makeStream(of: Void.self)
+        let connector = RemoteConnector(
+            hostID: "h-00000001", url: Self.url, identity: DeviceIdentity(secrets: InMemorySecretStore()),
+            pinnedKey: { nil }, pin: { _ in }, deviceName: "Laptop", clientKind: .test,
+            dialer: { _, _ in
+                dialing.continuation.yield()
+                // A dial that ignores cancellation and still hands back a transport.
+                try? await Task.sleep(for: .milliseconds(200))
+                return clientEnd
+            }
+        )
+        let attempt = Task { try await connector.connect() }
+        var iterator = dialing.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        attempt.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await attempt.value }
+        #expect(clientEnd.cancelCount > 0)
+    }
+}

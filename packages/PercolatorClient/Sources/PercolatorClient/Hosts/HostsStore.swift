@@ -1,0 +1,396 @@
+import Foundation
+import Observation
+import PercolatorProtocol
+
+public enum HostsStoreError: Error, Equatable {
+    /// `retrust` on a host whose key didn't change: there is nothing to accept.
+    case noChangedHostKey
+}
+
+/// Sessions on a host that want the person: the data behind the host popover's badges.
+public struct HostActivity: Equatable, Sendable {
+    /// Live sessions waiting on the person (`SidebarModel`'s `.waiting` badge).
+    public var waiting: Int
+    /// Live sessions whose last turn finished unseen (`SidebarModel`'s `.unread` badge).
+    public var unread: Int
+
+    public init(waiting: Int = 0, unread: Int = 0) {
+        self.waiting = waiting
+        self.unread = unread
+    }
+
+    static func + (lhs: HostActivity, rhs: HostActivity) -> HostActivity {
+        HostActivity(waiting: lhs.waiting + rhs.waiting, unread: lhs.unread + rhs.unread)
+    }
+}
+
+/// One host as the app sees it: its `DaemonStore` (the only mirror of that daemon's state) and, for a remote host,
+/// where its connection attempt stands (reported by its `RemoteConnector`).
+///
+/// Lifecycle changes (start, stop, reconnect, a new connector, close) run one at a time, in call order, on one chain:
+/// none of them sees another half done. `close()` takes effect at once for the ones still queued or in flight.
+@MainActor @Observable
+public final class HostConnection {
+    public typealias StatusSink = @Sendable (RemoteHostStatus) -> Void
+
+    public let ref: HostRef
+    public private(set) var name: String
+    /// The registry's entry; nil for This Mac.
+    public private(set) var remote: RemoteHost?
+    /// Replaced (stopped, then a new one) only when the host's URL changes.
+    public private(set) var store: DaemonStore
+    /// The current connector's last report, in order. Meaningless for This Mac (it has no connector status).
+    private var reported: RemoteHostStatus = .connecting
+    /// Reports received so far, including dropped ones from replaced connectors (lets tests wait for one).
+    private(set) var handledReports = 0
+
+    @ObservationIgnored private let makeStore: @MainActor (any DaemonConnecting) -> DaemonStore
+    @ObservationIgnored private let lookUp: @MainActor () -> RemoteHost?
+    /// A connector for the host's current registry entry (nil once it's gone), reporting to the given sink.
+    @ObservationIgnored private let makeReplacement: @MainActor (@escaping StatusSink) -> (any DaemonConnecting)?
+    /// Reports tagged with their connector's generation.
+    @ObservationIgnored private let statusContinuation: AsyncStream<(Int, RemoteHostStatus)>.Continuation
+    @ObservationIgnored private var statusTask: Task<Void, Never>?
+    /// The current store's connector; a report from an older one is dropped.
+    @ObservationIgnored private var generation = 0
+    /// Bumped by each requested replacement: only the latest one makes a connector.
+    @ObservationIgnored private var latestReplacement = 0
+    @ObservationIgnored private var tail: Task<Void, Never>?
+    /// The store this host belongs to (for checks across hosts).
+    @ObservationIgnored weak var owner: HostsStore?
+    /// Started (and not stopped since): a replaced store starts too.
+    @ObservationIgnored private var wanted = false
+    @ObservationIgnored private var closed = false
+
+    /// - Parameters:
+    ///   - lookUp: the host's current registry entry (pins land there behind the connection's back).
+    ///   - connector: makes the first connector, given the sink its status reports go to.
+    ///   - replacement: makes a connector after the URL changed, from the current registry entry.
+    init(
+        ref: HostRef, name: String, remote: RemoteHost?, lookUp: @escaping @MainActor () -> RemoteHost?,
+        makeStore: @escaping @MainActor (any DaemonConnecting) -> DaemonStore,
+        connector: @MainActor (_ statusSink: @escaping StatusSink) -> any DaemonConnecting,
+        replacement: @escaping @MainActor (_ statusSink: @escaping StatusSink) -> (any DaemonConnecting)? = { _ in nil }
+    ) {
+        self.ref = ref
+        self.name = name
+        self.remote = remote
+        self.lookUp = lookUp
+        self.makeStore = makeStore
+        self.makeReplacement = replacement
+        let (statuses, continuation) = AsyncStream.makeStream(of: (Int, RemoteHostStatus).self)
+        statusContinuation = continuation
+        store = makeStore(connector(Self.sink(continuation, generation: 0)))
+        // A stream keeps the connector's reports in order (they come from off the main actor).
+        statusTask = Task { [weak self] in
+            for await (generation, status) in statuses {
+                guard let self else { return }
+                self.handledReports += 1
+                guard generation == self.generation else { continue }
+                self.reported = status
+                if let current = self.lookUp() { self.remote = current }
+            }
+        }
+    }
+
+    deinit {
+        statusContinuation.finish()
+    }
+
+    nonisolated private static func sink(_ continuation: AsyncStream<(Int, RemoteHostStatus)>.Continuation, generation: Int) -> StatusSink {
+        { continuation.yield((generation, $0)) }
+    }
+
+    /// Where the host stands. Connected only while its store is; a store that stopped trying says why from its own
+    /// error; otherwise the connector's last report, where a `.connected` whose link was lost reads as connecting
+    /// (the store is reconnecting). This Mac is connected or connecting.
+    public var status: RemoteHostStatus {
+        switch store.connection {
+        case .connected: return .connected
+        case .blocked: if let error = store.blockingError { return Self.status(for: error) }
+        // The store keeps this through its retries (each attempt's "connecting" report doesn't undo it) until a
+        // connect succeeds. It keeps retrying with backoff: updating that host is then picked up without a Retry.
+        case .versionMismatch: if ref != .local { return .versionMismatch }
+        case .connecting, .reconnecting: break
+        }
+        guard ref != .local else { return .connecting }
+        return reported == .connected ? .connecting : reported
+    }
+
+    static func status(for error: any PermanentConnectError) -> RemoteHostStatus {
+        switch error as? RemoteTrustError {
+        case .hostKeyMismatch(let expected, let actual)?: .hostKeyChanged(expected: expected, actual: actual)
+        case .pairingDenied?: .pairingDenied
+        case .pairingExpired?: .pairingExpired
+        case nil: .notAuthorized
+        }
+    }
+
+    /// This remote, connected, says it is the same `HostID` as This Mac or another connected remote. Ids are qualified
+    /// by that `HostID` (derived from the host name, not unique across Macs), so the UI must warn: an id alone can't
+    /// tell those hosts apart.
+    public var hostIDConflict: Bool { owner?.hasHostIDConflict(self) ?? false }
+
+    /// The key the host presented instead of the pinned one (base64), while that blocks the connection.
+    public var changedHostKey: String? {
+        if case .hostKeyChanged(_, let actual) = status { return actual }
+        return nil
+    }
+
+    /// Waiting and unread sessions; zero while not connected (a disconnected host shows no stale sessions).
+    public var activity: HostActivity {
+        guard case .connected = store.connection else { return HostActivity() }
+        var result = HostActivity()
+        for session in store.sessions where session.status != .archived {
+            switch SidebarModel.badge(for: session.status, unread: session.unread) {
+            case .waiting: result.waiting += 1
+            case .unread: result.unread += 1
+            default: break
+            }
+        }
+        return result
+    }
+
+    // MARK: Lifecycle (driven by `HostsStore`; each returns its place on the chain)
+
+    @discardableResult
+    func start() -> Task<Void, Never> {
+        enqueue { [self] in
+            guard !closed else { return }
+            wanted = true
+            store.start()
+        }
+    }
+
+    @discardableResult
+    func stop() -> Task<Void, Never> {
+        enqueue { [self] in
+            wanted = false
+            await store.stop()
+        }
+    }
+
+    /// Connects again from the first attempt (after the person fixed what blocked it, or a Retry).
+    @discardableResult
+    func reconnect() -> Task<Void, Never> {
+        enqueue { [self] in
+            guard !closed else { return }
+            wanted = true
+            let current = store
+            statusContinuation.yield((generation, .connecting))
+            await current.stop()
+            guard !closed, wanted, store === current else { return }
+            current.start()
+        }
+    }
+
+    /// The URL changed: the old store stops and a new one, with a connector for the registry's current entry, takes
+    /// over (started if this host was). Of overlapping requests only the latest makes a connector.
+    @discardableResult
+    func replaceConnector() -> Task<Void, Never> {
+        latestReplacement += 1
+        let request = latestReplacement
+        return enqueue { [self] in
+            guard !closed, request == latestReplacement else { return }
+            let old = store
+            await old.stop()
+            guard !closed, request == latestReplacement, store === old,
+                  let connector = makeReplacement(Self.sink(statusContinuation, generation: generation + 1)) else { return }
+            generation += 1
+            store = makeStore(connector)
+            statusContinuation.yield((generation, .connecting))
+            if wanted { store.start() }
+        }
+    }
+
+    /// For good: nothing queued or in flight starts the store again; it stops (closing its link) with the reports.
+    @discardableResult
+    func close() -> Task<Void, Never> {
+        closed = true
+        return enqueue { [self] in
+            wanted = false
+            statusTask?.cancel()
+            statusContinuation.finish()
+            await store.stop()
+        }
+    }
+
+    func refresh() {
+        guard let current = lookUp() else { return }
+        remote = current
+        name = current.name
+    }
+
+    /// Returns once every lifecycle change asked for so far has finished.
+    func idle() async {
+        while let current = tail {
+            await current.value
+            if tail == current { return }
+        }
+    }
+
+    private func enqueue(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = tail
+        let task = Task { @MainActor in
+            await previous?.value
+            await operation()
+        }
+        tail = task
+        return task
+    }
+}
+
+
+/// Every host this client knows: This Mac (always first) and the registry's remote hosts, each with its own
+/// `DaemonStore` and connection loop, so one host's events, failures or silence never reach another.
+@MainActor @Observable
+public final class HostsStore {
+    /// Makes a remote host's connector; its status reports go to the given sink.
+    public typealias ConnectorFactory = @MainActor (RemoteHost, @escaping @Sendable (RemoteHostStatus) -> Void) -> any DaemonConnecting
+
+    public let local: HostConnection
+    public private(set) var remotes: [HostConnection] = []
+    @ObservationIgnored public let registry: HostRegistry
+    @ObservationIgnored private let connectorFactory: ConnectorFactory
+    @ObservationIgnored private let makeRemoteStore: @MainActor (any DaemonConnecting) -> DaemonStore
+
+    /// - Parameters:
+    ///   - local: this Mac's daemon (host 0); `onLocalVersionMismatch` may replace it. A remote daemon can't be replaced.
+    ///   - backoff, sleep: every host's reconnect delays (each host backs off on its own).
+    public init(
+        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable () async -> Void)? = nil, registry: HostRegistry,
+        backoff: Backoff = .standard, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        connectorFactory: @escaping ConnectorFactory
+    ) {
+        self.registry = registry
+        self.connectorFactory = connectorFactory
+        let makeRemoteStore: @MainActor (any DaemonConnecting) -> DaemonStore = { DaemonStore(connector: $0, backoff: backoff, sleep: sleep) }
+        self.makeRemoteStore = makeRemoteStore
+        self.local = HostConnection(
+            ref: .local, name: String(localized: "This Mac"), remote: nil, lookUp: { nil },
+            makeStore: { DaemonStore(connector: $0, backoff: backoff, sleep: sleep, onVersionMismatch: onLocalVersionMismatch) },
+            connector: { _ in local }
+        )
+        remotes = registry.hosts.map(makeConnection)
+        self.local.owner = self
+    }
+
+    /// Remote hosts connect with `RemoteConnector` (this device's identity, the registry's pins and header secrets).
+    public convenience init(
+        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable () async -> Void)? = nil, registry: HostRegistry,
+        identity: DeviceIdentity, deviceName: String, clientKind: ClientKind = .mac, backoff: Backoff = .standard
+    ) {
+        self.init(local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff) { [registry] host, status in
+            RemoteConnector(host: host.id, registry: registry, identity: identity, deviceName: deviceName, clientKind: clientKind, status: status)
+        }
+    }
+
+    /// This Mac first, then the registry's order.
+    public var hosts: [HostConnection] { [local] + remotes }
+
+    public func connection(for ref: HostRef) -> HostConnection? {
+        ref == .local ? local : remotes.first { $0.ref == ref }
+    }
+
+    public func store(for ref: HostRef) -> DaemonStore? { connection(for: ref)?.store }
+
+    /// See `HostConnection.hostIDConflict`. This Mac is never the one flagged.
+    func hasHostIDConflict(_ connection: HostConnection) -> Bool {
+        func isConnected(_ store: DaemonStore) -> Bool {
+            if case .connected = store.connection { true } else { false }
+        }
+        guard connection.ref != .local, isConnected(connection.store), let id = connection.store.hostID else { return false }
+        if local.store.hostID == id { return true }
+        return remotes.contains { $0 !== connection && isConnected($0.store) && $0.store.hostID == id }
+    }
+
+    /// Waiting and unread sessions on every connected host but `ref` (the one the sidebar shows).
+    public func activity(excluding ref: HostRef) -> HostActivity {
+        hosts.filter { $0.ref != ref }.reduce(HostActivity()) { $0 + $1.activity }
+    }
+
+    // MARK: Connections
+
+    /// Starts every host's connection loop; hosts already running are left alone.
+    public func startAll() {
+        for connection in hosts { connection.start() }
+    }
+
+    /// Stops every host's loop and closes its link (the state stays visible). Safe to repeat. Every stop is asked for
+    /// before any is awaited, so a `startAll()` meanwhile comes after all of them and wins.
+    public func stopAll() async {
+        let stops = hosts.map { $0.stop() }
+        for stop in stops { await stop.value }
+    }
+
+    /// Connects `ref` again from the first attempt (the Retry of an offline or refused host).
+    public func reconnect(_ ref: HostRef) async {
+        await connection(for: ref)?.reconnect().value
+    }
+
+    // MARK: Changes
+
+    /// Registers the host and starts connecting (pairing begins on the host's first answer).
+    @discardableResult
+    public func addHost(name: String, url: URL, headers: [String: String] = [:]) throws -> HostConnection {
+        let host = try registry.add(name: name, url: url, headers: headers)
+        let connection = makeConnection(host)
+        remotes.append(connection)
+        connection.start()
+        return connection
+    }
+
+    /// Renames, moves and/or sets the header secrets of the host (nil leaves a field alone; `headers: [:]` clears
+    /// them), all validated before anything is saved. A new URL reconnects with a new connector (the pin is kept); new
+    /// headers reconnect so the next handshake carries them.
+    public func updateHost(_ id: String, name: String? = nil, url: URL? = nil, headers: [String: String]? = nil) async throws {
+        guard let connection = connection(for: .remote(id)) else { throw HostRegistryError.unknownHost }
+        // Whatever happens, show what the registry holds (another writer may have changed it).
+        defer { connection.refresh() }
+        let moved = url.map { $0 != registry.host(id)?.url } ?? false
+        try registry.update(id, name: name, url: moved ? url : nil, headers: headers)
+        connection.refresh()
+        if moved {
+            await connection.replaceConnector().value
+        } else if headers != nil {
+            await connection.reconnect().value
+        }
+    }
+
+    /// Forgets the host (registry entry, then its header secrets) and stops its connection, so nothing it sends
+    /// afterwards lands anywhere. If the secrets couldn't be deleted the host is still gone and the error is thrown.
+    public func removeHost(_ id: String) async throws {
+        guard let index = remotes.firstIndex(where: { $0.ref == .remote(id) }) else { throw HostRegistryError.unknownHost }
+        var leftover: (any Error)?
+        do { try registry.remove(id) } catch {
+            // Still registered (a read-only or unwritable file): nothing changed.
+            if registry.host(id) != nil { throw error }
+            leftover = error
+        }
+        let connection = remotes.remove(at: index)
+        await connection.close().value
+        if let leftover { throw leftover }
+    }
+
+    /// The person accepts the host's changed key: it becomes the pin and the host connects again.
+    public func retrust(_ id: String) async throws {
+        guard let connection = connection(for: .remote(id)) else { throw HostRegistryError.unknownHost }
+        guard let key = connection.changedHostKey else { throw HostsStoreError.noChangedHostKey }
+        try registry.trust(id, newKey: key)
+        connection.refresh()
+        await connection.reconnect().value
+    }
+
+    // MARK: Private
+
+    private func makeConnection(_ host: RemoteHost) -> HostConnection {
+        let id = host.id
+        let connection = HostConnection(
+            ref: host.ref, name: host.name, remote: host, lookUp: { [registry] in registry.host(id) },
+            makeStore: makeRemoteStore, connector: { connectorFactory(host, $0) },
+            replacement: { [registry, connectorFactory] sink in registry.host(id).map { connectorFactory($0, sink) } }
+        )
+        connection.owner = self
+        return connection
+    }
+}

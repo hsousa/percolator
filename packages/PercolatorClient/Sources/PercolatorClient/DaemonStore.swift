@@ -14,6 +14,9 @@ public final class DaemonStore {
         case reconnecting(attempt: Int)
         /// The daemon speaks another protocol version; `onVersionMismatch` was asked to replace it (once per streak).
         case versionMismatch
+        /// A failure the person must resolve first (`PermanentConnectError`, e.g. a changed host key): the store stopped
+        /// trying; `start()` or `restart()` tries again. `reason` describes `blockingError`.
+        case blocked(reason: String)
     }
 
     public private(set) var connection: Connection = .connecting
@@ -35,6 +38,8 @@ public final class DaemonStore {
     public private(set) var mismatchPersists = false
     /// What the daemon said about the mismatch, while `connection == .versionMismatch`.
     public private(set) var mismatchDetail: String?
+    /// Why the store stopped trying, while `connection` is `.blocked`.
+    public private(set) var blockingError: (any PermanentConnectError)?
 
     /// Sessions whose topic callers follow, with how many; re-sent on every connect.
     @ObservationIgnored private var followedSessions: [SessionID: Int] = [:]
@@ -43,6 +48,14 @@ public final class DaemonStore {
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let onVersionMismatch: (@Sendable () async -> Void)?
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The run loop returned on its own (blocked): `start()` may run a new one.
+    @ObservationIgnored private var runEnded = false
+    /// Bumped by every `start()` and `stop()`: a stop whose wait saw a newer one leaves the state to it.
+    @ObservationIgnored private var lifecycle = 0
+    /// The loop whose link `link` is: only that loop clears it (an older loop winding down never touches a newer link).
+    @ObservationIgnored private var linkOwner: Int?
+    /// Loops started so far (each `run` is numbered by it).
+    @ObservationIgnored private(set) var loopsStarted = 0
     @ObservationIgnored private var mismatchHookRan = false
 
     public init(
@@ -69,27 +82,53 @@ public final class DaemonStore {
 
     // MARK: Connection
 
+    /// Starts the connect loop; a no-op while it runs. After a `.blocked` stop it starts a new loop.
+    /// A `start()` while a `stop()` is still winding the old loop down is honoured: the new loop runs and the stop
+    /// leaves its state alone.
     public func start() {
-        guard task == nil else { return }
-        task = Task { await run() }
+        guard task == nil || runEnded else { return }
+        runEnded = false
+        blockingError = nil
+        lifecycle += 1
+        loopsStarted += 1
+        let loop = loopsStarted
+        task = Task { await run(loop: loop) }
     }
 
+    /// A connect loop is running (started, not stopped, not blocked).
+    public var isRunning: Bool { task != nil && !runEnded }
+
     public func stop() async {
-        task?.cancel()
-        await task?.value
+        let old = task
         task = nil
+        runEnded = false
+        lifecycle += 1
+        let mine = lifecycle
+        old?.cancel()
+        await old?.value
+        // A start() came in while the old loop wound down: the state is the new loop's now.
+        guard lifecycle == mine else { return }
         connection = .connecting
         mismatchPersists = false
         mismatchDetail = nil
         mismatchHookRan = false
+        blockingError = nil
         let current = link
         link = nil
+        linkOwner = nil
         await current?.close()
+    }
+
+    /// Drops any connection and connects again from the first attempt (after the person fixed what blocked it).
+    public func restart() async {
+        await stop()
+        start()
     }
 
     /// `attempt` resets only once a link delivered at least one event, so a daemon that accepts connections and then
     /// drops them keeps backing off instead of retrying at the initial delay forever.
-    private func run() async {
+    /// State writes after an await check `Task.isCancelled`: a stopped loop may still be winding down beside a new one.
+    private func run(loop: Int) async {
         var attempt = 0
         while !Task.isCancelled {
             if connection != .versionMismatch { connection = attempt == 0 ? .connecting : .reconnecting(attempt: attempt) }
@@ -111,12 +150,16 @@ public final class DaemonStore {
                     return
                 }
                 adopt(link)
+                linkOwner = loop
                 var sawEvent = false
                 for await sequenced in link.events {
                     sawEvent = true
                     apply(sequenced)
                 }
-                self.link = nil
+                if linkOwner == loop {
+                    self.link = nil
+                    linkOwner = nil
+                }
                 await link.close()
                 guard !Task.isCancelled else { return }
                 attempt = sawEvent ? 1 : attempt + 1
@@ -133,6 +176,11 @@ public final class DaemonStore {
                     mismatchHookRan = true
                     await onVersionMismatch?()
                 }
+            } catch let error as any PermanentConnectError {
+                guard !Task.isCancelled else { return }
+                // Retrying can't fix it: stop here until the person acts (`start()`/`restart()`).
+                block(error)
+                return
             } catch {
                 guard !Task.isCancelled else { return }
                 attempt += 1
@@ -140,6 +188,14 @@ public final class DaemonStore {
             }
             do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
         }
+    }
+
+    /// Synchronous on purpose: `runEnded` turns true only as the loop returns, so a `start()` can't run a second loop
+    /// beside this one. No link is open here: the loop closed its own before reconnecting.
+    private func block(_ error: any PermanentConnectError) {
+        blockingError = error
+        connection = .blocked(reason: String(describing: error))
+        runEnded = true
     }
 
     // MARK: Topics

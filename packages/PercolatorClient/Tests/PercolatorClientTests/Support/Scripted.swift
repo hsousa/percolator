@@ -12,13 +12,16 @@ final class ScriptedLink: DaemonLink, Sendable {
     private let closedFlag = Mutex(false)
     private let responder: @Sendable (Request) -> Response
     private let beforeAnswering: @Sendable (Request) async -> Void
+    private let closeHold: Hold?
 
     /// `beforeAnswering` runs after the responder chose its answer and before it is returned (to let events overtake it).
+    /// `closeHold` keeps `close()` suspended (after `closed` turns true) until the test releases it.
     init(welcome: Welcome, responder: @escaping @Sendable (Request) -> Response = { _ in .accepted },
-         beforeAnswering: @escaping @Sendable (Request) async -> Void = { _ in }) {
+         beforeAnswering: @escaping @Sendable (Request) async -> Void = { _ in }, closeHold: Hold? = nil) {
         self.welcome = welcome
         self.responder = responder
         self.beforeAnswering = beforeAnswering
+        self.closeHold = closeHold
         (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
     }
 
@@ -39,7 +42,58 @@ final class ScriptedLink: DaemonLink, Sendable {
 
     func close() async {
         closedFlag.withLock { $0 = true }
+        await closeHold?.arrive()
         continuation.finish()
+    }
+}
+
+/// Holds whoever `arrive`s until `release()`; `arrived()` lets the test wait for that moment. One-shot.
+final class Hold: Sendable {
+    private struct State {
+        var arrived = false
+        var released = false
+        var arrivalWaiters: [CheckedContinuation<Void, Never>] = []
+        var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    }
+    private let state = Mutex(State())
+
+    /// Called by the held party: marks the arrival, then waits for `release()`.
+    func arrive() async {
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.arrived = true
+            defer { state.arrivalWaiters = [] }
+            return state.arrivalWaiters
+        }
+        for waiter in waiters { waiter.resume() }
+        await withCheckedContinuation { continuation in
+            let now = state.withLock { state -> Bool in
+                if state.released { return true }
+                state.releaseWaiters.append(continuation)
+                return false
+            }
+            if now { continuation.resume() }
+        }
+    }
+
+    /// Returns once something arrived.
+    func arrived() async {
+        await withCheckedContinuation { continuation in
+            let now = state.withLock { state -> Bool in
+                if state.arrived { return true }
+                state.arrivalWaiters.append(continuation)
+                return false
+            }
+            if now { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.released = true
+            defer { state.releaseWaiters = [] }
+            return state.releaseWaiters
+        }
+        for waiter in waiters { waiter.resume() }
     }
 }
 

@@ -42,9 +42,14 @@ public struct SurfaceSelection: Codable, Equatable, Sendable {
     }
 }
 
-/// What one window restores on relaunch: selected session, per-session tab selection, sidebar filter and project
-/// folding. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
+/// What one window restores on relaunch: selected host and session, per-session tab selection, sidebar filter and
+/// project folding. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
 public struct ClientSceneState: Codable, Equatable, Sendable {
+    /// The host the sidebar shows; nil is This Mac (`.local` is stored as nil, so This Mac has one form). A session's
+    /// id is qualified by the daemon's `HostID`, not by this.
+    public var selectedHost: HostRef? {
+        didSet { if selectedHost == .local { selectedHost = nil } }
+    }
     public var selectedSession: SessionID?
     /// Keyed by `SessionID.description` (JSON object keys must be strings).
     public var selections: [String: SurfaceSelection]
@@ -53,9 +58,10 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var showArchived: Set<ProjectID>
 
     public init(
-        selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:], sidebarFilter: String = "",
-        collapsedProjects: Set<ProjectID> = [], showArchived: Set<ProjectID> = []
+        selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
+        sidebarFilter: String = "", collapsedProjects: Set<ProjectID> = [], showArchived: Set<ProjectID> = []
     ) {
+        self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
         self.selections = selections
         self.sidebarFilter = sidebarFilter
@@ -63,11 +69,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.showArchived = showArchived
     }
 
-    private enum CodingKeys: String, CodingKey { case selectedSession, selections, sidebarFilter, collapsedProjects, showArchived }
+    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, collapsedProjects, showArchived }
 
     /// Tolerant: any field may be missing (an older app version wrote the string).
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        // A host in a form this version can't read (a newer app's) falls back to This Mac instead of losing the rest.
+        let host = (try? container.decodeIfPresent(HostRef.self, forKey: .selectedHost)) ?? nil
+        selectedHost = host == .local ? nil : host
         selectedSession = try container.decodeIfPresent(SessionID.self, forKey: .selectedSession)
         selections = try container.decodeIfPresent([String: SurfaceSelection].self, forKey: .selections) ?? [:]
         sidebarFilter = try container.decodeIfPresent(String.self, forKey: .sidebarFilter) ?? ""
@@ -94,6 +103,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if let selected = result.selectedSession, !live.contains(selected) { result.selectedSession = nil }
         let liveKeys = Set(live.map(\.description))
         result.selections = result.selections.filter { liveKeys.contains($0.key) }
+        return result
+    }
+
+    /// Resets a selected remote host that is no longer registered to This Mac (nil). The selected session is left for
+    /// `reconciled(with:)` against the then-selected host's sessions.
+    public func reconciled(withHosts hosts: some Sequence<HostRef>) -> ClientSceneState {
+        var result = self
+        if let selected = result.selectedHost, !hosts.contains(selected) { result.selectedHost = nil }
         return result
     }
 

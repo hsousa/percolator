@@ -10,7 +10,7 @@ final class UnreadUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed)
     }
 
-    @MainActor func testAFinishedTurnInAnotherSessionShowsAnUnreadDotThatClearsWhenViewed() async throws {
+    func testAFinishedTurnInAnotherSessionShowsAnUnreadDotThatClearsWhenViewed() async throws {
         try installRecordedFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
         launchApp()

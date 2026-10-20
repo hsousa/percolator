@@ -59,13 +59,19 @@ public struct AgentSurfaceView: View {
                 session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal,
                 initialText: draft, onSend: { followRequest += 1 }, onDraftChange: onDraftChange
             )
+            // A click in the composer chooses it even when SwiftUI's focus state never left it (another surface took
+            // first responder behind its back, e.g. the terminal opened by ⌘T), so `composerFocused` doesn't change.
+            .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
         }
         .onChange(of: composerFocused) { _, focused in
             if focused { onFocusGained?() }
         }
         .task {
             // The composer exists once the view is on screen: restore the focus the person had when they left.
-            if wantsFocus { composerFocused = true }
+            guard wantsFocus else { return }
+            // One turn later: set while the view is first being attached, the text field isn't in the window yet.
+            try? await Task.sleep(for: .milliseconds(100))
+            composerFocused = true
         }
         .onChange(of: conversation.pendingRequests.first?.id) { old, new in
             // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.

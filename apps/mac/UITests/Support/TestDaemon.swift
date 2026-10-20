@@ -135,15 +135,34 @@ final class TestDaemon: @unchecked Sendable {
     func kill() {
         guard let process, process.isRunning else { return }
         Foundation.kill(process.processIdentifier, SIGKILL)
-        process.waitUntilExit()
+        Self.waitForExit(process, timeout: 10)
         self.process = nil
     }
 
-    /// Stops the daemon cleanly and removes the throwaway home.
+    /// Waits until `process` is gone, for at most `timeout` seconds; true when it is. Not `waitUntilExit()`: that
+    /// waits for Foundation's termination notification on this thread's run loop, which can fail to arrive for a
+    /// process that has already exited, and then blocks the whole test run forever (seen in the VM).
+    @discardableResult
+    static func waitForExit(_ process: Process, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if !process.isRunning { return true }
+            if Foundation.kill(process.processIdentifier, 0) == -1, errno == ESRCH { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return !process.isRunning
+    }
+
+    /// Stops the daemon cleanly and removes the throwaway home. A daemon that ignores SIGTERM for 10 s is killed: a
+    /// teardown that waits forever would hang the whole run.
     func stop() {
         if let process, process.isRunning {
             process.terminate()
-            process.waitUntilExit()
+            if !Self.waitForExit(process, timeout: 10) {
+                FileHandle.standardError.write(Data("TestDaemon.stop: percolatord ignored SIGTERM for 10 s, sending SIGKILL\n".utf8))
+                Foundation.kill(process.processIdentifier, SIGKILL)
+                Self.waitForExit(process, timeout: 10)
+            }
         }
         process = nil
         try? logHandle?.close()
@@ -155,16 +174,29 @@ final class TestDaemon: @unchecked Sendable {
         try await DaemonClient.connect(socketPath: socket, clientKind: .test)
     }
 
+    /// Runs `body` on a fresh connection and closes it before returning, whether or not `body` throws.
+    func withConnection<T>(_ body: (DaemonClient, Welcome) async throws -> T) async throws -> T {
+        let (client, welcome) = try await connect()
+        do {
+            let result = try await body(client, welcome)
+            await client.close()
+            return result
+        } catch {
+            await client.close()
+            throw error
+        }
+    }
+
     // MARK: Remote access
 
     /// The listener's status, asked over the local socket.
     func remoteStatus() async throws -> RemoteStatus {
-        let (client, _) = try await connect()
-        defer { Task { await client.close() } }
-        guard case let .remoteStatus(status) = try await client.request(.remoteStatus) else {
-            throw ClientError.unexpectedResponse
+        try await withConnection { client, _ in
+            guard case let .remoteStatus(status) = try await client.request(.remoteStatus) else {
+                throw ClientError.unexpectedResponse
+            }
+            return status
         }
-        return status
     }
 
     /// Waits until the remote listener is bound (it binds after the local socket, and retries after a restart).
@@ -187,12 +219,12 @@ final class TestDaemon: @unchecked Sendable {
     }
 
     func pairedDevices() async throws -> [Device] {
-        let (client, _) = try await connect()
-        defer { Task { await client.close() } }
-        guard case let .devices(devices) = try await client.request(.deviceList) else {
-            throw ClientError.unexpectedResponse
+        try await withConnection { client, _ in
+            guard case let .devices(devices) = try await client.request(.deviceList) else {
+                throw ClientError.unexpectedResponse
+            }
+            return devices
         }
-        return devices
     }
 
     /// A harness device (a fresh identity of its own) that starts asking this daemon's remote listener to pair, as
@@ -206,9 +238,9 @@ final class TestDaemon: @unchecked Sendable {
     /// Polls `.remoteStatus` for the pending pairing, then decides it over a local connection.
     private func decideNextPairing(timeout: Duration, _ decision: (String) -> Request) async throws -> PairingInfo {
         let info = try await poll("a pending pairing", timeout: timeout) { try await self.remoteStatus().pendingPairing }
-        let (client, _) = try await connect()
-        defer { Task { await client.close() } }
-        if case let .failure(error) = try await client.request(decision(info.id)) { throw error }
+        try await withConnection { client, _ in
+            if case let .failure(error) = try await client.request(decision(info.id)) { throw error }
+        }
         return info
     }
 
@@ -237,8 +269,7 @@ final class TestDaemon: @unchecked Sendable {
         try git(["add"] + files, in: repo)
         try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
 
-        let (client, _) = try await connect()
-        do {
+        return try await withConnection { client, _ in
             guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
                 throw ClientError.unexpectedResponse
             }
@@ -250,11 +281,7 @@ final class TestDaemon: @unchecked Sendable {
                 }
                 sessions.append(session)
             }
-            await client.close()
             return Seed(project: project, sessions: sessions, repo: repo)
-        } catch {
-            await client.close()
-            throw error
         }
     }
 

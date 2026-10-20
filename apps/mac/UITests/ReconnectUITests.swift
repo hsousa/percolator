@@ -2,7 +2,7 @@ import PercolatorProtocol
 import XCTest
 
 final class ReconnectUITests: PercolatorUITestCase {
-    @MainActor func testBannerAppearsWhenTheDaemonDiesAndClearsAfterItComesBack() async throws {
+    func testBannerAppearsWhenTheDaemonDiesAndClearsAfterItComesBack() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))

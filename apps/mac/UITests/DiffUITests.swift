@@ -1,7 +1,7 @@
 import XCTest
 
 final class DiffUITests: PercolatorUITestCase {
-    @MainActor func testTheDiffTabShowsTheChangedFilesAndFollowsNewChanges() async throws {
+    func testTheDiffTabShowsTheChangedFilesAndFollowsNewChanges() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         try "# demo\nchanged\n".write(to: seed.repo.appending(path: "README.md"), atomically: true, encoding: .utf8)
         launchApp()
@@ -20,7 +20,7 @@ final class DiffUITests: PercolatorUITestCase {
         XCTAssertTrue(element("diff-file-Added.txt").waitForExistence(timeout: 15))
     }
 
-    @MainActor func testACleanWorkspaceShowsTheEmptyState() async throws {
+    func testACleanWorkspaceShowsTheEmptyState() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))

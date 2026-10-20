@@ -4,7 +4,7 @@ import XCTest
 final class TrustUITests: PercolatorUITestCase {
     static let config = #"{"terminals":[{"name":"build","command":"make"}]}"#
 
-    @MainActor func testBannerReviewApproveThenChangedAfterTheRepoEditsThenRevoke() async throws {
+    func testBannerReviewApproveThenChangedAfterTheRepoEditsThenRevoke() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "other"], committedConfig: Self.config)
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
@@ -45,7 +45,7 @@ final class TrustUITests: PercolatorUITestCase {
         XCTAssertTrue(element("trust-banner").waitForExistence(timeout: 10))
     }
 
-    @MainActor func testAProjectWithoutCommittedCommandsShowsNoBanner() async throws {
+    func testAProjectWithoutCommittedCommandsShowsNoBanner() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))

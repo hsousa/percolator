@@ -2,7 +2,7 @@ import PercolatorProtocol
 import XCTest
 
 final class TintUITests: PercolatorUITestCase {
-    @MainActor func testChoosingAPresetTintsTheProjectAndResetBringsBackTheDefault() async throws {
+    func testChoosingAPresetTintsTheProjectAndResetBringsBackTheDefault() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         let header = element("project-header-demo")

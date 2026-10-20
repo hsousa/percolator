@@ -1,6 +1,7 @@
 import XCTest
 
-/// Base class: a fresh daemon in a throwaway home per test, and an app launched against it.
+/// Base class (main actor: it drives the app's UI): a fresh daemon in a throwaway home per test, and an app launched against it.
+@MainActor
 class PercolatorUITestCase: XCTestCase {
     /// Holds the launched app for the teardown block (which can't capture the test case: it isn't Sendable).
     private final class AppBox: @unchecked Sendable {
@@ -39,11 +40,21 @@ class PercolatorUITestCase: XCTestCase {
         return remote
     }
 
+    /// Whether the app restores its windows at launch. Off by default: macOS keeps the last run's window state per
+    /// bundle ID outside the throwaway home, and after a crashed run it asks "reopen windows?" in an alert that blocks
+    /// the window, so a test would depend on the previous one. A suite testing restore turns it on.
+    var restoresWindows: Bool { false }
+
     func launchApp(extraArguments: [String] = []) {
         app = XCUIApplication()
         app.launchEnvironment["PERCOLATOR_HOME"] = daemon.home.path
         app.launchArguments += ["-UITesting", "-SkipDaemonRegistration"] + extraArguments
+        if !restoresWindows { app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"] }
         app.launch()
+        // On the host's own screen another app (the terminal running the tests) can keep focus, leaving the window
+        // behind everything and disabled; bring the app forward so clicks and keys reach it.
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "the app did not come to the foreground")
     }
 
     /// Any element with this accessibility identifier.
@@ -51,8 +62,30 @@ class PercolatorUITestCase: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// Clicks the middle of the element once it exists, without XCUI's "is hittable" check. A tab that sits inside the
+    /// (wider) accessibility frame of the tab before it reports "not hittable" although a click at its centre lands on it.
+    func clickCenter(_ identifier: String, timeout: TimeInterval = 10) {
+        let target = element(identifier)
+        XCTAssertTrue(target.waitForExistence(timeout: timeout), "no element \(identifier)")
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+    }
+
+    /// Waits until no element has this accessibility identifier.
+    func waitUntilGone(_ identifier: String, timeout: TimeInterval = 10) {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element(identifier))
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed, "\(identifier) is still there")
+    }
+
+    /// Waits until the window's title is `title` followed by the subtitle: the detail's navigation title leads the
+    /// window title ("feature – demo · branch"), so a longer name ("feature2") doesn't match.
+    func waitForWindowTitle(_ title: String, timeout: TimeInterval = 10) {
+        let window = app.windows.firstMatch
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title BEGINSWITH %@", title + " – "), object: window)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "window title is \"\(window.title)\", not \"\(title) – …\"")
+    }
+
     /// Opens Settings (⌘,) on `tab` (its toolbar button: "Accounts", "Hosts", "Devices") and waits for `pane`.
-    @MainActor func openSettings(tab: String, pane: String) {
+    func openSettings(tab: String, pane: String) {
         app.typeKey(",", modifierFlags: .command)
         let toolbarButton = app.toolbars.buttons[tab].firstMatch
         let button = toolbarButton.waitForExistence(timeout: 10) ? toolbarButton : app.buttons[tab].firstMatch

@@ -2,7 +2,7 @@ import PercolatorProtocol
 import XCTest
 
 final class WorkspaceUITests: PercolatorUITestCase {
-    @MainActor private func launchAndSelectMain() async throws -> TestDaemon.Seed {
+    private func launchAndSelectMain() async throws -> TestDaemon.Seed {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
@@ -11,23 +11,16 @@ final class WorkspaceUITests: PercolatorUITestCase {
         return seed
     }
 
-    @MainActor private func waitUntilGone(_ identifier: String, timeout: TimeInterval = 10) {
-        let gone = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"), object: element(identifier)
-        )
-        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed)
-    }
-
-    @MainActor func testDiffTabOpensWithTheShortcutAndClosesWithItsButton() async throws {
+    func testDiffTabOpensWithTheShortcutAndClosesWithItsButton() async throws {
         _ = try await launchAndSelectMain()
         app.typeKey("d", modifierFlags: .command)
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
-        element("tab-close-diff").click()
+        clickCenter("tab-close-diff")
         waitUntilGone("tab-diff")
     }
 
     /// Nothing opens an agent tab again yet, so closing it asks first; Cancel keeps it.
-    @MainActor func testClosingTheAgentTabAsksFirst() async throws {
+    func testClosingTheAgentTabAsksFirst() async throws {
         let seed = try await launchAndSelectMain()
         let tab = "tab-agent:\(seed.sessions[0].agents[0].id)"
         XCTAssertTrue(element(tab).waitForExistence(timeout: 10))
@@ -43,9 +36,10 @@ final class WorkspaceUITests: PercolatorUITestCase {
         waitUntilGone(tab)
     }
 
-    @MainActor func testANewTerminalOpensABottomTabAndTheShortcutTogglesThePanel() async throws {
-        _ = try await launchAndSelectMain()
-        XCTAssertFalse(element("bottom-panel").exists) // no terminals: collapsed by default
+    func testANewTerminalOpensABottomTabAndTheShortcutTogglesThePanel() async throws {
+        let seed = try await launchAndSelectMain()
+        XCTAssertTrue(element("tab-agent:\(seed.sessions[0].agents[0].id)").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("bottom-panel").exists, "no terminals: collapsed by default")
         app.typeKey("t", modifierFlags: .command)
         let terminalTab = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
@@ -57,22 +51,23 @@ final class WorkspaceUITests: PercolatorUITestCase {
         XCTAssertTrue(element("bottom-panel").waitForExistence(timeout: 5))
     }
 
-    @MainActor func testALayoutChangeFromAnotherClientAppearsHere() async throws {
+    func testALayoutChangeFromAnotherClientAppearsHere() async throws {
         let seed = try await launchAndSelectMain()
-        let (client, _) = try await daemon.connect()
-        defer { Task { await client.close() } }
-        _ = try await client.applyLayout(.openTab(.diff, in: .main, at: nil), to: seed.sessions[0].id)
+        try await daemon.withConnection { client, _ in
+            _ = try await client.applyLayout(.openTab(.diff, in: .main, at: nil), to: seed.sessions[0].id)
+        }
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
     }
 
-    @MainActor func testTheInspectorFollowsTheDaemonsCollapsedFlag() async throws {
+    func testTheInspectorFollowsTheDaemonsCollapsedFlag() async throws {
         let seed = try await launchAndSelectMain()
-        XCTAssertFalse(element("inspector-panel").exists)
-        let (client, _) = try await daemon.connect()
-        defer { Task { await client.close() } }
-        _ = try await client.applyLayout(.setCollapsed(.side, false), to: seed.sessions[0].id)
+        // The workspace has rendered its layout (the agent tab is there) before "no inspector" means anything.
+        XCTAssertTrue(element("tab-agent:\(seed.sessions[0].agents[0].id)").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("inspector-panel").exists, "collapsed by default")
+        let session = seed.sessions[0].id
+        try await daemon.withConnection { client, _ in _ = try await client.applyLayout(.setCollapsed(.side, false), to: session) }
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
-        _ = try await client.applyLayout(.setCollapsed(.side, true), to: seed.sessions[0].id)
+        try await daemon.withConnection { client, _ in _ = try await client.applyLayout(.setCollapsed(.side, true), to: session) }
         waitUntilGone("inspector-panel")
     }
 }

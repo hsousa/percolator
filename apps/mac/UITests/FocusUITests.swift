@@ -11,7 +11,7 @@ final class FocusUITests: PercolatorUITestCase {
     }
 
     /// Opens session `a` with a visible terminal, then returns after the terminal printed its prompt.
-    @MainActor private func openSessionWithTerminal() async throws {
+    private func openSessionWithTerminal() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["a", "b"])
         launchApp()
         XCTAssertTrue(element("session-row-a").waitForExistence(timeout: 20))
@@ -21,7 +21,7 @@ final class FocusUITests: PercolatorUITestCase {
         XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
     }
 
-    @MainActor func testTheComposerKeepsFocusAcrossSessionSwitchesWhileATerminalIsVisible() async throws {
+    func testTheComposerKeepsFocusAcrossSessionSwitchesWhileATerminalIsVisible() async throws {
         try await openSessionWithTerminal()
         element("composer-field").click()
         XCTAssertTrue(waitForFocus(element("composer-field"), true))
@@ -36,7 +36,7 @@ final class FocusUITests: PercolatorUITestCase {
         XCTAssertFalse(hasKeyboardFocus(element("terminal-surface")), "the visible terminal must not steal focus")
     }
 
-    @MainActor func testTheTerminalKeepsFocusAcrossSessionSwitches() async throws {
+    func testTheTerminalKeepsFocusAcrossSessionSwitches() async throws {
         try await openSessionWithTerminal()
         element("terminal-surface").click()
         XCTAssertTrue(waitForFocus(element("terminal-surface"), true))

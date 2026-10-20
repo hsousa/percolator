@@ -3,7 +3,7 @@ import PercolatorProtocol
 import XCTest
 
 final class TerminalUITests: PercolatorUITestCase {
-    @MainActor func testANewTerminalShowsTheShellsOutputAndTakesTyping() async throws {
+    func testANewTerminalShowsTheShellsOutputAndTakesTyping() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
@@ -36,7 +36,7 @@ final class TerminalUITests: PercolatorUITestCase {
         XCTAssertTrue(seen.contains("ping"))
     }
 
-    @MainActor func testAnExitedShellOffersRestart() async throws {
+    func testAnExitedShellOffersRestart() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let (client, _) = try await daemon.connect()
         defer { Task { await client.close() } }

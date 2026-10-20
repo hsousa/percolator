@@ -20,7 +20,7 @@ final class DevicesUITests: PercolatorUITestCase {
     }
 
     /// Waits for the prompt, checks it shows the code the device derived, and returns the (armed) button `identifier`.
-    @MainActor private func armedPromptButton(_ identifier: String, for device: RemoteDevice) async throws -> XCUIElement {
+    private func armedPromptButton(_ identifier: String, for device: RemoteDevice) async throws -> XCUIElement {
         let code = element("pairing-prompt-code")
         XCTAssertTrue(code.waitForExistence(timeout: 20), "no pairing prompt")
         let info = try await device.waitForPairing()
@@ -33,7 +33,7 @@ final class DevicesUITests: PercolatorUITestCase {
         return button
     }
 
-    @MainActor func testPairingPromptApproveAndRevoke() async throws {
+    func testPairingPromptApproveAndRevoke() async throws {
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
 
@@ -71,7 +71,7 @@ final class DevicesUITests: PercolatorUITestCase {
         XCTAssertFalse(again.code.isEmpty)
     }
 
-    @MainActor func testPairingPromptDeny() async throws {
+    func testPairingPromptDeny() async throws {
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
 

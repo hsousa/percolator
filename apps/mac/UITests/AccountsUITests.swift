@@ -16,12 +16,12 @@ final class AccountsUITests: PercolatorUITestCase {
         return account.id
     }
 
-    @MainActor private func openAccountsPane() {
+    private func openAccountsPane() {
         app.typeKey(",", modifierFlags: .command)
         XCTAssertTrue(element("accounts-pane").waitForExistence(timeout: 10))
     }
 
-    @MainActor private func addAccount(_ label: String) {
+    private func addAccount(_ label: String) {
         element("add-account-button").click()
         let field = element("account-label")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -30,12 +30,12 @@ final class AccountsUITests: PercolatorUITestCase {
         element("add-account-confirm").click()
     }
 
-    @MainActor private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+    private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
         return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
     }
 
-    @MainActor func testAddingAnAccountSignsItInThroughTheBrowser() async throws {
+    func testAddingAnAccountSignsItInThroughTheBrowser() async throws {
         try installLoginFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
@@ -53,7 +53,7 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("account-row-work").staticTexts["ui@example.com"].waitForExistence(timeout: 10))
     }
 
-    @MainActor func testPastingTheCodeFinishesTheSignInAndAWrongCodeAsksAgain() async throws {
+    func testPastingTheCodeFinishesTheSignInAndAWrongCodeAsksAgain() async throws {
         try installLoginFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
@@ -75,7 +75,7 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("account-row-work").staticTexts["ui@example.com"].waitForExistence(timeout: 10))
     }
 
-    @MainActor func testCancellingANewAccountsSignInRemovesTheAccount() async throws {
+    func testCancellingANewAccountsSignInRemovesTheAccount() async throws {
         try installLoginFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
@@ -92,7 +92,7 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertTrue(welcome.snapshot.accounts.isEmpty)
     }
 
-    @MainActor func testSigningAnExistingAccountInUsesTheSameSheetWithoutTheName() async throws {
+    func testSigningAnExistingAccountInUsesTheSameSheetWithoutTheName() async throws {
         try installLoginFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         _ = try await createAccount("Work")
@@ -110,7 +110,7 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertTrue(row.staticTexts["ui@example.com"].waitForExistence(timeout: 10))
     }
 
-    @MainActor func testNewSessionOffersTheAccountAndTheRowNamesIt() async throws {
+    func testNewSessionOffersTheAccountAndTheRowNamesIt() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         _ = try await createAccount("Work")
         launchApp()
@@ -139,7 +139,7 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertEqual(welcome.snapshot.sessions.first { $0.name == "billing" }?.accountID, "work")
     }
 
-    @MainActor func testTheAccountMenuLocksOnceTheSessionHasAConversation() async throws {
+    func testTheAccountMenuLocksOnceTheSessionHasAConversation() async throws {
         try installRecordedFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let account = try await createAccount("Work")

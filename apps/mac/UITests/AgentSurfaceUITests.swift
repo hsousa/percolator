@@ -39,7 +39,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    @MainActor func testALongSessionLoadsEarlierItemsOnDemand() async throws {
+    func testALongSessionLoadsEarlierItemsOnDemand() async throws {
         try installFakeClaude(turn: try Self.longTurn())
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let agent = seed.sessions[0].agents[0].id
@@ -68,7 +68,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertTrue(app.staticTexts["hello"].waitForExistence(timeout: 10))
     }
 
-    @MainActor func testSendingAPromptShowsTheAgentsReply() async throws {
+    func testSendingAPromptShowsTheAgentsReply() async throws {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
@@ -87,7 +87,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         )
     }
 
-    @MainActor func testAnUnsentPromptSurvivesSwitchingSessions() async throws {
+    func testAnUnsentPromptSurvivesSwitchingSessions() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))

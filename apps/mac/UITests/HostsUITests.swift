@@ -6,7 +6,7 @@ import XCTest
 /// Mac. The app runs against `daemon` (This Mac) and adds `remote` through the real WebSocket + Noise + pairing path;
 /// the harness approves or denies on `remote` as the person on that Mac would.
 final class HostsUITests: PercolatorUITestCase {
-    private static let hostName = "Studio"
+    nonisolated private static let hostName = "Studio"
     private var remote: TestDaemon!
 
     override func setUp() async throws {
@@ -19,7 +19,7 @@ final class HostsUITests: PercolatorUITestCase {
     // MARK: Helpers
 
     /// File > Add Host… (⇧⌘H).
-    @MainActor private func openAddHostFromMenu() {
+    private func openAddHostFromMenu() {
         app.menuBars.menuBarItems["File"].click()
         let item = app.menuItems["Add Host…"]
         XCTAssertTrue(item.waitForExistence(timeout: 5))
@@ -27,7 +27,7 @@ final class HostsUITests: PercolatorUITestCase {
     }
 
     /// Fills the Add Host sheet and connects, returning the pairing code it shows.
-    @MainActor private func submitAddHost(name: String = hostName) -> String {
+    private func submitAddHost(name: String = hostName) -> String {
         let nameField = element("add-host-name")
         XCTAssertTrue(nameField.waitForExistence(timeout: 10))
         nameField.click()
@@ -42,7 +42,7 @@ final class HostsUITests: PercolatorUITestCase {
     }
 
     /// Adds `remote` from File > Add Host… and approves it there: the sheet closes and the window shows the new host.
-    @MainActor private func addAndPairRemote() async throws {
+    private func addAndPairRemote() async throws {
         openAddHostFromMenu()
         let shown = submitAddHost()
         let info = try await remote.approveNextPairing()
@@ -51,7 +51,7 @@ final class HostsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 20))
     }
 
-    @MainActor private func chooseHost(_ name: String) {
+    private func chooseHost(_ name: String) {
         let button = element("host-button")
         XCTAssertTrue(button.waitForExistence(timeout: 10))
         button.click()
@@ -63,7 +63,7 @@ final class HostsUITests: PercolatorUITestCase {
 
     // MARK: Tests
 
-    @MainActor func testAddHostPairsAndShowsRemoteSessions() async throws {
+    func testAddHostPairsAndShowsRemoteSessions() async throws {
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
         XCTAssertFalse(element("host-button").exists, "one host: no host button")
@@ -73,7 +73,7 @@ final class HostsUITests: PercolatorUITestCase {
         XCTAssertFalse(element("session-row-main").exists, "the window shows the remote host's sessions only")
     }
 
-    @MainActor func testPopoverSwitchesBetweenHosts() async throws {
+    func testPopoverSwitchesBetweenHosts() async throws {
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
         try await addAndPairRemote()
@@ -87,7 +87,7 @@ final class HostsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-main").waitForNonExistence(timeout: 10))
     }
 
-    @MainActor func testOfflineHostShowsStateView() async throws {
+    func testOfflineHostShowsStateView() async throws {
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
         try await addAndPairRemote()
@@ -107,7 +107,7 @@ final class HostsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 20))
     }
 
-    @MainActor func testDeniedPairingShowsFailure() async throws {
+    func testDeniedPairingShowsFailure() async throws {
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
         openAddHostFromMenu()
@@ -129,7 +129,7 @@ final class HostsUITests: PercolatorUITestCase {
         XCTAssertFalse(element("hosts-row-\(Self.hostName)").exists)
     }
 
-    @MainActor func testSettingsAddHostWorksWithSingleHost() async throws {
+    func testSettingsAddHostWorksWithSingleHost() async throws {
         launchApp()
         XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
         XCTAssertFalse(element("host-button").exists)

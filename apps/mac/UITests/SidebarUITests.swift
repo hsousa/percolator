@@ -1,7 +1,7 @@
 import XCTest
 
 final class SidebarUITests: PercolatorUITestCase {
-    @MainActor func testSidebarListsProjectsAndSessionsAndSelectingOneShowsIt() async throws {
+    func testSidebarListsProjectsAndSessionsAndSelectingOneShowsIt() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
 
@@ -14,7 +14,7 @@ final class SidebarUITests: PercolatorUITestCase {
         waitForWindowTitle("feature")
     }
 
-    @MainActor func testCreatingASessionFromTheProjectHeaderAddsAndSelectsIt() async throws {
+    func testCreatingASessionFromTheProjectHeaderAddsAndSelectsIt() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
 
@@ -30,7 +30,7 @@ final class SidebarUITests: PercolatorUITestCase {
         waitForWindowTitle("scratch")
     }
 
-    @MainActor func testTheSidebarFilterNarrowsTheList() async throws {
+    func testTheSidebarFilterNarrowsTheList() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
 
@@ -39,15 +39,6 @@ final class SidebarUITests: PercolatorUITestCase {
         search.click()
         search.typeText("feat")
         XCTAssertTrue(element("session-row-feature").exists)
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element("session-row-main"))
-        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed)
-    }
-
-    /// The detail's navigation title leads the window title (the project follows as the subtitle).
-    private func waitForWindowTitle(_ title: String) {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "title BEGINSWITH %@", title), object: app.windows.firstMatch
-        )
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 10), .completed)
+        waitUntilGone("session-row-main")
     }
 }

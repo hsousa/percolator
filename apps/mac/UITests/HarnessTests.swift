@@ -14,31 +14,31 @@ final class HarnessTests: XCTestCase {
 
         daemon.kill()
         try await daemon.start()
-        let (client, welcome) = try await daemon.connect()
-        defer { Task { await client.close() } }
-        XCTAssertEqual(welcome.snapshot.projects.map(\.id), [seed.project.id])
-        XCTAssertEqual(Set(welcome.snapshot.sessions.map(\.name)), ["main", "feature"])
+        try await daemon.withConnection { client, welcome in
+            XCTAssertEqual(welcome.snapshot.projects.map(\.id), [seed.project.id])
+            XCTAssertEqual(Set(welcome.snapshot.sessions.map(\.name)), ["main", "feature"])
 
-        let session = try XCTUnwrap(welcome.snapshot.sessions.first { $0.name == "main" })
-        let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
-        let (_, events) = try await client.subscribe(terminal: info.id)
-        let sawReady = await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                var output = Data()
-                for await event in events {
-                    if case .output(let bytes) = event { output.append(bytes) }
-                    if String(decoding: output, as: UTF8.self).contains("READY") { return true }
+            let session = try XCTUnwrap(welcome.snapshot.sessions.first { $0.name == "main" })
+            let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+            let (_, events) = try await client.subscribe(terminal: info.id)
+            let sawReady = await withTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    var output = Data()
+                    for await event in events {
+                        if case .output(let bytes) = event { output.append(bytes) }
+                        if String(decoding: output, as: UTF8.self).contains("READY") { return true }
+                    }
+                    return false
                 }
-                return false
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(30))
+                    return false
+                }
+                let first = await group.next() ?? false
+                group.cancelAll()
+                return first
             }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(30))
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
+            XCTAssertTrue(sawReady, "the scripted shell never printed READY")
         }
-        XCTAssertTrue(sawReady, "the scripted shell never printed READY")
     }
 }

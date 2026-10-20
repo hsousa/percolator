@@ -2,12 +2,7 @@ import PercolatorProtocol
 import XCTest
 
 final class HandoffUITests: PercolatorUITestCase {
-    @MainActor private func waitUntilGone(_ identifier: String, timeout: TimeInterval = 20) {
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element(identifier))
-        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed)
-    }
-
-    @MainActor func testOpeningTheAgentInATerminalShowsTheBannerAndReturningRestoresTheComposer() async throws {
+    func testOpeningTheAgentInATerminalShowsTheBannerAndReturningRestoresTheComposer() async throws {
         try installRecordedFakeClaude()
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         // One turn first, so the agent has a Claude session to resume.

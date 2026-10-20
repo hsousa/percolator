@@ -56,7 +56,10 @@ public actor SessionManager {
         }
         let isGit = await worktrees.isRepository(url)
         let root = isGit ? try await mappingGitErrors { try await worktrees.repositoryRoot(url).canonicalized } : url
-        return try await store.addProject(at: root.path) { [hostID] in
+        // On a case-insensitive volume `/x/Foo` and `/x/foo` are one folder: reuse the stored project's spelling.
+        let caseInsensitive = root.isOnCaseInsensitiveVolume
+        let key = await store.projects.first { URL.pathsMatch($0.path, root.path, caseInsensitive: caseInsensitive) }?.path ?? root.path
+        return try await store.addProject(at: key) { [hostID] in
             Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit)
         }
     }
@@ -209,12 +212,33 @@ public actor SessionManager {
                 throw ProtocolError(code: .invalidRequest, message: "\(project.name) is not a git repository")
             }
             let slug = Slug.make(name)
-            let branchName = branch ?? config.branchPrefix + slug
             let base = baseRef ?? config.baseRef
-            let directory = config.worktreeDirectory(projectName: project.name, paths: paths)
-                .appending(path: slug, directoryHint: .isDirectory)
-            guard !FileManager.default.fileExists(atPath: directory.path) else {
-                throw ProtocolError(code: .invalidRequest, message: "Worktree path already exists: \(directory.path)")
+            let worktreeRoot = config.worktreeDirectory(projectName: project.name, paths: paths)
+            let branchName: String
+            let directory: URL
+            if let branch {
+                branchName = branch
+                directory = worktreeRoot.appending(path: slug, directoryHint: .isDirectory)
+                guard !FileManager.default.fileExists(atPath: directory.path) else {
+                    throw ProtocolError(code: .invalidRequest, message: "Worktree path already exists: \(directory.path)")
+                }
+            } else {
+                // Same-named (or all-non-ASCII, so all-"session") sessions share a slug: the first suffix that frees
+                // both the directory and the derived branch is used for both, so they stay matched.
+                var suffix = 1
+                while true {
+                    let candidate = suffix == 1 ? slug : "\(slug)-\(suffix)"
+                    let candidateDirectory = worktreeRoot.appending(path: candidate, directoryHint: .isDirectory)
+                    let candidateBranch = config.branchPrefix + candidate
+                    // A branch name git can't check is left to validateBranchName below, which reports it.
+                    let branchTaken = try? await worktrees.branchExists(repository: projectURL, branch: candidateBranch)
+                    if !FileManager.default.fileExists(atPath: candidateDirectory.path), branchTaken != true {
+                        directory = candidateDirectory
+                        branchName = candidateBranch
+                        break
+                    }
+                    suffix += 1
+                }
             }
             do {
                 try await worktrees.validateBranchName(branchName, repository: projectURL)

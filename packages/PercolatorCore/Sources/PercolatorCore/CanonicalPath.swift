@@ -23,3 +23,25 @@ extension URL {
         }
     }
 }
+
+extension URL {
+    /// Whether the volume holding this path (or its deepest existing ancestor) ignores case in names, as
+    /// default APFS does. An unreadable answer counts as case-sensitive: paths then stay distinct.
+    public var isOnCaseInsensitiveVolume: Bool {
+        var current = URL(fileURLWithPath: path).standardizedFileURL
+        while true {
+            if FileManager.default.fileExists(atPath: current.path) {
+                let values = try? current.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+                return values?.volumeSupportsCaseSensitiveNames == false
+            }
+            let parent = current.deletingLastPathComponent()
+            guard parent.path != current.path else { return false }
+            current = parent
+        }
+    }
+
+    /// Whether two paths name the same place: exactly, or ignoring case when the volume does.
+    public static func pathsMatch(_ lhs: String, _ rhs: String, caseInsensitive: Bool) -> Bool {
+        caseInsensitive ? lhs.compare(rhs, options: .caseInsensitive) == .orderedSame : lhs == rhs
+    }
+}

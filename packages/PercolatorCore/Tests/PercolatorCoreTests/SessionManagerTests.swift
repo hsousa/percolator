@@ -89,6 +89,118 @@ import PercolatorProtocol
         }
     }
 
+    @Test func addProjectTreatsCaseVariantsAsOneProjectOnACaseInsensitiveVolume() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        guard f.repo.isOnCaseInsensitiveVolume else { return }
+        let first = try await f.manager.addProject(path: f.repo.path)
+        let variant = f.repo.deletingLastPathComponent().appending(path: f.repo.lastPathComponent.uppercased(), directoryHint: .isDirectory)
+        #expect(variant.path != f.repo.path)
+        #expect(try await f.manager.addProject(path: variant.path) == first)
+        #expect(await f.store.projects.count == 1)
+    }
+
+    @Test func addProjectTreatsCaseVariantsOfAPlainFolderAsOneProject() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        guard f.temp.url.isOnCaseInsensitiveVolume else { return }
+        let folder = f.temp.url.appending(path: "Notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = try await f.manager.addProject(path: folder.path)
+        let second = try await f.manager.addProject(path: f.temp.url.appending(path: "notes", directoryHint: .isDirectory).path)
+        #expect(second == first)
+        #expect(await f.store.projects.count == 1)
+    }
+
+    @Test func addProjectFindsAProjectStoredUnderAnotherCaseOnACaseInsensitiveVolume() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        guard f.repo.isOnCaseInsensitiveVolume else { return }
+        // realpath reports the on-disk case here, so seed the variant the way an older or foreign state file could.
+        let variantPath = f.repo.deletingLastPathComponent().path + "/" + f.repo.lastPathComponent.uppercased()
+        let stored = try await f.store.addProject(at: variantPath) {
+            Project(id: ProjectID(host: ManagerFixture.host), name: "SNOUT", path: variantPath, isGitRepository: true)
+        }
+        #expect(try await f.manager.addProject(path: f.repo.path) == stored)
+        #expect(await f.store.projects.count == 1)
+    }
+
+    @Test func pathsMatchIgnoresCaseOnlyOnACaseInsensitiveVolume() {
+        #expect(URL.pathsMatch("/x/Foo", "/x/foo", caseInsensitive: true))
+        #expect(URL.pathsMatch("/x/Foo", "/x/foo", caseInsensitive: false) == false)
+        #expect(URL.pathsMatch("/x/Foo", "/x/Foo", caseInsensitive: false))
+        #expect(URL.pathsMatch("/x/Foo", "/x/Bar", caseInsensitive: true) == false)
+    }
+
+    @Test func caseInsensitivityProbeWalksUpFromAMissingPath() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let missing = temp.url.appending(path: "a/b/c", directoryHint: .isDirectory)
+        #expect(missing.isOnCaseInsensitiveVolume == temp.url.isOnCaseInsensitiveVolume)
+    }
+
+    @Test func sameNamedSessionsGetNumberedWorktreesAndBranches() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let params = SessionCreateParams(projectID: project.id, name: "x", workspace: .newWorktree(branch: nil, baseRef: nil))
+        let first = try await f.manager.createSession(params)
+        let second = try await f.manager.createSession(params)
+        let third = try await f.manager.createSession(params)
+        #expect(first.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x").path, branch: "x", baseRef: "HEAD", owned: true))
+        #expect(second.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x-2").path, branch: "x-2", baseRef: "HEAD", owned: true))
+        #expect(third.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x-3").path, branch: "x-3", baseRef: "HEAD", owned: true))
+    }
+
+    @Test func nonASCIINamesGetDistinctWorktrees() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        var paths: Set<String> = []
+        for name in ["日本", "한국"] {
+            let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil)))
+            guard case let .worktree(path, _, _, _) = session.workspace else {
+                Issue.record("expected a worktree workspace")
+                return
+            }
+            paths.insert(path)
+        }
+        #expect(paths.count == 2)
+    }
+
+    @Test func aLeftoverDirectoryMakesTheNextWorktreeUseASuffix() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let leftover = f.paths.worktreesRoot.appending(path: "snout/y", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "y", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        #expect(session.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/y-2").path, branch: "y-2", baseRef: "HEAD", owned: true))
+    }
+
+    @Test func anExistingLocalBranchMakesTheNextDerivedBranchUseASuffix() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        try await Git().run(["branch", "z"], in: f.repo)
+        try await Git().run(["branch", "z-2"], in: f.repo)
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "z", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        // The suffix is shared: the directory follows the branch so the two stay matched.
+        #expect(session.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/z-3").path, branch: "z-3", baseRef: "HEAD", owned: true))
+    }
+
+    @Test func anExplicitBranchIsNeverRenamedOnCollision() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        try await Git().run(["branch", "taken"], in: f.repo)
+        await #expect(throws: ProtocolError.self) {
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "w", workspace: .newWorktree(branch: "taken", baseRef: nil)))
+        }
+        #expect(try await Git().run(["branch", "--list", "taken-2"], in: f.repo).isEmpty)
+        #expect(await f.store.snapshot.sessions.isEmpty)
+    }
+
     @Test func adoptsExistingWorktree() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -383,6 +495,23 @@ import PercolatorProtocol
         #expect(try await Git().run(["branch", "--list", "orphan"], in: f.repo).isEmpty)
         #expect(try await Git().run(["worktree", "list", "--porcelain"], in: f.repo).contains("orphan") == false)
         #expect(await f.store.snapshot.sessions.isEmpty)
+    }
+
+    @Test func aFailedSaveRollsBackANumberedWorktreeWithoutTouchingTheFirst() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let params = SessionCreateParams(projectID: project.id, name: "twin", workspace: .newWorktree(branch: nil, baseRef: nil))
+        _ = try await f.manager.createSession(params)
+        let directory = f.paths.projectDirectory(project.id)
+        #expect(chmod(directory.path, 0o500) == 0)
+        defer { chmod(directory.path, 0o700) }
+
+        await #expect(throws: (any Error).self) { try await f.manager.createSession(params) }
+        #expect(FileManager.default.fileExists(atPath: f.paths.worktreesRoot.appending(path: "snout/twin-2").path) == false)
+        #expect(FileManager.default.fileExists(atPath: f.paths.worktreesRoot.appending(path: "snout/twin").path))
+        #expect(try await Git().run(["branch", "--list", "twin-2"], in: f.repo).isEmpty)
+        #expect(try await Git().run(["branch", "--list", "twin"], in: f.repo).contains("twin"))
     }
 
     @Test func aRefusedArchiveAfterTheTerminalStopLeavesTheTerminalsListed() async throws {

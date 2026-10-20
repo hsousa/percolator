@@ -42,6 +42,8 @@ public enum Request: Sendable, Equatable {
     case deviceList
     case deviceRevoke(id: String)
     case remoteStatus
+    case sub(Topic)
+    case unsub(Topic)
 
     public var method: String {
         switch self {
@@ -86,6 +88,8 @@ public enum Request: Sendable, Equatable {
         case .deviceList: "device.list"
         case .deviceRevoke: "device.revoke"
         case .remoteStatus: "remote.status"
+        case .sub: "sub"
+        case .unsub: "unsub"
         }
     }
 
@@ -128,6 +132,7 @@ public enum Request: Sendable, Equatable {
         case .sessionSetAccount(let params): try container.encode(params, forKey: key)
         case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
         case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id): try container.encode(id, forKey: key)
+        case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .deviceList, .remoteStatus: break
         }
     }
@@ -175,6 +180,8 @@ public enum Request: Sendable, Equatable {
         case "device.list": .deviceList
         case "device.revoke": .deviceRevoke(id: try container.decode(String.self, forKey: key))
         case "remote.status": .remoteStatus
+        case "sub": .sub(try container.decode(Topic.self, forKey: key))
+        case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
         }
     }

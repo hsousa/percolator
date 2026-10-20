@@ -53,6 +53,8 @@ struct RemoteFixture {
     /// device is recorded on it.
     init(
         limiter: ConnectionLimiter = ConnectionLimiter(), handshakeTimeout: Duration = .seconds(10), enabled: Bool = true,
+        conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
+        diffs: (any DiffSubscribing)? = nil, sessions: (any SessionResolving)? = nil,
         beforeAdmission: (@Sendable (RemoteService, String) async -> Void)? = nil
     ) async throws {
         temp = try TempDir()
@@ -71,7 +73,8 @@ struct RemoteFixture {
             seam = { deviceID in await beforeAdmission(remote, deviceID) }
         }
         server = DaemonServer(
-            socketPath: temp.url.appending(path: "d.sock"), handler: handler, hub: hub, remote: remote, beforeAdmission: seam
+            socketPath: temp.url.appending(path: "d.sock"), handler: handler, hub: hub, conversations: conversations, terminals: terminals,
+            diffs: diffs, remote: remote, sessions: sessions, beforeAdmission: seam
         )
     }
 

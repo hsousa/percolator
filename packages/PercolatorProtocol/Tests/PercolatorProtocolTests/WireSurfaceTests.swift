@@ -59,6 +59,8 @@ import Testing
         case .deviceList: "device.list"
         case .deviceRevoke: "device.revoke"
         case .remoteStatus: "remote.status"
+        case .sub: "sub"
+        case .unsub: "unsub"
         }
     }
 
@@ -221,6 +223,8 @@ import Testing
             .deviceList,
             .deviceRevoke(id: "d-00000000"),
             .remoteStatus,
+            .sub(.session(session.id)),
+            .unsub(.session(session.id)),
         ]
     }
 
@@ -329,7 +333,7 @@ import Testing
              "diff.subscribe", "diff.unsubscribe", "diff.file", "account.list", "account.create", "account.rename",
              "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
              "session.setAccount", "project.setDefaultAccount",
-             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status"],
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "sub", "unsub"],
     ]
     static let responseSurfaces: [Int: [String]] = [
         1: ["welcome", "project", "session", "accepted", "failure"],

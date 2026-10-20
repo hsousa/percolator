@@ -191,7 +191,7 @@ public final class Daemon: Sendable {
         self.diffs = diffs
         self.remote = remote
         let server = DaemonServer(
-            socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, remote: remote
+            socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, remote: remote, sessions: store
         )
         self.server = server
         // Without a host key no remote connection could be served: nothing listens (status says why).

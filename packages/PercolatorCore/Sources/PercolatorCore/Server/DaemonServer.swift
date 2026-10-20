@@ -9,6 +9,17 @@ public protocol ConversationSubscribing: Sendable {
     func subscribe(_ agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
 }
 
+/// Maps an agent or a terminal to the session it belongs to, for the topic gate of remote connections.
+protocol SessionResolving: Sendable {
+    func sessionID(forAgent agent: AgentID) async -> SessionID?
+    func sessionID(forTerminal terminal: TerminalID) async -> SessionID?
+}
+
+extension StateStore: SessionResolving {
+    func sessionID(forAgent agent: AgentID) async -> SessionID? { session(containingAgent: agent)?.id }
+    func sessionID(forTerminal terminal: TerminalID) async -> SessionID? { session(containingTerminal: terminal)?.id }
+}
+
 /// Listens on the daemon's Unix socket and serves each connection:
 /// requests → `RequestHandler`; after `welcome`, every hub event is pushed.
 public final class DaemonServer: @unchecked Sendable {
@@ -30,6 +41,7 @@ public final class DaemonServer: @unchecked Sendable {
     private let terminals: (any TerminalAttaching)?
     private let diffs: (any DiffSubscribing)?
     private let remote: RemoteService?
+    private let sessions: (any SessionResolving)?
     private let streamStopTimeout: Duration
     /// Test seam: runs before a remote connection's device is recorded on it (see `serveRemote`).
     private let beforeAdmission: (@Sendable (String) async -> Void)?
@@ -48,8 +60,8 @@ public final class DaemonServer: @unchecked Sendable {
 
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
-         diffs: (any DiffSubscribing)? = nil, remote: RemoteService? = nil, streamStopTimeout: Duration = DaemonServer.streamStopTimeout,
-         beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
+         diffs: (any DiffSubscribing)? = nil, remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil,
+         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
         self.socketPath = socketPath
         self.handler = handler
         self.hub = hub
@@ -57,6 +69,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.terminals = terminals
         self.diffs = diffs
         self.remote = remote
+        self.sessions = sessions
         self.streamStopTimeout = streamStopTimeout
         self.beforeAdmission = beforeAdmission
         remote?.onDisconnect { [weak self] deviceID in self?.disconnect(deviceID: deviceID) }
@@ -142,9 +155,9 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, terminals, diffs, remote, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, remote, sessions, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
-                    transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs,
+                    transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, sessions: sessions,
                     connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
@@ -397,6 +410,20 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
+    static func notSubscribed(_ session: SessionID) -> ProtocolError {
+        ProtocolError(code: .invalidRequest, message: "Subscribe to session:\(session) first")
+    }
+
+    /// Why a remote connection may not open a stream of `owner`'s session, or nil when it may (or `owner` is unknown, which
+    /// the request's own handling answers with `notFound`). Without a resolver nothing can be admitted.
+    static func topicRefusal(owner: SessionID?, resolver: (any SessionResolving)?, topics: Set<SessionID>) -> ProtocolError? {
+        guard resolver != nil else {
+            return ProtocolError(code: .invalidRequest, message: "Streams need a session topic (session:<id>), which this daemon can't resolve")
+        }
+        guard let owner, !topics.contains(owner) else { return nil }
+        return notSubscribed(owner)
+    }
+
     /// `event` as a frame, or a `truncated` stand-in with the same seq when it wouldn't fit one.
     static func streamFrame(_ event: AgentStreamEvent) throws -> Frame {
         let frame = try Envelope.stream(event).frame()
@@ -439,12 +466,13 @@ public final class DaemonServer: @unchecked Sendable {
     /// `handle` nor `connectionEnded`. `admitted` records the paired device a remote connection was admitted as.
     static func serve(
         _ transport: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
-        terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, connectionID: UUID = UUID(),
+        terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, sessions: (any SessionResolving)? = nil,
+        connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
         admitted: @escaping @Sendable (String) async -> Bool = { _ in true }
     ) async {
         let served = Served(
-            handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs,
+            handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, sessions: sessions,
             connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind
         )
         switch kind {
@@ -473,6 +501,7 @@ public final class DaemonServer: @unchecked Sendable {
         let conversations: (any ConversationSubscribing)?
         let terminals: (any TerminalAttaching)?
         let diffs: (any DiffSubscribing)?
+        let sessions: (any SessionResolving)?
         let connectionID: UUID
         let streamStopTimeout: Duration
         let kind: ConnectionKind
@@ -626,11 +655,16 @@ public final class DaemonServer: @unchecked Sendable {
         replaying replay: Frame?, welcomed onWelcome: @Sendable () -> Void = {}
     ) async {
         let handler = served.handler, hub = served.hub, conversations = served.conversations, terminals = served.terminals
-        let diffs = served.diffs, connectionID = served.connectionID, streamStopTimeout = served.streamStopTimeout
+        let diffs = served.diffs, sessions = served.sessions, connectionID = served.connectionID, streamStopTimeout = served.streamStopTimeout
         let kind = served.kind
         var forwarding: Task<Void, Never>?
         var streams: [AgentID: AgentStream] = [:]
         var diffStreams: [SessionID: Task<Void, Never>] = [:]
+        // A remote connection's topics (`sub`/`unsub`) and the session each of its agent and terminal streams was
+        // admitted under, so `unsub` can stop them. Local connections keep none: they receive everything.
+        var topics: Set<SessionID> = []
+        var agentSessions: [AgentID: SessionID] = [:]
+        var terminalSessions: [TerminalID: SessionID] = [:]
         // Keyed by the client's stream ID. A finished forwarder (its terminal ended) stays until replaced or unsubscribed,
         // so input for it is still answered with `inputDropped`.
         var terminalStreams: [UInt32: (terminal: TerminalID, task: Task<Void, Never>)] = [:]
@@ -749,7 +783,63 @@ public final class DaemonServer: @unchecked Sendable {
                         let failure = ProtocolError(code: .invalidRequest, message: "\(request.method) is only accepted from this Mac")
                         try await send(.failure(failure), id: id, on: connection)
                         continue
+                    case .sub(let topic):
+                        if kind.isRemote, case .session(let session) = topic { topics.insert(session) }
+                        try await send(.accepted, id: id, on: connection)
+                        continue
+                    case .unsub(let topic):
+                        guard kind.isRemote, case .session(let session) = topic, topics.remove(session) != nil else {
+                            try await send(.accepted, id: id, on: connection)
+                            continue
+                        }
+                        // Stop this session's streams; the answer goes out once every one is done, so no push follows it.
+                        // Agent and diff streams are replaced by stand-ins (a later subscribe takes over from them, like
+                        // after an unsubscribe) and answered off the read loop: they may be mid-subscribe.
+                        var stopping: [Task<Void, Never>] = []
+                        for agent in agentSessions.filter({ $0.value == session }).keys {
+                            agentSessions[agent] = nil
+                            guard let previous = streams[agent] else { continue }
+                            previous.task.cancel()
+                            let subscribed = Latch()
+                            let standIn = Task {
+                                defer { subscribed.open() }
+                                await previous.subscribed.wait()
+                                subscribed.open()
+                                _ = await settle(previous.task, within: streamStopTimeout, onTimeout: { connection.cancel() })
+                            }
+                            streams[agent] = AgentStream(task: standIn, subscribed: subscribed)
+                            stopping.append(standIn)
+                        }
+                        if let previous = diffStreams[session] {
+                            previous.cancel()
+                            let standIn = Task { await previous.value }
+                            diffStreams[session] = standIn
+                            stopping.append(standIn)
+                        }
+                        for terminal in terminalSessions.filter({ $0.value == session }).keys {
+                            terminalSessions[terminal] = nil
+                            let removed = terminalStreams.filter { $0.value.terminal == terminal }
+                            for key in removed.keys { terminalStreams[key] = nil }
+                            for id in removed.keys { latched.remove(id) }
+                            for old in retired where old.terminal == terminal { latched.remove(old.stream) }
+                            retired.removeAll { $0.terminal == terminal }
+                            for stream in removed.values { stream.task.cancel() }
+                            for stream in removed.values { await stream.task.value }
+                        }
+                        Task {
+                            for task in stopping { await task.value }
+                            _ = try? await send(.accepted, id: id, on: connection)
+                        }
+                        continue
                     case .agentSubscribe(let target):
+                        var owner: SessionID?
+                        if kind.isRemote {
+                            owner = await sessions?.sessionID(forAgent: target.agentID)
+                            if let refusal = Self.topicRefusal(owner: owner, resolver: sessions, topics: topics) {
+                                try await send(.failure(refusal), id: id, on: connection)
+                                continue
+                            }
+                        }
                         guard let conversations else {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Conversations aren't available")), id: id, on: connection)
                             continue
@@ -758,6 +848,7 @@ public final class DaemonServer: @unchecked Sendable {
                         // request for an agent takes over from the previous one, so they still take effect in order.
                         let previous = streams[target.agentID]
                         let subscribed = Latch()
+                        agentSessions[target.agentID] = owner
                         streams[target.agentID] = AgentStream(task: Task {
                             await follow(
                                 target.agentID, requestID: id, replacing: previous, subscribed: subscribed,
@@ -780,6 +871,14 @@ public final class DaemonServer: @unchecked Sendable {
                         }, subscribed: subscribed)
                         continue
                     case .terminalSubscribe(let target):
+                        var owner: SessionID?
+                        if kind.isRemote {
+                            owner = await sessions?.sessionID(forTerminal: target.terminalID)
+                            if let refusal = Self.topicRefusal(owner: owner, resolver: sessions, topics: topics) {
+                                try await send(.failure(refusal), id: id, on: connection)
+                                continue
+                            }
+                        }
                         guard let terminals else {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Terminals aren't available")), id: id, on: connection)
                             continue
@@ -822,6 +921,7 @@ public final class DaemonServer: @unchecked Sendable {
                             attachment.detach()
                             throw error
                         }
+                        terminalSessions[target.terminalID] = owner
                         // The response goes out before forwarding starts, so it always precedes the stream's frames.
                         terminalStreams[target.streamID] = (target.terminalID, Task {
                             await forward(attachment, terminal: target.terminalID, streamID: target.streamID, on: connection)
@@ -838,6 +938,10 @@ public final class DaemonServer: @unchecked Sendable {
                         try await send(.accepted, id: id, on: connection)
                         continue
                     case .diffSubscribe(let target):
+                        if kind.isRemote, !topics.contains(target.sessionID) {
+                            try await send(.failure(Self.notSubscribed(target.sessionID)), id: id, on: connection)
+                            continue
+                        }
                         guard let diffs else {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")), id: id, on: connection)
                             continue

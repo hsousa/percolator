@@ -36,6 +36,8 @@ public final class DaemonStore {
     /// What the daemon said about the mismatch, while `connection == .versionMismatch`.
     public private(set) var mismatchDetail: String?
 
+    /// Sessions whose topic callers follow, with how many; re-sent on every connect.
+    @ObservationIgnored private var followedSessions: [SessionID: Int] = [:]
     @ObservationIgnored private let connector: any DaemonConnecting
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
@@ -97,6 +99,17 @@ public final class DaemonStore {
                     await link.close()
                     return
                 }
+                // Topics go out before the link is exposed: a stream resubscribing off `client` finds its topic already held.
+                do {
+                    try await resendTopics(on: link)
+                } catch {
+                    await link.close()
+                    throw error
+                }
+                guard !Task.isCancelled else {
+                    await link.close()
+                    return
+                }
                 adopt(link)
                 var sawEvent = false
                 for await sequenced in link.events {
@@ -126,6 +139,49 @@ public final class DaemonStore {
                 connection = .reconnecting(attempt: attempt)
             }
             do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
+        }
+    }
+
+    // MARK: Topics
+
+    /// Follows `session`'s topic (`sub session:<id>`): a remote daemon delivers a session's agent, terminal and diff
+    /// streams only to connections that did. Reference-counted per session: the first follow sends `sub`, the last
+    /// `unfollowSession` sends `unsub`. Held across reconnects (re-sent before the new link is exposed); a send that
+    /// fails or has no connection is not an error, the next connect sends it.
+    public func followSession(_ session: SessionID) async {
+        followedSessions[session, default: 0] += 1
+        guard followedSessions[session] == 1, let link else { return }
+        _ = try? await link.request(.sub(.session(session)))
+    }
+
+    public func unfollowSession(_ session: SessionID) async {
+        guard let count = followedSessions[session] else { return }
+        guard count == 1 else {
+            followedSessions[session] = count - 1
+            return
+        }
+        followedSessions[session] = nil
+        guard let link else { return }
+        _ = try? await link.request(.unsub(.session(session)))
+    }
+
+    /// Brings the daemon's topics for `link` in line with `followedSessions`. The sends suspend, and a follow or unfollow
+    /// arriving meanwhile finds no link to send on, so it repeats until nothing changed during a pass.
+    private func resendTopics(on link: any DaemonLink) async throws {
+        var sent: Set<SessionID> = []
+        while true {
+            let wanted = Set(followedSessions.keys)
+            let toSend = wanted.subtracting(sent)
+            let toDrop = sent.subtracting(wanted)
+            if toSend.isEmpty, toDrop.isEmpty { return }
+            for session in toSend {
+                sent.insert(session)
+                if case .failure(let error) = try await link.request(.sub(.session(session))) { throw error }
+            }
+            for session in toDrop {
+                sent.remove(session)
+                _ = try? await link.request(.unsub(.session(session)))
+            }
         }
     }
 

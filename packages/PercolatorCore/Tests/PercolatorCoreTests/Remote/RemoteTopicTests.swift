@@ -1,0 +1,233 @@
+import CryptoKit
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+/// Resolves agents and terminals to sessions from fixed tables.
+struct FakeSessions: SessionResolving {
+    var agents: [AgentID: SessionID] = [:]
+    var terminals: [TerminalID: SessionID] = [:]
+    func sessionID(forAgent agent: AgentID) async -> SessionID? { agents[agent] }
+    func sessionID(forTerminal terminal: TerminalID) async -> SessionID? { terminals[terminal] }
+}
+
+/// Attaches any terminal listed in `known`; counts attaches and detaches.
+actor FakeTerminals: TerminalAttaching {
+    private let known: Set<TerminalID>
+    private(set) var attached = 0
+    private(set) var detached = 0
+
+    init(known: Set<TerminalID>) { self.known = known }
+
+    func attach(_ id: TerminalID) async throws -> TerminalAttachment {
+        guard known.contains(id) else { throw ProtocolError(code: .notFound, message: "No such terminal \(id)") }
+        attached += 1
+        let info = TerminalInfo(id: id, name: "t", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
+        return TerminalAttachment(
+            info: info, cols: 80, rows: 24, replayStart: 0, replay: Data(), replayEnd: 0,
+            subscriber: TerminalSubscriber(start: 0, limit: 1024), detach: { [weak self] in Task { await self?.didDetach() } }
+        )
+    }
+
+    func write(_ bytes: Data, to id: TerminalID) async -> Bool { true }
+
+    private func didDetach() { detached += 1 }
+}
+
+/// Topic subscriptions (#156): a remote connection gets per-session streams only for sessions it subscribed to.
+@Suite(.serialized, .timeLimit(.minutes(1))) struct RemoteTopicTests {
+    static let host = HostID(rawValue: "t")
+    static let sessionA = SessionID(host: host, local: "a")
+    static let sessionB = SessionID(host: host, local: "b")
+    static let agentA = AgentID(host: host, local: "agent-a")
+    static let agentB = AgentID(host: host, local: "agent-b")
+    static let terminalA = TerminalID(host: host, local: "term-a")
+    static let ghost = AgentID(host: host, local: "ghost")
+
+    struct Rig {
+        let f: RemoteFixture
+        let conversations: ScriptedConversations
+        let diffs: HeldDiffs
+        let terminals: FakeTerminals
+
+        static func make(resolver: Bool = true) async throws -> Rig {
+            let conversations = ScriptedConversations()
+            let diffs = HeldDiffs()
+            let terminals = FakeTerminals(known: [terminalA])
+            let sessions = FakeSessions(agents: [agentA: sessionA, agentB: sessionB], terminals: [terminalA: sessionA])
+            let f = try await RemoteFixture(
+                conversations: conversations, terminals: terminals, diffs: diffs, sessions: resolver ? sessions : nil
+            )
+            return Rig(f: f, conversations: conversations, diffs: diffs, terminals: terminals)
+        }
+
+        /// A paired remote device that said hello.
+        func remote(key: Curve25519.KeyAgreement.PrivateKey = .init(), source: String = "10.0.0.1") async throws -> Peer {
+            if await f.devices.device(forKey: key.publicKey.rawRepresentation) == nil { try await f.pair(key) }
+            let (peer, _, _) = try await f.remoteClient(key: key, source: source)
+            try await peer.hello()
+            return peer
+        }
+
+        /// Queues a stream for the next agent subscribe and returns its feed.
+        func queueAgent(_ agent: AgentID) async -> AsyncStream<AgentStreamEvent>.Continuation {
+            let (stream, feed) = AsyncStream.makeStream(of: AgentStreamEvent.self)
+            await conversations.enqueue(.stream(ConversationSnapshot(agentID: agent, conversation: Conversation(), seq: 0), stream))
+            return feed
+        }
+    }
+
+    private func expectRefused(_ response: Response, sourceLocation: SourceLocation = #_sourceLocation) {
+        guard case .failure(let error) = response else { Issue.record("expected failure, got \(response)", sourceLocation: sourceLocation); return }
+        #expect(error.code == .invalidRequest, sourceLocation: sourceLocation)
+        #expect(error.message.contains("session:"), sourceLocation: sourceLocation)
+    }
+
+    @Test func aRemoteSubscribeWithoutTheTopicIsRefusedForAgentTerminalAndDiff() async throws {
+        let rig = try await Rig.make()
+        let peer = try await rig.remote()
+        _ = await rig.queueAgent(Self.agentA)
+
+        expectRefused(try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentA))))
+        expectRefused(try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1))))
+        expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        #expect(await rig.conversations.calls == 0)
+        #expect(await rig.terminals.attached == 0)
+        #expect(await rig.diffs.calls == 0)
+        await rig.f.finish()
+    }
+
+    @Test func withTheTopicAllThreeStreamsFlowForThatSessionOnly() async throws {
+        let rig = try await Rig.make()
+        let peer = try await rig.remote()
+        let feed = await rig.queueAgent(Self.agentA)
+
+        #expect(try await peer.request(.sub(.session(Self.sessionA))) == .accepted)
+        guard case .conversation = try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentA))) else {
+            Issue.record("expected conversation"); return
+        }
+        feed.yield(AgentStreamEvent(agentID: Self.agentA, seq: 1, event: .streamDropped(StreamDrop(reason: "x"))))
+        guard case .stream(let event)? = await peer.next() else { Issue.record("expected stream event"); return }
+        #expect(event.agentID == Self.agentA)
+        guard case .terminalStream = try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1))) else {
+            Issue.record("expected terminalStream"); return
+        }
+        guard case .diffSummary = try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))) else {
+            Issue.record("expected diffSummary"); return
+        }
+        // Another session stays closed.
+        expectRefused(try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentB))))
+        expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionB))))
+        await rig.f.finish()
+    }
+
+    @Test func unsubStopsTheSessionsStreamsAndNothingFollowsTheAnswer() async throws {
+        let rig = try await Rig.make()
+        let peer = try await rig.remote()
+        let feed = await rig.queueAgent(Self.agentA)
+        _ = try await peer.request(.sub(.session(Self.sessionA)))
+        _ = try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentA)))
+        _ = try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1)))
+        _ = try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA)))
+
+        #expect(try await peer.request(.unsub(.session(Self.sessionA))) == .accepted)
+        #expect(await pollUntil { await rig.terminals.detached == 1 })
+        #expect(await pollUntil { await rig.diffs.ended == 1 })
+        feed.yield(AgentStreamEvent(agentID: Self.agentA, seq: 2, event: .streamDropped(StreamDrop(reason: "late"))))
+        await rig.diffs.push(HeldDiffs.summary(Self.sessionA, revision: 5))
+        // The next envelope is the answer to a later request: no stream push slipped in after the unsub's answer.
+        let id = try await peer.send(.deviceList)
+        guard case .response(let answered, _)? = await peer.next() else { Issue.record("expected the next envelope to be the answer"); return }
+        #expect(answered == id)
+        // And the topic is gone: subscribing is refused again.
+        expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        await rig.f.finish()
+    }
+
+    @Test func subAndUnsubAreIdempotent() async throws {
+        let rig = try await Rig.make()
+        let peer = try await rig.remote()
+        let topic = Topic.session(Self.sessionA)
+        #expect(try await peer.request(.unsub(topic)) == .accepted) // never subscribed
+        #expect(try await peer.request(.sub(topic)) == .accepted)
+        #expect(try await peer.request(.sub(topic)) == .accepted)
+        guard case .diffSummary = try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))) else {
+            Issue.record("expected diffSummary"); return
+        }
+        #expect(try await peer.request(.unsub(topic)) == .accepted)
+        #expect(try await peer.request(.unsub(topic)) == .accepted)
+        expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        await rig.f.finish()
+    }
+
+    @Test func topicsBelongToTheirConnectionAndDieWithIt() async throws {
+        let rig = try await Rig.make()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let first = try await rig.remote(key: key)
+        let other = try await rig.remote(source: "10.0.0.2")
+        #expect(try await first.request(.sub(.session(Self.sessionA))) == .accepted)
+        expectRefused(try await other.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+
+        // The same device reconnecting starts with no topics until it re-sends them.
+        first.transport.cancel()
+        #expect(await pollUntil { rig.f.server.connectionCount == 1 })
+        let again = try await rig.remote(key: key)
+        expectRefused(try await again.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        #expect(try await again.request(.sub(.session(Self.sessionA))) == .accepted)
+        guard case .diffSummary = try await again.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))) else {
+            Issue.record("expected diffSummary"); return
+        }
+        await rig.f.finish()
+    }
+
+    @Test func anUnresolvableAgentFallsThroughToNotFound() async throws {
+        let rig = try await Rig.make()
+        let peer = try await rig.remote()
+        guard case .failure(let error) = try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.ghost))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.code == .notFound)
+        #expect(await rig.conversations.calls == 1)
+        await rig.f.finish()
+    }
+
+    @Test func aRemoteWithoutAResolverFailsClosed() async throws {
+        let rig = try await Rig.make(resolver: false)
+        let peer = try await rig.remote()
+        #expect(try await peer.request(.sub(.session(Self.sessionA))) == .accepted)
+        expectRefused(try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentA))))
+        expectRefused(try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1))))
+        #expect(await rig.conversations.calls == 0)
+        #expect(await rig.terminals.attached == 0)
+        await rig.f.finish()
+    }
+
+    @Test func localConnectionsNeedNoTopicAndSubUnsubChangeNothing() async throws {
+        let rig = try await Rig.make()
+        let local = try await rig.f.local()
+        let feed = await rig.queueAgent(Self.agentA)
+
+        guard case .conversation = try await local.request(.agentSubscribe(AgentTarget(agentID: Self.agentA))) else {
+            Issue.record("expected conversation"); return
+        }
+        guard case .diffSummary = try await local.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionB))) else {
+            Issue.record("expected diffSummary"); return
+        }
+        #expect(try await local.request(.sub(.session(Self.sessionA))) == .accepted)
+        #expect(try await local.request(.unsub(.session(Self.sessionA))) == .accepted)
+        // The unsub did not stop the local stream.
+        feed.yield(AgentStreamEvent(agentID: Self.agentA, seq: 1, event: .streamDropped(StreamDrop(reason: "x"))))
+        guard case .stream? = await local.next() else { Issue.record("expected the local stream to continue"); return }
+        #expect(await rig.diffs.ended == 0)
+        await rig.f.finish()
+    }
+
+    @Test func hostLevelEventsReachARemoteWithoutAnyTopic() async throws {
+        let rig = try await Rig.make()
+        let peer = try await rig.remote()
+        await rig.f.store.publishNotice(.accountsUpdated([]))
+        #expect(try await peer.event() == .accountsUpdated([]))
+        await rig.f.finish()
+    }
+}

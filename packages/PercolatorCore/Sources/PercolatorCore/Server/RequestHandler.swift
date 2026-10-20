@@ -110,7 +110,7 @@ public struct RequestHandler: RequestHandling {
             case .terminalSubscribe, .terminalUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
-            case .diffSubscribe, .diffUnsubscribe:
+            case .diffSubscribe, .diffUnsubscribe, .sub, .unsub:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             case .sessionMarkSeen(let target):

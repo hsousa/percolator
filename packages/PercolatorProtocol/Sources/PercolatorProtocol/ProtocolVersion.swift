@@ -9,7 +9,7 @@
 /// 10: `account.login`/`account.loginSubmitCode`/`account.loginCancel`, the `accountLoginURL` result, the `account.loginNeedsCode`/`account.loginResult` events, `AccountLoginParams`/`AccountLoginCodeParams`/`AccountLoginResult`; `account.loginTerminal` removed
 /// 11: `Agent.turn`
 /// 12: `Welcome.epoch`
-/// 13: `pairing.approve`/`pairing.deny`/`device.list`/`device.revoke`/`remote.status`, `pairing`/`devices`/`remoteStatus` results, the `pairing.requested`/`pairing.result`/`devices` events; `Device`, `PairingInfo`, `PairingResult`, `RemoteStatus`, `Hello.transport`/`deviceName`; error codes `pairingBusy`, `notPaired`
+/// 13: `pairing.approve`/`pairing.deny`/`device.list`/`device.revoke`/`remote.status`, `pairing`/`devices`/`remoteStatus` results, the `pairing.requested`/`pairing.result`/`devices` events; `Device`, `PairingInfo`, `PairingResult`, `RemoteStatus`, `Hello.transport`/`deviceName`; error codes `pairingBusy`, `notPaired`; `sub`/`unsub` and `Topic` (`session:<id>`)
 public enum ProtocolVersion {
     public static let current = 13
 }

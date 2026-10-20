@@ -56,10 +56,13 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var sidebarFilter: String
     public var collapsedProjects: Set<ProjectID>
     public var showArchived: Set<ProjectID>
+    /// The focused surface per session, keyed like `selections`.
+    public var focus: [String: Surface]
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
-        sidebarFilter: String = "", collapsedProjects: Set<ProjectID> = [], showArchived: Set<ProjectID> = []
+        sidebarFilter: String = "", collapsedProjects: Set<ProjectID> = [], showArchived: Set<ProjectID> = [],
+        focus: [String: Surface] = [:]
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -67,9 +70,10 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.sidebarFilter = sidebarFilter
         self.collapsedProjects = collapsedProjects
         self.showArchived = showArchived
+        self.focus = focus
     }
 
-    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, collapsedProjects, showArchived }
+    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, collapsedProjects, showArchived, focus }
 
     /// Tolerant: any field may be missing (an older app version wrote the string).
     public init(from decoder: any Decoder) throws {
@@ -82,6 +86,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         sidebarFilter = try container.decodeIfPresent(String.self, forKey: .sidebarFilter) ?? ""
         collapsedProjects = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .collapsedProjects) ?? []
         showArchived = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .showArchived) ?? []
+        focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
     }
 
     public func selection(in session: Session) -> SurfaceSelection {
@@ -96,6 +101,31 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selections[session.id.description] = current
     }
 
+    /// The session's focused surface if it is still open in its layout, else nil.
+    public func focus(in session: Session) -> Surface? {
+        guard let surface = focus[session.id.description], session.effectiveLayout.region(of: surface) != nil else { return nil }
+        return surface
+    }
+
+    /// Remembers `surface` as the session's focus; a surface that isn't open is ignored.
+    public mutating func setFocus(_ surface: Surface, in session: Session) {
+        guard session.effectiveLayout.region(of: surface) != nil else { return }
+        focus[session.id.description] = surface
+    }
+
+    /// Records `surface` as the session's focus without checking the layout: for a tab the daemon is about to add, whose
+    /// session snapshot has not arrived yet. `focus(in:)` still validates on read, so a surface that never appears is ignored.
+    public mutating func rememberFocus(_ surface: Surface, in session: SessionID) {
+        focus[session.description] = surface
+    }
+
+    /// Records the selected tab of `region` without checking the layout (see `rememberFocus`); `selection(in:)` resolves it on read.
+    public mutating func rememberSelection(_ surface: Surface, in region: LayoutRegion, session: SessionID) {
+        var current = selections[session.description] ?? SurfaceSelection()
+        current[region] = surface
+        selections[session.description] = current
+    }
+
     /// Drops the selected session and the per-session selections of sessions that are gone or archived.
     public func reconciled(with sessions: [Session]) -> ClientSceneState {
         var result = self
@@ -103,6 +133,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if let selected = result.selectedSession, !live.contains(selected) { result.selectedSession = nil }
         let liveKeys = Set(live.map(\.description))
         result.selections = result.selections.filter { liveKeys.contains($0.key) }
+        result.focus = result.focus.filter { liveKeys.contains($0.key) }
         return result
     }
 

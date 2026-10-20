@@ -151,3 +151,61 @@ import SwiftTerm
     }
 }
 #endif
+
+#if os(macOS)
+/// First-responder behaviour of the renderer inside a real window (restore on appear, reporting gains).
+@MainActor
+@Suite struct SwiftTermRendererFocusTests {
+    private final class Counter { var gains = 0 }
+
+    private func host(wantsFocus: Bool) -> (NSWindow, SwiftTermRenderer, Counter) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        let counter = Counter()
+        let renderer = SwiftTermRenderer(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        renderer.wantsFocus = wantsFocus
+        renderer.onFocusGained = { counter.gains += 1 }
+        window.contentView = renderer
+        return (window, renderer, counter)
+    }
+
+    /// The observer hops to the main actor before calling back: let that hop run.
+    private func settle() async {
+        for _ in 0..<5 { await Task.yield() }
+    }
+
+    @Test func aRendererThatWantsFocusBecomesFirstResponderWhenItJoinsAWindow() async {
+        let (window, renderer, counter) = host(wantsFocus: true)
+        #expect(window.firstResponder === renderer)
+        await settle()
+        #expect(counter.gains == 1)
+    }
+
+    @Test func aRendererThatDoesNotWantFocusLeavesTheResponderAlone() async {
+        let (window, renderer, counter) = host(wantsFocus: false)
+        #expect(window.firstResponder !== renderer)
+        await settle()
+        #expect(counter.gains == 0)
+    }
+
+    @Test func becomingFirstResponderReportsAndAnotherViewDoesNot() async {
+        let (window, renderer, counter) = host(wantsFocus: false)
+        let other = NSTextField(frame: .zero)
+        window.contentView?.addSubview(other)
+        window.makeFirstResponder(other)
+        await settle()
+        #expect(counter.gains == 0)
+        window.makeFirstResponder(renderer)
+        await settle()
+        #expect(counter.gains == 1)
+    }
+
+    @Test func afterLeavingTheWindowFocusChangesAreNoLongerReported() async {
+        let (window, renderer, counter) = host(wantsFocus: false)
+        renderer.removeFromSuperview()
+        window.contentView = NSView()
+        window.makeFirstResponder(renderer)
+        await settle()
+        #expect(counter.gains == 0)
+    }
+}
+#endif

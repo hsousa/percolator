@@ -24,7 +24,7 @@ struct EditorTabStrip: View {
                     TabItem(
                         surface: surface, presentation: TabPresentation(surface: surface, session: session),
                         isSelected: surface == selected, style: style,
-                        select: { scene.state.select(surface, in: session) },
+                        select: { scene.select(surface, in: session) },
                         close: { requestClose(surface) }
                     )
                 }

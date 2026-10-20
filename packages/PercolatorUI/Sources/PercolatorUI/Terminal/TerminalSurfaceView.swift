@@ -7,14 +7,18 @@ import SwiftUI
 /// surface (no glass). The caller hands it the shared session (`TerminalSessionRegistry`).
 public struct TerminalSurfaceView: View {
     let session: TerminalSession
+    let wantsFocus: Bool
+    let onFocusGained: (() -> Void)?
 
-    public init(session: TerminalSession) {
+    public init(session: TerminalSession, wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil) {
         self.session = session
+        self.wantsFocus = wantsFocus
+        self.onFocusGained = onFocusGained
     }
 
     public var body: some View {
         ZStack {
-            SwiftTermHost(session: session)
+            SwiftTermHost(session: session, wantsFocus: wantsFocus, onFocusGained: onFocusGained)
             switch session.phase {
             case .connecting, .reconnecting: ProgressView().controlSize(.small)
             default: EmptyView()
@@ -26,6 +30,8 @@ public struct TerminalSurfaceView: View {
 
 private struct SwiftTermHost: NSViewRepresentable {
     let session: TerminalSession
+    let wantsFocus: Bool
+    let onFocusGained: (() -> Void)?
 
     /// The session the view is bound to, so a different one (the same view reused for another terminal) rebinds it.
     final class Coordinator {
@@ -37,11 +43,14 @@ private struct SwiftTermHost: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SwiftTermRenderer {
         let view = SwiftTermRenderer(frame: .zero)
+        view.wantsFocus = wantsFocus
+        view.onFocusGained = onFocusGained
         connect(view, to: session)
         return view
     }
 
     func updateNSView(_ view: SwiftTermRenderer, context: Context) {
+        view.onFocusGained = onFocusGained
         guard context.coordinator.session !== session else { return }
         context.coordinator.session.unbind(view)
         context.coordinator.session = session

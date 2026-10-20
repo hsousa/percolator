@@ -6,10 +6,15 @@ import SwiftUI
 /// shared `DiffSession` (`DiffSessionRegistry`).
 public struct DiffSurfaceView: View {
     let session: DiffSession
+    let wantsFocus: Bool
+    let onFocusGained: (() -> Void)?
     @State private var selection: String?
+    @State private var restore = FocusRestoreOnce()
 
-    public init(session: DiffSession) {
+    public init(session: DiffSession, wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil) {
         self.session = session
+        self.wantsFocus = wantsFocus
+        self.onFocusGained = onFocusGained
     }
 
     public var body: some View {
@@ -37,7 +42,8 @@ public struct DiffSurfaceView: View {
         } else {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    DiffFileList(files: files, selection: $selection).frame(width: 260)
+                    DiffFileList(files: files, selection: $selection, wantsFocus: restore.isPending(wanted: wantsFocus), onFocusGained: onFocusGained,
+                                 onFocusRestored: { restore.spend() }).frame(width: 260)
                     if session.summary?.truncated == true {
                         Text("Showing the first files only.", bundle: .module).font(.caption).foregroundStyle(.secondary)
                             .padding(Spacing.m).accessibilityIdentifier("diff-truncated")

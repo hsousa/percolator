@@ -8,8 +8,11 @@ import SwiftUI
 struct TerminalTab: View {
     @Environment(AppModel.self) private var app
     let info: TerminalInfo
+    let session: Session
     let scene: SceneModel
-    @State private var session: TerminalSession?
+    @State private var terminalSession: TerminalSession?
+    /// Decided once, when the tab appears: a later focus change must not re-trigger the restore.
+    @State private var wantsFocus: Bool?
 
     var body: some View {
         // A stable container: the lifecycle modifiers must sit on a view that exists while `session` is still nil.
@@ -30,16 +33,22 @@ struct TerminalTab: View {
             }
             ZStack {
                 Color.clear
-                if let session { TerminalSurfaceView(session: session) }
+                if let terminalSession {
+                    TerminalSurfaceView(
+                        session: terminalSession, wantsFocus: wantsFocus ?? false,
+                        onFocusGained: { [scene, session, id = info.id] in scene.setFocus(.terminal(id), in: session) }
+                    )
+                }
             }
         }
         .onAppear {
-            guard session == nil else { return }
-            session = app.terminalSessions.acquire(info.id)
+            guard terminalSession == nil else { return }
+            if wantsFocus == nil { wantsFocus = scene.hasFocus(.terminal(info.id), in: session) }
+            terminalSession = app.terminalSessions.acquire(info.id)
         }
         .onDisappear {
-            guard session != nil else { return }
-            session = nil
+            guard terminalSession != nil else { return }
+            terminalSession = nil
             app.terminalSessions.release(info.id)
         }
     }
@@ -48,7 +57,7 @@ struct TerminalTab: View {
         Task {
             guard await WorkspaceActions(store: app.store, scene: scene).restart(info.id) else { return }
             // The old stream ended with the shell; a fresh attach replays the scrollback and then the new shell.
-            session?.reattach()
+            terminalSession?.reattach()
         }
     }
 }

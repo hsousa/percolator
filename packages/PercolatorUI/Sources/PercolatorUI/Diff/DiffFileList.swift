@@ -5,10 +5,21 @@ import SwiftUI
 public struct DiffFileList: View {
     let files: [DiffFileSummary]
     @Binding var selection: String?
+    let wantsFocus: Bool
+    let onFocusGained: (() -> Void)?
+    /// Called once the restore ran, so the owner does not ask again when the list is rebuilt.
+    let onFocusRestored: (() -> Void)?
+    @FocusState private var focused: Bool
 
-    public init(files: [DiffFileSummary], selection: Binding<String?>) {
+    public init(
+        files: [DiffFileSummary], selection: Binding<String?>, wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
+        onFocusRestored: (() -> Void)? = nil
+    ) {
         self.files = files
         _selection = selection
+        self.wantsFocus = wantsFocus
+        self.onFocusGained = onFocusGained
+        self.onFocusRestored = onFocusRestored
     }
 
     public var body: some View {
@@ -32,5 +43,26 @@ public struct DiffFileList: View {
             .accessibilityIdentifier("diff-file-\(file.path)")
         }
         .listStyle(.sidebar)
+        .focused($focused)
+        .onChange(of: focused) { _, isFocused in
+            if isFocused { onFocusGained?() }
+        }
+        .task {
+            if wantsFocus {
+                focused = true
+                onFocusRestored?()
+            }
+        }
     }
+}
+
+/// A focus restore that happens once per appearance of a surface: later rebuilds of its views (the list vanishing when
+/// the diff empties and coming back) must not take focus from whatever the person moved to meanwhile.
+struct FocusRestoreOnce: Equatable {
+    private(set) var spent = false
+
+    /// Whether a view that wants focus should take it now.
+    func isPending(wanted: Bool) -> Bool { wanted && !spent }
+
+    mutating func spend() { spent = true }
 }

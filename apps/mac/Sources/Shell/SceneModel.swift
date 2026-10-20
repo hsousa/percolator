@@ -77,6 +77,44 @@ final class SceneModel {
         let tabs = session.effectiveLayout.main
         guard !tabs.isEmpty else { return }
         let current = state.selection(in: session).main.flatMap { tabs.firstIndex(of: $0) } ?? 0
-        state.select(tabs[(current + step + tabs.count) % tabs.count], in: session)
+        select(tabs[(current + step + tabs.count) % tabs.count], in: session)
+    }
+
+    /// Selects a tab (click, ⌘-number, cycling) and records it as the focused surface: a tab the person just chose
+    /// takes focus when it appears.
+    func select(_ surface: Surface, in session: Session) {
+        state.select(surface, in: session)
+        state.setFocus(surface, in: session)
+    }
+
+    /// Whether `surface` should take keyboard focus when it appears: the session's remembered focus if that surface is
+    /// visible (the selected tab of a region that isn't collapsed), else the main region's selected surface. A visible
+    /// terminal that was never focused and isn't the main selection does not steal focus.
+    func hasFocus(_ surface: Surface, in session: Session) -> Bool {
+        let layout = session.effectiveLayout
+        let selection = state.selection(in: session)
+        if let remembered = state.focus(in: session), let region = layout.region(of: remembered) {
+            if !layout.isCollapsed(region), selection[region] == remembered { return remembered == surface }
+        }
+        return selection.main == surface
+    }
+
+    /// Records that `surface` gained focus (only gains are recorded, never losses).
+    func setFocus(_ surface: Surface, in session: Session) {
+        state.setFocus(surface, in: session)
+    }
+
+    /// A terminal was opened but the daemon's layout with its tab has not arrived: record it as selected and
+    /// focused now, so it already wants focus when the panel un-collapses and `TerminalTab` appears. Both are
+    /// validated on read.
+    func willOpenTerminal(_ id: TerminalID, in session: Session) {
+        state.rememberSelection(.terminal(id), in: .bottom, session: session.id)
+        state.rememberFocus(.terminal(id), in: session.id)
+    }
+
+    /// A terminal was just opened and its tab is in `session`'s layout: show it and give it focus.
+    func didOpenTerminal(_ id: TerminalID, in session: Session) {
+        state.select(.terminal(id), in: session)
+        state.setFocus(.terminal(id), in: session)
     }
 }

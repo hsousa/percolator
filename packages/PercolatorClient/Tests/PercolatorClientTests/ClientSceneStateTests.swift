@@ -122,4 +122,92 @@ import PercolatorProtocol
         #expect(decoded.selectedHost == nil)
         #expect(decoded == ClientSceneState())
     }
+
+    // MARK: focus
+
+    static func sessionWithDiff(_ name: String = "main") -> Session {
+        var session = Fixtures.session(name, in: project)
+        session.layout = SessionLayout(main: [.agent(session.agents[0].id), .diff])
+        return session
+    }
+
+    @Test func focusRoundTripsPerSession() {
+        let session = Self.sessionWithDiff()
+        var state = ClientSceneState()
+        #expect(state.focus(in: session) == nil)
+        state.setFocus(.diff, in: session)
+        #expect(state.focus(in: session) == .diff)
+    }
+
+    @Test func aFocusOnAClosedTabResolvesToNil() {
+        var session = Self.sessionWithDiff()
+        var state = ClientSceneState()
+        state.setFocus(.diff, in: session)
+        session.layout = SessionLayout(main: [.agent(session.agents[0].id)])
+        #expect(state.focus(in: session) == nil)
+    }
+
+    @Test func settingFocusOnASurfaceThatIsNotOpenIsIgnored() {
+        let session = Self.sessionWithDiff()
+        var state = ClientSceneState()
+        state.setFocus(.terminal(Self.terminal.id), in: session)
+        #expect(state.focus(in: session) == nil)
+        #expect(state.focus.isEmpty)
+    }
+
+    @Test func rememberedFocusIsRecordedBeforeTheLayoutHasTheTabAndCountsOnceItDoes() {
+        var session = Self.sessionWithDiff()
+        var state = ClientSceneState()
+        let terminal = Surface.terminal(Self.terminal.id)
+        state.rememberFocus(terminal, in: session.id)
+        #expect(state.focus(in: session) == nil, "validated on read: not open yet")
+        session.layout = SessionLayout(main: [.agent(session.agents[0].id), .diff], bottom: [terminal])
+        #expect(state.focus(in: session) == terminal)
+    }
+
+    @Test func rememberedSelectionIsRecordedBeforeTheLayoutHasTheTab() {
+        var session = Self.sessionWithDiff()
+        var state = ClientSceneState()
+        let terminal = Surface.terminal(Self.terminal.id)
+        state.rememberSelection(terminal, in: .bottom, session: session.id)
+        #expect(state.selection(in: session).bottom == nil)
+        session.layout = SessionLayout(main: [.agent(session.agents[0].id), .diff], bottom: [Surface.terminal(TerminalID(host: Self.terminal.id.host, local: "other")), terminal])
+        #expect(state.selection(in: session).bottom == terminal)
+    }
+
+    @Test func focusIsIndependentPerSession() {
+        let a = Self.sessionWithDiff("a")
+        let b = Self.sessionWithDiff("b")
+        var state = ClientSceneState()
+        state.setFocus(.diff, in: a)
+        #expect(state.focus(in: b) == nil)
+        state.setFocus(.agent(b.agents[0].id), in: b)
+        #expect(state.focus(in: a) == .diff)
+        #expect(state.focus(in: b) == .agent(b.agents[0].id))
+    }
+
+    @Test func reconcilingPrunesFocusOfGoneOrArchivedSessions() {
+        var archived = Self.sessionWithDiff("old")
+        archived.status = .archived
+        let live = Self.sessionWithDiff("main")
+        var state = ClientSceneState()
+        state.setFocus(.diff, in: archived)
+        state.setFocus(.diff, in: live)
+        #expect(state.focus.count == 2)
+        let result = state.reconciled(with: [live, archived])
+        #expect(result.focus.keys.contains(live.id.description))
+        #expect(!result.focus.keys.contains(archived.id.description))
+        #expect(state.reconciled(with: []).focus.isEmpty)
+    }
+
+    @Test func focusSurvivesTheStringFormAndAnOlderStringHasNone() throws {
+        let session = Self.sessionWithDiff()
+        var state = ClientSceneState()
+        state.setFocus(.diff, in: session)
+        let decoded = try #require(ClientSceneState(encoded: state.encoded()))
+        #expect(decoded == state)
+        #expect(decoded.focus(in: session) == .diff)
+        let old = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x"}"#))
+        #expect(old.focus.isEmpty)
+    }
 }

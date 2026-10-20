@@ -11,9 +11,11 @@ struct WorkspaceActions {
     func openTerminal(in session: Session) async {
         do {
             let opened = try await store.openTerminal(session: session.id)
+            // Before the panel can appear, so the terminal's first render already wants focus.
+            scene.willOpenTerminal(opened.id, in: session)
             // The daemon adds the terminal's tab to the bottom region but does not un-collapse it: reveal the panel.
             let updated = try await store.applyLayout(.setCollapsed(.bottom, false), to: session.id)
-            scene.state.select(.terminal(opened.id), in: updated)
+            scene.didOpenTerminal(opened.id, in: updated)
         } catch {
             scene.errorMessage = UserMessage.text(for: error)
         }
@@ -24,9 +26,10 @@ struct WorkspaceActions {
     func openAgentInTerminal(_ agent: AgentID, interrupt: Bool = false, in session: Session) async {
         do {
             let info = try await store.openAgentInTerminal(agent, interrupt: interrupt)
+            scene.willOpenTerminal(info.id, in: session)
             // The daemon adds the terminal's tab to the bottom region but does not un-collapse it: reveal the panel.
             let updated = try await store.applyLayout(.setCollapsed(.bottom, false), to: session.id)
-            scene.state.select(.terminal(info.id), in: updated)
+            scene.didOpenTerminal(info.id, in: updated)
         } catch let error as ProtocolError where error.code == .turnActive {
             scene.handoffConfirmation = agent
         } catch {
@@ -93,7 +96,7 @@ struct WorkspaceActions {
     private func apply(_ operation: LayoutOp, to session: Session, selecting surface: Surface?) async -> Session? {
         do {
             let updated = try await store.applyLayout(operation, to: session.id)
-            if let surface { scene.state.select(surface, in: updated) }
+            if let surface { scene.select(surface, in: updated) }
             return updated
         } catch {
             scene.errorMessage = UserMessage.text(for: error)

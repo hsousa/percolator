@@ -67,3 +67,13 @@ import PercolatorProtocol
         #expect(Set(rows.map(\.id)).count == rows.count)
     }
 }
+
+@Suite struct FocusRestoreOnceTests {
+    @Test func aRestoreIsPendingUntilSpentAndNeverWithoutWanting() {
+        var restore = FocusRestoreOnce()
+        #expect(restore.isPending(wanted: true))
+        #expect(!restore.isPending(wanted: false))
+        restore.spend()
+        #expect(!restore.isPending(wanted: true))
+    }
+}

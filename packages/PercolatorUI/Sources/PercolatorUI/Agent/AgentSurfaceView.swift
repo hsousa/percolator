@@ -8,12 +8,19 @@ public struct AgentSurfaceView: View {
     let session: AgentSession
     let activity: AgentActivity
     let onReturn: (() -> Void)?
+    let wantsFocus: Bool
+    let onFocusGained: (() -> Void)?
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
 
-    public init(session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil) {
+    public init(
+        session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
+        wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil
+    ) {
         self.session = session
+        self.wantsFocus = wantsFocus
+        self.onFocusGained = onFocusGained
         self.activity = activity
         self.onReturn = onReturn
     }
@@ -47,6 +54,13 @@ public struct AgentSurfaceView: View {
                 session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal,
                 onSend: { followRequest += 1 }
             )
+        }
+        .onChange(of: composerFocused) { _, focused in
+            if focused { onFocusGained?() }
+        }
+        .task {
+            // The composer exists once the view is on screen: restore the focus the person had when they left.
+            if wantsFocus { composerFocused = true }
         }
         .onChange(of: conversation.pendingRequests.first?.id) { old, new in
             // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.

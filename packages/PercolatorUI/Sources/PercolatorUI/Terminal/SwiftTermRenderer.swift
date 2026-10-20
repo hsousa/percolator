@@ -9,6 +9,10 @@ import Synchronization
 final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRenderer {
     var onInput: ((Data) -> Void)?
     var onResize: ((_ cols: Int, _ rows: Int) -> Void)?
+    /// Takes first responder when the view is added to a window (set before it is: read once there).
+    var wantsFocus = false
+    /// Called when the view becomes first responder, however that came about (restore, click, ⌘T).
+    var onFocusGained: (() -> Void)?
     private var sizeFilter = TerminalSizeFilter()
     private var bellLimiter = TerminalBell()
     /// True while replayed scrollback is being parsed: SwiftTerm's answers to the queries in it are dropped. Read from
@@ -37,10 +41,29 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         setAccessibilityIdentifier("terminal-surface")
     }
 
-    /// Typing goes to the terminal as soon as it appears.
+    /// Typing goes to the terminal as soon as it appears, but only when it is the surface that had (or should get) focus.
+    /// Every gain of first responder (restore, click, ⌘T) reports through `onFocusGained`: SwiftTerm's
+    /// `becomeFirstResponder` is not open to override, so the window's `firstResponder` is observed.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
+        responderObservation = nil
+        guard let window else { return }
+        let me = ObjectIdentifier(self)
+        let target = WeakRenderer(self)
+        responderObservation = window.observe(\.firstResponder, options: [.new]) { _, change in
+            guard let new = change.newValue ?? nil, ObjectIdentifier(new) == me else { return }
+            // KVO on a window fires on the main thread (AppKit); hop explicitly to satisfy isolation.
+            Task { @MainActor in target.view?.onFocusGained?() }
+        }
+        if wantsFocus { window.makeFirstResponder(self) }
+    }
+
+    private var responderObservation: NSKeyValueObservation?
+
+    /// Lets the KVO closure reach the view; only ever dereferenced on the main actor.
+    private struct WeakRenderer: @unchecked Sendable {
+        weak var view: SwiftTermRenderer?
+        init(_ view: SwiftTermRenderer) { self.view = view }
     }
 
     // MARK: TerminalOutputSink

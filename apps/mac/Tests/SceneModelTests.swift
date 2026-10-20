@@ -120,4 +120,152 @@ import Testing
         #expect(!review.changedWhileReviewing)
         #expect(SceneModel.TrustReview(status: status, changedWhileReviewing: true).changedWhileReviewing)
     }
+
+    // MARK: Focus per session (#119)
+
+    static let agent = Surface.agent(AgentID(host: host, local: "a"))
+    static let termID = TerminalID(host: host, local: "t")
+    static let term = Surface.terminal(termID)
+
+    /// An agent and the diff in main, a terminal in the bottom panel.
+    static func workspace(_ local: String = "s", terminal: Surface = term) -> Session {
+        var session = Self.session
+        session.id = SessionID(host: host, local: local)
+        session.layout = SessionLayout(main: [agent, .diff], bottom: [terminal])
+        return session
+    }
+
+    @Test func withNoStoredFocusTheMainSelectionWantsIt() {
+        let session = Self.workspace()
+        let model = SceneModel()
+        #expect(model.hasFocus(Self.agent, in: session))
+        #expect(!model.hasFocus(.diff, in: session))
+        model.state.select(.diff, in: session)
+        #expect(model.hasFocus(.diff, in: session))
+        #expect(!model.hasFocus(Self.agent, in: session))
+    }
+
+    @Test func aVisibleTerminalThatIsNotTheMainSelectionDoesNotStealFocus() {
+        let session = Self.workspace()
+        let model = SceneModel()
+        #expect(!model.hasFocus(Self.term, in: session))
+    }
+
+    @Test func aStoredFocusWinsOverTheMainSelection() {
+        let session = Self.workspace()
+        let model = SceneModel()
+        model.setFocus(Self.term, in: session)
+        #expect(model.hasFocus(Self.term, in: session))
+        #expect(!model.hasFocus(Self.agent, in: session))
+    }
+
+    @Test func aBottomTerminalDoesNotWantFocusWhenTheComposerWasStored() {
+        let session = Self.workspace()
+        let model = SceneModel()
+        model.setFocus(Self.agent, in: session)
+        #expect(model.hasFocus(Self.agent, in: session))
+        #expect(!model.hasFocus(Self.term, in: session))
+    }
+
+    @Test func aStoredFocusOnAClosedTabFallsBackToTheMainSelection() {
+        let session = Self.workspace()
+        let model = SceneModel()
+        model.setFocus(Self.term, in: session)
+        var closed = session
+        closed.layout = SessionLayout(main: [Self.agent, .diff])
+        #expect(model.hasFocus(Self.agent, in: closed))
+        #expect(!model.hasFocus(Self.term, in: closed))
+    }
+
+    @Test func focusSurvivesSwitchingSessionsAndEachSessionKeepsItsOwn() {
+        let a = Self.workspace("a")
+        let b = Self.workspace("b")
+        let model = SceneModel()
+        model.selectedSessionID = a.id
+        model.setFocus(Self.term, in: a)
+        model.selectedSessionID = b.id
+        model.select(.diff, in: b)
+        model.selectedSessionID = a.id
+        #expect(model.hasFocus(Self.term, in: a))
+        #expect(!model.hasFocus(.diff, in: a))
+        #expect(model.hasFocus(.diff, in: b))
+        #expect(!model.hasFocus(Self.term, in: b))
+    }
+
+    @Test func aNewlyOpenedTerminalIsSelectedAndTakesFocus() {
+        let session = Self.workspace()
+        let model = SceneModel()
+        model.setFocus(Self.agent, in: session)
+        model.didOpenTerminal(Self.termID, in: session)
+        #expect(model.state.selection(in: session).bottom == Self.term)
+        #expect(model.hasFocus(Self.term, in: session))
+        #expect(!model.hasFocus(Self.agent, in: session))
+    }
+
+    // MARK: Tab selection records focus (#119 review)
+
+    @Test func clickSelectingATerminalTabInMainGivesItFocus() {
+        var session = Self.session
+        session.layout = SessionLayout(main: [Self.agent, Self.term])
+        let model = SceneModel()
+        model.setFocus(Self.agent, in: session)
+        model.select(Self.term, in: session)
+        #expect(model.state.selection(in: session).main == Self.term)
+        #expect(model.hasFocus(Self.term, in: session))
+        #expect(!model.hasFocus(Self.agent, in: session))
+    }
+
+    @Test func cyclingMainTabsMovesFocusToTheNewTab() {
+        let session = Self.workspace()
+        let model = SceneModel()
+        model.setFocus(Self.agent, in: session)
+        model.cycleMainTab(1, in: session)
+        #expect(model.hasFocus(.diff, in: session))
+        #expect(!model.hasFocus(Self.agent, in: session))
+    }
+
+    @Test func aRememberedAgentWhileMainShowsTheDiffMakesTheDiffTheTarget() {
+        let session = Self.workspace()
+        let model = SceneModel()
+        model.setFocus(Self.agent, in: session)
+        model.state.select(.diff, in: session)
+        #expect(model.hasFocus(.diff, in: session))
+        #expect(!model.hasFocus(Self.agent, in: session))
+    }
+
+    @Test func aRememberedTerminalInACollapsedBottomFallsBackToTheMainSelection() {
+        var session = Self.workspace()
+        let model = SceneModel()
+        model.setFocus(Self.term, in: session)
+        session.layout?.bottomCollapsed = true
+        #expect(model.hasFocus(Self.agent, in: session))
+        #expect(!model.hasFocus(Self.term, in: session))
+    }
+
+    @Test func aRememberedTerminalThatIsNotTheSelectedBottomTabFallsBack() {
+        var session = Self.workspace()
+        let other = Surface.terminal(TerminalID(host: Self.host, local: "t2"))
+        session.layout = SessionLayout(main: [Self.agent, .diff], bottom: [Self.term, other])
+        let model = SceneModel()
+        model.setFocus(Self.term, in: session)
+        model.state.select(other, in: session)
+        #expect(!model.hasFocus(Self.term, in: session))
+        #expect(model.hasFocus(Self.agent, in: session))
+    }
+
+    @Test func aTerminalOpenedBeforeTheLayoutArrivesWantsFocusWhenItAppears() {
+        let stale = Self.workspace(terminal: Self.term)
+        var session = stale
+        let opened = TerminalID(host: Self.host, local: "new")
+        session.layout = SessionLayout(main: [Self.agent, .diff], bottom: [Self.term, .terminal(opened)])
+        session.layout?.bottomCollapsed = true
+        let model = SceneModel()
+        model.setFocus(Self.agent, in: stale)
+        model.willOpenTerminal(opened, in: stale)
+        // The panel opens (un-collapsed) before didOpenTerminal runs: the new terminal already wants focus.
+        session.layout?.bottomCollapsed = false
+        #expect(model.hasFocus(.terminal(opened), in: session))
+        model.didOpenTerminal(opened, in: session)
+        #expect(model.hasFocus(.terminal(opened), in: session))
+    }
 }

@@ -80,6 +80,40 @@ import Testing
         #expect(folded([.sessionStarted(first), .sessionStarted(second)]).info == second)
     }
 
+    /// A rebuilt conversation's info (from the transcript) has an effort; a live `system/init` doesn't carry one.
+    @Test func aStartWithoutEffortKeepsThePreviousEffort() {
+        let rebuilt = AgentSessionInfo(
+            claudeSessionID: "a", model: "haiku", cwd: "/w", permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "high"
+        )
+        let live = AgentSessionInfo(claudeSessionID: "a", model: "opus", cwd: "/w", permissionMode: "default", slashCommands: ["compact"], agentVersion: "2")
+        let conversation = folded([.sessionStarted(rebuilt), .sessionStarted(live)])
+        var expected = live
+        expected.effort = "high"
+        #expect(conversation.info == expected)
+    }
+
+    @Test func aStartWithAnEffortReplacesThePreviousEffort() {
+        let first = AgentSessionInfo(claudeSessionID: "a", model: nil, cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil, effort: "high")
+        let second = AgentSessionInfo(claudeSessionID: "a", model: nil, cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil, effort: "low")
+        #expect(folded([.sessionStarted(first), .sessionStarted(second)]).info?.effort == "low")
+        #expect(folded([.sessionStarted(second)]).info?.effort == "low")
+    }
+
+    @Test func infoWithEffortRoundTrips() throws {
+        let info = AgentSessionInfo(claudeSessionID: "a", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "medium")
+        let conversation = folded([.sessionStarted(info), .userMessage(UserMessage(id: "u1", text: "go", parentToolUseID: nil))])
+        let data = try PercolatorJSON.encoder().encode(conversation)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""effort":"medium""#))
+        #expect(try PercolatorJSON.decoder().decode(Conversation.self, from: data) == conversation)
+    }
+
+    @Test func olderInfoWithoutEffortDecodes() throws {
+        let json = #"{"claudeSessionID":"a","model":"haiku","permissionMode":"auto","slashCommands":[]}"#
+        let info = try PercolatorJSON.decoder().decode(AgentSessionInfo.self, from: Data(json.utf8))
+        #expect(info == AgentSessionInfo(claudeSessionID: "a", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil))
+        #expect(info.effort == nil)
+    }
+
     @Test func roundTripsAndToleratesUnknownItems() throws {
         let conversation = folded([
             .userMessage(UserMessage(id: "u1", text: "go", parentToolUseID: nil)),

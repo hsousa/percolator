@@ -20,6 +20,7 @@ import Testing
 @Suite struct AgentEventTests {
     static let samples: [AgentEvent] = [
         .sessionStarted(AgentSessionInfo(claudeSessionID: "s1", model: "opus", cwd: "/w", permissionMode: "default", slashCommands: ["compact"], agentVersion: "2.1.296")),
+        .sessionStarted(AgentSessionInfo(claudeSessionID: "s1", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "medium")),
         .userMessage(UserMessage(id: "u1", text: "hi", parentToolUseID: nil)),
         .messageStarted(MessageStart(messageID: "m1", parentToolUseID: "t0")),
         .blockStarted(BlockStart(messageID: "m1", index: 0, block: .toolUse(ToolUse(id: "t1", name: "Bash", input: .object(["command": .string("ls")]))))),

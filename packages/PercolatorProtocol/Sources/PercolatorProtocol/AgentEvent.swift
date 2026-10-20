@@ -45,14 +45,22 @@ public struct AgentSessionInfo: Codable, Hashable, Sendable {
     public var permissionMode: String?
     public var slashCommands: [String]
     public var agentVersion: String?
+    /// The reasoning effort Claude last ran at ("low", "medium", "high", …). Only Claude's transcript records it (live
+    /// `system/init` doesn't), so `Conversation.apply` keeps a known effort across a start that lacks one. It can go stale
+    /// if the effort changes during live turns or a hand-off, until the conversation is next rebuilt. Added in 14.
+    public var effort: String?
 
-    public init(claudeSessionID: String, model: String?, cwd: String?, permissionMode: String?, slashCommands: [String], agentVersion: String?) {
+    public init(
+        claudeSessionID: String, model: String?, cwd: String?, permissionMode: String?, slashCommands: [String], agentVersion: String?,
+        effort: String? = nil
+    ) {
         self.claudeSessionID = claudeSessionID
         self.model = model
         self.cwd = cwd
         self.permissionMode = permissionMode
         self.slashCommands = slashCommands
         self.agentVersion = agentVersion
+        self.effort = effort
     }
 }
 

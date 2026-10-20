@@ -48,6 +48,44 @@ struct ClaudeAdapter {
     /// The message currently streaming, per parent tool use ("" for the main thread).
     private var streamingMessage: [String: String] = [:]
 
+    /// What the transcript's thread lines said about the session so far; transcript mode only (a transcript has no
+    /// `system/init` line).
+    private var seen = TranscriptSession()
+
+    private struct TranscriptSession {
+        var sessionID: String?
+        var model: String?
+        var effort: String?
+        var permissionMode: String?
+        var cwd: String?
+        var version: String?
+    }
+
+    /// The session info a rebuilt conversation shows, from the thread lines decoded so far (transcript mode): the last
+    /// reply's model and effort, the last prompt's permission mode. Nil until a line named a model or a mode. A transcript
+    /// doesn't list slash commands, so there are none.
+    var transcriptSessionInfo: AgentSessionInfo? {
+        guard mode == .transcript, seen.model != nil || seen.permissionMode != nil else { return nil }
+        return AgentSessionInfo(
+            claudeSessionID: seen.sessionID ?? "", model: seen.model, cwd: seen.cwd, permissionMode: seen.permissionMode,
+            slashCommands: [], agentVersion: seen.version, effort: seen.effort
+        )
+    }
+
+    /// Keeps what a non-sidechain prompt or reply line says about the session (later lines win).
+    private mutating func noteSession(_ json: JSONValue, type: String) {
+        if let id = json["sessionId"]?.stringValue { seen.sessionID = id }
+        if let cwd = json["cwd"]?.stringValue { seen.cwd = cwd }
+        if let version = json["version"]?.stringValue { seen.version = version }
+        if type == "assistant" {
+            // Claude Code's own stand-in replies (an API error, an interrupt) are "<synthetic>", not a model.
+            if let model = json["message"]?["model"]?.stringValue, model != "<synthetic>" { seen.model = model }
+            if let effort = json["effort"]?.stringValue { seen.effort = effort }
+        } else if let mode = json["permissionMode"]?.stringValue {
+            seen.permissionMode = mode
+        }
+    }
+
     init(mode: Mode = .stream) {
         self.mode = mode
     }
@@ -88,6 +126,7 @@ struct ClaudeAdapter {
             guard type == "user" || type == "assistant", json["isSidechain"]?.boolValue != true, json["isMeta"]?.boolValue != true else {
                 return []
             }
+            noteSession(json, type: type)
         }
         let parent = json["parent_tool_use_id"]?.stringValue
         switch type {

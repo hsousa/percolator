@@ -11,7 +11,7 @@ enum ComposerState {
     static func showsInterrupt(isTurnActive: Bool, isDisabled: Bool) -> Bool { isTurnActive && !isDisabled }
 }
 
-/// The glass capsule pinned under the transcript: multiline field, model and permission mode as read-only labels,
+/// The glass capsule pinned under the transcript: multiline field, model, effort and permission mode as read-only labels,
 /// send (return; shift-return for a newline) or interrupt while a turn runs.
 struct Composer: View {
     let session: AgentSession
@@ -68,6 +68,7 @@ struct Composer: View {
                 HStack(spacing: Spacing.m) {
                     if let model = info.model { Label(model, systemImage: "cpu") }
                     if let mode = info.permissionMode { Label(mode, systemImage: "lock.shield") }
+                    if let effort = info.effort { Label(effort, systemImage: "gauge.with.dots.needle.50percent") }
                 }
                 .font(.caption2).foregroundStyle(.secondary)
             }

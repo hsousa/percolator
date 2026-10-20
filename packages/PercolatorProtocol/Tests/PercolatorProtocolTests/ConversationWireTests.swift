@@ -27,6 +27,14 @@ import Testing
         #expect(decoded.conversation.baseIndex == 7)
     }
 
+    @Test func snapshotCarriesSessionInfoWithEffort() throws {
+        let info = AgentSessionInfo(claudeSessionID: "c", model: "haiku", cwd: "/w", permissionMode: "auto", slashCommands: [], agentVersion: "2", effort: "high")
+        let snapshot = ConversationSnapshot(agentID: Self.agent, conversation: Conversation(info: info, items: [Self.user("u")]), seq: 1)
+        let decoded = try roundTrip(snapshot)
+        #expect(decoded == snapshot)
+        #expect(decoded.conversation.info?.effort == "high")
+    }
+
     @Test func anOlderSnapshotDecodesAsTheWholeConversation() throws {
         let json = #"{"agentID":"studio:a1","conversation":{"items":[]},"seq":3}"#
         let snapshot = try PercolatorJSON.decoder().decode(ConversationSnapshot.self, from: Data(json.utf8))

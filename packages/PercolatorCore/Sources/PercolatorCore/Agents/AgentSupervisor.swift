@@ -497,6 +497,8 @@ actor AgentSupervisor {
             counts.append(conversation.items.count)
             stamps.append(stamp)
         }
+        // A transcript has no `system/init`, so the composer's model/mode/effort come from its prompt and reply lines.
+        if conversation.info == nil { conversation.info = adapter.transcriptSessionInfo }
         guard !stamps.isEmpty else { return conversation }
         // Assumes Claude never appends a line with an older timestamp after a later prompt: lines copied in on resume or
         // compaction would pull a result forward to before them. The rule follows the plan.

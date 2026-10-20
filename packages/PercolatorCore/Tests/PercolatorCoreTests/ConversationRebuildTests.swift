@@ -479,6 +479,137 @@ import PercolatorProtocol
         #expect(conversation.items.isEmpty)
     }
 
+    // MARK: Session info (model, mode, effort) from the transcript (#128)
+
+    /// A prompt line as Claude writes it: `permissionMode`, `cwd`, `sessionId` and `version` at the top level.
+    static func prompt(_ text: String, mode: String?, at date: Date? = nil, sidechain: Bool = false) -> String {
+        let timestamp = date.map { #","timestamp":"\#(stamp($0))""# } ?? ""
+        let permission = mode.map { #","permissionMode":"\#($0)""# } ?? ""
+        return #"{"type":"user","isSidechain":\#(sidechain),"uuid":"\#(UUID().uuidString)"\#(timestamp)\#(permission),"cwd":"/work","sessionId":"sess-1","version":"2.1.296","message":{"role":"user","content":"\#(text)"}}"#
+    }
+
+    /// A reply line as Claude writes it: `message.model` and a top-level `effort`.
+    static func reply(_ text: String, id: String, model: String, effort: String?, at date: Date? = nil, sidechain: Bool = false) -> String {
+        let timestamp = date.map { #","timestamp":"\#(stamp($0))""# } ?? ""
+        let level = effort.map { #","effort":"\#($0)""# } ?? ""
+        return #"{"type":"assistant","isSidechain":\#(sidechain)\#(timestamp)\#(level),"cwd":"/work","sessionId":"sess-1","version":"2.1.296","message":{"id":"\#(id)","model":"\#(model)","role":"assistant","content":[{"type":"text","text":"\#(text)"}]}}"#
+    }
+
+    @Test func aRebuiltConversationTakesItsInfoFromTheTranscript() throws {
+        let data = try Data(contentsOf: ClaudeFixtures.url("transcript-interrupt-then-deny"))
+        let conversation = AgentSupervisor.rebuildConversation(transcript: data, turns: [])
+        #expect(conversation.info == AgentSessionInfo(
+            claudeSessionID: "11111111-2222-4333-8444-555555555555", model: "claude-haiku-5-5", cwd: "/work/project",
+            permissionMode: "auto", slashCommands: [], agentVersion: "2.1.296", effort: "medium"
+        ))
+    }
+
+    @Test func aTranscriptWithoutPromptsOrRepliesHasNoInfo() {
+        let queue = #"{"type":"queue-operation","operation":"enqueue","sessionId":"sess-1","timestamp":"\#(Self.stamp(Self.t0))","content":"x"}"#
+        let local = Self.unavailableCommand("/plugin", at: Self.t0 + 1)
+        #expect(AgentSupervisor.rebuildConversation(transcript: Self.transcript([queue] + local), turns: []).info == nil)
+        #expect(AgentSupervisor.rebuildConversation(transcript: Data(), turns: []).info == nil)
+    }
+
+    @Test func linesWithoutAModelOrModeGiveNoInfo() {
+        // The synthetic lines above carry neither, so the rebuild doesn't invent an info from a bare session id.
+        let transcript = Self.transcript([Self.user("hi", at: Self.t0 + 1), Self.assistant("Hello", id: "msg_1", at: Self.t0 + 2)])
+        #expect(AgentSupervisor.rebuildConversation(transcript: transcript, turns: []).info == nil)
+    }
+
+    @Test func theLastModelModeAndEffortWin() {
+        let transcript = Self.transcript([
+            Self.prompt("one", mode: "default"), Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "low"),
+            // A tool-result style user line without a mode leaves the mode alone.
+            Self.prompt("two", mode: nil), Self.reply("Two", id: "msg_2", model: "claude-opus-5-5", effort: "high"),
+            Self.prompt("three", mode: "plan"),
+        ])
+        let info = AgentSupervisor.rebuildConversation(transcript: transcript, turns: []).info
+        #expect(info?.model == "claude-opus-5-5")
+        #expect(info?.effort == "high")
+        #expect(info?.permissionMode == "plan")
+        #expect(info?.cwd == "/work")
+        #expect(info?.claudeSessionID == "sess-1")
+        #expect(info?.agentVersion == "2.1.296")
+        #expect(info?.slashCommands == [])
+    }
+
+    @Test func sidechainLinesDoNotChangeTheInfo() {
+        let transcript = Self.transcript([
+            Self.prompt("one", mode: "default"), Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "low"),
+            Self.prompt("sub", mode: "bypassPermissions", sidechain: true),
+            Self.reply("Sub", id: "msg_s", model: "claude-opus-5-5", effort: "max", sidechain: true),
+        ])
+        let info = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [])
+        #expect(info.info?.model == "claude-haiku-5-5")
+        #expect(info.info?.effort == "low")
+        #expect(info.info?.permissionMode == "default")
+    }
+
+    @Test func aSyntheticReplyIsNotAModel() {
+        let transcript = Self.transcript([
+            Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "low"),
+            Self.reply("API Error", id: "msg_2", model: "<synthetic>", effort: nil),
+        ])
+        #expect(AgentSupervisor.rebuildConversation(transcript: transcript, turns: []).info?.model == "claude-haiku-5-5")
+    }
+
+    @Test func aModeAloneOrAModelAloneIsEnough() {
+        let modeOnly = AgentSupervisor.rebuildConversation(transcript: Self.transcript([Self.prompt("one", mode: "auto")]), turns: [])
+        #expect(modeOnly.info?.permissionMode == "auto")
+        #expect(modeOnly.info?.model == nil)
+        let modelOnly = AgentSupervisor.rebuildConversation(
+            transcript: Self.transcript([Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: nil)]), turns: []
+        )
+        #expect(modelOnly.info?.model == "claude-haiku-5-5")
+        #expect(modelOnly.info?.effort == nil)
+    }
+
+    @Test func aRebuildWithTurnsAlsoTakesTheInfo() {
+        let transcript = Self.transcript([
+            Self.prompt("one", mode: "auto", at: Self.t0 + 1), Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "medium", at: Self.t0 + 2),
+        ])
+        let done = Self.result("one")
+        let conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [TurnLog.Entry(at: Self.t0 + 3, result: done)])
+        #expect(Self.turnResults(conversation) == [2: done])
+        #expect(conversation.info?.model == "claude-haiku-5-5")
+        #expect(conversation.info?.permissionMode == "auto")
+        #expect(conversation.info?.effort == "medium")
+        // Same info as the untimed fold.
+        #expect(conversation.info == AgentSupervisor.rebuildConversation(transcript: transcript, turns: []).info)
+    }
+
+    @Test func aLiveStartAfterARebuildReplacesTheInfoButKeepsTheEffort() {
+        let transcript = Self.transcript([Self.prompt("one", mode: "auto"), Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "high")])
+        var conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [])
+        var adapter = ClaudeAdapter()
+        let initLine = #"{"type":"system","subtype":"init","session_id":"sess-2","model":"claude-opus-5-5","cwd":"/work","permissionMode":"default","slash_commands":["compact"],"claude_code_version":"2.1.297"}"#
+        for case let .event(event) in adapter.decode(Data(initLine.utf8)) { conversation.apply(event) }
+        #expect(conversation.info == AgentSessionInfo(
+            claudeSessionID: "sess-2", model: "claude-opus-5-5", cwd: "/work", permissionMode: "default", slashCommands: ["compact"],
+            agentVersion: "2.1.297", effort: "high"
+        ))
+    }
+
+    @Test func theSnapshotWindowCarriesTheRebuiltInfo() {
+        let transcript = Self.transcript([Self.prompt("one", mode: "auto"), Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "high")])
+        let conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [])
+        let window = ConversationWindow.latest(of: conversation, budget: 1).conversation
+        #expect(window.info?.effort == "high")
+        #expect(window.info == conversation.info)
+    }
+
+    @Test func liveStreamOutputSetsNoInfoFromAssistantLines() {
+        // Stream mode keeps taking info only from `system/init`.
+        var adapter = ClaudeAdapter()
+        var conversation = Conversation()
+        for case let .event(event) in adapter.decode(Data(Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "high").utf8)) {
+            conversation.apply(event)
+        }
+        #expect(conversation.info == nil)
+        #expect(adapter.transcriptSessionInfo == nil)
+    }
+
     @Test func transcriptTimestampsParseWithAndWithoutFractionalSeconds() {
         let fractional = ClaudeAdapter.timestamp("2026-10-19T13:38:02.226Z")
         #expect(fractional.map { abs($0.timeIntervalSince1970 - 1_792_417_082.226) < 0.0005 } == true)

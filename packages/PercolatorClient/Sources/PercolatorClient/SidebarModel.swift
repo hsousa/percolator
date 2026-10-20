@@ -29,7 +29,7 @@ public struct SidebarModel: Equatable, Sendable {
     public let sections: [ProjectSection]
     public let runningCount: Int
     public let waitingCount: Int
-    /// Up to nine live sessions across projects, most recently active first (⌘1–9).
+    /// Up to nine live sessions in the order the sidebar shows them (project order, then row order; the filter applies), for ⌘1–9.
     public let quickSwitchOrder: [SessionID]
 
     public init(projects: [Project], sessions: [Session], filter: String = "", showArchived: Set<ProjectID> = []) {
@@ -52,9 +52,7 @@ public struct SidebarModel: Equatable, Sendable {
         let live = sessions.filter { $0.status != .archived }
         runningCount = live.filter { $0.status == .running }.count
         waitingCount = live.filter { $0.status == .waiting }.count
-        quickSwitchOrder = live.sorted {
-            $0.lastActivityAt != $1.lastActivityAt ? $0.lastActivityAt > $1.lastActivityAt : $0.id.description < $1.id.description
-        }.prefix(9).map(\.id)
+        quickSwitchOrder = sections.flatMap(\.rows).filter { !$0.isArchived }.prefix(9).map(\.id)
     }
 
     public static func badge(for status: SessionStatus, unread: Bool = false) -> Badge {

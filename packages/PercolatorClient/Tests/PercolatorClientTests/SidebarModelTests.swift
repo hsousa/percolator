@@ -70,6 +70,23 @@ import PercolatorProtocol
         #expect(SidebarModel(projects: [Self.alpha, Self.beta], sessions: [a], filter: "").sections.map(\.name) == ["alpha", "beta"])
     }
 
+    @Test func quickSwitchOrderFollowsTheSidebarNotRecency() {
+        let root = Fixtures.session("root", in: Self.alpha, activity: 1)
+        let worktree = Self.worktree("wt", in: Self.alpha, path: "/w/wt", activity: 9)
+        let archived = Fixtures.session("old", in: Self.alpha, status: .archived, activity: 50)
+        let other = Fixtures.session("other", in: Self.beta, activity: 100)
+        let model = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [other, archived, worktree, root], showArchived: [Self.alpha.id])
+        #expect(model.quickSwitchOrder == [root.id, worktree.id, other.id])
+        #expect(model.quickSwitchOrder == model.sections.flatMap(\.rows).filter { !$0.isArchived }.map(\.id))
+    }
+
+    @Test func quickSwitchOrderRespectsTheFilter() {
+        let login = Fixtures.session("login", in: Self.alpha, activity: 1)
+        let other = Fixtures.session("other", in: Self.beta, activity: 100)
+        let model = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [login, other], filter: "login")
+        #expect(model.quickSwitchOrder == [login.id])
+    }
+
     @Test func countsAndQuickSwitchOrderSpanProjectsAndSkipArchived() {
         let sessions = (0 ..< 11).map { Fixtures.session("s\($0)", in: $0.isMultiple(of: 2) ? Self.alpha : Self.beta, status: $0 == 3 ? .waiting : ($0 == 4 ? .running : .idle), activity: TimeInterval($0)) }
             + [Fixtures.session("old", in: Self.alpha, status: .archived, activity: 100)]

@@ -57,8 +57,10 @@ struct SceneActions {
         scene.cycleMainTab(step, in: session)
     }
 
-    func switchToRecent(_ index: Int) {
-        let order = SidebarModel(projects: store.projects, sessions: store.sessions).quickSwitchOrder
+    /// ⌘1–9: the nth live session the sidebar shows (so the window's filter applies).
+    func switchToSession(at index: Int) {
+        let model = SidebarModel(projects: store.projects, sessions: store.sessions, filter: scene.state.sidebarFilter)
+        let order = model.quickSwitchOrder
         if order.indices.contains(index) { scene.selectedSessionID = order[index] }
     }
 }

@@ -42,7 +42,7 @@ struct SessionCommands: Commands {
                 .disabled(actions?.hasSession != true)
             Divider()
             ForEach(1 ... 9, id: \.self) { number in
-                Button("Session \(number)") { actions?.switchToRecent(number - 1) }
+                Button("Session \(number)") { actions?.switchToSession(at: number - 1) }
                     .keyboardShortcut(KeyEquivalent(Character("\(number)")))
                     .disabled(scene == nil)
             }

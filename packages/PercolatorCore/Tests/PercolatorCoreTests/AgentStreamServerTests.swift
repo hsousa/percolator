@@ -308,7 +308,9 @@ final class StalledPeer: @unchecked Sendable {
         let (events, feed) = AsyncStream.makeStream(of: AgentStreamEvent.self)
         await conversations.enqueue(.stream(Self.snapshot(seq: 2), events))
         await conversations.hold()
-        let rig = try await StreamServerRig.start(conversations: conversations, streamStopTimeout: .milliseconds(200))
+        // The timeout starts once the subscribe has finished and gives the cancelled stream that long to wind down, so it
+        // is generous (a loaded machine can take hundreds of ms); the sleep only has to outlast it.
+        let rig = try await StreamServerRig.start(conversations: conversations, streamStopTimeout: .seconds(1))
         defer { rig.temp.remove() }
         defer { await rig.server.stop() }
         var client = try await EnvelopeClient.connect(to: rig.socket)
@@ -318,12 +320,13 @@ final class StalledPeer: @unchecked Sendable {
         await conversations.waitForCalls(1)
         try await client.send(2, .agentUnsubscribe(Self.target))
         // Well past the stop timeout while the subscribe is still rebuilding.
-        try await Task.sleep(for: .milliseconds(800))
+        try await Task.sleep(for: .milliseconds(1500))
         await conversations.release()
 
         // The superseded subscribe still answers, then the unsubscribe; nothing is forwarded.
         guard case .response(1, .conversation(_))? = try await client.next() else { Issue.record("expected the snapshot"); return }
-        guard case .response(2, .accepted)? = try await client.next() else { Issue.record("expected accepted"); return }
+        let second = try await client.next()
+        guard case .response(2, .accepted)? = second else { Issue.record("expected accepted, got \(String(describing: second))"); return }
         feed.yield(Self.event(3))
         try await client.send(3, .projectAdd(ProjectAddParams(path: "/p")))
         guard case .response(3, .project(_))? = try await client.next() else { Issue.record("expected no stream events"); return }

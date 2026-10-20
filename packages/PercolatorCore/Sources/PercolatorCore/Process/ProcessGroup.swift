@@ -64,8 +64,16 @@ final class ProcessGroup: Sendable {
             let termination = Termination(waitStatus: status)
             reaped(termination)
             onReaped(termination)
+            // A member that outlives the leader (or a group the kernel hasn't finished emptying) would otherwise stay
+            // registered until a heartbeat or a signal looks again: keep looking until it is empty.
+            while !isGone {
+                Thread.sleep(forTimeInterval: Self.emptyRecheckInterval)
+                state.withLock { _ = mayBeAlive(&$0) }
+            }
         }
     }
+
+    private static let emptyRecheckInterval: TimeInterval = 0.1
 
     /// Records the leader's exit. Once it is reaped its id stays a valid group id only while members survive (the kernel
     /// doesn't reuse an id that is still a live group); if nothing is left, the group is never signalled again.

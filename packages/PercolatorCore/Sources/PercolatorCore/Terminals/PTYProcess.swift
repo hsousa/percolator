@@ -108,9 +108,10 @@ final class PTYProcess: Sendable {
                 }
                 let flags = try ManagedProcess.checkSystem(fcntl(fds.master, F_GETFL))
                 try ManagedProcess.checkSystem(fcntl(fds.master, F_SETFL, flags | O_NONBLOCK))
-                var path = [CChar](repeating: 0, count: Int(PATH_MAX))
-                let rc = ttyname_r(fds.slave, &path, path.count)
-                try ManagedProcess.check(rc)
+                // The slave's name from the master's ioctl (what `ptsname` does), not `ttyname_r`: with many ptys opening and
+                // closing at once (parallel test lanes) `ttyname_r` sometimes fails with ERANGE on an ample buffer (#163).
+                var path = [CChar](repeating: 0, count: 128)
+                try ManagedProcess.checkSystem(ioctl(fds.master, ptyGetName, &path))
                 fds.slavePath = String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
                 try onDescriptors?(fds.pty)
             } catch {
@@ -120,6 +121,9 @@ final class PTYProcess: Sendable {
             return fds
         }
     }
+
+    /// `TIOCPTYGNAME` (`_IOC(IOC_OUT, 't', 83, 128)`); the macro isn't imported.
+    private static let ptyGetName: UInt = 0x4080_7453
 
     // POSIX_SPAWN_SETSID is not imported on every SDK.
     private static let spawnSetSID: Int32 = 0x0400

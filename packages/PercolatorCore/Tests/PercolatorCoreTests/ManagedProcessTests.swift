@@ -294,6 +294,16 @@ import Testing
         #expect(registry.live.isEmpty)
     }
 
+    /// The leader exits while a member is still alive: the group is unregistered once that member goes too, without a
+    /// heartbeat or a signal (a leader reaped with the group not yet empty used to leave the entry behind for good).
+    @Test(.timeLimit(.minutes(1)))
+    func aGroupWhoseLastMemberOutlivesTheLeaderIsUnregisteredWhenItEmpties() async throws {
+        let registry = ProcessGroupRegistry()
+        let process = try launch("sleep 1 >/dev/null 2>&1 & exit 0", registry: registry)
+        _ = await process.waitForExit()
+        #expect(await TerminalProbe.eventually(timeout: .seconds(10)) { registry.live.isEmpty })
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aGroupIsUnregisteredOnceItsGoneAndNeverSignalledAgain() async throws {
         let registry = ProcessGroupRegistry()

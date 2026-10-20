@@ -278,7 +278,8 @@ import Testing
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
         let (remote, _, _) = try await f.remoteClient(key: key)
-        try await remote.send(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios)))
+        // The server may close before the send reports back; the close is what's under test (`closes()` below).
+        try? await remote.send(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios)))
         #expect(await remote.closes())
         #expect(await f.handler.hellos.isEmpty)
         #expect(await f.devices.all().isEmpty)

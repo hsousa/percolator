@@ -19,6 +19,9 @@ import PercolatorProtocol
         // Removal leaves the person's own hand-off terminal alone; it's the restart that must not bring it back.
         try await f.accountService().remove(work.id, force: true)
         #expect(await f.accounts.account(work.id) == nil)
+        // The fake logs its launch from its own script, after the spawn returned (late under load): the turn's and the hand-off's.
+        let logged = await TerminalProbe.eventually { f.fake.launches().count >= 2 }
+        #expect(logged)
         let launches = f.fake.launches().count
 
         let next = await restartDaemon(f)

@@ -424,7 +424,8 @@ final class OrderedLog: Sendable {
     func aPromptDuringAnIdleRetirementDoesNotWaitOutTheFullGrace() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let runner = AgentRunner(agentID: Self.agent, hub: ConversationHub(), report: { _ in })
+        // A grace far longer than the bound below: only the prompt's expedite can end the retirement in time, however slow the machine.
+        let runner = AgentRunner(agentID: Self.agent, hub: ConversationHub(), retirementGrace: .seconds(120), report: { _ in })
         // Finishes its turn at once, then ignores SIGTERM, so a retirement only ends at the SIGKILL.
         let script = #"echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'; trap '' TERM; while :; do sleep 0.1; done"#
         let launch: AgentRunner.Launcher = {
@@ -434,7 +435,7 @@ final class OrderedLog: Sendable {
         await waitUntil { await !runner.isProcessRunning }
         let start = ContinuousClock.now
         try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(60))
         await runner.stop()
     }
 

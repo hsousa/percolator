@@ -96,7 +96,8 @@ final class RawClient: @unchecked Sendable {
                 }
             case let .notice(notice) where notice.streamID == stream:
                 notices.append(notice)
-                if untilNotice { return (frames, notices, String(decoding: bytes, as: UTF8.self)) }
+                // A notice ends the stream (overflow, closed): waiting on for `text` would only hang until the time limit.
+                if untilNotice || text != nil { return (frames, notices, String(decoding: bytes, as: UTF8.self)) }
             default: continue
             }
         }
@@ -246,10 +247,22 @@ private struct Rig {
         #expect(await TerminalProbe.eventually { hub.subscriberCount(id) == 2 })
 
         // `slow` reads nothing while the shell floods the terminal.
-        try await healthy.input("spew 400000\necho MARK\n", stream: 2)
-        let seen = await healthy.collect(stream: 2, until: "MARK\r\n")
-        #expect(seen.text.hasSuffix("MARK\r\n"))
-        #expect(seen.notices.isEmpty)
+        // In chunks the healthy client reads out before the next starts, so neither its hub backlog (512 KiB limit) nor its
+        // connection's frame queue (`FramedConnection.defaultFrameCapacity`, one frame per read at worst, past which the
+        // client is dropped) can fill however loaded the machine is; only `slow`, which reads nothing, accumulates
+        // (~2.6 MB against a 512 KiB limit).
+        for chunk in 1 ... 100 {
+            try await healthy.input("spew 400\necho MARK\(chunk)\n", stream: 2)
+            let seen = await healthy.collect(stream: 2, until: "MARK\(chunk)\r\n")
+            let complete = seen.text.hasSuffix("MARK\(chunk)\r\n") && seen.notices.isEmpty
+            #expect(complete, "chunk \(chunk): \(seen.frames.count) frames, notices \(seen.notices)")
+            // The healthy stream is gone; nothing below can work, and waiting on it would only hit the time limit.
+            guard complete else {
+                healthy.close(); slow.close()
+                await rig.teardown()
+                return
+            }
+        }
         // The hub dropped only the stalled subscriber.
         #expect(await TerminalProbe.eventually { hub.subscriberCount(id) == 1 })
 
@@ -302,7 +315,9 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func resubscribingReplacesTheStreamWithoutStaleFrames() async throws {
-        let rig = try await Rig.make()
+        // `spew 20000` is ~1.3 MB, past the default limit: a client slower than the shell (a loaded machine) would be
+        // dropped with an overflow, which is not what this test is about.
+        let rig = try await Rig.make(pendingLimit: 8 * 1024 * 1024)
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)

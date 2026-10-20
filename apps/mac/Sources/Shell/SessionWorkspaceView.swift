@@ -39,6 +39,7 @@ struct SessionWorkspaceView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             TrustBanner(projectID: session.projectID, scene: scene)
         }
+        .onChange(of: session.id) { dragFraction = nil } // the view is reused across sessions: a drag is per session
         .onChange(of: layout.bottomFraction) { _, daemon in
             dragFraction = Self.localFraction(drag: dragFraction, daemon: daemon)
         }
@@ -109,8 +110,9 @@ struct SessionWorkspaceView: View {
                             .onEnded { value in
                                 let fraction = fraction(forDragY: value.location.y, height: height)
                                 dragFraction = fraction
-                                Task {
+                                Task { [id = session.id] in
                                     let updated = await actions.setFraction(.bottom, fraction, in: session)
+                                    guard id == scene.selectedSessionID else { return } // switched away meanwhile
                                     // Keep the dragged size until the daemon's agrees; drop it if the change failed.
                                     dragFraction = Self.localFraction(
                                         drag: updated == nil ? nil : fraction,

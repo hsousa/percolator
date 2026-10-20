@@ -67,7 +67,7 @@ public struct AgentSurfaceView: View {
             if PendingShortcuts.shouldResignComposerFocus(previousFirst: old, currentFirst: new) { composerFocused = false }
         }
         .overlay {
-            if session.phase == .loading && conversation.items.isEmpty { ProgressView() }
+            if session.phase == .loading && conversation.items.isEmpty { DelayedProgressView() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-surface")

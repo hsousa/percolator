@@ -50,6 +50,67 @@ import Testing
         await registry.settle()
     }
 
+    func makeWarmRegistry(_ source: FakeAgentSource, capacity: Int) -> AgentSessionRegistry {
+        AgentSessionRegistry(warmCapacity: capacity) {
+            AgentSession(agent: $0, source: { source }, backoff: Backoff(initial: .milliseconds(1), maximum: .milliseconds(1)))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aWarmAgentKeepsItsLoadedConversationWhenReopened() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(AgentSessionTests.snapshot(seq: 1), stream))
+        let registry = makeWarmRegistry(source, capacity: 2)
+        let first = registry.acquire(Self.agent)
+        await waitUntil { first.phase == .live }
+        registry.release(Self.agent)
+        await registry.settle()
+        #expect(registry.warmKeys == [Self.agent])
+        let again = registry.acquire(Self.agent)
+        #expect(again === first)
+        #expect(again.phase == .live) // no loading state on the way back
+        #expect(registry.warmKeys.isEmpty)
+        #expect(registry.useCount(of: Self.agent) == 1)
+        #expect(source.recorded.calls == ["follow"])
+        registry.release(Self.agent)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theOldestWarmAgentIsStoppedBeyondTheCapacity() async {
+        let source = FakeAgentSource()
+        let other = AgentID(host: Self.agent.host, local: "b")
+        let (streamA, _) = FakeAgentSource.makeStream()
+        let (streamB, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(AgentSessionTests.snapshot(seq: 1), streamA))
+        source.enqueue(.stream(ConversationSnapshot(agentID: other, conversation: Conversation(), seq: 1), streamB))
+        let registry = makeWarmRegistry(source, capacity: 1)
+        let a = registry.acquire(Self.agent)
+        await waitUntil { a.phase == .live }
+        let b = registry.acquire(other)
+        await waitUntil { b.phase == .live }
+        registry.release(Self.agent)
+        registry.release(other)
+        await registry.settle()
+        #expect(registry.warmKeys == [other])
+        #expect(source.recorded.calls.filter { $0 == "unsubscribe" }.count == 1)
+        // The evicted agent starts over when it comes back.
+        let (streamA2, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(AgentSessionTests.snapshot(seq: 2), streamA2))
+        #expect(registry.acquire(Self.agent) !== a)
+        registry.release(Self.agent)
+    }
+
+    @Test func anUnbalancedReleaseOfAWarmAgentIsHarmless() async {
+        let source = FakeAgentSource()
+        let registry = makeWarmRegistry(source, capacity: 2)
+        _ = registry.acquire(Self.agent)
+        registry.release(Self.agent)
+        registry.release(Self.agent)
+        #expect(registry.warmKeys == [Self.agent])
+        #expect(registry.useCount(of: Self.agent) == 0)
+    }
+
     @Test func releasingAnUnknownAgentIsHarmless() {
         let registry = makeRegistry(FakeAgentSource())
         registry.release(Self.agent)

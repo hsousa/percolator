@@ -308,7 +308,7 @@ public typealias TerminalSessionRegistry = RefCountedSessions<TerminalID, Termin
 
 extension RefCountedSessions where Key == TerminalID, Session == TerminalSession {
     /// Sessions that follow `store`'s current connection.
-    public convenience init(store: DaemonStore) {
-        self.init { TerminalSession(terminal: $0, source: { store.client }) }
+    public convenience init(store: DaemonStore, warmCapacity: Int = 0) {
+        self.init(warmCapacity: warmCapacity) { TerminalSession(terminal: $0, source: { store.client }) }
     }
 }

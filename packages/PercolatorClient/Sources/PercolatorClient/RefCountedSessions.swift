@@ -9,11 +9,16 @@ public protocol FollowingSession: AnyObject {
 }
 
 extension DiffSession: FollowingSession {}
+extension AgentSession: FollowingSession {}
 
 /// One session object per key, shared by every view showing it (two windows on one session): a connection holds one stream
-/// per key, so separate objects would replace each other's subscription. Reference-counted like `AgentSessionRegistry`: the
-/// first `acquire` starts the session, the last `release` stops it, and a new session for the same key starts only after its
-/// predecessor's teardown has finished.
+/// per key, so separate objects would replace each other's subscription. Reference-counted: the first `acquire` starts the
+/// session, the last `release` stops it, and a new session for the same key starts only after its predecessor's teardown
+/// has finished.
+///
+/// With a `warmCapacity`, the last `release` keeps the session running instead (the most recently released ones, up to the
+/// capacity), so showing the key again finds its state already loaded rather than starting over: switching between a few
+/// sessions shows no loading state. The oldest warm session beyond the capacity is stopped.
 @MainActor
 public final class RefCountedSessions<Key: Hashable & Sendable, Session: FollowingSession> {
     private struct Entry {
@@ -24,8 +29,12 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
     private let make: @MainActor (Key) -> Session
     private var entries: [Key: Entry] = [:]
     private var stopping: [Key: Task<Void, Never>] = [:]
+    private let warmCapacity: Int
+    /// Keys with no views still running, least recently released first.
+    private var warm: [Key] = []
 
-    public init(make: @escaping @MainActor (Key) -> Session) {
+    public init(warmCapacity: Int = 0, make: @escaping @MainActor (Key) -> Session) {
+        self.warmCapacity = max(0, warmCapacity)
         self.make = make
     }
 
@@ -34,6 +43,7 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
         if var entry = entries[key] {
             entry.count += 1
             entries[key] = entry
+            warm.removeAll { $0 == key }
             return entry.session
         }
         let session = make(key)
@@ -44,15 +54,29 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
 
     /// Drops one use; the last one stops the session.
     public func release(_ key: Key) {
-        guard var entry = entries[key] else { return }
+        guard var entry = entries[key], entry.count > 0 else { return }
         entry.count -= 1
         guard entry.count == 0 else {
             entries[key] = entry
             return
         }
+        guard warmCapacity > 0 else {
+            stop(key, entry.session)
+            return
+        }
+        entries[key] = entry
+        warm.append(key)
+        while warm.count > warmCapacity { evict(warm.removeFirst()) }
+    }
+
+    private func evict(_ key: Key) {
+        guard let entry = entries.removeValue(forKey: key) else { return }
+        stop(key, entry.session)
+    }
+
+    private func stop(_ key: Key, _ session: Session) {
         entries[key] = nil
         let previous = stopping[key]
-        let session = entry.session
         let teardown = Task { @MainActor in
             await previous?.value
             await session.stop()
@@ -66,6 +90,14 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
 
     /// The number of views holding the key's session (for tests).
     func useCount(of key: Key) -> Int { entries[key]?.count ?? 0 }
+
+    /// The keys kept running with no view, oldest first (for tests).
+    var warmKeys: [Key] { warm }
+
+    /// Waits for every teardown in flight (for tests).
+    func settle() async {
+        for task in stopping.values { await task.value }
+    }
 }
 
 public typealias DiffSessionRegistry = RefCountedSessions<SessionID, DiffSession>
@@ -74,5 +106,14 @@ extension RefCountedSessions where Key == SessionID, Session == DiffSession {
     /// Sessions that follow `store`'s current connection.
     public convenience init(store: DaemonStore) {
         self.init { DiffSession(session: $0, source: { store.client }) }
+    }
+}
+
+public typealias AgentSessionRegistry = RefCountedSessions<AgentID, AgentSession>
+
+extension RefCountedSessions where Key == AgentID, Session == AgentSession {
+    /// Sessions that follow `store`'s current connection.
+    public convenience init(store: DaemonStore, warmCapacity: Int = 0) {
+        self.init(warmCapacity: warmCapacity) { AgentSession(agent: $0, source: { store.client }) }
     }
 }

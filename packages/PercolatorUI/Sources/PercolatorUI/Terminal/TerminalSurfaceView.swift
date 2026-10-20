@@ -3,7 +3,7 @@ import AppKit
 import PercolatorClient
 import SwiftUI
 
-/// The terminal: SwiftTerm painting a `TerminalSession`'s output, with a spinner while it (re)connects. A solid content
+/// The terminal: SwiftTerm painting a `TerminalSession`'s output, with a spinner while it (re)connects for more than a moment (a re-attach on a session switch shows none). A solid content
 /// surface (no glass). The caller hands it the shared session (`TerminalSessionRegistry`).
 public struct TerminalSurfaceView: View {
     let session: TerminalSession
@@ -20,7 +20,7 @@ public struct TerminalSurfaceView: View {
         ZStack {
             SwiftTermHost(session: session, wantsFocus: wantsFocus, onFocusGained: onFocusGained)
             switch session.phase {
-            case .connecting, .reconnecting: ProgressView().controlSize(.small)
+            case .connecting, .reconnecting: DelayedProgressView().controlSize(.small)
             default: EmptyView()
             }
         }

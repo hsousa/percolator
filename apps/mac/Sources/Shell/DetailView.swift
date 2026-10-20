@@ -12,7 +12,6 @@ struct DetailView: View {
         )
         if let session, detail == .session {
             SessionWorkspaceView(session: session, scene: scene)
-                .id(session.id) // fresh @State (drag size) per session
         } else if detail == .notFound {
             ContentUnavailableView(
                 "Session Not Found", systemImage: "questionmark.folder",

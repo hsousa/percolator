@@ -9,6 +9,9 @@ import SwiftUI
 /// launcher and the shared agent sessions live here too.
 @MainActor @Observable
 final class AppModel {
+    /// How many agents (and terminals) keep following after their tab goes away, so switching back among recent
+    /// sessions finds the conversation or terminal already loaded.
+    static let warmSessions = 8
     let options: LaunchOptions
     let store: DaemonStore
     let trust: TrustCenter
@@ -44,9 +47,9 @@ final class AppModel {
             onVersionMismatch: { await launcher?.restart() }
         )
         trust = TrustCenter(store: store)
-        agentSessions = AgentSessionRegistry(store: store)
+        agentSessions = AgentSessionRegistry(store: store, warmCapacity: Self.warmSessions)
         diffSessions = DiffSessionRegistry(store: store)
-        terminalSessions = TerminalSessionRegistry(store: store)
+        terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: Self.warmSessions)
         let store = self.store
         let viewing = self.viewing
         notifications = NotificationController(

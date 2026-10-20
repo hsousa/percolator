@@ -63,7 +63,7 @@ Package tests while iterating (`scripts/test.sh <Package> 2>&1 | xcsift -f toon 
 
 **UI tests** follow the AGENTS.md policy: only for a UI-flow change or UI bug fix, scoped with `-only-testing:PercolatorMacUITests/<Suite>` (read the suite names from `apps/mac/UITests`), once, from the main thread, after announcing "UI tests will take over the screen for ~N min", in one foreground Bash call with a long timeout. Make sure Percolator Dev isn't running (⌘Q it) or every test fails with "Failed to terminate". Check `Executed N tests`; 0 means a wrong name or a missing xcodegen. Re-run only the failing suite (max 3, then ask). If failures reproduce on commits before your change, bisect first and file a separate bug instead of looping.
 
-Never proceed with a failing target. Fix root causes; a flaky test gets its own issue (`/percolator:create-issue`), not a retry loop.
+Never proceed with a failing target. Fix root causes; a flaky test gets its own issue (`/ptr:create-issue`), not a retry loop.
 
 ## Phase F — Review
 
@@ -84,4 +84,4 @@ First, a **test coverage audit**: enumerate every behaviour this issue added or 
 
 Summarise: issue and title, class and scope, files by area (daemon / client / UI / app / tests), tests added with paths, skipped sub-steps with justification, build/test status (counts, zero warnings), review findings and dispositions (each Minor: fixed, dropped with reason, or filed with the reason it qualifies as a follow-up), deviations from the issue/spec, and a manual-check list limited to what is genuinely manual (real `claude`, notifications, visual feel). Anything automatable gets a test, not a checklist line.
 
-Do NOT push or close issues from here. Hand off to `/percolator:commit` for stray changes and `/percolator:done` to squash, rebase, fast-forward `main`, push, close the issues and clean up (no PR, no prompts; it works in a worktree too).
+Do NOT push or close issues from here. Hand off to `/ptr:commit` for stray changes and `/ptr:done` to squash, rebase, fast-forward `main`, push, close the issues and clean up (no PR, no prompts; it works in a worktree too).

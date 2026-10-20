@@ -8,9 +8,9 @@ Integrate the current branch straight into `main` and push. **Never open a PR. D
 
 ## 1. Preconditions
 
-- `git status`: a dirty tree stops here (offer `/percolator:commit`).
+- `git status`: a dirty tree stops here (offer `/ptr:commit`).
 - `git branch --show-current`: refuse on `main`/`master`. Never integrate a branch you didn't create (`claude/<n>-…`).
-- Issue numbers: from the branch name (`claude/<n>-…`) and every `(#N)` in `git log --oneline main..HEAD`. If none, create the issue with `/percolator:create-issue`, then add `(#N)` to each subject via the squash in step 4.
+- Issue numbers: from the branch name (`claude/<n>-…`) and every `(#N)` in `git log --oneline main..HEAD`. If none, create the issue with `/ptr:create-issue`, then add `(#N)` to each subject via the squash in step 4.
 
 ## 2. Worktree or main checkout?
 

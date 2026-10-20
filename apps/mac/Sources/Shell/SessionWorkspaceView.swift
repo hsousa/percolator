@@ -57,20 +57,21 @@ struct SessionWorkspaceView: View {
         .navigationSubtitle(subtitle)
         .tint(projectColor)
         .environment(\.projectTint, projectColor)
-        .toolbar(id: "session") {
-            ToolbarItem(id: "new-terminal", placement: .primaryAction) {
+        // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
                 Button("New Terminal", systemImage: "plus.rectangle.on.rectangle") {
                     Task { await actions.openTerminal(in: session) }
                 }
                 .help("New terminal (⌘T)")
             }
-            ToolbarItem(id: "toggle-bottom", placement: .primaryAction) {
+            ToolbarItem(placement: .primaryAction) {
                 Button("Toggle Bottom Panel", systemImage: "rectangle.bottomhalf.inset.filled") {
                     Task { await actions.setCollapsed(.bottom, !layout.bottomCollapsed, in: session) }
                 }
                 .help("Show or hide the bottom panel (⌘J)")
             }
-            ToolbarItem(id: "toggle-inspector", placement: .primaryAction) {
+            ToolbarItem(placement: .primaryAction) {
                 Button("Toggle Inspector", systemImage: "sidebar.trailing") {
                     Task { await actions.setCollapsed(.side, !layout.sideCollapsed, in: session) }
                 }

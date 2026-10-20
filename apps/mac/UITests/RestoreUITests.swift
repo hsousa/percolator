@@ -62,7 +62,8 @@ final class RestoreUITests: PercolatorUITestCase {
     }
 
     @MainActor func testRelaunchAfterAForceKillRestoresTheSelectedSessionAndItsTabs() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        let feature = seed.sessions[1].id.description
         launchApp()
         XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
         element("session-row-feature").click()
@@ -70,7 +71,7 @@ final class RestoreUITests: PercolatorUITestCase {
         app.typeKey("d", modifierFlags: .command)
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
         element("tab-diff").click()
-        try await waitForWindowCopy(containing: ["feature", "diff"])
+        try await waitForWindowCopy(containing: [feature, "diff"])
 
         try forceKill()
         launchApp()
@@ -82,18 +83,19 @@ final class RestoreUITests: PercolatorUITestCase {
     }
 
     @MainActor func testRelaunchAfterAForceKillForgetsAClosedWindow() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        let feature = seed.sessions[1].id.description
         launchApp()
         XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
         element("session-row-feature").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
-        try await waitForWindowCopy(containing: ["feature"])
+        try await waitForWindowCopy(containing: [feature])
 
         // Closing the only window (⌘W) leaves the app running with no window state worth restoring.
         app.typeKey("w", modifierFlags: .command)
         let file = daemon.home.appending(path: "windows.json")
         for _ in 0..<100 {
-            if let text = try? String(contentsOf: file, encoding: .utf8), !text.contains("feature") { break }
+            if let text = try? String(contentsOf: file, encoding: .utf8), !text.contains(feature) { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         try forceKill()

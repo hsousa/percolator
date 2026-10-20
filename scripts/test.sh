@@ -6,7 +6,9 @@
 #   scripts/test.sh PercolatorCore                   one package
 #   scripts/test.sh PercolatorCore --filter Config   extra args go to `swift test`
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
-#   scripts/test.sh --ui                         Mac app UI tests
+#   scripts/test.sh --ui                         Mac app UI tests: in the Tart VM (scripts/test-vm.sh) when this Mac has
+#                                                one, else on this Mac's own screen. PERCOLATOR_UI=vm|local|auto overrides
+#                                                (auto is the default; CI set, or running inside the VM, means local).
 #
 # Pipe through xcsift like the rest of the tooling:
 #   scripts/test.sh 2>&1 | xcsift -f toon -E
@@ -16,6 +18,19 @@ export NO_COLOR=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
 if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
   mode="$1"; shift
+  if [[ "$mode" == "--ui" && -z "${PERCOLATOR_UI_IN_VM:-}" ]]; then
+    ui_lane=${PERCOLATOR_UI:-auto}
+    tart=${TART:-tart}
+    image=${PERCOLATOR_VM_IMAGE:-percolator-golden}
+    if [[ "$ui_lane" == vm ]]; then
+      exec "$root/scripts/test-vm.sh" "$@"
+    elif [[ "$ui_lane" == auto && -z "${CI:-}" ]] && command -v "$tart" > /dev/null \
+      && "$tart" list 2> /dev/null | awk -v image="$image" '$1 == "local" && $2 == image { found = 1 } END { exit !found }'; then
+      exec "$root/scripts/test-vm.sh" "$@"
+    elif [[ "$ui_lane" != local ]]; then
+      echo "test.sh: no VM lane here (no tart or no '$image' image, or CI): running the UI tests on this Mac; they take over the screen." >&2
+    fi
+  fi
   (cd "$root/apps/mac" && xcodegen generate --spec project.yml --quiet)
   only=PercolatorMacTests
   [[ "$mode" == "--ui" ]] && only=PercolatorMacUITests

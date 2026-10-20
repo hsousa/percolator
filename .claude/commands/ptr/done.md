@@ -23,7 +23,7 @@ In a **worktree**, `main` is checked out elsewhere: never `git switch main`, nev
 
 ## 3. Verify
 
-`scripts/test.sh 2>&1 | xcsift -f toon -E` and `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings); add `scripts/test.sh --mac` if `apps/mac` changed. A failing test: re-run just that suite once; a known flake (#111 `TerminalServerTests`, shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once, announced), and never auto-run it from here.
+`scripts/test.sh 2>&1 | xcsift -f toon -E` and `scripts/build.sh 2>&1 | xcsift -f toon -E` (zero warnings); add `scripts/test.sh --mac` if `apps/mac` changed. A failing test: re-run just that suite once; a known flake (#111 `TerminalServerTests`, shell-spawn errors under load) that then passes is fine, anything else stops the flow. `--ui` only as AGENTS.md allows (scoped, once; on the local lane also announced), and never auto-run it from here.
 
 ## 4. Squash, then rebase
 

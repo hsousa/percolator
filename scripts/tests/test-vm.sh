@@ -8,12 +8,13 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
 
-# The stub logs every call; STUB_EXIT is the guest test run's status, STUB_PASSED the count xcsift would report,
+# The stub logs every call; STUB_EXIT is the guest test run's status, STUB_PASSED the count xcodebuild would report,
 # STUB_HOLD seconds the guest run takes (to overlap runs).
 cat > "$work/tart" << 'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_LOG"
 case "$1" in
+  list) [[ -n "${STUB_NO_IMAGE:-}" ]] || echo "local  percolator-golden  140 GB 85 GB 1 minute ago stopped" ;;
   run) exec sleep 60 ;;
   exec)
     shift
@@ -22,7 +23,7 @@ case "$1" in
       true) exit "${STUB_BOOT_EXIT:-0}" ;;
       bash)
         echo "start $$" >> "$STUB_ORDER"; sleep "${STUB_HOLD:-0}"; echo "end $$" >> "$STUB_ORDER"
-        echo "passed_tests: ${STUB_PASSED:-3}"; exit "${STUB_EXIT:-0}" ;;
+        echo "Test Suite All tests passed. Executed ${STUB_PASSED:-3} tests, with 0 failures"; exit "${STUB_EXIT:-0}" ;;
     esac ;;
 esac
 exit 0
@@ -55,6 +56,10 @@ grep -q '^delete percolator-run-1' "$work/log"; check "a failing run still delet
 
 reset; run env STUB_PASSED=0
 check "a green run with zero tests exits 3" $((status == 3 ? 0 : 1))
+
+reset; run env STUB_NO_IMAGE=1
+check "a missing golden image exits 6 without cloning" $((status == 6 ? 0 : 1))
+! grep -q '^clone' "$work/log"; check "a missing image takes no slot and clones nothing" $?
 
 reset; run env STUB_BOOT_EXIT=1
 check "a VM that never boots exits 5" $((status == 5 ? 0 : 1))

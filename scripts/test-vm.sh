@@ -3,15 +3,16 @@
 # host's screen, apps or ~/.percolator-dev and can run while the host is locked.
 #
 # Usage:
-#   scripts/test-vm.sh -only-testing:PercolatorMacUITests/SidebarUITests
+#   scripts/test-vm.sh -only-testing:PercolatorMacUITests/SidebarUITests 2>&1 | xcsift -f toon -E
 #   scripts/test-vm.sh                       # the whole UI lane
-# Everything after the options goes to `scripts/test.sh --ui` in the guest.
+# Everything goes to `scripts/test.sh --ui` in the guest. The output is the raw xcodebuild output, so pipe it
+# through xcsift like the other scripts. `scripts/test.sh --ui` calls this script itself when the VM exists.
 #
 # Per run: wait for a free slot (at most PERCOLATOR_VM_SLOTS VMs at once; Apple's license allows
 # two macOS VMs per host), clone the golden image, boot it headless, copy this worktree in, run the
 # suite, copy the result bundle and log back, then stop and delete the clone. The golden image is
 # never run. Exit status: the tests' own; 3 if the lane ran zero tests; 4 if no slot freed in time;
-# 5 if the VM would not boot. Setup of the golden image: docs/ui-tests-vm.md.
+# 5 if the VM would not boot; 6 if tart or the golden image is missing. Setup of the golden image: docs/ui-tests-vm.md.
 #
 # Environment (all optional):
 #   PERCOLATOR_VM_IMAGE         golden image name (default percolator-golden)
@@ -41,6 +42,11 @@ clone=""
 vm_pid=""
 
 log() { echo "[test-vm] $*" >&2; }
+
+if ! command -v "$tart" > /dev/null || ! "$tart" list 2> /dev/null | awk -v image="$image" '$1 == "local" && $2 == image { found = 1 } END { exit !found }'; then
+  log "no '$image' VM image (or no tart) on this Mac; see docs/ui-tests-vm.md, or run scripts/test.sh --ui with PERCOLATOR_UI=local"
+  exit 6
+fi
 
 # A lock is stale when its owner is gone; one with no owner file yet is a slot being taken, stale only once a minute old.
 reclaim_if_stale() {
@@ -143,9 +149,9 @@ log "copying $root into the guest"
     [[ -e "$file" || -L "$file" ]] && printf '%s\0' "$file"
   done
 ) | COPYFILE_DISABLE=1 tar -C "$root" --null -T - -cf - \
-  | "$tart" exec -i "$clone" sh -c 'rm -rf "$HOME/percolator" "$HOME/ui.log" "$HOME/results.xcresult" && mkdir -p "$HOME/percolator" && tar -xf - -C "$HOME/percolator"'
+  | "$tart" exec -i "$clone" sh -c 'rm -rf "$HOME/percolator" "$HOME/results.xcresult" && mkdir -p "$HOME/percolator" && tar -xf - -C "$HOME/percolator"'
 
-# The guest has no signing certificate, so the build is ad-hoc signed. The raw log stays in the guest; xcsift reads it after.
+# The guest has no signing certificate, so the build is ad-hoc signed. PERCOLATOR_UI_IN_VM stops test.sh routing again.
 stamp=$(date +%Y%m%d-%H%M%S)-slot$slot
 out="$results_root/$stamp"
 mkdir -p "$out"
@@ -153,21 +159,18 @@ set +e
 "$tart" exec "$clone" bash -c '
   eval "$(/opt/homebrew/bin/brew shellenv)"
   cd "$HOME/percolator"
-  scripts/test.sh --ui "$@" \
+  PERCOLATOR_UI_IN_VM=1 scripts/test.sh --ui "$@" \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
-    -resultBundlePath "$HOME/results.xcresult" > "$HOME/ui.log" 2>&1
-  status=$?
-  xcsift -f toon -E < "$HOME/ui.log"
-  exit $status
-' test-vm "$@" | tee "$out/summary.txt"
+    -resultBundlePath "$HOME/results.xcresult" 2>&1
+' test-vm "$@" | tee "$out/ui.log"
 status=${PIPESTATUS[0]}
 set -e
 
 log "collecting results into $out"
-"$tart" exec "$clone" sh -c 'cd "$HOME" && tar -cf - ui.log results.xcresult 2> /dev/null' | tar -xf - -C "$out" 2> /dev/null || true
+"$tart" exec "$clone" sh -c 'cd "$HOME" && tar -cf - results.xcresult 2> /dev/null' | tar -xf - -C "$out" 2> /dev/null || true
 
 # A green run that executed nothing means a wrong -only-testing name or a file missing from the project.
-if ((status == 0)) && ! grep -Eq 'passed_tests: *[1-9]' "$out/summary.txt"; then
+if ((status == 0)) && ! grep -Eq 'Executed [1-9][0-9]* tests?,' "$out/ui.log"; then
   log "the run reported success but executed no tests"
   status=3
 fi

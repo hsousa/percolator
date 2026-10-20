@@ -3,11 +3,13 @@
 `scripts/test-vm.sh` runs `scripts/test.sh --ui` inside a throwaway clone of a golden [Tart](https://github.com/openai/tart) VM. The VM has its own screen, apps and `~/.percolator-dev`, so the run never touches the host, can run from a background agent, and works while the host is locked.
 
 ```bash
-scripts/test-vm.sh -only-testing:PercolatorMacUITests/SidebarUITests   # one suite
-scripts/test-vm.sh                                                      # the whole UI lane
+scripts/test.sh --ui -only-testing:PercolatorMacUITests/SidebarUITests 2>&1 | xcsift -f toon -E   # one suite
+scripts/test.sh --ui 2>&1 | xcsift -f toon -E                                                       # the whole UI lane
 ```
 
-Arguments go to `scripts/test.sh --ui` in the guest; results land in `<worktree>/.build/vm-results/<stamp>-slotN/` (`summary.txt` = the `xcsift` output, `ui.log` = the raw log, `results.xcresult`). The exit status is the tests' own, `3` if the lane ran zero tests (a wrong `-only-testing` name or a file missing from the project), `4` if no slot freed up in time, `5` if the VM wouldn't boot. Environment knobs are listed at the top of the script.
+`scripts/test.sh --ui` chooses the lane itself. It uses the VM when `tart` and the `percolator-golden` image exist and `CI` is unset, and otherwise runs on the host's own screen (printing a notice), so CI, another Mac without the image, and a checkout elsewhere keep working with no change. `PERCOLATOR_UI=vm` forces the VM and fails with exit 6 when it isn't there; `PERCOLATOR_UI=local` forces the host. Inside the guest the run never routes again (`PERCOLATOR_UI_IN_VM`). `scripts/test-vm.sh` takes the same arguments if you want the VM explicitly.
+
+Arguments go to `scripts/test.sh --ui` in the guest; the output is raw xcodebuild output, and results land in `<worktree>/.build/vm-results/<stamp>-slotN/` (`ui.log`, `results.xcresult`). The exit status is the tests' own, `3` if the lane ran zero tests (a wrong `-only-testing` name or a file missing from the project), `4` if no slot freed up in time, `5` if the VM wouldn't boot, `6` if `tart` or the image is missing. Environment knobs are listed at the top of the script.
 
 ## How a run works
 
@@ -17,7 +19,7 @@ Arguments go to `scripts/test.sh --ui` in the guest; results land in `<worktree>
 4. **Run.** `scripts/test.sh --ui …` in the guest, ad-hoc signed (`CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=`), because the guest has no signing certificate; `project.yml` is untouched.
 5. **Collect and clean up.** The result bundle and log are copied out; the clone is stopped and deleted and the slot released, also on failure or Ctrl-C. `PERCOLATOR_VM_KEEP=1` stops but keeps the clone for debugging (`tart run percolator-run-<slot>`; delete it by hand).
 
-Tests for the script: `scripts/tests/test-vm.sh` (stub `tart`, no VM).
+Tests for the scripts: `scripts/tests/test-vm.sh` (slots, cleanup, exit codes) and `scripts/tests/test-ui-routing.sh` (lane choice), both with a stub `tart`, no VM.
 
 ## Rebuilding the golden image
 

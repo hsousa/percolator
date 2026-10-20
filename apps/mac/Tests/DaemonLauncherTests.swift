@@ -28,6 +28,11 @@ import Testing
 
     struct Boom: Error {}
 
+    actor TargetLog {
+        private(set) var all: [String] = []
+        func record(_ target: String) { all.append(target) }
+    }
+
     @Test func registersWhenNotRegistered() {
         let service = FakeService(.notRegistered)
         #expect(DaemonLauncher(service: service).ensureRegistered() == .enabled)
@@ -61,6 +66,36 @@ import Testing
         #expect(service.unregisterCalls == 1)
         #expect(service.registerCalls == 1)
         #expect(service.status == .enabled)
+    }
+
+    @Test func restartKicksTheJobSoItSpawnsAfterRegistering() async {
+        let log = TargetLog()
+        let launcher = DaemonLauncher(service: FakeService(.enabled), kickstarter: { await log.record($0); return 0 })
+        await launcher.restart(uid: 501)
+        #expect(await log.all == ["gui/501/\(DaemonIdentity.label)"])
+    }
+
+    @Test func restartDoesNotKickAJobThatNeedsApproval() async {
+        let log = TargetLog()
+        let service = FakeService(.enabled)
+        service.statusAfterRegister = .requiresApproval
+        let launcher = DaemonLauncher(service: service, kickstarter: { await log.record($0); return 0 })
+        await launcher.restart(uid: 501)
+        #expect(await log.all.isEmpty)
+        #expect(launcher.state == .requiresApproval)
+    }
+
+    @Test func aFailedKickAfterRestartLeavesTheStateEnabled() async {
+        let launcher = DaemonLauncher(service: FakeService(.enabled), kickstarter: { _ in 113 })
+        await launcher.restart()
+        #expect(launcher.state == .enabled)
+    }
+
+    @Test func kickstartUsesTheInjectedRunnerAndRegistersOnFailure() async {
+        let service = FakeService(.notRegistered)
+        let launcher = DaemonLauncher(service: service, kickstarter: { _ in 113 })
+        await launcher.kickstart()
+        #expect(service.registerCalls == 1)
     }
 
     @Test func restartReportsAFailedUnregister() async {

@@ -13,10 +13,19 @@ Read AGENTS.md first; its rules (layering, wire/protocol, daemon-only side effec
 
 1. `gh issue view <n> -R hsousa/percolator` (body, labels, comments; download attached images/logs and use them). Use only `gh` (private repo).
 2. Dependencies: if the issue is blocked by or sub-issue-ordered after open issues, say so and wait for direction.
-3. Worktree check: `git rev-parse --show-toplevel` vs `git rev-parse --git-common-dir` (common dir outside the toplevel = worktree). In a worktree never `cd`/`git -C` into the main checkout, and never `git switch main` (it is checked out elsewhere); work only with `main`/`origin/main` refs from inside this worktree. Each worktree has its own git-ignored `.superpowers/` ledger, its own DerivedData (Xcode keys it by project path) and a freshly generated `Percolator.xcodeproj` (the scripts run `xcodegen`). Debug state is shared (`~/.percolator-dev`, the `.debug` LaunchAgent label and the one "Percolator Dev" app), so never run two Debug apps or `--ui` lanes at once across worktrees, and never run `--ui` while another session may be using the screen.
-4. Branch: `git fetch origin main`. On `main` (main checkout): `git pull --ff-only`, then `git switch -c claude/<n>-<slug>`. On a worktree's base branch (`worktree-<dir>`, not a `claude/` branch): `git reset --hard origin/main` first (it holds nothing of value), then `git switch -c claude/<n>-<slug>`. Never commit to a branch you didn't create. If already on a `claude/` branch, ask whether to continue on it.
-5. Progress ledger: `.superpowers/sdd/progress.md` (git-ignored, per worktree). Check it first (`cat`); tasks listed complete are DONE. Append one line per completed task so a compaction can't make you redo work.
-4. Progress ledger: `.superpowers/sdd/progress.md` (git-ignored). Check it first (`cat`); tasks listed complete are DONE. Append one line per completed task so a compaction can't make you redo work.
+3. Move to In Progress (the project's Status field is how parallel sessions see what is being worked on). The item always exists: new issues are added to the project automatically. If the dependency check stopped you, skip this.
+
+```bash
+ITEM_ID=$(gh api graphql -f query='
+  query($id: ID!) { node(id: $id) { ... on Issue { projectItems(first: 10) { nodes { id project { id } } } } } }' \
+  -f id="$(gh issue view <n> -R hsousa/percolator --json id -q .id)" \
+  | jq -r '.data.node.projectItems.nodes[] | select(.project.id == "PVT_kwHOAB-B8s4BnzZj") | .id')
+gh project item-edit --project-id PVT_kwHOAB-B8s4BnzZj --id "$ITEM_ID" \
+  --field-id PVTSSF_lAHOAB-B8s4BnzZjzhmWVLU --single-select-option-id 47fc9ee4
+```
+4. Worktree check: `git rev-parse --show-toplevel` vs `git rev-parse --git-common-dir` (common dir outside the toplevel = worktree). In a worktree never `cd`/`git -C` into the main checkout, and never `git switch main` (it is checked out elsewhere); work only with `main`/`origin/main` refs from inside this worktree. Each worktree has its own git-ignored `.superpowers/` ledger, its own DerivedData (Xcode keys it by project path) and a freshly generated `Percolator.xcodeproj` (the scripts run `xcodegen`). Debug state is shared (`~/.percolator-dev`, the `.debug` LaunchAgent label and the one "Percolator Dev" app), so never run two Debug apps or `--ui` lanes at once across worktrees, and never run `--ui` while another session may be using the screen.
+5. Branch: `git fetch origin main`. On `main` (main checkout): `git pull --ff-only`, then `git switch -c claude/<n>-<slug>`. On a worktree's base branch (`worktree-<dir>`, not a `claude/` branch): `git reset --hard origin/main` first (it holds nothing of value), then `git switch -c claude/<n>-<slug>`. Never commit to a branch you didn't create. If already on a `claude/` branch, ask whether to continue on it.
+6. Progress ledger: `.superpowers/sdd/progress.md` (git-ignored, per worktree). Check it first (`cat`); tasks listed complete are DONE. Append one line per completed task so a compaction can't make you redo work.
 
 ## Phase B — Understand and classify
 

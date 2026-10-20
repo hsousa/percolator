@@ -1,0 +1,28 @@
+# Nested config for every package's Tests/ directory (each Tests/.swiftlint.yml is a symlink to this file);
+# it merges over the root .swiftlint.yml. Tests are long, dense scenario scripts: only the size limits that
+# read as noise there are relaxed, the rest of the rules still apply.
+line_length:
+  warning: 400
+  error: 800
+  ignores_comments: true
+  ignores_urls: true
+function_body_length:
+  warning: 150
+  error: 300
+type_body_length:
+  warning: 1000
+  error: 1500
+file_length:
+  warning: 1500
+  error: 2500
+# Scenario tests branch on purpose (a guard walking a source tree, a handler matrix).
+cyclomatic_complexity:
+  ignores_case_statements: true
+  warning: 30
+  error: 60
+disabled_rules:
+  # `try!` and `as!` fail the test loudly, which is the point of a fixture.
+  - force_try
+  - force_cast
+  # Fixture helpers return (a, b, c, d) tuples.
+  - large_tuple

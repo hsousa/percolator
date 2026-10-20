@@ -88,7 +88,6 @@ struct HostButtonModel {
     }
 
     // Exhaustive, one case per state: a lookup, not branching.
-    // swiftlint:disable:next cyclomatic_complexity
     static func caption(for state: HostStateModel) -> String? {
         switch state {
         case .none: nil

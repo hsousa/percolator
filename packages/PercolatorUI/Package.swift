@@ -21,6 +21,7 @@ let package = Package(
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown.git", exact: "0.5.3"),
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-diff.git", exact: "0.2.0"),
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.0"),
+        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
     ],
     targets: [
         .target(
@@ -39,8 +40,9 @@ let package = Package(
                 .product(name: "TreeSitterDiff", package: "tree-sitter-diff"),
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ],
-            resources: [.process("Resources")]
+            resources: [.process("Resources")],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
-        .testTarget(name: "PercolatorUITests", dependencies: ["PercolatorUI"]),
+        .testTarget(name: "PercolatorUITests", dependencies: ["PercolatorUI"], plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
     ]
 )

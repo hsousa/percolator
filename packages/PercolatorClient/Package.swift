@@ -9,12 +9,14 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../PercolatorProtocol"),
+        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
     ],
     targets: [
         .target(
             name: "PercolatorClient",
-            dependencies: [.product(name: "PercolatorProtocol", package: "PercolatorProtocol")]
+            dependencies: [.product(name: "PercolatorProtocol", package: "PercolatorProtocol")],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
-        .testTarget(name: "PercolatorClientTests", dependencies: ["PercolatorClient", .product(name: "PercolatorProtocol", package: "PercolatorProtocol")]),
+        .testTarget(name: "PercolatorClientTests", dependencies: ["PercolatorClient", .product(name: "PercolatorProtocol", package: "PercolatorProtocol")], plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
     ]
 )

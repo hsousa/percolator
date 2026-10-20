@@ -32,7 +32,8 @@ actor AgentSupervisor {
     private var beforeRecord: (@Sendable (AgentRunnerUpdate) async -> Void)?
 
     init(
-        store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
+        store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider,
+        now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
         hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil
     ) {

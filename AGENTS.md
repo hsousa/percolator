@@ -17,6 +17,10 @@ swift build --package-path packages/PercolatorCore && swift run --package-path p
 
 Debug and Release never share state: a Debug build (`swift run`, `swift test`, the Debug app) keeps its socket, lock, state and worktrees in `~/.percolator-dev`, a Release build in `~/.percolator` (`PercolatorHome` in PercolatorProtocol, so the daemon and its clients agree).
 
+### Lint
+
+SwiftLint runs as the `SwiftLintBuildToolPlugin` (SwiftLintPlugins, a build tool only) on every package target, test targets included, and on the Mac app target. One config: the root `.swiftlint.yml`, reached through a symlink at each package root and in `apps/mac` (the plugin reads the config from there); tests get looser size limits from `packages/swiftlint-tests.yml` (symlinked as `Tests/.swiftlint.yml`). A finding is fixed, or its rule is disabled in the config (or inline) with a reason. `swift build` shows only plugin *errors*; warnings show in the Xcode build (`scripts/build.sh`), and `.build/artifacts/swiftlintplugins/.../swiftlint lint Sources Tests` run from a package root shows all of them.
+
 ### Mac app
 
 - Layout: `apps/mac` (XcodeGen `project.yml`; the generated `Percolator.xcodeproj` is gitignored) over `packages/PercolatorUI`, `PercolatorClient` and `PercolatorProtocol`. The app never imports `PercolatorCore`; `LayeringGuardTests` (PercolatorProtocol tests) enforces it for the packages, the app sources and `project.yml`.

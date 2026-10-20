@@ -47,11 +47,19 @@ public struct InlineDiffView: View {
     }
 
     nonisolated static func gutter(_ kind: DiffLine.Kind) -> String {
-        switch kind { case .added: "+"; case .removed: "−"; case .context: " " }
+        switch kind {
+        case .added: "+"
+        case .removed: "−"
+        case .context: " "
+        }
     }
 
     private static func background(_ kind: DiffLine.Kind) -> Color {
-        switch kind { case .added: .diffAdded.opacity(0.18); case .removed: .diffRemoved.opacity(0.18); case .context: .clear }
+        switch kind {
+        case .added: .diffAdded.opacity(0.18)
+        case .removed: .diffRemoved.opacity(0.18)
+        case .context: .clear
+        }
     }
 }
 

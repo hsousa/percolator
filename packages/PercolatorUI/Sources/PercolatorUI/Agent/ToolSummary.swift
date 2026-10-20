@@ -37,7 +37,9 @@ public struct ToolSummary: Equatable, Sendable {
             if let diff = EditDiff.lines(for: tool) {
                 let added = diff.filter { $0.kind == .added }.count
                 let removed = diff.filter { $0.kind == .removed }.count
-                trailing = result?.isError == true ? String(localized: "failed", bundle: #bundle) : String(localized: "+\(added) −\(removed)", bundle: #bundle)
+                trailing = result?.isError == true
+                    ? String(localized: "failed", bundle: #bundle)
+                    : String(localized: "+\(added) −\(removed)", bundle: #bundle)
                 expands = diff.count <= Self.smallEditLineLimit
             }
         case "Grep":

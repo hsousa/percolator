@@ -535,10 +535,10 @@ final class ReportGate: Sendable {
         let hub = ConversationHub()
         let log = OrderedLog()
         let gate = ReportGate { $0 == .turnStarted }
-        let runner = AgentRunner(agentID: Self.agent, hub: hub, now: { Self.stamp }) { update in
+        let runner = AgentRunner(agentID: Self.agent, hub: hub, now: { Self.stamp }, report: { update in
             await gate.pass(update)
             await log.reporter(update)
-        }
+        })
         // Claude closes its stdin but stays alive, so the prompt write fails with EPIPE.
         try fake.enqueue(["#closestdin", FakeLine.initialize(sessionID: Self.sessionID), "#sleep 30"])
         let start = Task { try await runner.startTurn("hi", idleTimeout: .seconds(60), launch: { fake.configuration(workspace: temp.url) }) }
@@ -570,10 +570,10 @@ final class ReportGate: Sendable {
         let hub = ConversationHub()
         let log = OrderedLog()
         let gate = ReportGate { $0 == .turnStarted }
-        let runner = AgentRunner(agentID: Self.agent, hub: hub, now: { Self.stamp }) { update in
+        let runner = AgentRunner(agentID: Self.agent, hub: hub, now: { Self.stamp }, report: { update in
             await gate.pass(update)
             await log.reporter(update)
-        }
+        })
         try fake.enqueue(["#await", FakeLine.initialize(sessionID: Self.sessionID), "#hang"])
         let start = Task { try await runner.startTurn("hi", idleTimeout: .seconds(60), launch: { fake.configuration(workspace: temp.url) }) }
         // The start is waiting for `.turnStarted` to be reported (the flush before the write).

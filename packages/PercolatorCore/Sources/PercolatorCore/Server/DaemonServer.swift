@@ -658,7 +658,10 @@ public final class DaemonServer: @unchecked Sendable {
     /// The served loop of a connection past any gate (see `serve`). `replay` is a frame the gate already read (the
     /// hello that found the device paired); it is handled before `frames`. `welcomed` runs once hello is answered
     /// with a welcome.
-    private static func run(
+    ///
+    /// One loop over every request kind, with the per-connection stream bookkeeping they share; splitting it would scatter
+    /// that state across helpers.
+    private static func run( // swiftlint:disable:this cyclomatic_complexity function_body_length
         _ served: Served, on connection: any FrameTransport, frames: AsyncThrowingStream<Frame, any Error>.AsyncIterator,
         replaying replay: Frame?, welcomed onWelcome: @Sendable () -> Void = {}
     ) async {

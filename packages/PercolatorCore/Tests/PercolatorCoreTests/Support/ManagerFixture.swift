@@ -23,7 +23,17 @@ struct ManagerFixture {
     static let host = HostID(rawValue: "test")
     static let now = Date(timeIntervalSince1970: 1_792_000_000)
 
-    static func make(recordTurns: Bool = false, agentNow: (@Sendable () -> Date)? = nil, environment: (@Sendable () async -> [String: String])? = nil, subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit, flushInterval: Duration = TerminalSupervisor.flushInterval, conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(20), conversationCut: @escaping ConversationHub.WindowCut = { ConversationWindow.latest(of: $0) }, pageCut: @escaping ConversationHub.PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3) }) async throws -> ManagerFixture {
+    static func make(
+        recordTurns: Bool = false,
+        agentNow: (@Sendable () -> Date)? = nil,
+        environment: (@Sendable () async -> [String: String])? = nil,
+        subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
+        flushInterval: Duration = TerminalSupervisor.flushInterval,
+        conversationIdleTimeout: Duration = .seconds(600),
+        transcriptPollInterval: Duration = .milliseconds(20),
+        conversationCut: @escaping ConversationHub.WindowCut = { ConversationWindow.latest(of: $0) },
+        pageCut: @escaping ConversationHub.PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3) }
+    ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()

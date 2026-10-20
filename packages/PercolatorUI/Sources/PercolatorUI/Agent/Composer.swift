@@ -54,7 +54,11 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: Spacing.m) {
                 TextField(text: $text, axis: .vertical) {
-                    if isDisabled { Text("The conversation is open in a terminal", bundle: .module) } else { Text("Message the agent", bundle: .module) }
+                    if isDisabled {
+                        Text("The conversation is open in a terminal", bundle: .module)
+                    } else {
+                        Text("Message the agent", bundle: .module)
+                    }
                 }
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)

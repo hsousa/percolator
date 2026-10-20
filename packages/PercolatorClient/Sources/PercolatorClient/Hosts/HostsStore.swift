@@ -241,7 +241,6 @@ public final class HostConnection {
     }
 }
 
-
 /// Every host this client knows: This Mac (always first) and the registry's remote hosts, each with its own
 /// `DaemonStore` and connection loop, so one host's events, failures or silence never reach another.
 @MainActor @Observable

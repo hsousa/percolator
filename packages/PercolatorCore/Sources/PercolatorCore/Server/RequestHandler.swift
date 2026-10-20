@@ -28,7 +28,11 @@ public struct RequestHandler: RequestHandling {
     let hostID: HostID
     let daemonVersion: String
 
-    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor, diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, daemonVersion: String) {
+    init(
+        manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
+        diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, remote: RemoteService? = nil,
+        hostID: HostID, daemonVersion: String
+    ) {
         self.manager = manager
         self.store = store
         self.agents = agents

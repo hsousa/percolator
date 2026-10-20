@@ -26,7 +26,11 @@ public struct DiffFileView: View {
             if file.isBinary {
                 DiffUnavailable(title: "Binary File", symbol: "doc.zipper", description: Text("There's no text diff for this file.", bundle: .module))
             } else if file.tooLarge {
-                DiffUnavailable(title: "Diff Too Large", symbol: "doc.text.magnifyingglass", description: Text("Open the file in an editor to review it.", bundle: .module))
+                DiffUnavailable(
+                    title: "Diff Too Large",
+                    symbol: "doc.text.magnifyingglass",
+                    description: Text("Open the file in an editor to review it.", bundle: .module)
+                )
             } else if rows.isEmpty {
                 DiffUnavailable(title: "No Text Changes", symbol: "equal.circle")
             } else {
@@ -105,11 +109,19 @@ public struct DiffFileView: View {
     }
 
     nonisolated static func marker(_ kind: DiffHunkLine.Kind) -> String {
-        switch kind { case .added: "+"; case .removed: "−"; case .context: " " }
+        switch kind {
+        case .added: "+"
+        case .removed: "−"
+        case .context: " "
+        }
     }
 
     private static func background(_ kind: DiffHunkLine.Kind) -> Color {
-        switch kind { case .added: .diffAdded.opacity(0.18); case .removed: .diffRemoved.opacity(0.18); case .context: .clear }
+        switch kind {
+        case .added: .diffAdded.opacity(0.18)
+        case .removed: .diffRemoved.opacity(0.18)
+        case .context: .clear
+        }
     }
 
     /// The width of a line-number column wide enough for the file's largest number.

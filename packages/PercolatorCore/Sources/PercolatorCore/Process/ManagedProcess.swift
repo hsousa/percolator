@@ -338,7 +338,11 @@ final class ManagedProcess: Sendable {
         return pid
     }
 
-    static func launch(_ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength, outputHighWater: Int = defaultOutputHighWater, registry: ProcessGroupRegistry = .shared, keepsStdoutTail: Bool = false, onPipes: (([Int32]) throws -> Void)? = nil) throws -> ManagedProcess {
+    static func launch(
+        _ configuration: ProcessConfiguration, maxLineLength: Int = defaultMaxLineLength,
+        outputHighWater: Int = defaultOutputHighWater, registry: ProcessGroupRegistry = .shared,
+        keepsStdoutTail: Bool = false, onPipes: (([Int32]) throws -> Void)? = nil
+    ) throws -> ManagedProcess {
         let pipes = try makePipes(onPipes: onPipes)
         let childPID: pid_t
         do {

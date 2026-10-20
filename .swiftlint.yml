@@ -1,18 +1,48 @@
-included:
-  - apps/mac
+# Shared by the app and every package (each packages/*/.swiftlint.yml is a symlink to this file; the build plugin
+# reads the config from the package root). Tests get looser limits from Tests/.swiftlint.yml (a symlink to
+# packages/swiftlint-tests.yml). Zero warnings: fix a finding, or disable the rule here or inline with a reason.
 excluded:
   - apps/mac/Percolator.xcodeproj
 line_length:
-  warning: 150
-  error: 250
+  warning: 200
+  error: 300
+  ignores_comments: true
+  ignores_urls: true
 type_body_length:
-  warning: 600
-  error: 900
-file_length:
   warning: 800
   error: 1200
+file_length:
+  warning: 1000
+  error: 1500
 function_body_length:
-  warning: 60
-  error: 100
+  warning: 120
+  error: 200
+# Daemon handlers and initializers take their collaborators as parameters (dependency injection, no globals).
+function_parameter_count:
+  warning: 8
+  error: 12
+# A switch over the wire enums (encode/decode of every request or event) is flat code, not branching logic.
+cyclomatic_complexity:
+  ignores_case_statements: true
+  warning: 20
+  error: 40
+# `openpty(&master, &slave, ...)` and the pty master/slave names are POSIX's own terms; they stay in the code that wraps it.
+inclusive_language:
+  override_allowed_terms: [master, slave]
+# Small value tuples (an RGB(A) colour, a hunk's old/new start and count) are fine; only a wider tuple should be a type.
+large_tuple:
+  warning: 4
+  error: 6
+# Wire models nest an enum in a struct in an enum (DiffPresentation.Row.Kind).
+nesting:
+  type_level: 2
+# One- and two-letter names (i, j, a/b, x/y) are idiomatic in loops and small helpers.
+identifier_name:
+  min_length: 1
 disabled_rules:
   - todo
+  # Swift allows trailing commas in multi-line literals and the code uses them.
+  - trailing_comma
+  # Output from child processes, sockets and files is decoded lossily on purpose (`String(decoding:as:)`):
+  # a bad byte must not drop a log line or a transcript row.
+  - optional_data_string_conversion

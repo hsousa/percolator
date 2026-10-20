@@ -18,7 +18,6 @@ enum UserMessage {
     }
 
     // Exhaustive, so a new code can't ship without its own text. One case per code is a lookup, not branching.
-    // swiftlint:disable:next cyclomatic_complexity
     private static func summary(for code: ProtocolError.Code) -> String {
         switch code {
         case .invalidRequest: String(localized: "The daemon rejected the request.")

@@ -25,10 +25,6 @@ struct TurnLog: Sendable {
 
     let directory: URL
 
-    init(directory: URL) {
-        self.directory = directory
-    }
-
     /// nil for a local id that isn't a plain file name (see `PercolatorPaths.isSafeFileName`); such ids never reach the disk.
     func url(for id: AgentID) -> URL? {
         let local = id.local

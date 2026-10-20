@@ -13,14 +13,16 @@ let package = Package(
     dependencies: [
         .package(path: "../PercolatorProtocol"),
         .package(path: "../PercolatorClient"),
+        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
     ],
     targets: [
         .target(
             name: "PercolatorCore",
-            dependencies: [.product(name: "PercolatorProtocol", package: "PercolatorProtocol")]
+            dependencies: [.product(name: "PercolatorProtocol", package: "PercolatorProtocol")],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
-        .executableTarget(name: "percolatord", dependencies: ["PercolatorCore"]),
-        .executableTarget(name: "percolator-pty-helper"),
+        .executableTarget(name: "percolatord", dependencies: ["PercolatorCore"], plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
+        .executableTarget(name: "percolator-pty-helper", plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
         .testTarget(
             name: "PercolatorCoreTests",
             dependencies: [
@@ -29,7 +31,8 @@ let package = Package(
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
             ],
             // Read straight from the source tree via #filePath (see ClaudeFixtures), not bundled.
-            exclude: ["Fixtures"]
+            exclude: ["Fixtures"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
     ]
 )

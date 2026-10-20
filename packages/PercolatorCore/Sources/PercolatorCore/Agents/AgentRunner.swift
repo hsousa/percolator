@@ -143,7 +143,11 @@ actor AgentRunner {
     /// How long an idle retirement waits after SIGTERM before SIGKILL (a test lengthens it to tell an expedited retirement from a waited-out one).
     private let retirementGrace: Duration
 
-    init(agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, retirementGrace: Duration = .seconds(3), report: @escaping Reporter) {
+    init(
+        agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
+        registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, retirementGrace: Duration = .seconds(3),
+        report: @escaping Reporter
+    ) {
         self.retirementGrace = retirementGrace
         self.agentID = agentID
         self.hub = hub

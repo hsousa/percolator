@@ -30,6 +30,10 @@ struct TodoStrip: View {
     }
 
     private func symbol(_ status: TodoItem.Status) -> String {
-        switch status { case .pending: "circle"; case .inProgress: "circle.dotted"; case .completed: "checkmark.circle.fill" }
+        switch status {
+        case .pending: "circle"
+        case .inProgress: "circle.dotted"
+        case .completed: "checkmark.circle.fill"
+        }
     }
 }

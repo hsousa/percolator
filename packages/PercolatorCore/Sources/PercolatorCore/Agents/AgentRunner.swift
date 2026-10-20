@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorProtocol
 import Synchronization
+import os
 
 /// What a runner tells its owner, in order, so the owner can keep session state in step.
 enum AgentRunnerUpdate: Equatable, Sendable {
@@ -116,6 +117,7 @@ actor AgentRunner {
     private let hub: ConversationHub
     private let now: @Sendable () -> Date
     private let registry: ProcessGroupRegistry
+    private let turnLog: TurnLog?
     private let deliveries = DeliveryQueue()
     private var process: ManagedProcess?
     private var reader: Task<Void, Never>?
@@ -126,6 +128,8 @@ actor AgentRunner {
     private var pending: [String: PermissionRequest] = [:]
     private var inTurn = false
     private var expectingExit = false
+    /// Whether the stop being handled records its synthetic "stopped" result in the turn log.
+    private var recordsStop = true
     private var idleTimeout: Duration = .seconds(900)
     private var idleTimer: Task<Void, Never>?
     /// Identifies the armed idle timer; a timer that fires with a stale value does nothing.
@@ -136,11 +140,12 @@ actor AgentRunner {
     private var starting = false
     private var startSettledWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared, report: @escaping Reporter) {
+    init(agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, report: @escaping Reporter) {
         self.agentID = agentID
         self.hub = hub
         self.now = now
         self.registry = registry
+        self.turnLog = turnLog
         let queue = deliveries
         Task {
             while let delivery = await queue.next() {
@@ -251,13 +256,16 @@ actor AgentRunner {
 
     /// Terminates the process (if any), waits for any launch in flight to fail or finish, and returns once
     /// the exit has been handled and reported.
-    func stop() async {
+    /// `recordStop: false` (daemon shutdown) keeps the synthetic "stopped" result out of the turn log: the turn is
+    /// reconciled as a daemon restart on the next start, which shows its own row.
+    func stop(recordStop: Bool = true) async {
         stopGeneration += 1
         cancelIdleTimer()
         while true {
             await retiring?.value
             if let process {
                 expectingExit = true
+                recordsStop = recordStop
                 let reader = self.reader
                 await process.terminate()
                 await reader?.value
@@ -349,6 +357,7 @@ actor AgentRunner {
             case .sessionStarted(let info) where ClaudeLaunch.isValidSessionID(info.claudeSessionID):
                 enqueue(.sessionIdentified(info.claudeSessionID))
             case .turnCompleted(let result):
+                record(result)
                 if result.isError, let text = result.text, AuthFailureDetector.isAuthFailure(text) { enqueue(.authFailed) }
                 // The conversation drops pending requests at the end of a turn; so does the runner.
                 pending.removeAll()
@@ -375,6 +384,18 @@ actor AgentRunner {
         }
     }
 
+    /// Appends a published turn result to the agent's `TurnLog`; a failure is logged and never reaches the turn.
+    private func record(_ result: TurnResult) {
+        guard let turnLog else { return }
+        do {
+            try turnLog.append(result, at: now(), for: agentID)
+        } catch {
+            Self.logger.error("turn log append failed for \(self.agentID.local, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
+
     private func ended(_ source: ManagedProcess, with termination: Termination) {
         // A retired process was already detached from the runner.
         guard source === process else { return }
@@ -387,10 +408,14 @@ actor AgentRunner {
         pending.removeAll()
         if expectingExit {
             expectingExit = false
+            let record = recordsStop
+            recordsStop = true
             if wasInTurn || hadPending {
                 // Clients would otherwise keep a half-streamed message and permission prompts nobody can answer.
                 // The conversation drops pending requests on a turn result, like at the end of any turn.
-                hub.publish(.turnCompleted(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)), for: agentID)
+                let stopped = TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)
+                hub.publish(.turnCompleted(stopped), for: agentID)
+                if record { self.record(stopped) }
             }
             enqueue(.exited(nil))
             return

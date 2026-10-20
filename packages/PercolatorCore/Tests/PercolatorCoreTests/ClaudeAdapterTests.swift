@@ -221,6 +221,34 @@ import PercolatorProtocol
         #expect(stream.decode(Data(#"{"type":"system","subtype":"local_command","content":"<local-command-stdout></local-command-stdout>"}"#.utf8)).isEmpty)
     }
 
+    @Test func transcriptShowsAnUnavailableSlashCommandFromItsSystemLine() {
+        func system(_ content: String, uuid: String? = "s1") -> Data {
+            let id = uuid.map { #""uuid":"\#($0)","# } ?? ""
+            return Data(#"{"type":"system","subtype":"local_command",\#(id)"content":"\#(content)"}"#.utf8)
+        }
+        var transcript = ClaudeAdapter(mode: .transcript)
+        let outputs = transcript.decode(system("/plugin"))
+        #expect(texts(outputs) == ["/plugin"])
+        if case let .userMessage(message)? = events(outputs).first {
+            #expect(message.id == "s1" && message.parentToolUseID == nil)
+        }
+        #expect(texts(transcript.decode(system("/review 12"))) == ["/review 12"])
+        #expect(texts(transcript.decode(system("/plugin", uuid: nil))) == ["/plugin"])
+        // The daemon already echoed what was typed live.
+        var stream = ClaudeAdapter(mode: .stream)
+        #expect(stream.decode(system("/plugin")).isEmpty)
+        // Output, caveats, plain text, multi-line and absurdly long content are not a typed command.
+        for content in [
+            "<local-command-stdout>/plugin isn't available in this environment.</local-command-stdout>",
+            "<local-command-stderr>Unknown</local-command-stderr>",
+            "<local-command-caveat>Caveat.</local-command-caveat>",
+            "hello", "/plugin\\nmore", "/" + String(repeating: "a", count: 5000), "",
+        ] {
+            #expect(transcript.decode(system(content)).isEmpty, "\(content.prefix(40))")
+        }
+        #expect(transcript.decode(Data(#"{"type":"system","subtype":"turn_duration","content":"/plugin"}"#.utf8)).isEmpty)
+    }
+
     @Test func streamLeavesSlashCommandsToTheDaemonsOwnEcho() {
         // The daemon publishes what the person typed itself, so Claude's record of the command would be a duplicate.
         var adapter = ClaudeAdapter(mode: .stream)

@@ -53,11 +53,37 @@ struct ClaudeAdapter {
     }
 
     mutating func decode(_ line: Data) -> [ClaudeOutput] {
-        guard let json = try? JSONDecoder().decode(JSONValue.self, from: line), let type = json["type"]?.stringValue else {
+        decode(line, json: try? JSONDecoder().decode(JSONValue.self, from: line))
+    }
+
+    /// A transcript line's outputs and its `timestamp` (nil when the line has none or it isn't ISO 8601), parsing it once.
+    mutating func decodeTranscriptLine(_ line: Data) -> (outputs: [ClaudeOutput], timestamp: Date?) {
+        let json = try? JSONDecoder().decode(JSONValue.self, from: line)
+        return (decode(line, json: json), json?["timestamp"]?.stringValue.flatMap(Self.timestamp))
+    }
+
+    private static let fractionalTimestamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let wholeSecondTimestamp = Date.ISO8601FormatStyle()
+
+    /// A transcript `timestamp` ("2026-10-19T13:38:02.226Z"), with or without fractional seconds.
+    static func timestamp(_ text: String) -> Date? {
+        (try? fractionalTimestamp.parse(text)) ?? (try? wholeSecondTimestamp.parse(text))
+    }
+
+    private mutating func decode(_ line: Data, json: JSONValue?) -> [ClaudeOutput] {
+        guard let json, let type = json["type"]?.stringValue else {
             if mode == .transcript { return [] }
             return [.event(.unrecognized(.string(String(decoding: line.prefix(4096), as: UTF8.self))))]
         }
         if mode == .transcript {
+            if type == "system" {
+                // An unavailable slash command has no `<command-name>` user line, only this bare `/name args` system line
+                // (live, the daemon echoes what was typed).
+                guard json["subtype"]?.stringValue == "local_command", json["isSidechain"]?.boolValue != true,
+                      let command = json["content"]?.stringValue.flatMap(Self.bareSlashCommand) else { return [] }
+                let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
+                return [.event(.userMessage(UserMessage(id: id, text: command, parentToolUseID: nil)))]
+            }
             // Transcripts also hold subagent (sidechain) and injected (meta) lines that aren't part of the thread.
             guard type == "user" || type == "assistant", json["isSidechain"]?.boolValue != true, json["isMeta"]?.boolValue != true else {
                 return []
@@ -196,6 +222,13 @@ struct ClaudeAdapter {
     static func isLocalCommandOutput(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return localCommandTags.contains { trimmed.hasPrefix("<\($0)>") && trimmed.hasSuffix("</\($0)>") }
+    }
+
+    /// `text` trimmed when it is a bare one-line `/name args` (no `<local-command-…>` wrapper), else nil.
+    static func bareSlashCommand(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/"), trimmed.count > 1, trimmed.count <= 1000, !trimmed.contains(where: \.isNewline) else { return nil }
+        return trimmed
     }
 
     /// `/name args` when `text` is nothing but Claude Code's `<command-…>` elements naming a command, else nil.

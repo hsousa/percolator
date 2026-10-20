@@ -146,7 +146,8 @@ public final class Daemon: Sendable {
             accounts: accounts,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: base,
-            registry: registry
+            registry: registry,
+            paths: paths
         )
         let terminals = TerminalSupervisor(
             store: store,

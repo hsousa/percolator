@@ -17,6 +17,8 @@ actor AgentSupervisor {
     private let environment: EnvironmentProvider
     private let now: @Sendable () -> Date
     private let registry: ProcessGroupRegistry
+    /// Where per-project turn logs live; nil records no turn results.
+    private let paths: PercolatorPaths?
     private let conversationIdleTimeout: Duration
     private let transcriptPollInterval: Duration
     private var runners: [AgentID: AgentRunner] = [:]
@@ -32,8 +34,9 @@ actor AgentSupervisor {
     init(
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider, now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
-        hub: ConversationHub = ConversationHub()
+        hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil
     ) {
+        self.paths = paths
         self.hub = hub
         self.registry = registry
         self.conversationIdleTimeout = conversationIdleTimeout
@@ -67,7 +70,7 @@ actor AgentSupervisor {
         let shell = await environment()
         let agentEnvironment = ClaudeLaunch.environment(base: shell, config: config, accountOverlay: accountOverlay)
         let workspace = Self.workspace(of: session, in: project)
-        await loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
+        await loadConversation(of: agent, in: session, workspace: workspace, environment: agentEnvironment)
 
         // A stored ID that isn't a UUID (hand-edited state) is replaced: it must never reach argv or a file path.
         let storedID = agent.claudeSessionID.flatMap { ClaudeLaunch.isValidSessionID($0) ? $0 : nil }
@@ -97,7 +100,7 @@ actor AgentSupervisor {
                 )
             }
             // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
-            try await runner(for: agentID, in: session.id).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
+            try await runner(for: agentID, in: session).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
         } catch {
             if storedID == nil {
                 await forgetUnusedSessionID(claudeSessionID, agent: agentID, in: session.id, workspace: workspace, environment: agentEnvironment)
@@ -198,7 +201,7 @@ actor AgentSupervisor {
         mirrorRequests.removeAll()
         await withTaskGroup(of: Void.self) { group in
             for runner in all {
-                group.addTask { await runner.stop() }
+                group.addTask { await runner.stop(recordStop: false) }
             }
         }
         // A tail's last read publishes into the hub, which is harmless at shutdown.
@@ -274,7 +277,7 @@ actor AgentSupervisor {
         let config = await configs.config(for: project)
         let agentEnvironment = await readingEnvironment(for: session.id, config: config)
         let workspace = Self.workspace(of: session, in: project)
-        await loadConversation(of: agent, workspace: workspace, environment: agentEnvironment)
+        await loadConversation(of: agent, in: session, workspace: workspace, environment: agentEnvironment)
         // A newer call, `stopMirroring`, `forget` or shutdown during the awaits above wins.
         guard !shuttingDown, mirrorRequests[agentID] == request else { return }
         let hub = hub
@@ -350,12 +353,18 @@ actor AgentSupervisor {
         }
         let config = await configs.config(for: project)
         let agentEnvironment = await readingEnvironment(for: session.id, config: config)
-        await loadConversation(of: agent, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment)
+        await loadConversation(of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment)
     }
 
-    private func runner(for agentID: AgentID, in sessionID: SessionID) -> AgentRunner {
+    /// Where `session`'s agents record their turn results; nil without `paths` (nothing is recorded or merged).
+    private func turnLog(for session: Session) -> TurnLog? {
+        paths.map { TurnLog(directory: $0.projectDirectory(session.projectID).appending(path: "turns", directoryHint: .isDirectory)) }
+    }
+
+    private func runner(for agentID: AgentID, in session: Session) -> AgentRunner {
         if let runner = runners[agentID] { return runner }
-        let runner = AgentRunner(agentID: agentID, hub: hub, now: now, registry: registry) { [weak self] update in
+        let sessionID = session.id
+        let runner = AgentRunner(agentID: agentID, hub: hub, now: now, registry: registry, turnLog: turnLog(for: session)) { [weak self] update in
             await self?.record(update, agent: agentID, session: sessionID)
         }
         runners[agentID] = runner
@@ -440,26 +449,75 @@ actor AgentSupervisor {
     /// Seeds the hub with the agent's conversation from Claude's transcript, once until evicted (`evictIdleConversations`).
     /// Rebuilds the conversation from Claude's transcript off the actor (the read and decode can be large), then seeds the hub.
     /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other.
-    private func loadConversation(of agent: Agent, workspace: URL, environment: [String: String]) async {
+    private func loadConversation(of agent: Agent, in session: Session, workspace: URL, environment: [String: String]) async {
         guard !hub.isLoaded(agent.id) else {
             // A turn or subscribe is about to use it: keep eviction away until then.
             hub.touch(agent.id)
             return
         }
-        let conversation = await Self.rebuildConversation(claudeSessionID: agent.claudeSessionID, workspace: workspace, environment: environment)
+        let conversation = await Self.rebuildConversation(
+            agent: agent.id, claudeSessionID: agent.claudeSessionID, workspace: workspace, environment: environment, turnLog: turnLog(for: session)
+        )
         hub.seed(agent.id, with: conversation)
     }
 
+    /// Claude never writes its `result` line to the transcript, so the turn results come from the agent's `TurnLog`.
     @concurrent
-    private static func rebuildConversation(claudeSessionID: String?, workspace: URL, environment: [String: String]) async -> Conversation {
+    private static func rebuildConversation(
+        agent: AgentID, claudeSessionID: String?, workspace: URL, environment: [String: String], turnLog: TurnLog?
+    ) async -> Conversation {
+        guard let id = claudeSessionID, let url = ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment) else {
+            return Conversation()
+        }
+        return rebuildConversation(transcript: readTail(of: url), turns: turnLog?.read(agent) ?? [])
+    }
+
+    /// Folds the transcript lines and puts each recorded turn result (`turns`, oldest first) right after the last item
+    /// whose line is no newer than it. A line without a timestamp counts as the previous line's time; results older than
+    /// every timed line (a tail-cut transcript, or a conversation before `/clear`) are left out, and results at the same
+    /// position keep their order.
+    static func rebuildConversation(transcript: Data, turns: [TurnLog.Entry]) -> Conversation {
         var conversation = Conversation()
-        if let id = claudeSessionID, let url = ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment) {
-            var adapter = ClaudeAdapter(mode: .transcript)
-            for line in readTail(of: url).split(separator: 0x0A) {
-                for case let .event(event) in adapter.decode(Data(line)) {
-                    conversation.apply(event)
-                }
+        var adapter = ClaudeAdapter(mode: .transcript)
+        // Per timed line: the item count after it, and the earliest timestamp from it to the end (non-decreasing, so a
+        // binary search finds the last line no newer than a result even if Claude's timestamps aren't monotonic).
+        var counts: [Int] = []
+        var stamps: [Date] = []
+        var previous: Date?
+        let timed = !turns.isEmpty
+        for line in transcript.split(separator: 0x0A) {
+            // Without a log (the common case) there is nothing to place, so skip the timestamp parse.
+            let (outputs, timestamp) = timed ? adapter.decodeTranscriptLine(Data(line)) : (adapter.decode(Data(line)), nil)
+            for case let .event(event) in outputs {
+                conversation.apply(event)
             }
+            guard timed else { continue }
+            guard let stamp = timestamp ?? previous else { continue }
+            previous = stamp
+            counts.append(conversation.items.count)
+            stamps.append(stamp)
+        }
+        guard !stamps.isEmpty else { return conversation }
+        // Assumes Claude never appends a line with an older timestamp after a later prompt: lines copied in on resume or
+        // compaction would pull a result forward to before them. The rule follows the plan.
+        var earliest = stamps
+        for index in earliest.indices.dropLast().reversed() {
+            earliest[index] = min(earliest[index], earliest[index + 1])
+        }
+        var insertions: [(position: Int, result: TurnResult)] = []
+        for entry in turns {
+            // The number of lines whose suffix minimum is <= the result's time; the last of them is the line it follows.
+            var low = 0, high = earliest.count
+            while low < high {
+                let middle = (low + high) / 2
+                if earliest[middle] <= entry.at { low = middle + 1 } else { high = middle }
+            }
+            guard low > 0 else { continue }
+            insertions.append((counts[low - 1], entry.result))
+        }
+        // Back to front so earlier positions stay valid; at one position, the later result goes in first.
+        for insertion in insertions.enumerated().sorted(by: { ($0.element.position, $0.offset) > ($1.element.position, $1.offset) }) {
+            conversation.items.insert(.turnResult(insertion.element.result), at: insertion.element.position)
         }
         return conversation
     }

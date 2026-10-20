@@ -1,0 +1,488 @@
+import Foundation
+import Synchronization
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+/// A conversation rebuilt from Claude's transcript shows the turn results recorded in the agent's `TurnLog` (Claude never
+/// writes its `result` line to the transcript).
+@Suite struct ConversationRebuildTests {
+    static let claudeSessionID = "00000000-0000-4000-8000-0000000000bb"
+    static let t0 = ManagerFixture.now
+
+    /// A daemon clock the test moves.
+    final class StepClock: Sendable {
+        private let value: Mutex<Date>
+        init(_ date: Date) { value = Mutex(date) }
+        func set(_ date: Date) { value.withLock { $0 = date } }
+        var now: @Sendable () -> Date { { [self] in value.withLock { $0 } } }
+    }
+
+    // MARK: Synthetic transcript lines (the shapes `ClaudeAdapter` reads in transcript mode; not recorded fixtures)
+
+    static func stamp(_ date: Date) -> String {
+        date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+
+    static func user(_ text: String, at date: Date?, uuid: String = UUID().uuidString) -> String {
+        let timestamp = date.map { #","timestamp":"\#(stamp($0))""# } ?? ""
+        return #"{"type":"user","uuid":"\#(uuid)"\#(timestamp),"message":{"role":"user","content":"\#(text)"}}"#
+    }
+
+    static func assistant(_ text: String, id: String, at date: Date?) -> String {
+        let timestamp = date.map { #","timestamp":"\#(stamp($0))""# } ?? ""
+        return #"{"type":"assistant"\#(timestamp),"message":{"id":"\#(id)","role":"assistant","content":[{"type":"text","text":"\#(text)"}]}}"#
+    }
+
+    static func command(_ name: String, at date: Date) -> String {
+        #"{"type":"user","uuid":"\#(UUID().uuidString)","timestamp":"\#(stamp(date))","message":{"role":"user","content":"<command-name>/\#(name)</command-name>\n<command-message>\#(name)</command-message>\n<command-args></command-args>"}}"#
+    }
+
+    static func transcript(_ lines: [String]) -> Data {
+        Data(lines.map { $0 + "\n" }.joined().utf8)
+    }
+
+    static func result(_ text: String, isError: Bool = false, durationMs: Int? = 1200, cost: Double? = 0.01) -> TurnResult {
+        TurnResult(isError: isError, subtype: "success", text: text, durationMs: durationMs, costUSD: cost)
+    }
+
+    static func log(for session: Session, in f: ManagerFixture) -> TurnLog {
+        TurnLog(directory: f.paths.projectDirectory(session.projectID).appending(path: "turns", directoryHint: .isDirectory))
+    }
+
+    /// Points the session's agent at `transcript` as Claude session `id`.
+    static func install(_ transcript: Data, as id: String = claudeSessionID, for session: Session, in f: ManagerFixture) async throws {
+        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = id }
+        let url = f.transcriptURL(for: id)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try transcript.write(to: url)
+    }
+
+    static func turnResults(_ conversation: Conversation) -> [Int: TurnResult] {
+        var results: [Int: TurnResult] = [:]
+        for (index, item) in conversation.items.enumerated() {
+            if case .turnResult(let result) = item { results[index] = result }
+        }
+        return results
+    }
+
+    static func userTexts(_ conversation: Conversation) -> [String] {
+        conversation.items.compactMap { if case let .user(message) = $0 { message.text } else { nil } }
+    }
+
+    /// Two FakeClaude turns (results at t0+3 and t0+6), then the transcript Claude would have written for them
+    /// (prompts at t0+1 and t0+4, replies at t0+2 and t0+5). Returns the live conversation, taken before the agent stops.
+    static func twoLiveTurns(in f: ManagerFixture, clock: StepClock) async throws -> (session: Session, agent: AgentID, live: Conversation) {
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(FakeLine.textTurn(reply: "One") + ["#await", FakeLine.text("Two", messageID: "msg_2"), FakeLine.result("Two")])
+        var events = f.hub.subscribe().makeAsyncIterator()
+        clock.set(t0 + 3)
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "first"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .idle)
+        clock.set(t0 + 6)
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "second"))
+        _ = await events.statuses(of: session.id, from: .idle, until: .idle)
+        let log = log(for: session, in: f)
+        #expect(await TerminalProbe.eventually { log.read(agent).count == 2 })
+        let live = await f.agents.conversation(of: agent)
+
+        let id = try #require(await f.store.session(session.id)?.agents[0].claudeSessionID)
+        try await install(transcript([
+            user("first", at: t0 + 1), assistant("One", id: "msg_1", at: t0 + 2),
+            user("second", at: t0 + 4), assistant("Two", id: "msg_2", at: t0 + 5),
+        ]), as: id, for: session, in: f)
+        await f.agents.stop([agent])
+        return (session, agent, live)
+    }
+
+    // MARK: Through the supervisor
+
+    @Test(.timeLimit(.minutes(1)))
+    func anEvictedConversationIsRebuiltWithTheSameTurnResults() async throws {
+        let clock = StepClock(Self.t0)
+        let f = try await ManagerFixture.make(recordTurns: true, agentNow: clock.now, conversationIdleTimeout: .zero)
+        defer { f.temp.remove() }
+        let (_, agent, live) = try await Self.twoLiveTurns(in: f, clock: clock)
+        let liveResults = Self.turnResults(live)
+        #expect(liveResults.keys.sorted() == [2, 5])
+
+        #expect(await f.agents.evictIdleConversations() == [agent])
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        #expect(snapshot.firstIndex == 0)
+        #expect(snapshot.conversation.items.count == live.items.count)
+        #expect(Self.turnResults(snapshot.conversation) == liveResults)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRestartedDaemonRebuildsTheTurnResults() async throws {
+        let clock = StepClock(Self.t0)
+        let f = try await ManagerFixture.make(recordTurns: true, agentNow: clock.now)
+        defer { f.temp.remove() }
+        let (_, agent, live) = try await Self.twoLiveTurns(in: f, clock: clock)
+
+        let home = f.temp.url.path
+        let fresh = AgentSupervisor(
+            store: f.store, accounts: f.accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, paths: f.paths
+        )
+        let (snapshot, _) = try await fresh.subscribe(agent)
+        #expect(Self.turnResults(snapshot.conversation) == Self.turnResults(live))
+        #expect(Self.turnResults(snapshot.conversation).count == 2)
+    }
+
+    /// There is no session delete or project remove in the protocol, so archive is the only end of an agent: it keeps the log.
+    @Test(.timeLimit(.minutes(1)))
+    func anArchivedAgentKeepsItsLogAndRebuildsWithItsFooters() async throws {
+        let clock = StepClock(Self.t0)
+        let f = try await ManagerFixture.make(recordTurns: true, agentNow: clock.now)
+        defer { f.temp.remove() }
+        let (session, agent, live) = try await Self.twoLiveTurns(in: f, clock: clock)
+
+        _ = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        #expect(Self.log(for: session, in: f).read(agent).count == 2)
+
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        #expect(Self.turnResults(snapshot.conversation) == Self.turnResults(live))
+        #expect(Self.turnResults(snapshot.conversation).count == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aBlockedSlashCommandShowsItsErrorAfterTheCommand() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        // Claude records the command line and nothing else; only the daemon saw the error result.
+        try await Self.install(Self.transcript([Self.command("model", at: Self.t0 + 1)]), for: session, in: f)
+        let blocked = Self.result("/model isn't available in this environment.", isError: true, durationMs: nil, cost: nil)
+        try Self.log(for: session, in: f).append(blocked, at: Self.t0 + 2, for: agent)
+
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        #expect(Self.userTexts(snapshot.conversation) == ["/model"])
+        #expect(snapshot.conversation.items.count == 2)
+        #expect(snapshot.conversation.items.last == .turnResult(blocked))
+    }
+
+    /// Claude records an unavailable command (`/plugin`) only as two `system`/`local_command` lines, no `<command-name>` user line.
+    static func unavailableCommand(_ name: String, at date: Date) -> [String] {
+        [
+            #"{"type":"system","subtype":"local_command","content":"\#(name)","uuid":"\#(UUID().uuidString)","timestamp":"\#(stamp(date))"}"#,
+            #"{"type":"system","subtype":"local_command","content":"<local-command-stdout>\#(name) isn't available in this environment.</local-command-stdout>","commandOutcome":{"kind":"unavailable_headless"},"uuid":"\#(UUID().uuidString)","timestamp":"\#(stamp(date))"}"#,
+        ]
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnavailableSlashCommandShowsItsPromptBeforeItsFooter() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try await Self.install(Self.transcript(
+            [Self.user("first", at: Self.t0 + 1), Self.assistant("One", id: "msg_1", at: Self.t0 + 2)]
+                + Self.unavailableCommand("/plugin", at: Self.t0 + 10)
+        ), for: session, in: f)
+        let log = Self.log(for: session, in: f)
+        let prior = Self.result("One")
+        let blocked = Self.result("/plugin isn't available in this environment.", isError: true, durationMs: nil, cost: nil)
+        try log.append(prior, at: Self.t0 + 3, for: agent)
+        try log.append(blocked, at: Self.t0 + 10.5, for: agent)
+
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        #expect(Self.userTexts(snapshot.conversation) == ["first", "/plugin"])
+        #expect(snapshot.conversation.items.count == 5)
+        #expect(Self.turnResults(snapshot.conversation) == [2: prior, 4: blocked])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aModelCommandStillRebuildsFromItsCommandLine() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try await Self.install(Self.transcript([
+            Self.user("first", at: Self.t0 + 1), Self.assistant("One", id: "msg_1", at: Self.t0 + 2), Self.command("model haiku", at: Self.t0 + 10),
+            #"{"type":"user","isMeta":true,"uuid":"c1","timestamp":"\#(Self.stamp(Self.t0 + 10.03))","message":{"role":"user","content":"<local-command-caveat>Caveat.</local-command-caveat>"}}"#,
+            #"{"type":"user","uuid":"o1","timestamp":"\#(Self.stamp(Self.t0 + 10.04))","message":{"role":"user","content":"<local-command-stdout>Set model to Haiku</local-command-stdout>"}}"#,
+        ]), for: session, in: f)
+        let log = Self.log(for: session, in: f)
+        let prior = Self.result("One"), done = Self.result("Set model to Haiku", durationMs: nil, cost: nil)
+        try log.append(prior, at: Self.t0 + 3, for: agent)
+        try log.append(done, at: Self.t0 + 10.5, for: agent)
+
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        #expect(Self.userTexts(snapshot.conversation).count == 2)
+        #expect(Self.turnResults(snapshot.conversation) == [2: prior, 4: done])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRealisticTranscriptPlacesEachResultAfterItsTurn() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        let queue = #"{"type":"queue-operation","operation":"enqueue","timestamp":"\#(Self.stamp(Self.t0 + 0.5))","content":"first"}"#
+        let attachment = #"{"type":"attachment","timestamp":"\#(Self.stamp(Self.t0 + 1.2))","attachment":{"type":"hook_success"}}"#
+        // The caveat is stamped ~30 ms after its command; the second reply is stamped earlier than the first (out of order).
+        let caveat = #"{"type":"user","isMeta":true,"uuid":"c1","timestamp":"\#(Self.stamp(Self.t0 + 10.03))","message":{"role":"user","content":"<local-command-caveat>Caveat.</local-command-caveat>"}}"#
+        try await Self.install(Self.transcript(
+            [queue, Self.user("first", at: Self.t0 + 1), attachment, Self.assistant("One", id: "msg_1", at: Self.t0 + 2.4), Self.assistant("Two", id: "msg_2", at: Self.t0 + 2.2)]
+                + [Self.command("model haiku", at: Self.t0 + 10), caveat]
+                + Self.unavailableCommand("/plugin", at: Self.t0 + 20)
+                + [Self.user("last", at: Self.t0 + 30), Self.assistant("Done", id: "msg_3", at: Self.t0 + 31)]
+        ), for: session, in: f)
+        let log = Self.log(for: session, in: f)
+        let first = Self.result("first"), model = Self.result("model"), plugin = Self.result("plugin", isError: true), last = Self.result("last")
+        try log.append(first, at: Self.t0 + 3, for: agent)
+        try log.append(model, at: Self.t0 + 10.5, for: agent)
+        try log.append(plugin, at: Self.t0 + 20.5, for: agent)
+        try log.append(last, at: Self.t0 + 32, for: agent)
+
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        // first(0) One(1) Two(2) [first](3) /model(4) [model](5) /plugin(6) [plugin](7) last(8) Done(9) [last](10)
+        #expect(Self.userTexts(snapshot.conversation) == ["first", "/model haiku", "/plugin", "last"])
+        #expect(Self.turnResults(snapshot.conversation) == [3: first, 5: model, 7: plugin, 10: last])
+        #expect(snapshot.conversation.items.count == 11)
+    }
+
+    /// A turn hanging in FakeClaude, with `partial` streamed (so the process is up and mid-turn).
+    static func hangingTurn(in f: ManagerFixture) async throws -> (session: Session, agent: AgentID) {
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: claudeSessionID), FakeLine.text("partial"), "#hang"])
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        #expect(await TerminalProbe.eventually { await f.agents.conversation(of: agent).items.count >= 2 })
+        return (session, agent)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aShutdownMidTurnDoesNotRecordAStoppedResult() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let (session, agent) = try await Self.hangingTurn(in: f)
+        try await Self.install(Self.transcript([Self.user("go", at: Date.now - 60), Self.assistant("partial", id: "msg_1", at: Date.now - 59)]), for: session, in: f)
+
+        await f.agents.shutdown()
+        #expect(Self.log(for: session, in: f).read(agent).filter { $0.result.subtype == "stopped" }.isEmpty)
+
+        let home = f.temp.url.path
+        let fresh = AgentSupervisor(
+            store: f.store, accounts: f.accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, paths: f.paths
+        )
+        let (snapshot, _) = try await fresh.subscribe(agent)
+        #expect(Self.userTexts(snapshot.conversation) == ["go"])
+        #expect(Self.turnResults(snapshot.conversation).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aUserStopMidTurnRecordsExactlyOneStoppedResult() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let (session, agent) = try await Self.hangingTurn(in: f)
+
+        await f.agents.stop([agent])
+        let entries = Self.log(for: session, in: f).read(agent)
+        #expect(entries.map(\.result.subtype) == ["stopped"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func afterAClearTheOldSessionsResultsAreNotShown() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        let log = Self.log(for: session, in: f)
+        // Results of the conversation before `/clear`...
+        try log.append(Self.result("old one"), at: Self.t0 + 2, for: agent)
+        try log.append(Self.result("old two"), at: Self.t0 + 4, for: agent)
+        // ...then the agent points at a new Claude session, whose transcript starts later.
+        try await Self.install(Self.transcript([
+            Self.user("fresh", at: Self.t0 + 100), Self.assistant("Fresh", id: "msg_9", at: Self.t0 + 101),
+        ]), as: "00000000-0000-4000-8000-0000000000cc", for: session, in: f)
+        let fresh = Self.result("fresh")
+        try log.append(fresh, at: Self.t0 + 102, for: agent)
+
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        #expect(Self.userTexts(snapshot.conversation) == ["fresh"])
+        #expect(Self.turnResults(snapshot.conversation) == [2: fresh])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aTranscriptWithoutALogRebuildsAsBefore() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        try await Self.install(Self.transcript([
+            Self.user("hi", at: Self.t0 + 1), Self.assistant("Hello", id: "msg_1", at: Self.t0 + 2),
+        ]), for: session, in: f)
+
+        let (snapshot, _) = try await f.agents.subscribe(session.agents[0].id)
+        #expect(snapshot.conversation.items.count == 2)
+        #expect(Self.turnResults(snapshot.conversation).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLogWithoutATranscriptShowsNothing() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try Self.log(for: session, in: f).append(Self.result("orphan"), at: Self.t0, for: agent)
+        // Pointing at a transcript that doesn't exist, and at none at all.
+        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = Self.claudeSessionID }
+        #expect(try await f.agents.subscribe(agent).snapshot.conversation.items.isEmpty)
+        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = nil }
+        await f.agents.discardConversation(agent)
+        #expect(try await f.agents.subscribe(agent).snapshot.conversation.items.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCorruptLogStillRebuildsTheTranscript() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try await Self.install(Self.transcript([
+            Self.user("hi", at: Self.t0 + 1), Self.assistant("Hello", id: "msg_1", at: Self.t0 + 2),
+        ]), for: session, in: f)
+        let log = Self.log(for: session, in: f)
+        let url = try #require(log.url(for: agent))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not json\n{\"at\":\"yesterday\",\"result\":{}}\n\u{00}\u{01}garbage".utf8).write(to: url)
+        let kept = Self.result("kept")
+        try log.append(kept, at: Self.t0 + 3, for: agent)
+
+        let (snapshot, _) = try await f.agents.subscribe(agent)
+        #expect(Self.userTexts(snapshot.conversation) == ["hi"])
+        #expect(Self.turnResults(snapshot.conversation) == [2: kept])
+    }
+
+    // MARK: The merge itself
+
+    @Test func aTailCutTranscriptDropsResultsOlderThanItsFirstLine() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let early = [Self.user("early", at: Self.t0 + 1), Self.assistant("Early", id: "msg_1", at: Self.t0 + 2)]
+        let late = [
+            Self.user("late", at: Self.t0 + 4), Self.assistant("Late", id: "msg_2", at: Self.t0 + 5),
+            Self.user("last", at: Self.t0 + 7), Self.assistant("Last", id: "msg_3", at: Self.t0 + 8),
+        ]
+        let url = temp.url.appending(path: "t.jsonl")
+        try Self.transcript(early + late).write(to: url)
+        let tail = AgentSupervisor.readTail(of: url, limit: Self.transcript(late).count)
+        #expect(tail == Self.transcript(late))
+
+        let entries = [
+            TurnLog.Entry(at: Self.t0 + 3, result: Self.result("early")),
+            TurnLog.Entry(at: Self.t0 + 6, result: Self.result("late")),
+            TurnLog.Entry(at: Self.t0 + 9, result: Self.result("last")),
+        ]
+        let conversation = AgentSupervisor.rebuildConversation(transcript: tail, turns: entries)
+        #expect(Self.userTexts(conversation) == ["late", "last"])
+        #expect(Self.turnResults(conversation) == [2: Self.result("late"), 5: Self.result("last")])
+    }
+
+    @Test func resultsAtTheSamePositionKeepFileOrder() {
+        let transcript = Self.transcript([Self.user("hi", at: Self.t0 + 1), Self.assistant("Hello", id: "msg_1", at: Self.t0 + 2)])
+        let first = Self.result("first"), second = Self.result("second"), third = Self.result("third")
+        let entries = [
+            TurnLog.Entry(at: Self.t0 + 3, result: first),
+            TurnLog.Entry(at: Self.t0 + 3, result: second),
+            TurnLog.Entry(at: Self.t0 + 4, result: third),
+        ]
+        let conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: entries)
+        #expect(conversation.items.count == 5)
+        #expect(Array(conversation.items.suffix(3)) == [.turnResult(first), .turnResult(second), .turnResult(third)])
+    }
+
+    @Test func aResultAtALinesTimestampGoesAfterIt() {
+        let transcript = Self.transcript([
+            Self.user("one", at: Self.t0 + 1), Self.assistant("One", id: "msg_1", at: Self.t0 + 2), Self.user("two", at: Self.t0 + 3),
+        ])
+        let conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [TurnLog.Entry(at: Self.t0 + 2, result: Self.result("one"))])
+        #expect(Self.turnResults(conversation) == [2: Self.result("one")])
+    }
+
+    @Test func linesWithoutATimestampInheritThePreviousOne() {
+        let transcript = Self.transcript([
+            Self.user("one", at: nil), Self.user("two", at: Self.t0 + 1), Self.assistant("Two", id: "msg_1", at: nil), Self.user("three", at: Self.t0 + 5),
+        ])
+        let conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [
+            // Older than every timed line: dropped.
+            TurnLog.Entry(at: Self.t0, result: Self.result("dropped")),
+            // The untimed reply counts as t0+1, so this goes after it.
+            TurnLog.Entry(at: Self.t0 + 2, result: Self.result("two")),
+        ])
+        #expect(Self.userTexts(conversation) == ["one", "two", "three"])
+        #expect(Self.turnResults(conversation) == [3: Self.result("two")])
+    }
+
+    @Test func aLineWithAnOlderTimestampPullsEarlierResultsBackToTheLastLineNoNewerThanThem() {
+        // Items: one(0) One(1) two(2) Late(3) three(4); the reply "Late" is stamped t0+3, older than the prompt before it.
+        let transcript = Self.transcript([
+            Self.user("one", at: Self.t0 + 1), Self.assistant("One", id: "msg_1", at: Self.t0 + 2), Self.user("two", at: Self.t0 + 10),
+            Self.assistant("Late", id: "msg_2", at: Self.t0 + 3), Self.user("three", at: Self.t0 + 12),
+        ])
+        let early = Self.result("early"), middle = Self.result("middle"), later = Self.result("later")
+        let conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [
+            // The last line stamped <= t0+2 is "One": position 2.
+            TurnLog.Entry(at: Self.t0 + 2, result: early),
+            // Plain stamps would stop before the t0+10 prompt (position 2); the last line stamped <= t0+5 is "Late": position 4.
+            TurnLog.Entry(at: Self.t0 + 5, result: middle),
+            // Still before "three" (t0+12); the last line stamped <= t0+11 is "Late" too.
+            TurnLog.Entry(at: Self.t0 + 11, result: later),
+        ])
+        #expect(Self.turnResults(conversation) == [2: early, 5: middle, 6: later])
+        #expect(Self.userTexts(conversation) == ["one", "two", "three"])
+        #expect(conversation.items.count == 8)
+    }
+
+    @Test func sidechainMetaAndToolResultLinesAddNoItemsButTheirTimesCount() {
+        let toolUse = #"{"type":"assistant","timestamp":"\#(Self.stamp(Self.t0 + 2))","message":{"id":"msg_1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}}"#
+        let sidechain = #"{"type":"assistant","isSidechain":true,"timestamp":"\#(Self.stamp(Self.t0 + 3))","message":{"id":"msg_s","role":"assistant","content":[{"type":"text","text":"sub"}]}}"#
+        let meta = #"{"type":"user","isMeta":true,"uuid":"m1","timestamp":"\#(Self.stamp(Self.t0 + 4))","message":{"role":"user","content":"injected"}}"#
+        let toolResult = #"{"type":"user","uuid":"r1","timestamp":"\#(Self.stamp(Self.t0 + 5))","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}"#
+        let transcript = Self.transcript([Self.user("one", at: Self.t0 + 1), toolUse, sidechain, meta, toolResult, Self.user("two", at: Self.t0 + 8)])
+        let plain = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [])
+        #expect(plain.items.count == 3)
+        #expect(plain.toolResults["toolu_1"]?.content == "ok")
+        #expect(Self.userTexts(plain) == ["one", "two"])
+
+        let early = Self.result("early"), done = Self.result("done")
+        let conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [
+            TurnLog.Entry(at: Self.t0 + 4, result: early),
+            TurnLog.Entry(at: Self.t0 + 6, result: done),
+        ])
+        // Both follow the tool-use reply (item 1) and precede the next prompt, which is item 2 without them.
+        #expect(Self.turnResults(conversation) == [2: early, 3: done])
+        #expect(conversation.items.count == 5)
+        #expect(Self.userTexts(conversation) == ["one", "two"])
+        #expect(conversation.toolResults == plain.toolResults)
+    }
+
+    @Test func aRebuildWithoutTurnsEqualsThePlainFold() {
+        let transcript = Self.transcript([
+            Self.user("one", at: Self.t0 + 1), Self.assistant("One", id: "msg_1", at: nil), Self.user("two", at: Self.t0 + 3),
+        ])
+        var conversation = Conversation()
+        var adapter = ClaudeAdapter(mode: .transcript)
+        for line in transcript.split(separator: 0x0A) {
+            for case let .event(event) in adapter.decode(Data(line)) { conversation.apply(event) }
+        }
+        #expect(AgentSupervisor.rebuildConversation(transcript: transcript, turns: []) == conversation)
+        #expect(conversation.items.count == 3)
+    }
+
+    @Test func anEmptyTranscriptShowsNoResults() {
+        let conversation = AgentSupervisor.rebuildConversation(transcript: Data(), turns: [TurnLog.Entry(at: Self.t0, result: Self.result("x"))])
+        #expect(conversation.items.isEmpty)
+    }
+
+    @Test func transcriptTimestampsParseWithAndWithoutFractionalSeconds() {
+        let fractional = ClaudeAdapter.timestamp("2026-10-19T13:38:02.226Z")
+        #expect(fractional.map { abs($0.timeIntervalSince1970 - 1_792_417_082.226) < 0.0005 } == true)
+        #expect(ClaudeAdapter.timestamp("2026-10-19T13:38:02Z") == Date(timeIntervalSince1970: 1_792_417_082))
+        #expect(ClaudeAdapter.timestamp("yesterday") == nil)
+    }
+}

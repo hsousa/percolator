@@ -41,11 +41,11 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         let log = UpdateLog()
         let runner: AgentRunner
 
-        init() throws {
+        init(turnLog: TurnLog? = nil) throws {
             temp = try TempDir()
             fake = try FakeClaude.make(in: temp.url)
             let log = self.log
-            runner = AgentRunner(agentID: AgentRunnerTests.agent, hub: hub, now: { AgentRunnerTests.stamp }, report: log.reporter)
+            runner = AgentRunner(agentID: AgentRunnerTests.agent, hub: hub, now: { AgentRunnerTests.stamp }, turnLog: turnLog, report: log.reporter)
         }
 
         var launch: AgentRunner.Launcher {

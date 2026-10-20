@@ -86,4 +86,21 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
             app.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch.waitForExistence(timeout: 20)
         )
     }
+
+    @MainActor func testAnUnsentPromptSurvivesSwitchingSessions() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("half typed")
+        element("session-row-other").click()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertNotEqual(field.value as? String, "half typed")
+        element("session-row-main").click()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "half typed")
+    }
 }

@@ -143,6 +143,12 @@ final class SceneModel {
         if selectedSessionID == id { selectedSessionID = nil }
     }
 
+    /// Keeps the agent's unsent composer text; restored with the window and when the agent's tab comes back.
+    func setDraft(_ text: String, for agent: AgentID) {
+        guard state.draft(for: agent) != text else { return }
+        state.setDraft(text, for: agent)
+    }
+
     enum Detail: Equatable {
         case session, none, notFound, connecting
         /// The selected remote host isn't connected: `HostStateView` instead of any session.

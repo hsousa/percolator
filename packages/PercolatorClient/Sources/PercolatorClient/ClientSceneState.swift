@@ -42,7 +42,7 @@ public struct SurfaceSelection: Codable, Equatable, Sendable {
     }
 }
 
-/// What one window restores on relaunch: selected host and session, per-session tab selection, sidebar filter and
+/// What one window restores on relaunch: selected host and session, per-session tab selection, composer drafts, sidebar filter and
 /// project folding. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
 public struct ClientSceneState: Codable, Equatable, Sendable {
     /// The host the sidebar shows; nil is This Mac (`.local` is stored as nil, so This Mac has one form). A session's
@@ -58,11 +58,13 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var showArchived: Set<ProjectID>
     /// The focused surface per session, keyed like `selections`.
     public var focus: [String: Surface]
+    /// Unsent composer text per agent, keyed by `AgentID.description`. Client state: a draft is not the daemon's.
+    public var drafts: [String: String]
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
         sidebarFilter: String = "", collapsedProjects: Set<ProjectID> = [], showArchived: Set<ProjectID> = [],
-        focus: [String: Surface] = [:]
+        focus: [String: Surface] = [:], drafts: [String: String] = [:]
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -71,9 +73,10 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.collapsedProjects = collapsedProjects
         self.showArchived = showArchived
         self.focus = focus
+        self.drafts = drafts
     }
 
-    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, collapsedProjects, showArchived, focus }
+    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, collapsedProjects, showArchived, focus, drafts }
 
     /// Tolerant: any field may be missing (an older app version wrote the string).
     public init(from decoder: any Decoder) throws {
@@ -87,6 +90,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         collapsedProjects = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .collapsedProjects) ?? []
         showArchived = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .showArchived) ?? []
         focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
+        drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
     }
 
     public func selection(in session: Session) -> SurfaceSelection {
@@ -126,6 +130,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selections[session.description] = current
     }
 
+    /// The agent's unsent composer text ("" when there is none).
+    public func draft(for agent: AgentID) -> String { drafts[agent.description] ?? "" }
+
+    /// Stores the agent's unsent text; an empty draft is removed rather than kept.
+    public mutating func setDraft(_ text: String, for agent: AgentID) {
+        if text.isEmpty { drafts[agent.description] = nil } else { drafts[agent.description] = text }
+    }
+
     /// Drops the selected session and the per-session selections of sessions that are gone or archived.
     public func reconciled(with sessions: [Session]) -> ClientSceneState {
         var result = self
@@ -134,6 +146,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let liveKeys = Set(live.map(\.description))
         result.selections = result.selections.filter { liveKeys.contains($0.key) }
         result.focus = result.focus.filter { liveKeys.contains($0.key) }
+        let liveAgents = Set(sessions.filter { $0.status != .archived }.flatMap(\.agents).map(\.id.description))
+        result.drafts = result.drafts.filter { liveAgents.contains($0.key) }
         return result
     }
 

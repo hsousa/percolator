@@ -64,8 +64,11 @@ private struct AgentTab: View {
                 AgentSurfaceView(
                     session: agentSession, activity: activity, onReturn: { scene.returnConfirmation = agentID },
                     wantsFocus: wantsFocus ?? false,
-                    onFocusGained: { [scene, session] in scene.setFocus(.agent(agentID), in: session) }
+                    onFocusGained: { [scene, session] in scene.setFocus(.agent(agentID), in: session) },
+                    draft: scene.state.draft(for: agentID),
+                    onDraftChange: { [scene] in scene.setDraft($0, for: agentID) }
                 )
+                .id(agentID)
             }
         }
         .onAppear {

@@ -22,8 +22,24 @@ struct Composer: View {
     var isDisabled = false
     /// Called as a prompt is sent, before the daemon echoes it.
     var onSend: () -> Void = {}
-    @State private var text = ""
+    /// Reports the unsent text (debounced while typing, at once when emptied or on disappear) so the caller can keep it as a draft.
+    var onDraftChange: (String) -> Void = { _ in }
+    @State private var text: String
+    @State private var draftTask: Task<Void, Never>?
     @State private var isSending = false
+
+    init(
+        session: AgentSession, isTurnActive: Bool, focus: FocusState<Bool>.Binding, isDisabled: Bool = false,
+        initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in }
+    ) {
+        self.session = session
+        self.isTurnActive = isTurnActive
+        self.focus = focus
+        self.isDisabled = isDisabled
+        self.onSend = onSend
+        self.onDraftChange = onDraftChange
+        _text = State(initialValue: initialText)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
@@ -76,6 +92,23 @@ struct Composer: View {
         .padding(Spacing.l)
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
         .padding(Spacing.l)
+        .onChange(of: text) { _, new in scheduleDraft(new) }
+        .onDisappear { flushDraft() }
+    }
+
+    private func scheduleDraft(_ value: String) {
+        draftTask?.cancel()
+        // An emptied field (sent or cleared) is stored at once; typing is stored after a pause.
+        if value.isEmpty { onDraftChange(value); return }
+        draftTask = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { onDraftChange(value) }
+        }
+    }
+
+    private func flushDraft() {
+        draftTask?.cancel()
+        onDraftChange(text)
     }
 
     private func send() {
@@ -84,7 +117,12 @@ struct Composer: View {
         isSending = true
         onSend()
         Task {
-            if await session.send(prompt), text == prompt { text = "" }
+            if await session.send(prompt) {
+                // The view may be gone (tab switched mid-send): `text` changes there fire no onChange, so clear the stored draft explicitly.
+                draftTask?.cancel()
+                onDraftChange("")
+                if text == prompt { text = "" }
+            }
             isSending = false
         }
     }

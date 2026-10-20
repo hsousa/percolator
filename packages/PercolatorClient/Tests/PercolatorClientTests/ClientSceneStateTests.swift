@@ -210,4 +210,44 @@ import PercolatorProtocol
         let old = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x"}"#))
         #expect(old.focus.isEmpty)
     }
+
+    // MARK: drafts
+
+    @Test func draftsAreKeptPerAgentAndAnEmptyOneIsRemoved() {
+        let a = Self.session.agents[0].id
+        let b = AgentID(host: Fixtures.host, local: "other")
+        var state = ClientSceneState()
+        #expect(state.draft(for: a) == "")
+        state.setDraft("hello", for: a)
+        state.setDraft("world", for: b)
+        #expect(state.draft(for: a) == "hello")
+        #expect(state.draft(for: b) == "world")
+        state.setDraft("", for: a)
+        #expect(state.drafts.keys.contains(a.description) == false)
+        #expect(state.draft(for: b) == "world")
+    }
+
+    @Test func reconcilingPrunesDraftsOfGoneAgentsAndArchivedSessions() {
+        var archived = Self.sessionWithDiff("old")
+        archived.status = .archived
+        let live = Self.sessionWithDiff("main")
+        let gone = AgentID(host: Fixtures.host, local: "gone")
+        var state = ClientSceneState()
+        state.setDraft("a", for: live.agents[0].id)
+        state.setDraft("b", for: archived.agents[0].id)
+        state.setDraft("c", for: gone)
+        let result = state.reconciled(with: [live, archived])
+        #expect(result.drafts == [live.agents[0].id.description: "a"])
+        #expect(state.reconciled(with: []).drafts.isEmpty)
+    }
+
+    @Test func draftsSurviveTheStringFormAndAnOlderStringHasNone() throws {
+        var state = ClientSceneState()
+        state.setDraft("multi\nline \"quoted\"", for: Self.session.agents[0].id)
+        let decoded = try #require(ClientSceneState(encoded: state.encoded()))
+        #expect(decoded == state)
+        #expect(decoded.draft(for: Self.session.agents[0].id) == "multi\nline \"quoted\"")
+        let old = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x"}"#))
+        #expect(old.drafts.isEmpty)
+    }
 }

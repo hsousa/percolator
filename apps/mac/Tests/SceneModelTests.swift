@@ -22,6 +22,22 @@ import Testing
         #expect(!session.canOpenAgentInTerminal)
     }
 
+    @Test func aDraftSurvivesRestoreAndIsDroppedWhenItsAgentIsGone() {
+        let agent = AgentID(host: Self.host, local: "a")
+        var session = Self.session
+        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        let model = SceneModel()
+        model.setDraft("unsent", for: agent)
+        let restored = SceneModel()
+        restored.restore(from: model.encoded, knownHosts: [.local]) { _ in [session] }
+        #expect(restored.state.draft(for: agent) == "unsent")
+        model.setDraft("", for: agent)
+        #expect(model.state.drafts.isEmpty)
+        let pruned = SceneModel()
+        pruned.restore(from: restored.encoded, knownHosts: [.local]) { _ in [Self.session] }
+        #expect(pruned.state.draft(for: agent) == "")
+    }
+
     @Test func restoresWhatItEncoded() {
         let model = SceneModel()
         model.state.selectedSession = Self.session.id

@@ -10,14 +10,19 @@ public struct AgentSurfaceView: View {
     let onReturn: (() -> Void)?
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
+    let draft: String
+    let onDraftChange: (String) -> Void
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
 
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
-        wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil
+        wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
+        draft: String = "", onDraftChange: @escaping (String) -> Void = { _ in }
     ) {
+        self.draft = draft
+        self.onDraftChange = onDraftChange
         self.session = session
         self.wantsFocus = wantsFocus
         self.onFocusGained = onFocusGained
@@ -52,7 +57,7 @@ public struct AgentSurfaceView: View {
             }
             Composer(
                 session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal,
-                onSend: { followRequest += 1 }
+                initialText: draft, onSend: { followRequest += 1 }, onDraftChange: onDraftChange
             )
         }
         .onChange(of: composerFocused) { _, focused in

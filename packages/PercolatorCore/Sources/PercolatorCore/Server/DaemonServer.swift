@@ -222,7 +222,10 @@ public final class DaemonServer: @unchecked Sendable {
     /// Feeds one terminal stream to the client: the replay as contiguous data frames, then live output, then the end
     /// notice. Always detaches. A transport failure drops the connection; a slow consumer only loses its own stream
     /// (the hub ends it with an `.overflow` notice).
-    static func forward(_ attachment: TerminalAttachment, terminal: TerminalID, streamID: UInt32, on connection: any FrameTransport) async {
+    static func forward(
+        _ attachment: TerminalAttachment, terminal: TerminalID, streamID: UInt32, on connection: any FrameTransport,
+        closed: TerminalStreamClosed = TerminalStreamClosed()
+    ) async {
         defer { attachment.detach() }
         do {
             var offset = attachment.replayStart
@@ -235,53 +238,20 @@ public final class DaemonServer: @unchecked Sendable {
                 rest = rest.dropFirst(chunk.count)
             }
             try await attachment.subscriber.drain { delivery in
+                // `send` ignores cancellation: without this a cancelled forwarder would keep sending what is queued.
+                try Task.checkCancellation()
                 switch delivery {
                 case let .bytes(start, data):
                     try await connection.send(TerminalData(streamID: streamID, offset: start, bytes: data).frame())
                 case let .ended(kind):
+                    // A closed terminal is gone for good: the connection loop forgets its stream (see `TerminalStreamClosed`).
+                    if kind == .closed { closed.mark() }
                     try await connection.send(Envelope.terminalNotice(TerminalNotice(terminalID: terminal, streamID: streamID, kind: kind)).frame())
                 }
             }
         } catch {
             // Cancellation (replaced, unsubscribed, teardown) is not a transport failure.
             if !Task.isCancelled { connection.cancel() }
-        }
-    }
-
-    /// One agent's stream task on a connection (a `follow`, or an unsubscribe's stand-in) and a latch that opens once the
-    /// task, and every stream it replaced, is past `conversations.subscribe`. A cold subscribe (store lookups, transcript
-    /// rebuild) ignores cancellation and may take long; after it a task only sends or waits on cancellation-aware work, so
-    /// only from then on can a stop timeout tell a peer that stopped reading: a replacing request waits for the latch
-    /// with no timeout (cancelling the task still passes down the chain), then `settle`s the task. Connection teardown
-    /// cancels these unstructured tasks but never awaits them, so the latch's unbounded wait cannot hold teardown.
-    struct AgentStream: Sendable {
-        let task: Task<Void, Never>
-        let subscribed: Latch
-    }
-
-    /// A one-shot gate: `wait` returns once `open` has been called (at once if it already was). `wait` ignores
-    /// cancellation; an `AgentStream` always opens its latch, at the latest when its task ends.
-    final class Latch: Sendable {
-        private let state = Mutex<(open: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
-
-        func open() {
-            let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
-                guard !state.open else { return [] }
-                state.open = true
-                defer { state.waiters = [] }
-                return state.waiters
-            }
-            for waiter in waiters { waiter.resume() }
-        }
-
-        func wait() async {
-            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
-                let isOpen = state.withLock { state in
-                    if !state.open { state.waiters.append(waiter) }
-                    return state.open
-                }
-                if isOpen { waiter.resume() }
-            }
         }
     }
 
@@ -678,7 +648,7 @@ public final class DaemonServer: @unchecked Sendable {
         var terminalSessions: [TerminalID: SessionID] = [:]
         // Keyed by the client's stream ID. A finished forwarder (its terminal ended) stays until replaced or unsubscribed,
         // so input for it is still answered with `inputDropped`.
-        var terminalStreams: [UInt32: (terminal: TerminalID, task: Task<Void, Never>)] = [:]
+        var terminalStreams: [UInt32: (terminal: TerminalID, task: Task<Void, Never>, closed: TerminalStreamClosed)] = [:]
         // Stream IDs a resubscribe replaced, oldest first. A client's queued input can still carry the old ID after the
         // resubscribe (it switches only when the response arrives), so it keeps reaching the terminal instead of vanishing.
         // At most `maxRetiredPerTerminal` per terminal; dropped on unsubscribe and with the connection.
@@ -712,7 +682,18 @@ public final class DaemonServer: @unchecked Sendable {
                         next = read
                     }
                     let frame = next
+                    // Forget the streams of terminals that were removed since the last frame.
+                    let gone = terminalStreams.filter { $0.value.closed.isMarked }
+                    for (key, stream) in gone {
+                        terminalStreams[key] = nil
+                        latched.remove(key)
+                        terminalSessions[stream.terminal] = nil
+                        for old in retired where old.terminal == stream.terminal { latched.remove(old.stream) }
+                        retired.removeAll { $0.terminal == stream.terminal }
+                    }
                     if frame.kind == .data {
+                        // The receive buffer holds up to `defaultFrameCapacity` frames, so a frame size no client sends bounds it.
+                        guard frame.payload.count <= TerminalData.headerLength + TerminalData.maxChunk else { throw OversizedInput() }
                         // Input stays in this loop so it is serial and ordered; `write` only queues, so it can't stall reads.
                         // A client flooding input is disconnected by the receive-buffer bound, not slowed.
                         guard welcomed, let input = TerminalData(frame: frame), let terminals else { continue }
@@ -733,7 +714,10 @@ public final class DaemonServer: @unchecked Sendable {
                             latched.insert(current)
                             for old in retired where old.terminal == terminal { latched.insert(old.stream) }
                             let notice = TerminalNotice(terminalID: terminal, streamID: current, kind: .inputDropped)
-                            try await connection.send(Envelope.terminalNotice(notice).frame())
+                            // Off the loop: a peer that stopped reading must not hold up reads, unsubscribes or the timeouts.
+                            Task {
+                                do { try await connection.send(Envelope.terminalNotice(notice).frame()) } catch { connection.cancel() }
+                            }
                         }
                         continue
                     }
@@ -835,7 +819,7 @@ public final class DaemonServer: @unchecked Sendable {
                             for old in retired where old.terminal == terminal { latched.remove(old.stream) }
                             retired.removeAll { $0.terminal == terminal }
                             for stream in removed.values { stream.task.cancel() }
-                            for stream in removed.values { await stream.task.value }
+                            for stream in removed.values { _ = await settle(stream.task, within: streamStopTimeout, onTimeout: { connection.cancel() }) }
                         }
                         Task {
                             for task in stopping { await task.value }
@@ -920,7 +904,7 @@ public final class DaemonServer: @unchecked Sendable {
                             }
                         }
                         for stream in replaced.values { stream.task.cancel() }
-                        for stream in replaced.values { await stream.task.value }
+                        for stream in replaced.values { _ = await settle(stream.task, within: streamStopTimeout, onTimeout: { connection.cancel() }) }
                         let subscription = TerminalSubscription(
                             terminalID: target.terminalID, streamID: target.streamID,
                             replayStart: attachment.replayStart, replayEnd: attachment.replayEnd,
@@ -934,18 +918,20 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                         terminalSessions[target.terminalID] = owner
                         // The response goes out before forwarding starts, so it always precedes the stream's frames.
+                        let closed = TerminalStreamClosed()
                         terminalStreams[target.streamID] = (target.terminalID, Task {
-                            await forward(attachment, terminal: target.terminalID, streamID: target.streamID, on: connection)
-                        })
+                            await forward(attachment, terminal: target.terminalID, streamID: target.streamID, on: connection, closed: closed)
+                        }, closed)
                         continue
                     case .terminalUnsubscribe(let target):
+                        terminalSessions[target.terminalID] = nil
                         let removed = terminalStreams.filter { $0.value.terminal == target.terminalID }
                         for key in removed.keys { terminalStreams[key] = nil }
                         for id in removed.keys { latched.remove(id) }
                         for old in retired where old.terminal == target.terminalID { latched.remove(old.stream) }
                         retired.removeAll { $0.terminal == target.terminalID }
                         for stream in removed.values { stream.task.cancel() }
-                        for stream in removed.values { await stream.task.value }
+                        for stream in removed.values { _ = await settle(stream.task, within: streamStopTimeout, onTimeout: { connection.cancel() }) }
                         try await send(.accepted, id: id, on: connection)
                         continue
                     case .diffSubscribe(let target):

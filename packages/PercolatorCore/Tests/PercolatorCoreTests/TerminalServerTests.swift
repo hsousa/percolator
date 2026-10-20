@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
@@ -161,18 +162,72 @@ final class StalledClient: @unchecked Sendable {
     func close() { connection.cancel() }
 }
 
+/// A transport whose sends, once armed, are counted and wait for `release()` and ignore cancellation, like `FramedConnection.send`.
+private final class GatedTransport: FrameTransport, @unchecked Sendable {
+    let frames: AsyncThrowingStream<Frame, any Error>
+    private let feed: AsyncThrowingStream<Frame, any Error>.Continuation
+    private struct State {
+        var cancelled = false
+        var armed = false
+        var counting = false
+        var armedSends = 0
+        var waiters: [CheckedContinuation<Void, Never>] = []
+    }
+    private let state = Mutex(State())
+
+    init() { (frames, feed) = AsyncThrowingStream.makeStream(of: Frame.self) }
+
+    func start() async throws {}
+    func cancel() {
+        state.withLock { $0.cancelled = true }
+        feed.finish()
+    }
+
+    var isCancelled: Bool { state.withLock { $0.cancelled } }
+
+    /// A request as if the client had sent it.
+    func receive(_ id: UInt64, _ request: Request) throws { feed.yield(try Envelope.request(id: id, request).frame()) }
+
+    var armedSends: Int { state.withLock { $0.armedSends } }
+
+    func arm() { state.withLock { $0.armed = true; $0.counting = true } }
+
+    func release() {
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.armed = false
+            defer { state.waiters = [] }
+            return state.waiters
+        }
+        for waiter in waiters { waiter.resume() }
+    }
+
+    func send(_ frame: Frame) async throws {
+        guard state.withLock({ state in
+            if state.counting { state.armedSends += 1 }
+            return state.armed
+        }) else { return }
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let parked = state.withLock { state in
+                if state.armed { state.waiters.append(waiter) }
+                return state.armed
+            }
+            if !parked { waiter.resume() }
+        }
+    }
+}
+
 private struct Rig {
     let f: ManagerFixture
     let server: DaemonServer
     let socket: URL
     let terminal: TerminalInfo
 
-    static func make(pendingLimit: Int = TerminalOutputHub.defaultPendingLimit) async throws -> Rig {
+    static func make(pendingLimit: Int = TerminalOutputHub.defaultPendingLimit, streamStopTimeout: Duration = DaemonServer.streamStopTimeout) async throws -> Rig {
         let f = try await ManagerFixture.make(subscriberPendingLimit: pendingLimit)
         let session = try await f.rootSession()
         let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
         let socket = f.temp.url.appending(path: "d.sock")
-        let server = DaemonServer(socketPath: socket, handler: handler, hub: f.hub, terminals: f.terminals)
+        let server = DaemonServer(socketPath: socket, handler: handler, hub: f.hub, terminals: f.terminals, streamStopTimeout: streamStopTimeout)
         try await server.start()
         let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
         return Rig(f: f, server: server, socket: socket, terminal: info)
@@ -445,7 +500,8 @@ private struct Rig {
         await client.waitUntilReady(stream: 1)
         _ = try await client.subscribe(id, stream: 2)
         await rig.f.terminals.setWriterPausedForTesting(id, true)
-        try await client.input(String(repeating: "\n", count: PTYProcess.maxPendingInput + 1), stream: 1)
+        try await client.input(String(repeating: "\n", count: 200 * 1024), stream: 1)
+        try await client.input(String(repeating: "\n", count: 100 * 1024), stream: 1)
         let seen = await client.collect(stream: 2, untilNotice: true)
         #expect(seen.notices == [TerminalNotice(terminalID: id, streamID: 2, kind: .inputDropped)])
         client.close()
@@ -556,6 +612,77 @@ private struct Rig {
         #expect(!seen.text.contains("OLDCHUNK"))
         #expect(seen.text.contains("NEWCHUNK"))
         client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledForwarderStopsSendingWhatIsStillQueued() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let attachment = try await rig.f.terminals.attach(id)
+        let transport = GatedTransport()
+        let forwarder = Task {
+            await DaemonServer.forward(attachment, terminal: id, streamID: 1, on: transport)
+        }
+        // Past the replay (not gated); the next live delivery blocks inside `send`.
+        transport.arm()
+        _ = await rig.f.terminals.write(Data("echo FIRST\n".utf8), to: id)
+        #expect(await TerminalProbe.eventually { transport.armedSends == 1 })
+        // More output queues behind the blocked send, then the forwarder is cancelled and the peer wakes up.
+        _ = await rig.f.terminals.write(Data("echo SECOND\n".utf8), to: id)
+        try await Task.sleep(for: .milliseconds(300))
+        forwarder.cancel()
+        transport.release()
+        await forwarder.value
+        #expect(transport.armedSends == 1)
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aClosedTerminalsStreamIsForgottenByTheConnection() async throws {
+        let rig = try await Rig.make()
+        let id = rig.terminal.id
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(id, stream: 1)
+        await client.waitUntilReady(stream: 1)
+        try await rig.f.manager.closeTerminal(id)
+        let closing = await client.collect(stream: 1, untilNotice: true)
+        #expect(closing.notices == [TerminalNotice(terminalID: id, streamID: 1, kind: .closed)])
+        // The stream is gone with its terminal: input is ignored, not answered with `inputDropped`.
+        try await client.input("echo late\n", stream: 1)
+        let (_, before) = try await client.request(.terminalResize(TerminalResizeParams(terminalID: id, cols: 90, rows: 30)))
+        #expect(before.isEmpty)
+        client.close()
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anInputFrameLargerThanAnyClientSendsDropsTheConnection() async throws {
+        let rig = try await Rig.make()
+        let client = try await RawClient.connect(rig.socket)
+        _ = try await client.subscribe(rig.terminal.id, stream: 1)
+        let oversized = TerminalData(streamID: 1, offset: 0, bytes: Data(count: TerminalData.maxChunk + 1)).frame()
+        try await client.sendRaw(oversized)
+        #expect(await client.next() == nil)
+        await rig.teardown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnsubscribeStuckBehindAPeerThatStoppedReadingDropsTheConnection() async throws {
+        let rig = try await Rig.make(streamStopTimeout: .milliseconds(200))
+        let id = rig.terminal.id
+        let transport = GatedTransport()
+        rig.server.adopt(transport)
+        try transport.receive(1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
+        try transport.receive(2, .terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 1)))
+        #expect(await TerminalProbe.eventually { rig.f.terminals.hub.subscriberCount(id) == 1 })
+        // The peer stops reading: the next output leaves the forwarder blocked in a send.
+        transport.arm()
+        _ = await rig.f.terminals.write(Data("echo STUCK\n".utf8), to: id)
+        #expect(await TerminalProbe.eventually { transport.armedSends >= 1 })
+        try transport.receive(3, .terminalUnsubscribe(TerminalTarget(terminalID: id)))
+        #expect(await TerminalProbe.eventually { transport.isCancelled })
+        transport.release()
         await rig.teardown()
     }
 }

@@ -13,6 +13,8 @@ public enum RemoteHostStatus: Equatable, Sendable {
     case hostKeyChanged(expected: String, actual: String)
     case pairingDenied
     case pairingExpired
+    /// The host's pairing code isn't the one this device derived from its own handshake: someone may be in the middle.
+    case pairingCodeMismatch
     /// Spare: the host refused this device outright.
     case notAuthorized
     /// The host runs another protocol version (only an update on that host fixes it).
@@ -32,6 +34,10 @@ public enum RemoteTrustError: PermanentConnectError, Equatable {
     /// Nobody approved in time (or the host said it expired). Permanent so an unattended host isn't prompted again
     /// every couple of minutes (each prompt holding its one pending slot): the person retries.
     case pairingExpired
+    /// The host's pairing code (well-formed) isn't the one this device derived from its own handshake hash: each end
+    /// is in a different handshake, so someone may be in the middle. Nothing is pinned. Permanent so this device
+    /// doesn't retry itself into more guesses for a relay every backoff (a hostile relay can still make its own).
+    case pairingCodeMismatch
 }
 
 /// Connect failures a later attempt may get past.
@@ -148,10 +154,11 @@ public struct RemoteConnector: DaemonConnecting {
                 opened.set(secure)
                 try await secure.start()
                 try Task.checkCancellation()
-                try await checkHostKey(secure)
+                let unpinned = try await checkHostKey(secure)
+                guard let handshakeHash = secure.handshakeHash else { throw SecureTransportError.malformedHandshake }
                 let client = await DaemonClient.open(transport: secure)
                 opened.set(client)
-                let welcome = try await sayHello(client)
+                let welcome = try await sayHello(client, code: PairingCode.code(handshakeHash: handshakeHash), unpinned: unpinned)
                 // Atomic with the cancellation handler: either the attempt was cancelled (the connection is closed
                 // and this throws) or the link is handed over and a later cancellation leaves it alone.
                 guard opened.commit() else { throw CancellationError() }
@@ -172,15 +179,22 @@ public struct RemoteConnector: DaemonConnecting {
 
     // MARK: Private
 
-    private func checkHostKey(_ secure: SecureTransport) async throws {
+    /// Compares the host's key with the pin. On first contact (no pin) returns the presented key, unpinned: `sayHello`
+    /// pins it only once the host proved to be in this handshake (a matching pairing code, or a welcome).
+    private func checkHostKey(_ secure: SecureTransport) async throws -> String? {
         guard let actual = secure.peerStaticKey?.rawRepresentation.base64EncodedString() else {
             throw SecureTransportError.malformedHandshake
         }
         if let expected = try await pinnedKey() {
             try requireMatch(expected: expected, actual: actual)
-            return
+            return nil
         }
-        // First contact: trust on first use. The host's pairing code is the person's only check (#162).
+        return actual
+    }
+
+    /// Trust on first use. Pairing is the check: the person compares the codes both ends derived from their own
+    /// handshake (#162).
+    private func pinFirstContact(_ actual: String) async throws {
         do {
             try await pin(actual)
         } catch {
@@ -198,16 +212,26 @@ public struct RemoteConnector: DaemonConnecting {
     }
 
     /// Hello; a pairing answer waits (same connection) for the result, then says hello again once approved.
-    private func sayHello(_ client: DaemonClient) async throws -> Welcome {
+    /// `code` is the pairing code derived from this end's handshake hash: the one shown, never the host's. `unpinned`
+    /// (first contact) is pinned after a welcome or a matching code, never after a mismatch.
+    private func sayHello(_ client: DaemonClient, code: String, unpinned: String?) async throws -> Welcome {
         let hello = Hello(protocolVersion: ProtocolVersion.current, clientKind: clientKind, transport: "remote", deviceName: deviceName)
         switch try await answer(to: hello, on: client) {
         case .welcome(let welcome):
+            if let unpinned { try await pinFirstContact(unpinned) }
             return welcome
         case .pairing(let info):
-            // The code is shown to the person as is: anything but six ASCII digits is a broken (or hostile) host.
+            // Anything but six ASCII digits is a broken (or hostile) host.
             guard info.code.utf8.count == 6, info.code.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }) else {
                 throw RemoteConnectError.unexpectedResponse
             }
+            // The host derived its code from its own handshake: a different one means each end is in a different
+            // handshake (someone in the middle). Past this, the code shown is this end's own.
+            guard info.code == code else {
+                status(.pairingCodeMismatch)
+                throw RemoteTrustError.pairingCodeMismatch
+            }
+            if let unpinned { try await pinFirstContact(unpinned) }
             status(.awaitingPairing(info))
             do {
                 try await waitForApproval(of: info, on: client)

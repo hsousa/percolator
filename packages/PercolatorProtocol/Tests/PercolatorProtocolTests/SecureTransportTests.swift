@@ -530,9 +530,159 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
     func lowOrderEphemeralIsRejected(ephemeral: Data) async throws {
         let link = Link()
         defer { link.cancel() }
-        link.serverBase.inject(Frame(kind: .data, payload: ephemeral))
+        // A well-formed commitment, so the low-order key is what fails.
+        link.serverBase.inject(Frame(kind: .data, payload: ephemeral + Data(count: 32)))
         #expect(try await startResult(link.server) == .malformedHandshake)
         #expect(link.serverBase.sent.isEmpty)
+    }
+}
+
+/// The initiator's nonce commitment (#162): `SHA256(n)` in message 1, `n` in message 3, message 2 empty.
+@Suite(.timeLimit(.minutes(1))) struct SecureTransportCommitmentTests {
+    /// A hand-driven Noise peer over `base`, writing whatever payloads a test chooses.
+    private struct RawPeer {
+        var noise: HandshakeState
+        var iterator: AsyncThrowingStream<Frame, any Error>.Iterator
+        let base: MemoryTransport
+
+        init(base: MemoryTransport, role: HandshakeState.Role) {
+            self.base = base
+            noise = HandshakeState(role: role, staticKey: Curve25519.KeyAgreement.PrivateKey())
+            iterator = base.frames.makeAsyncIterator()
+        }
+
+        mutating func write(_ payload: Data) async throws {
+            try await base.send(Frame(kind: .data, payload: try noise.writeMessage(payload: payload)))
+        }
+
+        mutating func read() async throws -> Data {
+            guard let frame = try await iterator.next() else { throw SecureTransportError.handshakeIncomplete }
+            return try noise.readMessage(frame.payload)
+        }
+    }
+
+    private static let nonce = Data(repeating: 7, count: 32)
+
+    @Test func aMatchingNonceCompletesWithMatchingHashes() async throws {
+        let (rawBase, serverBase) = MemoryTransport.pair()
+        let server = SecureTransport(base: serverBase, role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        defer { server.cancel(); rawBase.cancel() }
+        async let result = startResult(server)
+        var raw = RawPeer(base: rawBase, role: .initiator)
+        try await raw.write(SecureTransport.commitment(to: Self.nonce))
+        #expect(try await raw.read().isEmpty)
+        try await raw.write(Self.nonce)
+        #expect(try await result == nil)
+        #expect(server.handshakeHash == raw.noise.handshakeHash)
+    }
+
+    @Test func aNonceThatDoesNotMatchTheCommitmentFailsTheResponder() async throws {
+        let (rawBase, serverBase) = MemoryTransport.pair()
+        let server = SecureTransport(base: serverBase, role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        defer { server.cancel(); rawBase.cancel() }
+        async let result = startResult(server)
+        var raw = RawPeer(base: rawBase, role: .initiator)
+        try await raw.write(SecureTransport.commitment(to: Self.nonce))
+        _ = try await raw.read()
+        try await raw.write(Data(repeating: 8, count: 32))
+        #expect(try await result == .malformedHandshake)
+        #expect(serverBase.isCancelled)
+        #expect(server.handshakeHash == nil)
+    }
+
+    @Test(arguments: [0, 31, 33])
+    func aCommitmentOfTheWrongLengthFailsTheResponder(length: Int) async throws {
+        let (rawBase, serverBase) = MemoryTransport.pair()
+        let server = SecureTransport(base: serverBase, role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        defer { server.cancel(); rawBase.cancel() }
+        async let result = startResult(server)
+        var raw = RawPeer(base: rawBase, role: .initiator)
+        try await raw.write(Data(repeating: 1, count: length))
+        #expect(try await result == .malformedHandshake)
+        #expect(serverBase.sent.isEmpty)
+    }
+
+    @Test(arguments: [0, 31, 33])
+    func aNonceOfTheWrongLengthFailsTheResponder(length: Int) async throws {
+        let (rawBase, serverBase) = MemoryTransport.pair()
+        let server = SecureTransport(base: serverBase, role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        defer { server.cancel(); rawBase.cancel() }
+        async let result = startResult(server)
+        var raw = RawPeer(base: rawBase, role: .initiator)
+        let nonce = Data(repeating: 7, count: length)
+        try await raw.write(SecureTransport.commitment(to: nonce))
+        _ = try await raw.read()
+        try await raw.write(nonce)
+        #expect(try await result == .malformedHandshake)
+    }
+
+    @Test func aPayloadInMessageTwoFailsTheInitiator() async throws {
+        let (clientBase, rawBase) = MemoryTransport.pair()
+        let client = SecureTransport(base: clientBase, role: .initiator, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        defer { client.cancel(); rawBase.cancel() }
+        async let result = startResult(client)
+        var raw = RawPeer(base: rawBase, role: .responder)
+        #expect(try await raw.read().count == 32)
+        try await raw.write(Data([1]))
+        #expect(try await result == .malformedHandshake)
+        #expect(clientBase.sent.count == 1)
+    }
+
+    @Test func theInitiatorRevealsTheNonceItCommittedTo() async throws {
+        let (clientBase, rawBase) = MemoryTransport.pair()
+        let client = SecureTransport(base: clientBase, role: .initiator, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        defer { client.cancel(); rawBase.cancel() }
+        async let result = startResult(client)
+        var raw = RawPeer(base: rawBase, role: .responder)
+        let commitment = try await raw.read()
+        try await raw.write(Data())
+        let nonce = try await raw.read()
+        #expect(nonce.count == 32)
+        #expect(SecureTransport.commitment(to: nonce) == commitment)
+        #expect(try await result == nil)
+        #expect(client.handshakeHash == raw.noise.handshakeHash)
+    }
+
+    @Test func handshakesBetweenTheSameKeysGetFreshHashes() async throws {
+        let clientKey = Curve25519.KeyAgreement.PrivateKey()
+        let serverKey = Curve25519.KeyAgreement.PrivateKey()
+        var hashes: Set<Data> = []
+        for _ in 0..<2 {
+            let (clientBase, serverBase) = MemoryTransport.pair()
+            let client = SecureTransport(base: clientBase, role: .initiator, staticKey: clientKey)
+            let server = SecureTransport(base: serverBase, role: .responder, staticKey: serverKey)
+            defer { client.cancel(); server.cancel() }
+            try await within {
+                async let a: Void = client.start()
+                async let b: Void = server.start()
+                _ = try await (a, b)
+            }
+            hashes.insert(try #require(client.handshakeHash))
+            #expect(server.handshakeHash == client.handshakeHash)
+        }
+        #expect(hashes.count == 2)
+    }
+
+    /// What stops a man in the middle grinding the code: with every key fixed, the final hash still depends on
+    /// the nonce, which the initiator committed to before it saw the responder's ephemeral and reveals only after.
+    @Test func theFinalHashDependsOnTheRevealedNonce() throws {
+        let initiatorStatic = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 1, count: 32))
+        let responderStatic = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 2, count: 32))
+        let initiatorEphemeral = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 3, count: 32))
+        let responderEphemeral = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 4, count: 32))
+        func responderHash(nonce: Data) throws -> Data {
+            var initiator = HandshakeState(role: .initiator, staticKey: initiatorStatic, ephemeral: initiatorEphemeral, prologue: Data())
+            var responder = HandshakeState(role: .responder, staticKey: responderStatic, ephemeral: responderEphemeral, prologue: Data())
+            _ = try responder.readMessage(try initiator.writeMessage(payload: SecureTransport.commitment(to: nonce)))
+            _ = try initiator.readMessage(try responder.writeMessage())
+            #expect(try responder.readMessage(try initiator.writeMessage(payload: nonce)) == nonce)
+            #expect(responder.handshakeHash == initiator.handshakeHash)
+            return responder.handshakeHash
+        }
+        let a = Data(repeating: 0xA, count: 32)
+        let b = Data(repeating: 0xB, count: 32)
+        #expect(try responderHash(nonce: a) == responderHash(nonce: a))
+        #expect(try responderHash(nonce: a) != responderHash(nonce: b))
     }
 }
 

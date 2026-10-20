@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import PercolatorProtocol
@@ -168,6 +169,8 @@ import Testing
         13: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
         14: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
+        15: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped"],
     ]
 
@@ -344,6 +347,14 @@ import Testing
              "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
              "session.setAccount", "project.setDefaultAccount",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "sub", "unsub"],
+        15: ["hello", "project.add", "project.trust", "project.setTrust", "project.setTint", "session.create", "session.archive",
+             "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "sub", "unsub"],
     ]
     static let responseSurfaces: [Int: [String]] = [
         1: ["welcome", "project", "session", "accepted", "failure"],
@@ -360,6 +371,7 @@ import Testing
         12: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "failure"],
         13: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "failure"],
         14: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "failure"],
+        15: ["welcome", "project", "projectTrust", "session", "accepted", "conversation", "history", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -376,6 +388,7 @@ import Testing
         12: ["project.upserted", "session.upserted", "accounts", "account.loginNeedsCode", "account.loginResult"],
         13: ["project.upserted", "session.upserted", "accounts", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices"],
         14: ["project.upserted", "session.upserted", "accounts", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices"],
+        15: ["project.upserted", "session.upserted", "accounts", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -392,12 +405,13 @@ import Testing
         12: ["req", "res", "evt", "stream", "tnote", "diff"],
         13: ["req", "res", "evt", "stream", "tnote", "diff"],
         14: ["req", "res", "evt", "stream", "tnote", "diff"],
+        15: ["req", "res", "evt", "stream", "tnote", "diff"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, 11: 12, 12: 12, 13: 12, 14: 12]
+    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, 11: 12, 12: 12, 13: 12, 14: 12, 15: 12]
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
-    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 6: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 7: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 8: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 9: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 10: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 11: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 12: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 13: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 14: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
+    static let dataHeaderGolden: [Int: [UInt8]] = [2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 6: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 7: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 8: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 9: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 10: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 11: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 12: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 13: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 14: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8], 15: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]]
 
     /// `ProtocolError.Code` raw values, in declaration order; pinned from version 9.
     static let errorCodeSurfaces: [Int: [String]] = [
@@ -421,7 +435,31 @@ import Testing
              "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired"],
+        15: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired"],
     ]
+
+    /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
+    /// 15: the initiator nonce commitment, `SHA256(n)` in message 1 and `n` in message 3 (#162).
+    static let handshakeMessageLengths: [Int: [Int]] = [
+        13: [32, 96, 64],
+        14: [32, 96, 64],
+        15: [64, 96, 96],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedHandshake() async throws {
+        let (clientBase, serverBase) = MemoryTransport.pair()
+        let client = SecureTransport(base: clientBase, role: .initiator, staticKey: .init())
+        let server = SecureTransport(base: serverBase, role: .responder, staticKey: .init())
+        defer { client.cancel(); server.cancel() }
+        async let serverStarted: Void = server.start()
+        try await client.start()
+        try await serverStarted
+        let lengths = [clientBase.sent[0], serverBase.sent[0], clientBase.sent[1]].map(\.payload.count)
+        #expect(Self.handshakeMessageLengths[ProtocolVersion.current] == lengths)
+    }
 
     @Test func currentVersionMatchesItsPinnedErrorCodes() {
         #expect(Self.errorCodeSurfaces[ProtocolVersion.current] == ProtocolError.Code.allCases.map(\.rawValue))
@@ -466,7 +504,7 @@ import Testing
         let pinned: [Set<Int>] = [
             Set(Self.requestSurfaces.keys), Set(Self.responseSurfaces.keys), Set(Self.eventSurfaces.keys),
             Set(Self.envelopeSurfaces.keys), Set(Self.dataHeaderLengths.keys), Set(Self.dataHeaderGolden.keys),
-            Set(Self.agentEventSurfaces.keys), Set(Self.errorCodeSurfaces.keys),
+            Set(Self.agentEventSurfaces.keys), Set(Self.errorCodeSurfaces.keys), Set(Self.handshakeMessageLengths.keys),
         ]
         for versions in pinned {
             for version in versions { #expect(version <= ProtocolVersion.current) }

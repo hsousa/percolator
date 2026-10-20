@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import Synchronization
 import Testing
 @testable import PercolatorCore
 
@@ -106,7 +107,8 @@ private func isBlocked(_ store: DaemonStore) -> Bool {
         var events = local.events.makeAsyncIterator()
         let repo = try await GitFixture.makeRepository(in: home.temp.url)
 
-        // Add: first contact pins the key, then pairing shows the daemon's own code until the person approves.
+        // Add: first contact pins the key, then pairing shows the code the client derived from its own handshake
+        // (the daemon's, `info.code`, derived from the same handshake) until the person approves.
         var hosts = home.hostsStore()
         hosts.startAll()
         let added = try hosts.addHost(name: "Studio", url: try #require(URL(string: "ws://127.0.0.1:\(port)")))
@@ -175,4 +177,65 @@ private func isBlocked(_ store: DaemonStore) -> Bool {
         await local.close()
         await daemon.stop()
     }
+
+    /// #162: a man in the middle runs its own handshake with each end, so the code the host derives (and sends) is
+    /// not the one the device derives: the device refuses to pair instead of showing the host's code.
+    @Test func aManInTheMiddleIsCaughtByThePairingCode() async throws {
+        let home = try HostsHome()
+        defer { home.temp.remove() }
+        let daemon = try await home.daemon()
+        let port = try #require(await daemon.remoteBoundPorts.first)
+        let local = try await home.local()
+        var events = local.events.makeAsyncIterator()
+        let url = try #require(URL(string: "ws://127.0.0.1:\(port)"))
+        let shown = Mutex<[RemoteHostStatus]>([])
+        let connector = RemoteConnector(
+            hostID: "studio", url: url, identity: DeviceIdentity(secrets: InMemorySecretStore()),
+            pinnedKey: { nil }, pin: { _ in }, deviceName: "Laptop", clientKind: .test,
+            dialer: relayingDialer(to: url), status: { status in shown.withLock { $0.append(status) } }
+        )
+        await #expect(throws: RemoteTrustError.pairingCodeMismatch) { _ = try await connector.connect() }
+        // The host was asked (for the relay's key), with a code the device never showed.
+        #expect(await nextPairing(&events) != nil)
+        #expect(shown.withLock { $0 } == [.connecting, .pairingCodeMismatch])
+        await local.close()
+        await daemon.stop()
+    }
+}
+
+/// A man in the middle: its own Noise endpoint on each leg (responder to the device, initiator to the host, each with
+/// its own key), relaying the decrypted frames between them.
+private func relayingDialer(to host: URL) -> RemoteConnector.Dialer {
+    { _, headers in
+        let (deviceEnd, relayEnd) = LoopbackTransport.pair()
+        let towardDevice = SecureTransport(base: relayEnd, role: .responder, staticKey: .init())
+        let towardHost = SecureTransport(
+            base: try await WebSocketTransport.connect(url: host, headers: headers), role: .initiator, staticKey: .init()
+        )
+        Task {
+            do {
+                async let device: Void = towardDevice.start()
+                async let host: Void = towardHost.start()
+                _ = try await (device, host)
+            } catch {
+                towardDevice.cancel()
+                towardHost.cancel()
+                return
+            }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await relay(towardDevice, to: towardHost) }
+                group.addTask { await relay(towardHost, to: towardDevice) }
+            }
+        }
+        return deviceEnd
+    }
+}
+
+/// Forwards `source`'s frames to `destination` until either ends, then ends both.
+private func relay(_ source: SecureTransport, to destination: SecureTransport) async {
+    do {
+        for try await frame in source.frames { try await destination.send(frame) }
+    } catch {}
+    source.cancel()
+    destination.cancel()
 }

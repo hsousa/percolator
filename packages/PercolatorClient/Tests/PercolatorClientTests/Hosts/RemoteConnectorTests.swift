@@ -62,7 +62,7 @@ private final class PinBox: Sendable {
 
     private static func info(expiresIn seconds: TimeInterval = 120) -> PairingInfo {
         // Whole seconds: the wire's ISO 8601 dates drop fractions, and the tests compare what the connector reports.
-        PairingInfo(id: pairingID, code: "123456", deviceName: "Laptop", expiresAt: Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + seconds).rounded()))
+        PairingInfo(id: pairingID, code: FakeRemoteDaemon.ownCode, deviceName: "Laptop", expiresAt: Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + seconds).rounded()))
     }
 
     private static func result(_ outcome: PairingOutcome) -> FakeRemoteDaemon.Action {
@@ -136,9 +136,10 @@ private final class PinBox: Sendable {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func hostKeyMismatchIsPermanentAndRetryableErrorsAreNot() {
+    func trustFailuresArePermanentAndRetryableErrorsAreNot() {
         // As `DaemonStore` sees them: an `any Error` from `connect()`.
-        let permanent: [any Error] = [RemoteTrustError.hostKeyMismatch(expected: "a", actual: "b"), RemoteTrustError.pairingDenied, RemoteTrustError.pairingExpired]
+        let permanent: [any Error] = [RemoteTrustError.hostKeyMismatch(expected: "a", actual: "b"), RemoteTrustError.pairingDenied, RemoteTrustError.pairingExpired,
+                                      RemoteTrustError.pairingCodeMismatch]
         let retryable: [any Error] = [RemoteConnectError.pairingBusy, RemoteConnectError.notPaired,
                                       RemoteConnectError.unexpectedResponse, RemoteConnectError.timedOut]
         #expect(permanent.allSatisfy { $0 is any PermanentConnectError })
@@ -198,22 +199,23 @@ private final class PinBox: Sendable {
     func aConcurrentPinOfAnotherKeyIsAMismatch() async throws {
         let daemon = FakeRemoteDaemon.welcoming()
         let other = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
-        let pins = PinBox([nil, other], failure: HostRegistryError.alreadyPinned)
+        // Unpinned before dialling and at the handshake; pinned by someone else by the time the welcome arrives.
+        let pins = PinBox([nil, nil, other], failure: HostRegistryError.alreadyPinned)
         await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: other, actual: daemon.hostKeyBase64)) {
             _ = try await Self.connector(daemon, pins: pins).connect()
         }
         await daemon.settle()
-        #expect(daemon.hellos(0).isEmpty)
         #expect(Self.allClosed(daemon))
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aPinThatCannotBeStoredFailsBeforeHello() async throws {
+    func aPinThatCannotBeStoredFailsTheConnect() async throws {
+        // A first-contact key is pinned only after the host answers hello (a welcome here), so the hello goes out.
         let daemon = FakeRemoteDaemon.welcoming()
         let pins = PinBox([nil], failure: HostRegistryError.readOnly)
         await #expect(throws: HostRegistryError.readOnly) { _ = try await Self.connector(daemon, pins: pins).connect() }
         await daemon.settle()
-        #expect(daemon.hellos(0).isEmpty)
+        #expect(daemon.hellos(0).count == 1)
         #expect(Self.allClosed(daemon))
     }
 
@@ -334,7 +336,7 @@ private final class PinBox: Sendable {
         }
         let status = StatusLog()
         let link = try await Self.connector(daemon, status: status).connect()
-        #expect(status.all == [.connecting, .awaitingPairing(info), .connected])
+        #expect(status.all == [.connecting, .awaitingPairing(daemon.shown(info)), .connected])
         #expect(daemon.dials.count == 1, "pairing completes on the same connection")
         #expect(daemon.hellos(0).count == 2)
         #expect(daemon.hellos(0).allSatisfy { $0.transport == "remote" && $0.deviceName == "Laptop" })
@@ -349,7 +351,7 @@ private final class PinBox: Sendable {
         let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(info)), Self.result(.denied), .close] }
         let status = StatusLog()
         await #expect(throws: RemoteTrustError.pairingDenied) { _ = try await Self.connector(daemon, status: status).connect() }
-        #expect(status.all == [.connecting, .awaitingPairing(info), .pairingDenied])
+        #expect(status.all == [.connecting, .awaitingPairing(daemon.shown(info)), .pairingDenied])
         #expect(Self.allClosed(daemon))
     }
 
@@ -364,6 +366,71 @@ private final class PinBox: Sendable {
         // Never shown to the person.
         #expect(!status.all.contains { if case .awaitingPairing = $0 { true } else { false } })
         #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theCodeShownIsDerivedFromThisEndsHandshake() async throws {
+        let info = Self.info()
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(info))] }
+        let status = StatusLog()
+        let attempt = Task { try await Self.connector(daemon, status: status).connect() }
+        defer { attempt.cancel() }
+        await status.waitFor { if case .awaitingPairing = $0 { true } else { false } }
+        let shown = try #require(status.all.compactMap { if case .awaitingPairing(let info) = $0 { info } else { nil } }.first)
+        let code = try #require(daemon.code(0))
+        #expect(shown.code == code)
+        #expect(shown == daemon.shown(info), "everything but the code is the host's")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aHostReportingAnotherCodeFailsWithoutAskingForApproval() async throws {
+        // What a man in the middle relaying the host's answer looks like: the host's code is from its own handshake.
+        var other = Self.info()
+        other.code = FakeRemoteDaemon.otherCode
+        let info = other
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(info)), Self.result(.approved)] }
+        let status = StatusLog()
+        await #expect(throws: RemoteTrustError.pairingCodeMismatch) { _ = try await Self.connector(daemon, status: status).connect() }
+        #expect(status.all == [.connecting, .pairingCodeMismatch])
+        #expect(daemon.hellos(0).count == 1, "never waits for the approval nor says hello again")
+        #expect(Self.allClosed(daemon))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCodeMismatchOnFirstContactPinsNothing() async throws {
+        // Connection 0 goes through a man in the middle (the host's code is another handshake's); connection 1 reaches
+        // the real host, which pairs as usual.
+        var other = Self.info()
+        other.code = FakeRemoteDaemon.otherCode
+        let (relayed, info) = (other, Self.info())
+        let daemon = FakeRemoteDaemon { connection, hello, _ in
+            switch (connection, hello) {
+            case (0, _): [.respond(.pairing(relayed))]
+            case (_, 0): [.respond(.pairing(info)), Self.result(.approved)]
+            default: [.respond(.welcome(FakeRemoteDaemon.welcome()))]
+            }
+        }
+        let pins = PinBox()
+        let status = StatusLog()
+        let connector = Self.connector(daemon, pins: pins, status: status)
+        await #expect(throws: RemoteTrustError.pairingCodeMismatch) { _ = try await connector.connect() }
+        #expect(pins.written.isEmpty)
+        let link = try await connector.connect()
+        #expect(pins.written == [daemon.hostKeyBase64])
+        #expect(!status.all.contains { if case .hostKeyChanged = $0 { true } else { false } })
+        #expect(status.all.suffix(3) == [.connecting, .awaitingPairing(daemon.shown(info, connection: 1)), .connected])
+        await link.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aMatchingCodeOnFirstContactPinsBeforeTheApproval() async throws {
+        let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(Self.info()))] }
+        let pins = PinBox()
+        let status = StatusLog()
+        let attempt = Task { try await Self.connector(daemon, pins: pins, status: status).connect() }
+        defer { attempt.cancel() }
+        await status.waitFor { if case .awaitingPairing = $0 { true } else { false } }
+        #expect(pins.written == [daemon.hostKeyBase64])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -440,7 +507,7 @@ private final class PinBox: Sendable {
         let status = StatusLog()
         await #expect(throws: ClientError.connectionClosed) { _ = try await Self.connector(daemon, status: status).connect() }
         #expect(Self.allClosed(daemon))
-        #expect(status.all == [.connecting, .awaitingPairing(info), .connecting])
+        #expect(status.all == [.connecting, .awaitingPairing(daemon.shown(info)), .connecting])
     }
 
     @Test(.timeLimit(.minutes(1)))

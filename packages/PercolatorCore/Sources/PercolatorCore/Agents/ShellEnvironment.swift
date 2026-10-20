@@ -113,7 +113,7 @@ actor ShellEnvironment {
         }
         // Always reap the group (it also holds any leftover descendant), even when this task was cancelled: an
         // unstructured task isn't cancelled with us, so the SIGKILL escalation still runs.
-        await Task { await process.terminate(grace: .seconds(1)) }.value
+        _ = await Task { await process.terminate(grace: .seconds(1)) }.value
         guard let encoded = captured, let data = Data(base64Encoded: encoded) else { return nil }
         var environment = Self.parse(data)
         for junk in ["PWD", "OLDPWD", "SHLVL", "_"] { environment[junk] = nil }

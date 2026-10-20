@@ -459,6 +459,23 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aPairingCodeMismatchBlocksUntilRetry() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let a = try harness.registry.add(name: "A", url: HostFixtures.url("a"))
+        let connector = harness.box.connector(a.id)
+        connector.enqueue(failure: RemoteTrustError.pairingCodeMismatch)
+        let hosts = harness.makeStore()
+        hosts.startAll()
+        let connection = try #require(hosts.connection(for: a.ref))
+        await waitUntil { if case .blocked = connection.store.connection { true } else { false } }
+        // Maybe a man in the middle: no automatic retry hands it another attempt (and the host another prompt).
+        #expect(connection.status == .pairingCodeMismatch)
+        #expect(!connection.store.isRunning)
+        #expect(connector.attempts == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func anExpiredPairingWaitsForRetryInsteadOfPromptingAgain() async throws {
         let harness = Harness()
         defer { harness.cleanUp() }
@@ -488,7 +505,7 @@ import PercolatorProtocol
         defer { harness.cleanUp() }
         let a = try harness.registry.add(name: "A", url: HostFixtures.url("a"))
         let connector = harness.box.connector(a.id)
-        connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "13 vs 14"))
+        connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "13 vs 15"))
         let hosts = harness.makeStore()
         hosts.startAll()
         let connection = try #require(hosts.connection(for: a.ref))

@@ -9,7 +9,8 @@ public enum SecureTransportError: Error, Equatable, Sendable {
     case handshakeTimeout
     /// A handshake message is over `SecureTransport.maxHandshakeMessageLength` bytes.
     case handshakeMessageTooLarge(Int)
-    /// A handshake message is too short, has a bad key, or carries a payload.
+    /// A handshake message is too short, has a bad key, or carries the wrong payload (a commitment or nonce of the
+    /// wrong length, a payload in message 2, or a nonce that doesn't match its commitment).
     case malformedHandshake
     /// A `.control` frame on the wire (every Noise message travels as `.data`).
     case unexpectedFrameKind(FrameKind)
@@ -28,7 +29,10 @@ public enum SecureTransportError: Error, Equatable, Sendable {
 
 /// A `FrameTransport` decorator that runs `Noise_XX_25519_ChaChaPoly_SHA256` over `base`, then carries
 /// every frame encrypted: `FrameCodec.encodeBody`, sealed, sent as one `.data` frame (so the kind is hidden too).
-/// Each handshake message is one `.data` frame with an empty payload. Any failure cancels `base` and finishes
+/// Each handshake message is one `.data` frame. The initiator commits to a fresh 32-byte nonce `n`: message 1 carries
+/// `SHA256(n)`, message 3 carries `n` (the responder checks it), message 2 is empty. Both are mixed into
+/// `handshakeHash`, so a man in the middle can't grind its ephemeral keys until the hashes it shares with each end
+/// agree on a pairing code (#162). Any failure cancels `base` and finishes
 /// `frames`: a channel failure (timeout, bad handshake, decrypt failure, nonce exhaustion) with a
 /// `SecureTransportError`; a failure of `base` itself, a `FrameError` from a decrypted body, and
 /// `FramedConnectionError.receiveBufferOverflow` pass through unchanged; `cancel()` and a clean end of `base`
@@ -39,8 +43,10 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
         case initiator, responder
     }
 
-    /// Largest accepted handshake message (XX's are 32, 96 and 64 bytes).
+    /// Largest accepted handshake message (ours are 64, 96 and 96 bytes).
     public static let maxHandshakeMessageLength = 1024
+    /// Length of the initiator's nonce, and of its commitment `SHA256(nonce)`.
+    static let nonceLength = 32
     /// Largest frame payload: tag byte + payload + 16-byte tag must fit one `.data` frame of `base`.
     /// This departs from Noise's 65535-byte message limit (about 16 MiB per message instead): both ends are
     /// Percolator and ChaChaPoly has no practical limit at this size, but it won't interoperate with stock Noise
@@ -234,20 +240,45 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
         }
     }
 
+    /// The initiator's commitment to `nonce`, sent in message 1.
+    static func commitment(to nonce: Data) -> Data {
+        Data(SHA256.hash(data: nonce))
+    }
+
+    /// Reads the peer's next handshake message and returns its decrypted payload.
+    private static func readHandshakeMessage(
+        _ iterator: inout AsyncThrowingStream<Frame, any Error>.Iterator, _ noise: inout HandshakeState
+    ) async throws -> Data {
+        guard let frame = try await iterator.next() else { throw SecureTransportError.handshakeIncomplete }
+        guard frame.kind == .data else { throw SecureTransportError.unexpectedFrameKind(frame.kind) }
+        guard frame.payload.count <= maxHandshakeMessageLength else {
+            throw SecureTransportError.handshakeMessageTooLarge(frame.payload.count)
+        }
+        return try noise.readMessage(frame.payload)
+    }
+
     /// Runs XX over `iterator`/`base.send`; on success publishes the send cipher and peer identity and returns
     /// the receive cipher (only this reader touches it).
     private func handshake(_ iterator: inout AsyncThrowingStream<Frame, any Error>.Iterator) async throws -> CipherState {
         var noise = HandshakeState(role: role == .initiator ? .initiator : .responder, staticKey: staticKey)
-        while !noise.isComplete {
-            if noise.isMyTurn {
-                try await base.send(Frame(kind: .data, payload: try noise.writeMessage()))
-            } else {
-                guard let frame = try await iterator.next() else { throw SecureTransportError.handshakeIncomplete }
-                guard frame.kind == .data else { throw SecureTransportError.unexpectedFrameKind(frame.kind) }
-                guard frame.payload.count <= Self.maxHandshakeMessageLength else {
-                    throw SecureTransportError.handshakeMessageTooLarge(frame.payload.count)
-                }
-                guard try noise.readMessage(frame.payload).isEmpty else { throw SecureTransportError.malformedHandshake }
+        switch role {
+        case .initiator:
+            // Committed to before the responder's ephemeral is known, revealed only after: the final hash (and
+            // the pairing code cut from it) can't be ground by a man in the middle answering this initiator.
+            let nonce = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+            try await base.send(Frame(kind: .data, payload: try noise.writeMessage(payload: Self.commitment(to: nonce))))
+            guard try await Self.readHandshakeMessage(&iterator, &noise).isEmpty else {
+                throw SecureTransportError.malformedHandshake
+            }
+            try await base.send(Frame(kind: .data, payload: try noise.writeMessage(payload: nonce)))
+        case .responder:
+            let commitment = try await Self.readHandshakeMessage(&iterator, &noise)
+            guard commitment.count == Self.nonceLength else { throw SecureTransportError.malformedHandshake }
+            try await base.send(Frame(kind: .data, payload: try noise.writeMessage()))
+            let nonce = try await Self.readHandshakeMessage(&iterator, &noise)
+            // `Digest == DataProtocol` compares in constant time.
+            guard nonce.count == Self.nonceLength, SHA256.hash(data: nonce) == commitment else {
+                throw SecureTransportError.malformedHandshake
             }
         }
         let (sender, receiver) = noise.split()

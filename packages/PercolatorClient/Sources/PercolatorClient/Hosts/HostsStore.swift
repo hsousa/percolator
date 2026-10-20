@@ -122,6 +122,7 @@ public final class HostConnection {
         case .hostKeyMismatch(let expected, let actual)?: .hostKeyChanged(expected: expected, actual: actual)
         case .pairingDenied?: .pairingDenied
         case .pairingExpired?: .pairingExpired
+        case .pairingCodeMismatch?: .pairingCodeMismatch
         case nil: .notAuthorized
         }
     }

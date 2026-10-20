@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PercolatorCore
+import PercolatorProtocol
 
 @Suite struct PairingCodeTests {
     @Test func sameHashGivesTheSameSixDigits() {

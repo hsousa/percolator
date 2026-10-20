@@ -1,0 +1,95 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import Testing
+@testable import Percolator_Dev
+
+@MainActor @Suite struct HostStateModelTests {
+    typealias F = HostScopeFixtures
+
+    struct Case: Sendable, CustomTestStringConvertible {
+        let status: RemoteHostStatus
+        let connection: DaemonStore.Connection
+        var hostIDConflict = false
+        let expected: HostStateModel
+        var testDescription: String { "\(status) / \(connection)\(hostIDConflict ? " / conflict" : "")" }
+    }
+
+    nonisolated static let pairing = PairingInfo(id: "p", code: "042137", deviceName: "Laptop", expiresAt: Date(timeIntervalSince1970: 0))
+    nonisolated static let connected = DaemonStore.Connection.connected(daemonVersion: "1")
+
+    nonisolated static let cases: [Case] = [
+        Case(status: .connected, connection: connected, expected: .none),
+        Case(status: .connected, connection: connected, hostIDConflict: true, expected: .hostIDConflict(name: "Studio")),
+        // A `.connected` report whose store lost its link reads as offline (the store is reconnecting).
+        Case(status: .connected, connection: .reconnecting(attempt: 3), expected: .offline(attempt: 3, name: "Studio")),
+        Case(status: .connecting, connection: .connecting, expected: .offline(attempt: 0, name: "Studio")),
+        Case(status: .connecting, connection: .reconnecting(attempt: 1), expected: .offline(attempt: 1, name: "Studio")),
+        Case(status: .awaitingPairing(pairing), connection: .connecting, expected: .awaitingApproval(code: "042137", name: "Studio")),
+        Case(
+            status: .hostKeyChanged(expected: "old", actual: "new"), connection: .blocked(reason: "key"),
+            expected: .hostKeyChanged(name: "Studio")
+        ),
+        Case(status: .pairingDenied, connection: .blocked(reason: "denied"), expected: .pairingDenied(name: "Studio")),
+        Case(status: .pairingExpired, connection: .blocked(reason: "expired"), expected: .pairingExpired(name: "Studio")),
+        Case(status: .pairingCodeMismatch, connection: .blocked(reason: "code"), expected: .codeMismatch(name: "Studio")),
+        Case(status: .notAuthorized, connection: .blocked(reason: "no"), expected: .notAuthorized(name: "Studio")),
+        Case(status: .versionMismatch, connection: .versionMismatch, expected: .versionMismatch(name: "Studio")),
+    ]
+
+    @Test(arguments: cases)
+    func everyStatusMapsToAState(_ c: Case) {
+        #expect(HostStateModel.make(status: c.status, connection: c.connection, name: "Studio", hostIDConflict: c.hostIDConflict) == c.expected)
+    }
+
+    @Test func onlyAConnectedHostShowsItsContent() {
+        #expect(!HostStateModel.none.replacesContent)
+        #expect(!HostStateModel.hostIDConflict(name: "S").replacesContent)
+        for state in Self.cases.map(\.expected) where state != .none && state != .hostIDConflict(name: "Studio") {
+            #expect(state.replacesContent, "\(state)")
+        }
+    }
+
+    @Test func eachStateOffersTheActionsThatCanFixIt() {
+        #expect(HostStateModel.offline(attempt: 2, name: "S").actions == [.retry, .edit, .remove])
+        #expect(HostStateModel.awaitingApproval(code: "1", name: "S").actions == [.edit, .remove])
+        #expect(HostStateModel.hostKeyChanged(name: "S").actions == [.retrust, .edit, .remove])
+        for refused in [HostStateModel.pairingDenied(name: "S"), .pairingExpired(name: "S"), .codeMismatch(name: "S"), .notAuthorized(name: "S")] {
+            #expect(refused.actions == [.retry, .edit, .remove], "\(refused)")
+        }
+        #expect(HostStateModel.versionMismatch(name: "S").actions == [.retry, .remove])
+        #expect(HostStateModel.none.actions.isEmpty)
+        #expect(HostStateModel.hostIDConflict(name: "S").actions.isEmpty)
+    }
+
+    @Test func theCopyNamesTheHostAndShowsThePairingCode() {
+        let awaiting = HostStateModel.awaitingApproval(code: "042137", name: "Studio")
+        #expect(awaiting.detail == "Approve on Studio. Both screens must show the same code:")
+        #expect(awaiting.code == "042137")
+        #expect(HostStateModel.offline(attempt: 0, name: "Studio").code == nil)
+        #expect(HostStateModel.versionMismatch(name: "Studio").title == "Update Percolator on Studio")
+        #expect(HostStateModel.hostKeyChanged(name: "Studio").title == "Host identity changed")
+        #expect(HostStateModel.offline(attempt: 0, name: "Studio").title == "Connecting to Studio…")
+        #expect(HostStateModel.offline(attempt: 0, name: "Studio").showsProgress)
+        let reconnecting = HostStateModel.offline(attempt: 3, name: "Studio")
+        #expect(reconnecting.title == "Studio is offline")
+        #expect(reconnecting.detail.contains("attempt 3"))
+        #expect(reconnecting.showsProgress)
+        #expect(!HostStateModel.pairingDenied(name: "Studio").showsProgress)
+        for state in Self.cases.map(\.expected) where state != .none {
+            #expect(!state.title.isEmpty && !state.detail.isEmpty, "\(state)")
+        }
+    }
+
+    @Test func thisMacNeverShowsAHostState() {
+        let model = AppModel(options: F.options(), hosts: F.hosts())
+        #expect(model.local.store.connection == .connecting)
+        #expect(HostStateModel(model.hosts.local) == .none)
+    }
+
+    @Test func aRemoteThatHasNotConnectedShowsItsState() throws {
+        let hosts = F.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        #expect(HostStateModel(remote) == .offline(attempt: 0, name: "Studio"))
+    }
+}

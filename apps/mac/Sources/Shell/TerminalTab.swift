@@ -6,11 +6,12 @@ import SwiftUI
 /// Holds the terminal's shared `TerminalSession` (`TerminalSessionRegistry`) while the tab is on screen and shows its
 /// output. An exited shell keeps its scrollback and offers Restart.
 struct TerminalTab: View {
-    @Environment(AppModel.self) private var app
     let info: TerminalInfo
     let session: Session
     let scene: SceneModel
-    @State private var terminalSession: TerminalSession?
+    let host: HostScope
+    @State private var lease: SessionLease<TerminalSession>?
+    private var terminalSession: TerminalSession? { lease?.session }
     /// Decided once, when the tab appears: a later focus change must not re-trigger the restore.
     @State private var wantsFocus: Bool?
 
@@ -42,20 +43,20 @@ struct TerminalTab: View {
             }
         }
         .onAppear {
-            guard terminalSession == nil else { return }
+            guard lease == nil else { return }
             if wantsFocus == nil { wantsFocus = scene.hasFocus(.terminal(info.id), in: session) }
-            terminalSession = app.terminalSessions.acquire(info.id)
+            lease = SessionLease.acquire(info.id, from: host.terminalSessions)
         }
         .onDisappear {
-            guard terminalSession != nil else { return }
-            terminalSession = nil
-            app.terminalSessions.release(info.id)
+            guard let held = lease else { return }
+            lease = nil
+            held.release()
         }
     }
 
     private func restart() {
         Task {
-            guard await WorkspaceActions(store: app.store, scene: scene).restart(info.id) else { return }
+            guard await WorkspaceActions(store: host.store, scene: scene).restart(info.id) else { return }
             // The old stream ended with the shell; a fresh attach replays the scrollback and then the new shell.
             terminalSession?.reattach()
         }

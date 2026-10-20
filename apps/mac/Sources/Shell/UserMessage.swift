@@ -7,6 +7,8 @@ enum UserMessage {
     static func text(for error: any Error) -> String {
         if let error = error as? ProtocolError { return text(for: error) }
         if let error = error as? ClientError { return text(for: error) }
+        if let error = error as? HostRegistryError { return text(for: error) }
+        if let error = error as? HostsStoreError { return text(for: error) }
         return error.localizedDescription
     }
 
@@ -45,6 +47,27 @@ enum UserMessage {
     static func pinnedAccountRefusal(_ error: any Error) -> String? {
         guard let error = error as? ProtocolError, error.code == .accountInUse else { return nil }
         return error.message
+    }
+
+    private static func text(for error: HostRegistryError) -> String {
+        switch error {
+        case .invalidURL: String(localized: "Use a ws:// or wss:// URL without a user name, query or fragment.")
+        case .invalidName: String(localized: "Enter a name without control characters.")
+        case .duplicateURL: String(localized: "A host with that URL is already added.")
+        case .unknownHost: String(localized: "That host is no longer known.")
+        case .invalidKey: String(localized: "That isn't a valid host key.")
+        case .alreadyPinned: String(localized: "That host's key is already trusted.")
+        case .invalidHeader: String(localized: "A header name or value isn't valid.")
+        case .missingSecret: String(localized: "The host's header secrets are missing from the Keychain.")
+        case .readOnly:
+            String(localized: "The hosts file is from a newer Percolator or can't be read, so nothing can be saved.")
+        }
+    }
+
+    private static func text(for error: HostsStoreError) -> String {
+        switch error {
+        case .noChangedHostKey: String(localized: "The host's key hasn't changed.")
+        }
     }
 
     private static func text(for error: ClientError) -> String {

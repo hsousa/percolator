@@ -30,7 +30,7 @@ import PercolatorProtocol
         let url = try await store.startAccountLogin("work", isNew: true)
         #expect(url.absoluteString == Self.link)
         #expect(store.accountLogins["work"] == .waiting)
-        #expect(link.requests == [.accountLogin(AccountLoginParams(accountID: "work", isNewAccount: true))])
+        #expect(link.intents == [.accountLogin(AccountLoginParams(accountID: "work", isNewAccount: true))])
         await store.stop()
     }
 
@@ -57,7 +57,7 @@ import PercolatorProtocol
         #expect(store.accountLogins["work"] == .waiting)
         try await store.cancelAccountLogin("work")
         #expect(store.accountLogins["work"] == nil)
-        #expect(link.requests == [
+        #expect(link.intents == [
             .accountLogin(AccountLoginParams(accountID: "work", isNewAccount: false)),
             .accountLoginSubmitCode(AccountLoginCodeParams(accountID: "work", code: "abc")),
             .accountLoginCancel(AccountTarget(accountID: "work")),
@@ -108,7 +108,7 @@ import PercolatorProtocol
         }
         await #expect(throws: ClientError.unexpectedResponse) { try await store.startAccountLogin("work", isNew: false) }
         #expect(store.accountLogins["work"] == nil)
-        #expect(link.requests.last == .accountLoginCancel(AccountTarget(accountID: "work")))
+        #expect(link.intents.last == .accountLoginCancel(AccountTarget(accountID: "work")))
         await store.stop()
     }
 
@@ -148,7 +148,7 @@ import PercolatorProtocol
         } else {
             await #expect(throws: ClientError.unexpectedResponse) { try await store.startAccountLogin("work", isNew: false) }
             #expect(store.accountLogins["work"] == nil)
-            #expect(fake.requests.last == .accountLoginCancel(AccountTarget(accountID: "work")))
+            #expect(fake.intents.last == .accountLoginCancel(AccountTarget(accountID: "work")))
         }
         await store.stop()
     }

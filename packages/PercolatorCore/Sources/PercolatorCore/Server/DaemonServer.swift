@@ -410,6 +410,14 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
+    /// `response` as a remote connection may see it: a pending pairing is for people at the host only, like the
+    /// pairing notices (`isLocalOnly`).
+    static func forRemote(_ response: Response) -> Response {
+        guard case .remoteStatus(var status) = response else { return response }
+        status.pendingPairing = nil
+        return .remoteStatus(status)
+    }
+
     static func notSubscribed(_ session: SessionID) -> ProtocolError {
         ProtocolError(code: .invalidRequest, message: "Subscribe to session:\(session) first")
     }
@@ -973,7 +981,8 @@ public final class DaemonServer: @unchecked Sendable {
                     }
                     inFlight += 1
                     group.addTask {
-                        let response = await handler.handle(request, connection: connectionID)
+                        var response = await handler.handle(request, connection: connectionID)
+                        if kind.isRemote { response = Self.forRemote(response) }
                         _ = try? await send(response, id: id, on: connection)
                     }
                 }

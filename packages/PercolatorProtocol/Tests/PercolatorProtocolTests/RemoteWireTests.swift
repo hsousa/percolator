@@ -39,6 +39,20 @@ import Testing
         }
     }
 
+    @Test func remoteStatusWithAPendingPairingRoundTrips() throws {
+        let status = RemoteStatus(enabled: true, listening: [], connections: 0, pendingPairing: Self.info)
+        let decoded = try roundTrip(status)
+        #expect(decoded == status)
+        #expect(decoded.pendingPairing == Self.info)
+    }
+
+    @Test func remoteStatusWithoutPendingPairingDecodes() throws {
+        let json = #"{"enabled":true,"listening":["127.0.0.1:7777"],"connections":1}"#
+        let status = try PercolatorJSON.decoder().decode(RemoteStatus.self, from: Data(json.utf8))
+        #expect(status.pendingPairing == nil)
+        #expect(status.connections == 1)
+    }
+
     @Test func helloWithoutTheNewFieldsDecodes() throws {
         let hello = try PercolatorJSON.decoder().decode(Hello.self, from: Data(#"{"protocolVersion":12,"clientKind":"test"}"#.utf8))
         #expect(hello.transport == nil)

@@ -5,92 +5,302 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// App-wide state shared by every window: the launch options and the one daemon store. Trust and the LaunchAgent
-/// launcher and the shared agent sessions live here too.
+/// App-wide state shared by every window: the launch options, every host (`HostsStore`) and each host's `HostScope`
+/// (its store, trust, shared sessions and notifications). The LaunchAgent launcher lives here too.
 @MainActor @Observable
 final class AppModel {
     /// How many agents (and terminals) keep following after their tab goes away, so switching back among recent
     /// sessions finds the conversation or terminal already loaded.
     static let warmSessions = 8
     let options: LaunchOptions
-    let store: DaemonStore
-    let trust: TrustCenter
-    /// One `AgentSession` per agent, shared by every window showing it.
-    let agentSessions: AgentSessionRegistry
-    let diffSessions: DiffSessionRegistry
-    /// One `TerminalSession` per terminal, shared by every window showing it.
-    let terminalSessions: TerminalSessionRegistry
-    /// Posts notifications for sessions that need you, and clears unread for what a window is showing.
-    let notifications: NotificationController
+    /// This Mac and the remote hosts, each with its own store and connection loop.
+    let hosts: HostsStore
+    /// This Mac's scope (its store is never replaced).
+    let local: HostScope
+    /// This Mac's store: what Settings, the menu bar extra and the Dock badge act on.
+    var store: DaemonStore { local.store }
+    /// Remote hosts' scopes, kept in step with `hosts` by `reconcileScopes()` (never from a lookup, so view bodies
+    /// reading scopes change nothing). Observed: a scope built for a new host re-renders the windows showing it.
+    private var remoteScopes: [HostRef: HostScope] = [:]
+    /// The host Settings > Hosts should show for editing (a state view's "Edit…"); Settings > Hosts takes it
+    /// (`takeHostToEdit()`). Asking switches Settings to that tab.
+    var hostToEdit: HostRef? {
+        didSet { if hostToEdit != nil { settingsTab = .hosts } }
+    }
+    /// The tab the Settings window shows (the host popover's "Manage" asks for Hosts).
+    var settingsTab: SettingsTab = .accounts
+    /// File > Add Host… asked for the Add Host sheet; the active window takes it (`takeAddHostRequest()`).
+    var addHostRequest = false
     /// Opens a window when none is left (captured by the menu bar label, which always exists).
     var openWindow: OpenWindowAction?
-    /// Window -> the session it shows while it is the active window.
+    /// Window -> the host and session it shows while it is the active window.
     private let viewing = ViewingWindows()
-    var viewingSessions: Set<SessionID> { viewing.sessions }
+    var viewingSessions: Set<HostSession> { viewing.all }
     /// The system notification centre with this app as its delegate; nil under UI tests and hosted unit tests.
     private(set) var systemNotifications: UserNotificationCenter?
+    /// Which of This Mac's pairing requests to prompt for, and in which window.
+    private(set) var pairingState = PairingPromptState()
+    /// The prompt for This Mac's pending pairing (one per request: a new request gets a fresh one).
+    private(set) var pairingModel: PairingPromptModel?
+    /// Posts This Mac's pairing requests while the person can't see their prompt.
+    let pairingNotifier = PairingNotifier()
+    /// Whether the app is active (tests replace it).
+    @ObservationIgnored var isAppActive: @MainActor () -> Bool = { NSApp.isActive }
+    /// Brings the app and a window forward after a notification click; nil: `bringWindowToFront` (tests replace it).
+    @ObservationIgnored var bringForward: (@MainActor () -> Void)?
     /// nil under `-SkipDaemonRegistration`.
     let launcher: DaemonLauncher?
     var launchState: DaemonLauncher.State? { launcher?.state }
 
-    /// `service` and `connector` default to the real LaunchAgent and the daemon's socket; tests pass fakes.
+    /// `service`, `connector` and `hosts` default to the real LaunchAgent, the daemon's socket and the hosts in
+    /// `hosts.json`; tests pass fakes. A given `hosts` makes `connector` unused.
     init(
         options: LaunchOptions = LaunchOptions(),
         service: (any ServiceRegistration)? = nil,
-        connector: (any DaemonConnecting)? = nil
+        connector: (any DaemonConnecting)? = nil,
+        hosts: HostsStore? = nil
     ) {
         self.options = options
         let launcher = options.registersDaemon ? (service.map { DaemonLauncher(service: $0) } ?? DaemonLauncher()) : nil
         self.launcher = launcher
-        store = DaemonStore(
-            connector: connector ?? SocketConnector(socket: PercolatorHome.socket()),
-            onVersionMismatch: { await launcher?.restart() }
+        self.hosts = hosts ?? Self.makeHosts(
+            options: options,
+            local: connector ?? SocketConnector(socket: PercolatorHome.socket()),
+            onLocalVersionMismatch: { await launcher?.restart() }
         )
-        trust = TrustCenter(store: store)
-        agentSessions = AgentSessionRegistry(store: store, warmCapacity: Self.warmSessions)
-        diffSessions = DiffSessionRegistry(store: store)
-        terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: Self.warmSessions)
-        let store = self.store
         let viewing = self.viewing
-        notifications = NotificationController(
-            projects: { store.projects },
-            viewing: { viewing.sessions },
-            markSeen: { id in _ = try? await store.markSeen(id) }
-        )
+        local = HostScope(connection: self.hosts.local, viewing: { viewing.sessions(on: .local) })
         // The delegate is set at launch, not in `start()` (a window's `.task`): a click on a notification
         // that launched the app arrives right after launch and is lost without one. The real centre only
         // outside UI tests: no permission prompt, and nothing posted, under the harness.
         if options.connectsToDaemon, !options.isUITesting {
-            let center = UserNotificationCenter(onOpen: { [weak self] id in self?.showSession(id) })
+            let center = UserNotificationCenter(
+                onOpen: { [weak self] host, id in self?.showSession(host: host, session: id) },
+                onOpenPairing: { [weak self] id in self?.showPairingPrompt(id) }
+            )
             systemNotifications = center
-            notifications.useCenter(center)
+            local.notifications.useCenter(center)
+            pairingNotifier.useCenter(center)
         }
+        reconcileScopes()
+        followHosts()
+        followPairing()
     }
 
     /// Set once `start()` has registered and connected; every window asks, only the first one acts.
     private(set) var hasStarted = false
 
-    /// Registers the agent and connects, once per app launch (each window's `.task` calls this).
+    /// Registers the agent and connects every host, once per app launch (each window's `.task` calls this).
     func start() {
         guard !hasStarted, options.connectsToDaemon else { return }
         hasStarted = true
         launcher?.ensureRegistered()
-        store.start()
-        notifications.observe(store)
+        hosts.startAll()
+        for scope in scopes { scope.notifications.observe(scope.store) }
     }
 
-    /// A notification was clicked: show its session in the active window (opening one if every window was closed).
-    func showSession(_ id: SessionID) {
-        requestSelection(id)
+    // MARK: Hosts
+
+    /// The real hosts: This Mac over `local`, the remotes in `hosts.json` with this install's identity.
+    private static func makeHosts(
+        options: LaunchOptions, local: any DaemonConnecting,
+        onLocalVersionMismatch: @escaping @Sendable () async -> Void
+    ) -> HostsStore {
+        let secrets = makeSecretStore(options: options)
+        return HostsStore(
+            local: local, onLocalVersionMismatch: onLocalVersionMismatch,
+            registry: HostRegistry(file: registryFile(options: options), secrets: secrets),
+            identity: DeviceIdentity(secrets: secrets),
+            deviceName: Host.current().localizedName ?? "Mac"
+        )
+    }
+
+    /// The Keychain, except under UI tests and hosted unit tests (no Keychain prompts, nothing left behind).
+    static func makeSecretStore(options: LaunchOptions) -> any SecretStore {
+        options.isUITesting || options.isUnitTesting ? InMemorySecretStore() : KeychainSecretStore()
+    }
+
+    /// `<home>/hosts.json`. A hosted unit-test run gets a fresh temporary path instead, so it never reads (or moves
+    /// aside) the real home's registry.
+    static func registryFile(options: LaunchOptions, home: URL = PercolatorHome.root()) -> URL {
+        guard options.isUnitTesting else { return home.appending(path: "hosts.json") }
+        return FileManager.default.temporaryDirectory
+            .appending(path: "percolator-unit-\(UUID().uuidString)", directoryHint: .isDirectory)
+            .appending(path: "hosts.json")
+    }
+
+    /// The scope of `ref`'s host: This Mac for nil or `.local`, nil for a host that isn't known (any more). A pure
+    /// lookup (view bodies call it): a host added or moved a moment ago gets its scope when `reconcileScopes()` runs.
+    func scope(for ref: HostRef?) -> HostScope? {
+        guard let ref, ref != .local else { return local }
+        guard let connection = hosts.connection(for: ref), let scope = remoteScopes[ref],
+              scope.connection === connection else { return nil }
+        return scope
+    }
+
+    /// The scope a window that selected `ref` shows: that host's, or This Mac's when it isn't known (any more).
+    func shownScope(for ref: HostRef?) -> HostScope { scope(for: ref) ?? local }
+
+    /// Every host a window may select: This Mac and the registry's remotes.
+    var knownHostRefs: Set<HostRef> { Set(hosts.hosts.map(\.ref)) }
+
+    /// Every host's scope: This Mac first, then the remotes in the registry's order.
+    var scopes: [HostScope] { hosts.hosts.compactMap { scope(for: $0.ref) } }
+
+    #if DEBUG
+    /// For tests: remote scopes held right now (a removed host's scope must not linger).
+    var cachedScopeCount: Int { remoteScopes.count }
+    #endif
+
+    /// Brings the remote scopes in line with `hosts`: a removed host's scope stops and goes, a new host gets one, and a
+    /// host whose store was replaced (its URL changed) gets a new one, so its registries never follow a stopped store.
+    func reconcileScopes() {
+        let remotes = hosts.remotes
+        let known = Set(remotes.map(\.ref))
+        for (ref, scope) in remoteScopes where !known.contains(ref) {
+            scope.notifications.stop()
+            remoteScopes[ref] = nil
+            // A removed host's notifications would open nothing (a click on an unknown host only brings the app
+            // forward).
+            Task { await scope.notifications.removeAllDelivered() }
+        }
+        for connection in remotes {
+            if let existing = remoteScopes[connection.ref], existing.connection === connection, existing.isCurrent {
+                continue
+            }
+            remoteScopes[connection.ref]?.notifications.stop()
+            let viewing = self.viewing
+            let ref = connection.ref
+            let scope = HostScope(connection: connection, viewing: { viewing.sessions(on: ref) })
+            if let systemNotifications { scope.notifications.useCenter(systemNotifications) }
+            remoteScopes[connection.ref] = scope
+            if hasStarted { scope.notifications.observe(scope.store) }
+        }
+    }
+
+    /// A host was just added (Add Host): its scope is built now rather than a main-actor turn later, so a window that
+    /// selects it shows it at once, and it is observed like every other host once the app has started.
+    func hostAdded(_ connection: HostConnection) {
+        guard hosts.connection(for: connection.ref) === connection else { return }
+        reconcileScopes()
+    }
+
+    /// One-shot: the host to edit, or nil when none was asked for, it is This Mac, or it was removed meanwhile.
+    func takeHostToEdit() -> HostConnection? {
+        defer { hostToEdit = nil }
+        guard let ref = hostToEdit, ref != .local else { return nil }
+        return hosts.connection(for: ref)
+    }
+
+    /// One-shot: the first active window to take it presents the sheet.
+    func takeAddHostRequest() -> Bool {
+        defer { addHostRequest = false }
+        return addHostRequest
+    }
+
+    /// Re-runs `reconcileScopes()` whenever the remotes or one of their stores change, for the app's lifetime.
+    private func followHosts() {
+        withObservationTracking {
+            for connection in hosts.remotes { _ = connection.store }
+        } onChange: { [weak self] in
+            // Called before the change lands: reconcile once it has.
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                reconcileScopes()
+                followHosts()
+            }
+        }
+    }
+
+    // MARK: Pairing (This Mac only)
+
+    /// This Mac's pending pairing, unless the person set it aside or already decided it here. Remote hosts' pairings
+    /// are theirs to prompt for: only the local daemon's is ever shown.
+    var pairingPrompt: PairingInfo? { pairingState.visible(store.pendingPairing) }
+
+    /// The prompt `window` shows: only the window that has it (the active one that can present it), whatever host
+    /// that window shows.
+    func pairingPrompt(for window: UUID) -> PairingPromptModel? {
+        guard let info = pairingState.prompt(store.pendingPairing, for: window), let model = pairingModel,
+              model.info.id == info.id else { return nil }
+        return model
+    }
+
+    /// A window reported whether it is active and whether it can present the prompt (no other sheet, alert or dialog).
+    func pairingWindowChanged(_ window: UUID, active: Bool, canPresent: Bool = true) {
+        pairingState.windowChanged(window, active: active, canPresent: canPresent)
+    }
+
+    func pairingWindowClosed(_ window: UUID) { pairingState.windowClosed(window) }
+    func dismissPairing(_ id: String) { pairingState.dismiss(id) }
+    func reopenPairing(_ id: String) { pairingState.reopen(id) }
+    /// The prompt saw its request expire while This Mac was disconnected: hidden for good.
+    func pairingLapsed(_ id: String) { pairingState.lapse(id) }
+
+    /// A pairing notification was clicked: bring a window forward; being the active window, it shows the prompt.
+    func showPairingPrompt(_ id: String) {
+        reopenPairing(id)
+        bringAppForward()
+    }
+
+    /// Keeps `pairingModel` and the pairing notification in step with This Mac's pending pairing and with whether a
+    /// window can show its prompt, for the app's lifetime.
+    private func followPairing() {
+        let store = local.store
+        Task { [weak self] in
+            for await (pending, state) in Observations({ [weak self] in (store.pendingPairing, self?.pairingState) }) {
+                guard let self, let state else { return }
+                pendingPairingChanged(pending)
+                let notify = state.needsNotification(pending, appActive: isAppActive())
+                await pairingNotifier.update(pending, notify: notify)
+            }
+        }
+    }
+
+    private func pendingPairingChanged(_ pending: PairingInfo?) {
+        guard pending?.id != pairingModel?.info.id else { return }
+        pairingModel = pending.map(makePairingModel)
+    }
+
+    private func makePairingModel(_ info: PairingInfo) -> PairingPromptModel {
+        let store = local.store
+        return PairingPromptModel(
+            info: info,
+            isConnected: { if case .connected = store.connection { true } else { false } },
+            approve: { id in try await store.approvePairing(id) },
+            deny: { id in try await store.denyPairing(id) },
+            decided: { [weak self] id in self?.pairingState.decide(id) }
+        )
+    }
+
+    // MARK: Windows
+
+    /// A notification was clicked: show its host and session in the active window (opening one if every window was
+    /// closed). A host that is gone (removed since it posted) only brings the app forward.
+    func showSession(host: HostRef, session: SessionID) {
+        requestSelection(host: host, session: session)
+        bringAppForward()
+    }
+
+    /// Activates the app and brings a window forward (opening one if every window was closed).
+    private func bringAppForward() {
+        if let bringForward { return bringForward() }
         if let openWindow { bringWindowToFront(openWindow: openWindow) } else { NSApp.activate() }
     }
 
-    func isViewing(_ id: SessionID) -> Bool { viewingSessions.contains(id) }
+    #if DEBUG
+    /// For tests: whether some window reports it is viewing `session` on `host`.
+    func isViewing(host: HostRef, session: SessionID) -> Bool {
+        viewingSessions.contains(HostSession(host: host, session: session))
+    }
+    #endif
 
-    /// A window reports the session it is showing while it is the active window (nil when it isn't, or shows none).
-    func setViewing(_ window: UUID, _ session: SessionID?) {
-        viewing.set(window, session)
-        Task { await notifications.viewingChanged(store.sessionsByID) }
+    /// A window reports the host and session it is showing while it is the active window (nil when it isn't, shows
+    /// none, or shows a host's state instead: `SceneModel.viewed`). Every host's controller re-reads its own.
+    func setViewing(_ window: UUID, _ shown: HostSession?) {
+        viewing.set(window, shown)
+        let scopes = self.scopes
+        Task { for scope in scopes { await scope.notifications.viewingChanged(scope.store.sessionsByID) } }
     }
 
     /// The person chose to replace a daemon another copy of the app owns (the banner's "Replace" button).
@@ -109,18 +319,21 @@ final class AppModel {
         launcher?.refreshStatus()
     }
 
-    /// A session the menu bar extra asked to show; the active window takes it.
-    private(set) var pendingSelection: SessionID?
+    /// A host and session a notification or the menu bar extra asked to show; the active window takes it.
+    private(set) var pendingSelection: HostSession?
 
-    /// Everything the menu bar extra and the Dock badge summarise.
+    /// Everything the menu bar extra and the Dock badge summarise (This Mac).
     var summary: SidebarModel { SidebarModel(projects: store.projects, sessions: store.sessions) }
 
-    func requestSelection(_ id: SessionID) { pendingSelection = id }
+    func requestSelection(host: HostRef, session: SessionID) {
+        pendingSelection = HostSession(host: host, session: session)
+    }
 
-    /// One-shot: the first window to take it wins.
-    func takePendingSelection() -> SessionID? {
+    /// One-shot: the first window to take it wins. A host that isn't known (any more) has nothing to show: dropped.
+    func takePendingSelection() -> HostSession? {
         defer { pendingSelection = nil }
-        return pendingSelection
+        guard let selection = pendingSelection, scope(for: selection.host) != nil else { return nil }
+        return selection
     }
 
     /// Activates the app and shows a window, opening one if every window was closed.
@@ -139,11 +352,20 @@ final class AppModel {
     }
 }
 
-/// Which session each window is showing, shared with the notification controller (which is built before `AppModel`'s
-/// initialiser can capture `self`).
+/// The Settings window's tabs.
+enum SettingsTab: Hashable, Sendable {
+    case accounts, hosts, devices
+}
+
+/// Which host and session each window is showing, shared with the notification controllers (which are built before
+/// `AppModel`'s initialiser can capture `self`). Keyed by host: equal session ids on two hosts are different sessions.
 @MainActor
 final class ViewingWindows {
-    private var sessionByWindow: [UUID: SessionID] = [:]
-    var sessions: Set<SessionID> { Set(sessionByWindow.values) }
-    func set(_ window: UUID, _ session: SessionID?) { sessionByWindow[window] = session }
+    private var shownByWindow: [UUID: HostSession] = [:]
+    var all: Set<HostSession> { Set(shownByWindow.values) }
+    /// What windows show on `host` (its controller's `viewing`).
+    func sessions(on host: HostRef) -> Set<SessionID> {
+        Set(shownByWindow.values.filter { $0.host == host }.map(\.session))
+    }
+    func set(_ window: UUID, _ shown: HostSession?) { shownByWindow[window] = shown }
 }

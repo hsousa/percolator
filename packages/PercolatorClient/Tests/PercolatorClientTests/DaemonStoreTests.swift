@@ -279,7 +279,7 @@ import PercolatorProtocol
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
 
         await #expect(throws: ProtocolError.self) { try await store.applyLayout(.openTab(.diff, in: .main, at: nil), to: Self.main.id) }
-        #expect(link.requests.last == .layoutApply(LayoutApplyParams(sessionID: Self.main.id, op: .openTab(.diff, in: .main, at: nil))))
+        #expect(link.intents.last == .layoutApply(LayoutApplyParams(sessionID: Self.main.id, op: .openTab(.diff, in: .main, at: nil))))
         await store.stop()
     }
 

@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
@@ -26,13 +27,13 @@ import Testing
         model.state.selectedSession = Self.session.id
         model.state.sidebarFilter = "x"
         let restored = SceneModel()
-        restored.restore(from: model.encoded)
+        restored.restore(from: model.encoded, knownHosts: [.local]) { _ in nil }
         #expect(restored.state == model.state)
     }
 
     @Test func aGarbledStoredStateLeavesTheModelAtItsDefaults() {
         let model = SceneModel()
-        model.restore(from: "not json")
+        model.restore(from: "not json", knownHosts: [.local]) { _ in nil }
         #expect(model.state == ClientSceneState())
     }
 
@@ -48,15 +49,15 @@ import Testing
         stale.selectedSession = Self.session.id
         let model = SceneModel()
         model.reconcile(with: [])  // connect won the race: nothing to reconcile yet
-        model.restore(from: stale.encoded(), reconcilingWith: [])
+        model.restore(from: stale.encoded(), knownHosts: [.local]) { _ in [] }
         #expect(model.state.selectedSession == nil)
 
         let kept = SceneModel()
-        kept.restore(from: stale.encoded(), reconcilingWith: [Self.session])
+        kept.restore(from: stale.encoded(), knownHosts: [.local]) { _ in [Self.session] }
         #expect(kept.state.selectedSession == Self.session.id)
 
         let offline = SceneModel()
-        offline.restore(from: stale.encoded(), reconcilingWith: nil)
+        offline.restore(from: stale.encoded(), knownHosts: [.local]) { _ in nil }
         #expect(offline.state.selectedSession == Self.session.id)
     }
 
@@ -80,6 +81,231 @@ import Testing
         #expect(detail(.connected(daemonVersion: "1")) == .notFound)
         #expect(detail(.connected(daemonVersion: "1"), found: true) == .session)
         #expect(SceneModel.detail(selected: nil, found: false, connection: .connecting) == .none)
+    }
+
+    // MARK: Selected host (#158)
+
+    static let studio = HostRef.remote("studio")
+    static let review = SceneModel.TrustReview(
+        status: ProjectTrustStatus(projectID: session.projectID, state: .untrusted, hash: "h", items: []))
+
+    @Test func aWindowShowsThisMacUntilItSelectsAnotherHost() {
+        let model = SceneModel()
+        #expect(model.selectedHost == .local)
+        model.selectHost(Self.studio)
+        #expect(model.selectedHost == Self.studio)
+        #expect(model.state.selectedHost == Self.studio)
+        model.selectHost(.local)
+        #expect(model.selectedHost == .local)
+        #expect(model.state.selectedHost == nil)
+    }
+
+    @Test func switchingHostClearsTheSelectedSessionButReselectingTheSameOneKeepsIt() {
+        let model = SceneModel()
+        model.selectedSessionID = Self.session.id
+        model.selectHost(.local)
+        #expect(model.selectedSessionID == Self.session.id)
+        model.selectHost(Self.studio)
+        #expect(model.selectedSessionID == nil)
+        model.selectedSessionID = Self.session.id
+        model.selectHost(Self.studio)
+        #expect(model.selectedSessionID == Self.session.id)
+        model.selectHost(.local)
+        #expect(model.selectedSessionID == nil)
+    }
+
+    @Test func aRemovedSelectedHostFallsBackToThisMacAndClearsTheSelection() {
+        let model = SceneModel()
+        model.selectHost(Self.studio)
+        model.selectedSessionID = Self.session.id
+        model.reconcile(withHosts: [.local, Self.studio])
+        #expect(model.selectedHost == Self.studio)
+        #expect(model.selectedSessionID == Self.session.id)
+
+        model.reconcile(withHosts: [.local])
+        #expect(model.selectedHost == .local)
+        #expect(model.selectedSessionID == nil)
+    }
+
+    @Test func showingANotifiedSessionOnAnotherHostSwitchesTheHostThenSelectsIt() {
+        let model = SceneModel()
+        model.selectedSessionID = SessionID(host: Self.host, local: "other")
+        model.trustReview = Self.review
+        model.show(HostSession(host: Self.studio, session: Self.session.id))
+        #expect(model.selectedHost == Self.studio)
+        #expect(model.selectedSessionID == Self.session.id)
+        // The review named This Mac's project: never left open over another host.
+        #expect(model.trustReview == nil)
+
+        // Back to This Mac, same session id (HostIDs aren't unique across Macs).
+        model.show(HostSession(host: .local, session: Self.session.id))
+        #expect(model.selectedHost == .local)
+        #expect(model.selectedSessionID == Self.session.id)
+    }
+
+    @Test func showingASessionOnTheSameHostKeepsItsTrustReview() {
+        let model = SceneModel()
+        model.selectHost(Self.studio)
+        model.trustReview = Self.review
+        model.show(HostSession(host: Self.studio, session: Self.session.id))
+        #expect(model.selectedSessionID == Self.session.id)
+        #expect(model.trustReview != nil)
+    }
+
+    @Test func theWindowViewsTheShownHostsSessionOnlyWhileActiveAndAvailable() {
+        let id = Self.session.id
+        #expect(
+            SceneModel.viewed(active: true, host: Self.studio, selected: id, hostState: .none)
+                == HostSession(host: Self.studio, session: id)
+        )
+        #expect(
+            SceneModel.viewed(active: true, host: .local, selected: id, hostState: .none)
+                == HostSession(host: .local, session: id)
+        )
+        #expect(SceneModel.viewed(active: false, host: .local, selected: id, hostState: .none) == nil)
+        #expect(SceneModel.viewed(active: true, host: .local, selected: nil, hostState: .none) == nil)
+        // A host that isn't connected shows its state, not the session: nothing is being looked at.
+        #expect(
+            SceneModel.viewed(active: true, host: Self.studio, selected: id, hostState: .offline(attempt: 1, name: "S"))
+                == nil
+        )
+        // A host-id conflict is only a warning over the content: still viewed.
+        #expect(
+            SceneModel.viewed(active: true, host: Self.studio, selected: id, hostState: .hostIDConflict(name: "S"))
+                == HostSession(host: Self.studio, session: id)
+        )
+    }
+
+    @Test func removingAnotherHostLeavesThisMacsSelectionAlone() {
+        let model = SceneModel()
+        model.selectedSessionID = Self.session.id
+        model.reconcile(withHosts: [.local])
+        #expect(model.selectedHost == .local)
+        #expect(model.selectedSessionID == Self.session.id)
+    }
+
+    @Test func selectingAnUnknownHostFallsBackToThisMacOnTheNextReconcile() {
+        let model = SceneModel()
+        model.selectedSessionID = Self.session.id
+        model.selectHost(.remote("nope"))
+        #expect(model.selectedSessionID == nil)
+        model.reconcile(withHosts: [.local, Self.studio])
+        #expect(model.selectedHost == .local)
+    }
+
+    @Test func restoringAStateThatNamesARemovedHostShowsThisMacWithNothingSelected() {
+        var stored = ClientSceneState()
+        stored.selectHost(Self.studio)
+        stored.selectedSession = Self.session.id
+        stored.sidebarFilter = "kept"
+        var asked: [HostRef] = []
+        let model = SceneModel()
+        model.restore(from: stored.encoded(), knownHosts: [.local]) { ref in
+            asked.append(ref)
+            return [Self.session]
+        }
+        #expect(model.selectedHost == .local)
+        #expect(model.selectedSessionID == nil)
+        #expect(model.state.sidebarFilter == "kept")
+        #expect(asked == [.local])
+    }
+
+    @Test func restoringReconcilesSessionsOnlyAgainstTheSelectedHost() {
+        var stored = ClientSceneState()
+        stored.selectHost(Self.studio)
+        stored.selectedSession = Self.session.id
+        var asked: [HostRef] = []
+
+        let kept = SceneModel()
+        kept.restore(from: stored.encoded(), knownHosts: [.local, Self.studio]) { ref in
+            asked.append(ref)
+            return ref == Self.studio ? [Self.session] : []
+        }
+        #expect(asked == [Self.studio])
+        #expect(kept.selectedHost == Self.studio)
+        #expect(kept.selectedSessionID == Self.session.id)
+
+        // The selected host isn't connected yet: its sessions are unknown, so the selection waits.
+        let waiting = SceneModel()
+        waiting.restore(from: stored.encoded(), knownHosts: [.local, Self.studio]) { _ in nil }
+        #expect(waiting.selectedSessionID == Self.session.id)
+
+        let stale = SceneModel()
+        stale.restore(from: stored.encoded(), knownHosts: [.local, Self.studio]) { _ in [] }
+        #expect(stale.selectedHost == Self.studio)
+        #expect(stale.selectedSessionID == nil)
+    }
+
+    @Test func aTrustReviewDoesNotSurviveTheHostItWasOpenedOnBeingRemoved() {
+        let model = SceneModel()
+        model.selectHost(Self.studio)
+        model.trustReview = Self.review
+        model.reconcile(withHosts: [.local, Self.studio])
+        #expect(model.trustReview != nil)
+        model.reconcile(withHosts: [.local])
+        #expect(model.selectedHost == .local)
+        #expect(model.trustReview == nil)
+    }
+
+    /// A model with every piece of host-scoped transient state up (ids from the shown host).
+    static func modelHoldingHostState() -> SceneModel {
+        let model = SceneModel()
+        model.selectHost(Self.studio)
+        let agent = AgentID(host: Self.host, local: "a")
+        var session = Self.session
+        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        model.trustReview = Self.review
+        model.newSessionProject = session.projectID
+        model.tintProject = session.projectID
+        model.handoffConfirmation = agent
+        model.returnConfirmation = agent
+        model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: session)
+        return model
+    }
+
+    static func holdsHostState(_ model: SceneModel) -> [Bool] {
+        [
+            model.trustReview != nil, model.newSessionProject != nil, model.tintProject != nil,
+            model.handoffConfirmation != nil, model.returnConfirmation != nil, model.closeConfirmation != nil,
+        ]
+    }
+
+    @Test func switchingHostClearsTheOldHostsTransientStateButReselectingTheSameKeepsIt() {
+        let model = Self.modelHoldingHostState()
+        model.selectHost(Self.studio)
+        #expect(Self.holdsHostState(model).allSatisfy { $0 })
+        model.selectHost(.local)
+        #expect(Self.holdsHostState(model).allSatisfy { !$0 })
+    }
+
+    @Test func removingTheShownHostClearsItsTransientStateButReconcilingWithItKnownKeepsIt() {
+        let model = Self.modelHoldingHostState()
+        model.reconcile(withHosts: [.local, Self.studio])
+        #expect(Self.holdsHostState(model).allSatisfy { $0 })
+        model.reconcile(withHosts: [.local])
+        #expect(model.selectedHost == .local)
+        #expect(Self.holdsHostState(model).allSatisfy { !$0 })
+    }
+
+    @Test func aTrustReviewDoesNotSurviveSwitchingHostButSurvivesReselectingTheSame() {
+        let model = SceneModel()
+        model.selectHost(Self.studio)
+        model.trustReview = Self.review
+        model.selectHost(Self.studio)
+        #expect(model.trustReview != nil)
+        model.selectHost(.local)
+        #expect(model.trustReview == nil)
+    }
+
+    @Test func anUnavailableHostReplacesTheDetailWhateverIsSelected() {
+        let offline = HostStateModel.offline(attempt: 2, name: "Studio")
+        let connected = DaemonStore.Connection.connected(daemonVersion: "1")
+        #expect(SceneModel.detail(selected: nil, found: false, connection: .connecting, hostState: offline) == .hostUnavailable)
+        #expect(SceneModel.detail(selected: Self.session.id, found: true, connection: connected, hostState: offline) == .hostUnavailable)
+        // A host-id conflict is a warning, not a wall: the session still shows.
+        let conflict = HostStateModel.hostIDConflict(name: "Studio")
+        #expect(SceneModel.detail(selected: Self.session.id, found: true, connection: connected, hostState: conflict) == .session)
+        #expect(SceneModel.detail(selected: Self.session.id, found: true, connection: connected, hostState: .none) == .session)
     }
 
     @Test func errorsReadAsSentencesNotDebugDumps() {

@@ -24,7 +24,7 @@ import PercolatorProtocol
 
         let result = try await store.markSeen(session.id)
         #expect(result.unread == false)
-        #expect(link.requests == [.sessionMarkSeen(SessionTarget(sessionID: session.id))])
+        #expect(link.intents == [.sessionMarkSeen(SessionTarget(sessionID: session.id))])
         await store.stop()
     }
 

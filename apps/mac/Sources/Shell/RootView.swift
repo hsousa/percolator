@@ -8,26 +8,51 @@ struct RootView: View {
     @SceneStorage("windowState") private var storedState = ""
     @State private var scene = SceneModel()
 
+    /// The scope of the host this window shows (This Mac unless the window selected a known remote).
+    private var host: HostScope { app.shownScope(for: scene.selectedHost) }
+
     var body: some View {
+        let host = self.host
         NavigationSplitView {
-            SidebarView(scene: scene)
+            SidebarView(scene: scene, host: host)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 400)
         } detail: {
-            DetailView(scene: scene)
+            // Keyed on the scope: a rebuilt scope (new store) or a fallback to This Mac tears the detail down.
+            DetailView(scene: scene, host: host)
+                .id(ObjectIdentifier(host))
         }
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
-        .sheet(item: Binding(get: { scene.trustReview }, set: { scene.trustReview = $0 })) { review in
-            TrustReviewSheet(
-                status: review.status, changedWhileReviewing: review.changedWhileReviewing, scene: scene
-            )
+        // One sheet per window (`SceneModel.sheet`): This Mac's pairing request first, whatever host the window shows
+        // (only the window that has it: `AppModel.pairingPrompt(for:)`), then a trust review, then Add Host. The
+        // pairing sheet goes when the request does (approved, denied or expired, here or elsewhere) or is set aside.
+        .sheet(item: sheetBinding) { sheet in
+            switch sheet {
+            case .pairing(let model):
+                PairingPromptSheet(
+                    model: model,
+                    onDismiss: { app.dismissPairing(model.info.id) },
+                    onLapse: { app.pairingLapsed(model.info.id) }
+                )
+            case .trustReview(let review):
+                TrustReviewSheet(
+                    status: review.status, changedWhileReviewing: review.changedWhileReviewing, scene: scene,
+                    host: host
+                )
+            case .addHost:
+                AddHostSheet(scene: scene)
+            }
         }
+        .environment(scene)
         .focusedSceneValue(\.sceneModel, scene)
         .task {
-            var sessions: [Session]?
-            if case .connected = app.store.connection { sessions = app.store.sessions }
-            scene.restore(from: storedState, reconcilingWith: sessions)
+            // A restored host that was removed meanwhile falls back to This Mac; then the sessions of the host shown
+            // (only once that host is connected: until then its sessions are unknown).
+            scene.restore(from: storedState, knownHosts: app.knownHostRefs) { ref in
+                guard let store = app.scope(for: ref)?.store, case .connected = store.connection else { return nil }
+                return store.sessions
+            }
         }
-        .background { SceneSideEffects(scene: scene, app: app, storedState: $storedState) }
+        .background { SceneSideEffects(scene: scene, app: app, host: host, storedState: $storedState) }
         .alert("Something went wrong", isPresented: errorBinding) {
             Button("OK") { scene.errorMessage = nil }
         } message: {
@@ -36,10 +61,10 @@ struct RootView: View {
         .alert("Stop the running turn?", isPresented: handoffBinding) {
             Button("Open in Terminal", role: .destructive) {
                 guard let agent = scene.handoffConfirmation,
-                      let session = app.store.sessions.first(where: { $0.agents.contains { $0.id == agent } })
+                      let session = host.store.sessions.first(where: { $0.agents.contains { $0.id == agent } })
                 else { return }
                 scene.handoffConfirmation = nil
-                let actions = WorkspaceActions(store: app.store, scene: scene)
+                let actions = WorkspaceActions(store: host.store, scene: scene)
                 Task { await actions.openAgentInTerminal(agent, interrupt: true, in: session) }
             }
             .accessibilityIdentifier("handoff-confirm")
@@ -53,8 +78,8 @@ struct RootView: View {
             Button(confirmation.confirmLabel, role: .destructive) {
                 scene.closeConfirmation = nil
                 // Looked up again: the tab strip's copy of the session may be stale by now.
-                guard let session = app.store.session(confirmation.sessionID) else { return }
-                let actions = WorkspaceActions(store: app.store, scene: scene)
+                guard let session = host.store.session(confirmation.sessionID) else { return }
+                let actions = WorkspaceActions(store: host.store, scene: scene)
                 Task { await actions.close(confirmation.surface, in: session) }
             }
             .accessibilityIdentifier("tab-close-confirm")
@@ -67,7 +92,7 @@ struct RootView: View {
             Button("Return") {
                 guard let agent = scene.returnConfirmation else { return }
                 scene.returnConfirmation = nil
-                let actions = WorkspaceActions(store: app.store, scene: scene)
+                let actions = WorkspaceActions(store: host.store, scene: scene)
                 Task { await actions.returnToRendered(agent) }
             }
             .accessibilityIdentifier("return-confirm")
@@ -75,6 +100,30 @@ struct RootView: View {
         } message: {
             Text("This ends the Claude session running in the terminal.")
         }
+    }
+
+    /// A sheet dismissing itself clears its own request; the pairing prompt closes only when the request goes or is
+    /// set aside, never by writing the binding.
+    private var sheetBinding: Binding<WindowSheetItem?> {
+        Binding(
+            get: {
+                let pairing = app.pairingPrompt(for: scene.id)
+                switch scene.sheet(pairing: pairing != nil) {
+                case .pairing: return pairing.map(WindowSheetItem.pairing)
+                case .trustReview: return scene.trustReview.map(WindowSheetItem.trustReview)
+                case .addHost: return .addHost
+                case nil: return nil
+                }
+            },
+            set: { item in
+                guard item == nil else { return }
+                switch scene.sheet(pairing: app.pairingPrompt(for: scene.id) != nil) {
+                case .trustReview: scene.trustReview = nil
+                case .addHost: scene.showsAddHost = false
+                case .pairing, nil: break
+                }
+            }
+        )
     }
 
     private var handoffBinding: Binding<Bool> {
@@ -98,46 +147,122 @@ struct RootView: View {
 private struct SceneSideEffects: View {
     let scene: SceneModel
     let app: AppModel
+    let host: HostScope
     @Binding var storedState: String
     @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
         Color.clear
             .onChange(of: scene.encoded) { _, encoded in storedState = encoded }
-            .onChange(of: app.store.connection, initial: true) { _, connection in
-                if case .connected = connection {
-                    scene.reconcile(with: app.store.sessions)
-                    Task { await app.trust.refreshAll() }
+            // A removed selected host falls back to This Mac (nothing selected).
+            .onChange(of: app.knownHostRefs) { _, known in scene.reconcile(withHosts: known) }
+            // Keyed on the store too: switching between two connected hosts reconciles the new host's sessions and
+            // refreshes its trust, like a (re)connect does.
+            .onChange(of: ShownStore(host.store), initial: true) { _, shown in
+                if case .connected = shown.connection {
+                    scene.reconcile(with: host.store.sessions)
+                    Task { await host.trust.refreshAll() }
                 }
             }
             .onChange(of: scene.selectedSessionID) { _, id in
                 // The connection change covers the first read; here only the newly selected session's project.
-                if let project = id.flatMap({ app.store.session($0)?.projectID }) {
-                    Task { await app.trust.refresh(project) }
+                if let project = id.flatMap({ host.store.session($0)?.projectID }) {
+                    Task { await host.trust.refresh(project) }
                 }
             }
             .onChange(of: appearsActive) { _, active in
                 guard active else { return }
-                Task { await app.trust.refreshAll() }
+                Task { await host.trust.refreshAll() }
                 app.refreshLaunchState()
                 consumePendingSelection()
+                consumeAddHostRequest()
             }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
-            .onChange(of: viewingKey, initial: true) { _, key in
-                app.setViewing(scene.id, key.active ? key.session : nil)
+            .onChange(of: app.addHostRequest, initial: true) { consumeAddHostRequest() }
+            .onChange(of: viewed, initial: true) { _, shown in app.setViewing(scene.id, shown) }
+            .onChange(of: pairingReport, initial: true) { _, report in
+                app.pairingWindowChanged(scene.id, active: report.active, canPresent: report.canPresent)
             }
-            .onDisappear { app.setViewing(scene.id, nil) }
+            .onDisappear {
+                app.setViewing(scene.id, nil)
+                app.pairingWindowClosed(scene.id)
+            }
     }
 
-    private var viewingKey: ViewingKey { ViewingKey(active: appearsActive, session: scene.selectedSessionID) }
+    /// What this window actually shows: the shown host (This Mac when the selected one isn't known) and its session,
+    /// nothing while that host's state replaces its sessions.
+    private var viewed: HostSession? {
+        SceneModel.viewed(
+            active: appearsActive, host: host.ref, selected: scene.selectedSessionID,
+            hostState: HostStateModel(host.connection)
+        )
+    }
+
+    /// Whether this window is the active one and can present the pairing prompt (`SceneModel.canPresentPairing`).
+    private var pairingReport: PairingWindowReport {
+        let showing = app.pairingPrompt(for: scene.id) != nil
+        return PairingWindowReport(active: appearsActive, canPresent: scene.canPresentPairing(showingPairing: showing))
+    }
+
+    private func consumeAddHostRequest() {
+        guard appearsActive, app.takeAddHostRequest() else { return }
+        scene.showsAddHost = true
+    }
 
     private func consumePendingSelection() {
-        guard appearsActive, let id = app.takePendingSelection() else { return }
-        scene.selectedSessionID = id
+        guard appearsActive, let target = app.takePendingSelection() else { return }
+        scene.show(target)
     }
 }
 
-private struct ViewingKey: Equatable {
+/// The store a window shows and its connection: changes on a (re)connect and on a switch to another host's store.
+struct ShownStore: Equatable {
+    let store: ObjectIdentifier
+    let connection: DaemonStore.Connection
+
+    @MainActor init(_ store: DaemonStore) {
+        self.store = ObjectIdentifier(store)
+        connection = store.connection
+    }
+}
+
+/// The sheet a window presents. Keyed on what it shows: a new pairing request replaces the prompt, and a trust review
+/// that is refreshed in place (`changedWhileReviewing`) keeps its sheet.
+private enum WindowSheetItem: Identifiable {
+    case pairing(PairingPromptModel)
+    case trustReview(SceneModel.TrustReview)
+    case addHost
+
+    var id: String {
+        switch self {
+        case .pairing(let model): "pairing-\(model.info.id)"
+        case .trustReview(let review): "trust-\(review.id.description)"
+        case .addHost: "add-host"
+        }
+    }
+}
+
+extension View {
+    /// Tells the window this view is presenting something window-modal of its own (an alert, a dialog, a file panel),
+    /// so the pairing prompt goes to a window that can show it, or to a notification.
+    func reportsPresentation(_ key: String, isPresented: Bool) -> some View {
+        modifier(PresentationReporter(key: key, isPresented: isPresented))
+    }
+}
+
+private struct PresentationReporter: ViewModifier {
+    let key: String
+    let isPresented: Bool
+    @Environment(SceneModel.self) private var scene: SceneModel?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isPresented, initial: true) { _, presented in scene?.setPresenting(key, presented) }
+            .onDisappear { scene?.setPresenting(key, false) }
+    }
+}
+
+private struct PairingWindowReport: Equatable {
     let active: Bool
-    let session: SessionID?
+    let canPresent: Bool
 }

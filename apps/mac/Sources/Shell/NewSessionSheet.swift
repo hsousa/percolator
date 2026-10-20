@@ -6,9 +6,9 @@ import SwiftUI
 struct NewSessionSheet: View {
     private enum WorkspaceChoice: Hashable { case projectDefault, root, newWorktree }
 
-    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let project: Project
+    let host: HostScope
     let onCreated: (Session) -> Void
     @State private var name = ""
     @State private var choice = WorkspaceChoice.projectDefault
@@ -19,8 +19,9 @@ struct NewSessionSheet: View {
     @State private var errorMessage: String?
 
     /// `accounts` is the daemon's list when the sheet opens: a default whose account is gone starts on Default instead.
-    init(project: Project, accounts: [Account], onCreated: @escaping (Session) -> Void) {
+    init(project: Project, host: HostScope, accounts: [Account], onCreated: @escaping (Session) -> Void) {
         self.project = project
+        self.host = host
         self.onCreated = onCreated
         self.accountID = project.defaultAccountID.flatMap { id in accounts.contains { $0.id == id } ? id : nil }
     }
@@ -37,8 +38,8 @@ struct NewSessionSheet: View {
             if choice == .newWorktree {
                 TextField("Branch (optional)", text: $branch)
             }
-            if !app.store.accounts.isEmpty || project.defaultAccountID != nil {
-                AccountPicker(accounts: app.store.accounts, selection: $accountID)
+            if !host.store.accounts.isEmpty || project.defaultAccountID != nil {
+                AccountPicker(accounts: host.store.accounts, selection: $accountID)
                     .accessibilityIdentifier("account-picker")
             }
             if let errorMessage {
@@ -70,7 +71,7 @@ struct NewSessionSheet: View {
         isCreating = true
         Task {
             do {
-                let session = try await app.store.createSession(
+                let session = try await host.store.createSession(
                     projectID: project.id, name: name, workspace: workspace,
                     // Default is sent explicitly: nil would mean the project's default account.
                     accountID: accountID ?? Account.defaultID

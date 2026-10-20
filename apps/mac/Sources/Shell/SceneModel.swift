@@ -20,6 +20,8 @@ final class SceneModel {
     var newSessionProject: ProjectID?
     /// The project whose tint popover is open.
     var tintProject: ProjectID?
+    /// The Add Host sheet is open in this window.
+    var showsAddHost = false
 
     struct TrustReview: Identifiable {
         /// What the person is shown, and therefore what an approval names.
@@ -31,6 +33,45 @@ final class SceneModel {
 
     var trustReview: TrustReview?
 
+    // MARK: Window-modal presentations
+
+    /// What views hold themselves (an alert, a dialog, the folder panel), by key: `reportsPresentation`.
+    private(set) var presentations: Set<String> = []
+
+    func setPresenting(_ key: String, _ isPresented: Bool) {
+        if isPresented { presentations.insert(key) } else { presentations.remove(key) }
+    }
+
+    /// The window's own sheet. A window presents one sheet at a time (alerts and dialogs too), so the pairing prompt,
+    /// a trust review and Add Host share one presentation.
+    enum Sheet: Equatable, Sendable { case pairing, trustReview, addHost }
+
+    /// The sheet this window shows: the pairing prompt first (`pairing`: this window has it), then a trust review,
+    /// then Add Host; the others wait and show once it goes. The prompt never interrupts another sheet: a window
+    /// showing one reports it can't present the prompt, so the window never gets it.
+    func sheet(pairing: Bool) -> Sheet? {
+        if pairing { return .pairing }
+        if trustReview != nil { return .trustReview }
+        if showsAddHost { return .addHost }
+        return nil
+    }
+
+    /// Anything window-modal up besides the window's own sheet: an alert, a dialog, New Session, the folder panel.
+    var hasOtherPresentation: Bool {
+        !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
+            || closeConfirmation != nil || newSessionProject != nil
+    }
+
+    /// Whether this window can present the pairing prompt (`showingPairing`: it has it now): it shows it already, or
+    /// nothing at all is up. Something that comes up over the prompt never takes it away.
+    func canPresentPairing(showingPairing: Bool) -> Bool {
+        switch sheet(pairing: showingPairing) {
+        case .pairing: true
+        case nil: !hasOtherPresentation
+        case .trustReview, .addHost: false
+        }
+    }
+
     var selectedSessionID: SessionID? {
         get { state.selectedSession }
         set { state.selectedSession = newValue }
@@ -39,11 +80,62 @@ final class SceneModel {
     /// The string `@SceneStorage` keeps.
     var encoded: String { state.encoded() }
 
-    /// Restores the stored state and, when the daemon's sessions are already known (`sessions` non-nil), reconciles
-    /// it in the same step, so a stale selection is dropped whichever of restore and connect comes first.
-    func restore(from stored: String, reconcilingWith sessions: [Session]? = nil) {
+    /// Restores the stored state, drops a host that is no longer known (back to This Mac, nothing selected), then
+    /// reconciles the selection against the selected host's sessions only: `sessions` answers nil for a host whose
+    /// sessions aren't known yet (not connected), which leaves the selection for the connect-time reconcile.
+    func restore(from stored: String, knownHosts: Set<HostRef>, sessions: (HostRef) -> [Session]?) {
         if let restored = ClientSceneState(encoded: stored) { state = restored }
-        if let sessions { reconcile(with: sessions) }
+        reconcile(withHosts: knownHosts)
+        if let known = sessions(selectedHost) { reconcile(with: known) }
+    }
+
+    // MARK: Host
+
+    /// The host this window shows: This Mac unless it selected a remote.
+    var selectedHost: HostRef { state.selectedHost ?? .local }
+
+    /// Shows `ref`'s projects and sessions; another host than the current one clears the selected session.
+    func selectHost(_ ref: HostRef) {
+        // A host picker that selects right after `addHost` sees This Mac for one main-actor turn: scopes update after
+        // hosts change, and the fix must not move side effects into `scope(for:)`.
+        let before = selectedHost
+        state.selectHost(ref)
+        if selectedHost != before { clearHostState() }
+    }
+
+    /// Drops the transient state that names the previous host's ids (its trust review, New Session and tint
+    /// projects, hand-off, return and close confirmations): never leave it up over another host.
+    private func clearHostState() {
+        trustReview = nil
+        newSessionProject = nil
+        tintProject = nil
+        handoffConfirmation = nil
+        returnConfirmation = nil
+        closeConfirmation = nil
+    }
+
+    /// Shows a session a notification or the menu bar extra asked for: its host first (another host clears the
+    /// session and the host's transient state), then the session. The scope of a host selected this way exists already
+    /// (`AppModel.takePendingSelection` drops unknown hosts); the connect-time reconcile then checks the session
+    /// against that host's sessions.
+    func show(_ target: HostSession) {
+        selectHost(target.host)
+        selectedSessionID = target.session
+    }
+
+    /// What a window reports to `AppModel.setViewing`: the shown host's selected session while the window is active,
+    /// nil when it isn't, shows none, or shows the host's state instead of its sessions (`hostUnavailable`).
+    static func viewed(active: Bool, host: HostRef, selected: SessionID?, hostState: HostStateModel) -> HostSession? {
+        guard active, !hostState.replacesContent, let selected else { return nil }
+        return HostSession(host: host, session: selected)
+    }
+
+    /// A selected host that is no longer known (removed) falls back to This Mac with nothing selected.
+    func reconcile(withHosts hosts: Set<HostRef>) {
+        let before = selectedHost
+        let reconciled = state.reconciled(withHosts: hosts)
+        if reconciled != state { state = reconciled }
+        if selectedHost != before { clearHostState() }
     }
 
     /// The selected session was archived: nothing is selected any more.
@@ -53,11 +145,17 @@ final class SceneModel {
 
     enum Detail: Equatable {
         case session, none, notFound, connecting
+        /// The selected remote host isn't connected: `HostStateView` instead of any session.
+        case hostUnavailable
     }
 
-    /// What the detail column shows. "Not found" only once connected: before that (or while reconnecting, or against
-    /// a mismatched daemon) the store simply has no sessions yet.
-    static func detail(selected: SessionID?, found: Bool, connection: DaemonStore.Connection) -> Detail {
+    /// What the detail column shows. A remote host that isn't connected shows its state whatever is selected (no stale
+    /// sessions). "Not found" only once connected: before that (or while reconnecting, or against a mismatched
+    /// daemon) the store simply has no sessions yet.
+    static func detail(
+        selected: SessionID?, found: Bool, connection: DaemonStore.Connection, hostState: HostStateModel = .none
+    ) -> Detail {
+        if hostState.replacesContent { return .hostUnavailable }
         guard selected != nil else { return .none }
         if found { return .session }
         if case .connected = connection { return .notFound }

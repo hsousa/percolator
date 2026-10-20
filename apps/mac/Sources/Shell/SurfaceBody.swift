@@ -5,10 +5,10 @@ import SwiftUI
 
 /// The content of the selected tab. The agent, diff and terminal bodies are the real surfaces.
 struct SurfaceBody: View {
-    @Environment(AppModel.self) private var app
     let surface: Surface?
     let session: Session
     let scene: SceneModel
+    let host: HostScope
 
     var body: some View {
         switch surface {
@@ -18,10 +18,12 @@ struct SurfaceBody: View {
                 description: Text("Press ⌘D for the diff or ⌘T for a terminal.")
             )
         case .agent(let id)?:
-            AgentTab(agentID: id, activity: AgentActivity(agent: id, in: session), session: session, scene: scene)
+            AgentTab(
+                agentID: id, activity: AgentActivity(agent: id, in: session), session: session, scene: scene, host: host
+            )
                 .id(id)
         case .diff?:
-            DiffTab(session: session, scene: scene).id(session.id)
+            DiffTab(session: session, scene: scene, host: host).id(session.id)
         case .terminal(let id)?:
             terminal(id)
         case .unknown(let kind, _)?:
@@ -35,7 +37,7 @@ struct SurfaceBody: View {
     @ViewBuilder
     private func terminal(_ id: TerminalID) -> some View {
         if let info = session.terminals.first(where: { $0.id == id }) {
-            TerminalTab(info: info, session: session, scene: scene).id(id)
+            TerminalTab(info: info, session: session, scene: scene, host: host).id(id)
         } else {
             ContentUnavailableView("Terminal Closed", systemImage: "xmark.circle")
         }
@@ -45,12 +47,12 @@ struct SurfaceBody: View {
 /// Holds the agent's shared `AgentSession` (`AgentSessionRegistry`) while the tab is on screen: every window showing
 /// the agent uses the same session, and the last one to go stops it.
 private struct AgentTab: View {
-    @Environment(AppModel.self) private var app
     let agentID: AgentID
     let activity: AgentActivity
     let session: Session
     let scene: SceneModel
-    @State private var agentSession: AgentSession?
+    let host: HostScope
+    @State private var lease: SessionLease<AgentSession>?
     /// Decided once, when the tab appears: a later focus change must not re-trigger the restore.
     @State private var wantsFocus: Bool?
 
@@ -58,7 +60,7 @@ private struct AgentTab: View {
         // A stable container: the lifecycle modifiers must sit on a view that exists while `session` is still nil.
         ZStack {
             Color.clear
-            if let agentSession {
+            if let agentSession = lease?.session {
                 AgentSurfaceView(
                     session: agentSession, activity: activity, onReturn: { scene.returnConfirmation = agentID },
                     wantsFocus: wantsFocus ?? false,
@@ -67,14 +69,14 @@ private struct AgentTab: View {
             }
         }
         .onAppear {
-            guard agentSession == nil else { return }
+            guard lease == nil else { return }
             if wantsFocus == nil { wantsFocus = scene.hasFocus(.agent(agentID), in: session) }
-            agentSession = app.agentSessions.acquire(agentID)
+            lease = SessionLease.acquire(agentID, from: host.agentSessions)
         }
         .onDisappear {
-            guard agentSession != nil else { return }
-            agentSession = nil
-            app.agentSessions.release(agentID)
+            guard let held = lease else { return }
+            lease = nil
+            held.release()
         }
     }
 }

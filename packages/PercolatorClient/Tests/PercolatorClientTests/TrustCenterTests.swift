@@ -49,7 +49,9 @@ import PercolatorProtocol
     @Test(.timeLimit(.minutes(1)))
     func aFailedRefreshKeepsThePreviousStatus() async {
         let calls = CallCounter()
-        let (trust, store, _) = await make { _ in
+        let (trust, store, _) = await make { request in
+            if case .deviceList = request { return .devices([]) } // the connect-time refresh isn't a trust call
+            if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0)) }
             calls.increment()
             return calls.value == 1
                 ? .projectTrust(Self.status(.untrusted))
@@ -113,7 +115,7 @@ import PercolatorProtocol
         await #expect(throws: TrustCenter.Failure.nothingToApprove) {
             _ = try await trust.approve(Self.status(.noCommands, hash: nil))
         }
-        #expect(link.requests.isEmpty)
+        #expect(link.intents.isEmpty)
         await store.stop()
     }
 

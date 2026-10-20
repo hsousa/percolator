@@ -2,16 +2,19 @@ import PercolatorClient
 import SwiftUI
 
 struct DetailView: View {
-    @Environment(AppModel.self) private var app
     let scene: SceneModel
+    let host: HostScope
 
     var body: some View {
-        let session = scene.selectedSession(in: app.store)
+        let session = scene.selectedSession(in: host.store)
         let detail = SceneModel.detail(
-            selected: scene.selectedSessionID, found: session != nil, connection: app.store.connection
+            selected: scene.selectedSessionID, found: session != nil, connection: host.store.connection,
+            hostState: HostStateModel(host.connection)
         )
-        if let session, detail == .session {
-            SessionWorkspaceView(session: session, scene: scene)
+        if detail == .hostUnavailable {
+            HostStateView(connection: host.connection)
+        } else if let session, detail == .session {
+            SessionWorkspaceView(session: session, scene: scene, host: host)
         } else if detail == .notFound {
             ContentUnavailableView(
                 "Session Not Found", systemImage: "questionmark.folder",

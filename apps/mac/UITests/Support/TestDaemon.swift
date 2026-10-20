@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
@@ -8,6 +9,7 @@ enum HarnessError: Error, CustomStringConvertible {
     case daemonDidNotStart(lastError: String, log: String)
     case git(String)
     case alreadyStarted
+    case timedOut(String)
 
     var description: String {
         switch self {
@@ -16,6 +18,7 @@ enum HarnessError: Error, CustomStringConvertible {
         case .daemonDidNotStart(let lastError, let log): "percolatord did not accept connections in time (last error: \(lastError)):\n\(log)"
         case .git(let message): "git failed: \(message)"
         case .alreadyStarted: "TestDaemon.start() called while the daemon is already running"
+        case .timedOut(let what): "timed out waiting for \(what)"
         }
     }
 }
@@ -23,7 +26,12 @@ enum HarnessError: Error, CustomStringConvertible {
 /// A real `percolatord` in a throwaway `PERCOLATOR_HOME`, with a scripted shell, for UI tests. Short paths on purpose:
 /// Unix socket paths are limited to 103 bytes. The daemon is always started with an explicit `PERCOLATOR_HOME`, so a
 /// test can never touch `~/.percolator-dev`.
-final class TestDaemon {
+///
+/// With `remotePort`, the daemon's remote listener is on (loopback only, `<home>/config.json`), so the app can add it
+/// as a remote host (`remoteURL`) or a harness device (`requestPairing`) can pair with it.
+///
+/// `@unchecked Sendable`: a test drives it from one task at a time; teardown blocks capture it.
+final class TestDaemon: @unchecked Sendable {
     struct Seed {
         let project: Project
         let sessions: [Session]
@@ -32,15 +40,21 @@ final class TestDaemon {
 
     let home: URL
     var socket: URL { home.appending(path: "daemon.sock") }
+    /// The remote listener's loopback port (nil: remote access off).
+    let remotePort: UInt16?
+    var remoteURL: URL { URL(string: "ws://127.0.0.1:\(remotePort ?? 0)")! }
     private let binary: URL
     private let shell: URL
     private let log: URL
     private var process: Process?
     private var logHandle: FileHandle?
 
-    init() throws {
+    /// `hostID` is written to `<home>/host.json` before the first start: two harness daemons on one Mac would otherwise
+    /// derive the same `HostID` from the machine name (the app flags that as a host-id conflict).
+    init(remotePort: UInt16? = nil, hostID: String? = nil) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
+        self.remotePort = remotePort
         binary = URL(fileURLWithPath: path)
         home = URL(fileURLWithPath: "/tmp/pct-\(UUID().uuidString.prefix(6).lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -49,6 +63,33 @@ final class TestDaemon {
         FileManager.default.createFile(atPath: log.path, contents: nil)
         try "#!/bin/zsh -f\nstty -echo\nprint -r -- READY\nexec cat\n".write(to: shell, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        if let remotePort {
+            let config = #"{"remote":{"enabled":true,"bind":["127.0.0.1"],"port":\#(remotePort)}}"#
+            try config.write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        }
+        if let hostID {
+            try #"{"id":"\#(hostID)"}"#.write(to: home.appending(path: "host.json"), atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// A loopback port nothing listens on right now (bound to port 0, read back, closed).
+    static func freeLoopbackPort() -> UInt16 {
+        let descriptor = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        precondition(descriptor >= 0, "socket() failed")
+        defer { Darwin.close(descriptor) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+                Darwin.bind(descriptor, address, length) == 0 && getsockname(descriptor, address, &length) == 0
+            }
+        }
+        precondition(bound, "bind() to a loopback port failed")
+        return UInt16(bigEndian: address.sin_port)
     }
 
     private func logText() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
@@ -112,6 +153,73 @@ final class TestDaemon {
 
     func connect() async throws -> (DaemonClient, Welcome) {
         try await DaemonClient.connect(socketPath: socket, clientKind: .test)
+    }
+
+    // MARK: Remote access
+
+    /// The listener's status, asked over the local socket.
+    func remoteStatus() async throws -> RemoteStatus {
+        let (client, _) = try await connect()
+        defer { Task { await client.close() } }
+        guard case let .remoteStatus(status) = try await client.request(.remoteStatus) else {
+            throw ClientError.unexpectedResponse
+        }
+        return status
+    }
+
+    /// Waits until the remote listener is bound (it binds after the local socket, and retries after a restart).
+    func waitUntilListening(timeout: Duration = .seconds(20)) async throws {
+        _ = try await poll("the remote listener on port \(remotePort ?? 0)", timeout: timeout) {
+            try await self.remoteStatus().listening.isEmpty ? nil : true
+        }
+    }
+
+    /// Approves the next device that asks to pair (as the person on this Mac would), returning its request.
+    @discardableResult
+    func approveNextPairing(timeout: Duration = .seconds(20)) async throws -> PairingInfo {
+        try await decideNextPairing(timeout: timeout) { .pairingApprove(id: $0) }
+    }
+
+    /// Denies the next device that asks to pair, returning its request.
+    @discardableResult
+    func denyNextPairing(timeout: Duration = .seconds(20)) async throws -> PairingInfo {
+        try await decideNextPairing(timeout: timeout) { .pairingDeny(id: $0) }
+    }
+
+    func pairedDevices() async throws -> [Device] {
+        let (client, _) = try await connect()
+        defer { Task { await client.close() } }
+        guard case let .devices(devices) = try await client.request(.deviceList) else {
+            throw ClientError.unexpectedResponse
+        }
+        return devices
+    }
+
+    /// A harness device (a fresh identity of its own) that starts asking this daemon's remote listener to pair, as
+    /// another Mac would.
+    func requestPairing(deviceName: String) -> RemoteDevice {
+        let device = RemoteDevice(url: remoteURL, name: deviceName)
+        device.connect()
+        return device
+    }
+
+    /// Polls `.remoteStatus` for the pending pairing, then decides it over a local connection.
+    private func decideNextPairing(timeout: Duration, _ decision: (String) -> Request) async throws -> PairingInfo {
+        let info = try await poll("a pending pairing", timeout: timeout) { try await self.remoteStatus().pendingPairing }
+        let (client, _) = try await connect()
+        defer { Task { await client.close() } }
+        if case let .failure(error) = try await client.request(decision(info.id)) { throw error }
+        return info
+    }
+
+    /// Calls `check` every 100 ms until it returns a value.
+    private func poll<T>(_ what: String, timeout: Duration, _ check: () async throws -> T?) async throws -> T {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if let value = try await check() { return value }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw HarnessError.timedOut(what)
     }
 
     /// A git repo with one commit, registered as a project, with `sessions` created in it: the first as a root session,

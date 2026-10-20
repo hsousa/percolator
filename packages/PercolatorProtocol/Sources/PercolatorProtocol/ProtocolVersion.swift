@@ -12,6 +12,7 @@
 /// 13: `pairing.approve`/`pairing.deny`/`device.list`/`device.revoke`/`remote.status`, `pairing`/`devices`/`remoteStatus` results, the `pairing.requested`/`pairing.result`/`devices` events; `Device`, `PairingInfo`, `PairingResult`, `RemoteStatus`, `Hello.transport`/`deviceName`; error codes `pairingBusy`, `notPaired`; `sub`/`unsub` and `Topic` (`session:<id>`)
 /// 14: `AgentSessionInfo.effort`
 /// 15: the remote Noise handshake carries the initiator's nonce commitment (`SHA256(n)` in message 1, `n` in message 3); a 13 peer fails the handshake
+/// 16: `RemoteStatus.pendingPairing`
 public enum ProtocolVersion {
-    public static let current = 15
+    public static let current = 16
 }

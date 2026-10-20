@@ -10,19 +10,43 @@ struct SidebarView: View {
         let removeWorktree: Bool
     }
 
-    @Environment(AppModel.self) private var app
     let scene: SceneModel
+    let host: HostScope
     @State private var showsFolderPicker = false
     @State private var confirmingArchive: Session?
     @State private var dirtyArchive: PendingArchive?
 
     var body: some View {
-        let store = app.store
+        content.safeAreaInset(edge: .bottom, spacing: 0) { HostButton(scene: scene) }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        let state = HostStateModel(host.connection)
+        if state.replacesContent {
+            // A remote that isn't connected: its state, never its last-known (stale) projects and sessions.
+            HostStateView(connection: host.connection, style: .compact)
+        } else {
+            sessionList
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if case .hostIDConflict = state {
+                        Label(state.detail, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .padding(Spacing.m)
+                            .accessibilityIdentifier("host-id-conflict")
+                    }
+                }
+        }
+    }
+
+    private var sessionList: some View {
+        let store = host.store
         let model = SidebarModel(
             projects: store.projects, sessions: store.sessions,
             filter: scene.state.sidebarFilter, showArchived: scene.state.showArchived
         )
-        List(selection: Binding(get: { scene.selectedSessionID }, set: { scene.selectedSessionID = $0 })) {
+        return List(selection: Binding(get: { scene.selectedSessionID }, set: { scene.selectedSessionID = $0 })) {
             ForEach(model.sections) { section in
                 Section {
                     header(section)
@@ -66,7 +90,7 @@ struct SidebarView: View {
             addProject(result)
         }
         .sheet(item: newSessionProjectBinding(in: store)) { project in
-            NewSessionSheet(project: project, accounts: store.accounts) { created in
+            NewSessionSheet(project: project, host: host, accounts: store.accounts) { created in
                 scene.selectedSessionID = created.id
             }
         }
@@ -88,6 +112,9 @@ struct SidebarView: View {
         } message: { pending in
             Text("Archiving \(pending.session.name) would discard them.")
         }
+        .reportsPresentation("sidebar-folder-picker", isPresented: showsFolderPicker)
+        .reportsPresentation("sidebar-archive", isPresented: confirmingArchive != nil)
+        .reportsPresentation("sidebar-dirty-archive", isPresented: dirtyArchive != nil)
     }
 
     // MARK: Pieces
@@ -95,7 +122,7 @@ struct SidebarView: View {
     private func color(of project: Project?) -> Color { ProjectTint.color(hex: project?.tint) }
 
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
-        let store = app.store
+        let store = host.store
         let project = store.projects.first { $0.id == section.id }
         return HStack(spacing: Spacing.m) {
             HStack(spacing: Spacing.m) {
@@ -119,13 +146,13 @@ struct SidebarView: View {
             if let project, !store.accounts.isEmpty || project.defaultAccountID != nil {
                 defaultAccountPicker(project, store: store)
             }
-            if app.trust.needsReview(section.id), let status = app.trust.status(for: section.id) {
+            if host.trust.needsReview(section.id), let status = host.trust.status(for: section.id) {
                 Button("Review Commands…") { scene.trustReview = SceneModel.TrustReview(status: status) }
             }
-            if app.trust.isTrusted(section.id) {
+            if host.trust.isTrusted(section.id) {
                 Button("Revoke Trust", role: .destructive) {
                     Task {
-                        do { try await app.trust.revoke(section.id) } catch {
+                        do { try await host.trust.revoke(section.id) } catch {
                             scene.errorMessage = UserMessage.text(for: error)
                         }
                     }
@@ -133,7 +160,7 @@ struct SidebarView: View {
             }
         }
         .popover(isPresented: tintBinding(section.id)) {
-            if let project { TintPopover(project: project, scene: scene) }
+            if let project { TintPopover(project: project, scene: scene, host: host) }
         }
     }
 
@@ -192,7 +219,7 @@ struct SidebarView: View {
                 }
             }
             if !store.accounts.isEmpty || session.accountID != nil {
-                SessionAccountMenu(session: session, scene: scene)
+                SessionAccountMenu(session: session, scene: scene, host: host)
             }
             Divider()
             Button("Archive…", role: .destructive) { confirmingArchive = session }
@@ -229,7 +256,7 @@ struct SidebarView: View {
         case .success(let url):
             Task {
                 do {
-                    try await app.store.addProject(path: url.path)
+                    try await host.store.addProject(path: url.path)
                 } catch {
                     scene.errorMessage = UserMessage.text(for: error)
                 }
@@ -242,7 +269,7 @@ struct SidebarView: View {
     private func archive(_ session: Session, removeWorktree: Bool, force: Bool) {
         Task {
             do {
-                try await app.store.archiveSession(session.id, removeWorktree: removeWorktree, force: force)
+                try await host.store.archiveSession(session.id, removeWorktree: removeWorktree, force: force)
                 scene.didArchive(session.id)
             } catch let error as ProtocolError where error.code == .workspaceDirty {
                 dirtyArchive = PendingArchive(session: session, removeWorktree: removeWorktree)

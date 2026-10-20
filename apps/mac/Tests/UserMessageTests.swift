@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
@@ -18,6 +19,12 @@ import Testing
         // Detected by the code, never by the daemon's wording.
         #expect(UserMessage.pinnedAccountRefusal(ProtocolError(code: .invalidRequest, message: "2 sessions use this account")) == nil)
         #expect(UserMessage.pinnedAccountRefusal(ProtocolError(code: .notFound, message: "No account work.")) == nil)
+    }
+
+    @Test func hostErrorsHaveTheirOwnText() {
+        #expect(UserMessage.text(for: HostRegistryError.duplicateURL) == "A host with that URL is already added.")
+        #expect(UserMessage.text(for: HostRegistryError.invalidHeader) == "A header name or value isn't valid.")
+        #expect(UserMessage.text(for: HostsStoreError.noChangedHostKey) == "The host's key hasn't changed.")
     }
 
     @Test func accountInUseHasItsOwnText() {

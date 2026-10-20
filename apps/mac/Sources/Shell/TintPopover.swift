@@ -6,9 +6,9 @@ import SwiftUI
 /// Presets, a custom colour and Reset for one project's tint. Every choice goes to the daemon (a custom colour once the
 /// picker settles); the swatch changes when the daemon's `project.upserted` arrives.
 struct TintPopover: View {
-    @Environment(AppModel.self) private var app
     let project: Project
     let scene: SceneModel
+    let host: HostScope
     /// The custom colour the picker last chose and the daemon hasn't been sent yet; nil shows the project's tint.
     @State private var picked: String?
     /// The last custom colour sent, so closing the popover doesn't send it again.
@@ -77,7 +77,7 @@ struct TintPopover: View {
 
     private func set(_ hex: String?) {
         Task {
-            do { try await app.store.setProjectTint(project.id, tint: hex) } catch {
+            do { try await host.store.setProjectTint(project.id, tint: hex) } catch {
                 scene.errorMessage = UserMessage.text(for: error)
             }
         }

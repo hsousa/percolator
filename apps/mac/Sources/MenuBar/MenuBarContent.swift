@@ -46,7 +46,8 @@ struct MenuBarContent: View {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             ForEach(entries) { entry in
                 Button {
-                    app.requestSelection(entry.row.id)
+                    // The menu bar extra summarises This Mac only.
+                    app.requestSelection(host: .local, session: entry.row.id)
                     app.bringWindowToFront(openWindow: openWindow)
                 } label: {
                     SessionRow(

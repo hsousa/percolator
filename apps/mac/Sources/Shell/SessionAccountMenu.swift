@@ -6,12 +6,12 @@ import SwiftUI
 /// The "Account" submenu of a session's context menu in the sidebar. Fixed once Claude has a conversation (switching
 /// would lose the transcript).
 struct SessionAccountMenu: View {
-    @Environment(AppModel.self) private var app
     let session: Session
     let scene: SceneModel
+    let host: HostScope
 
     var body: some View {
-        let store = app.store
+        let store = host.store
         // Choices stay visible but greyed: the account is fixed once the session has started.
         let isLocked = AccountDisplay.isLocked(session)
         Menu("Account") {
@@ -33,7 +33,7 @@ struct SessionAccountMenu: View {
     }
 
     private var selection: Binding<AccountID?> {
-        let store = app.store
+        let store = host.store
         let sessionID = session.id
         return Binding(
             get: { AccountPickerModel.tag(for: session.accountID) },

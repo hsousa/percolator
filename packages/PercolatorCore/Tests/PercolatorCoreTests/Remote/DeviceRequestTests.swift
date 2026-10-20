@@ -93,6 +93,27 @@ import Testing
         await f.finish()
     }
 
+    enum PairingEnd: CaseIterable, Sendable { case approve, deny, expire }
+
+    @Test(arguments: PairingEnd.allCases)
+    func remoteStatusReportsThePendingPairingUntilItEnds(_ end: PairingEnd) async throws {
+        let f = try await RemoteFixture()
+        #expect(await f.remote.status().pendingPairing == nil)
+        let (info, _) = try await f.remote.pairing.request(deviceName: "Phone", key: key(1), handshakeHash: Data(count: 32))
+        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0, pendingPairing: info)))
+        switch end {
+        case .approve: _ = await f.remote.handle(.pairingApprove(id: info.id))
+        case .deny: _ = await f.remote.handle(.pairingDeny(id: info.id))
+        case .expire:
+            await f.clock.waitForSleepers()
+            f.clock.advance(by: .seconds(120))
+            let deadline = ContinuousClock.now + .seconds(5)
+            while await f.remote.pairing.pending != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        #expect(await f.remote.status().pendingPairing == nil)
+        await f.finish()
+    }
+
     @Test func remoteStatusReportsEnabledAndAdoptedConnections() async throws {
         let f = try await RemoteFixture()
         #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0)))

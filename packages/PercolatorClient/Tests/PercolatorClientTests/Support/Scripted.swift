@@ -27,6 +27,8 @@ final class ScriptedLink: DaemonLink, Sendable {
 
     var closed: Bool { closedFlag.withLock { $0 } }
     var requests: [Request] { recorded.withLock { $0 } }
+    /// `requests` without the `device.list`/`remote.status` pair a store sends after every connect.
+    var intents: [Request] { requests.filter { if case .deviceList = $0 { false } else if case .remoteStatus = $0 { false } else { true } } }
 
     func emit(_ seq: UInt64, _ event: Event) { continuation.yield(SequencedEvent(seq: seq, event: event)) }
 

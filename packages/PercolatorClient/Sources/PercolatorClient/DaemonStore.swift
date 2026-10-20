@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 import PercolatorProtocol
 
 /// The app's mirror of one daemon's state: the Welcome snapshot plus events, kept current across reconnects.
@@ -26,6 +27,14 @@ public final class DaemonStore {
     /// Browser sign-ins by account, from `startAccountLogin`'s answer and the `account.loginNeedsCode`/`account.loginResult`
     /// events. Cleared on every (re)connect: a sign-in doesn't survive the daemon, and its events may have been missed.
     public private(set) var accountLogins: [AccountID: AccountLoginState] = [:]
+    /// The pairing request waiting for the person, from `pairing.requested` or the connect-time `remote.status` (a client
+    /// that connects late never saw the notice). Cleared by the matching `pairing.result`, by approve/deny and on every (re)connect.
+    public private(set) var pendingPairing: PairingInfo?
+    /// Devices paired with this daemon (`device.list`, then `devices` events).
+    public private(set) var devices: [Device] = []
+    /// The remote listener's status as of the last connect or `refreshRemote()`; `nil` until answered. Its
+    /// `pendingPairing` may be stale: read `pendingPairing`.
+    public private(set) var remoteStatus: RemoteStatus?
     public private(set) var sessionsByID: [SessionID: Session] = [:]
     /// Seq of the last event applied (or the Welcome's).
     public private(set) var lastSeq: UInt64 = 0
@@ -42,11 +51,14 @@ public final class DaemonStore {
     public private(set) var blockingError: (any PermanentConnectError)?
 
     /// Sessions whose topic callers follow, with how many; re-sent on every connect.
+    @ObservationIgnored private static let logger = Logger(subsystem: "dev.percolator.client", category: "store")
     @ObservationIgnored private var followedSessions: [SessionID: Int] = [:]
     @ObservationIgnored private let connector: any DaemonConnecting
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let onVersionMismatch: (@Sendable () async -> Void)?
+    /// How long the connect-time `refreshRemote()` may take before it is abandoned (event consumption goes on).
+    @ObservationIgnored private let remoteRefreshTimeout: Duration
     @ObservationIgnored private var task: Task<Void, Never>?
     /// The run loop returned on its own (blocked): `start()` may run a new one.
     @ObservationIgnored private var runEnded = false
@@ -62,8 +74,10 @@ public final class DaemonStore {
         connector: any DaemonConnecting,
         backoff: Backoff = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        onVersionMismatch: (@Sendable () async -> Void)? = nil
+        onVersionMismatch: (@Sendable () async -> Void)? = nil,
+        remoteRefreshTimeout: Duration = .seconds(5)
     ) {
+        self.remoteRefreshTimeout = remoteRefreshTimeout
         self.connector = connector
         self.backoff = backoff
         self.sleep = sleep
@@ -151,6 +165,8 @@ public final class DaemonStore {
                 }
                 adopt(link)
                 linkOwner = loop
+                // A daemon that answers nothing (or never) here must not break the connection or stall its events.
+                await refreshRemoteBounded()
                 var sawEvent = false
                 for await sequenced in link.events {
                     sawEvent = true
@@ -188,6 +204,25 @@ public final class DaemonStore {
             }
             do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
         }
+    }
+
+    /// The connect-time refresh, inline (its answer must land before the events that follow) but bounded: past
+    /// `remoteRefreshTimeout` it is cancelled and abandoned like a failure (a late answer never touches state).
+    private func refreshRemoteBounded() async {
+        let (done, finish) = AsyncStream.makeStream(of: Void.self)
+        let timeout = remoteRefreshTimeout
+        let refresh = Task { [self] in
+            do { try await refreshRemote(takingPendingPairing: true) } catch { Self.logger.debug("remote refresh failed: \(error)") }
+            finish.yield()
+        }
+        let timer = Task {
+            do { try await Task.sleep(for: timeout) } catch { return }
+            Self.logger.debug("remote refresh timed out")
+            finish.yield()
+        }
+        for await _ in done { break }
+        timer.cancel()
+        refresh.cancel()
     }
 
     /// Synchronous on purpose: `runEnded` turns true only as the loop returns, so a `start()` can't run a second loop
@@ -248,6 +283,9 @@ public final class DaemonStore {
         projects = welcome.snapshot.projects
         accounts = welcome.snapshot.accounts
         accountLogins = [:]
+        pendingPairing = nil
+        devices = []
+        remoteStatus = nil
         sessionsByID = Dictionary(welcome.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
         lastSeq = welcome.seq
         epoch = welcome.epoch
@@ -276,8 +314,9 @@ public final class DaemonStore {
             accountLogins[target.accountID] = asked == .checkingCode || asked == .codeRejected ? .codeRejected : .needsCode
         case .accountLoginResult(let result):
             accountLogins[result.accountID] = .finished(error: result.ok ? nil : result.error ?? String(localized: "The sign-in failed."))
-        case .pairingRequested, .pairingResult, .devicesUpdated:
-            break // Remote pairing is surfaced by #157 (per-host stores).
+        case .pairingRequested(let info): pendingPairing = info
+        case .pairingResult(let result): if result.id == pendingPairing?.id { pendingPairing = nil }
+        case .devicesUpdated(let list): devices = list
         }
     }
 
@@ -334,6 +373,46 @@ public final class DaemonStore {
     public func markSeen(_ id: SessionID) async throws -> Session {
         guard case .session(let session) = try await send(.sessionMarkSeen(SessionTarget(sessionID: id))) else { throw ClientError.unexpectedResponse }
         return session
+    }
+
+    // MARK: Remote
+
+    /// Loads `device.list` and `remote.status` (the Devices pane's refresh). Leaves `pendingPairing` alone: after
+    /// connect only pairing events change it, so a status answered before a pairing ended can't bring it back.
+    /// Throws when either request fails; the fields stay as they were.
+    public func refreshRemote() async throws {
+        try await refreshRemote(takingPendingPairing: false)
+    }
+
+    /// `takingPendingPairing` (the connect-time refresh only): the status's pending pairing replaces `pendingPairing`,
+    /// picking up a request made before this connection (or clearing one from the last).
+    private func refreshRemote(takingPendingPairing: Bool) async throws {
+        guard case .devices(let list) = try await send(.deviceList) else { throw ClientError.unexpectedResponse }
+        guard case .remoteStatus(let status) = try await send(.remoteStatus) else { throw ClientError.unexpectedResponse }
+        guard !Task.isCancelled else { return }
+        devices = list
+        remoteStatus = status
+        if takingPendingPairing { pendingPairing = status.pendingPairing }
+    }
+
+    /// Approves the pending request `id`; the daemon then publishes `devices`. `pendingPairing` clears only on success.
+    public func approvePairing(_ id: String) async throws {
+        _ = try await send(.pairingApprove(id: id))
+        clearPending(id)
+    }
+
+    public func denyPairing(_ id: String) async throws {
+        _ = try await send(.pairingDeny(id: id))
+        clearPending(id)
+    }
+
+    /// Revokes a paired device; the list changes with the daemon's `devices` event.
+    public func revokeDevice(_ id: String) async throws {
+        _ = try await send(.deviceRevoke(id: id))
+    }
+
+    private func clearPending(_ id: String) {
+        if pendingPairing?.id == id { pendingPairing = nil }
     }
 
     @discardableResult

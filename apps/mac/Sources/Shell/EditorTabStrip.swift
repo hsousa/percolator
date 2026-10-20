@@ -9,13 +9,13 @@ import SwiftUI
 struct EditorTabStrip: View {
     enum Style { case editor, compact }
 
-    @Environment(AppModel.self) private var app
     let session: Session
     let region: LayoutRegion
     let surfaces: [Surface]
     let selected: Surface?
     let style: Style
     let scene: SceneModel
+    let host: HostScope
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -42,7 +42,7 @@ struct EditorTabStrip: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
-    private var actions: WorkspaceActions { WorkspaceActions(store: app.store, scene: scene) }
+    private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }
 
     /// Closes at once, or asks first (the window's alert) when closing would lose an agent's tab or end a hand-off.
     private func requestClose(_ surface: Surface) {

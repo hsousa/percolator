@@ -54,11 +54,14 @@ public struct RemoteStatus: Codable, Sendable, Equatable {
     public var failure: String?
     /// Adopted remote connections.
     public var connections: Int
+    /// The single pending pairing request, if a device is waiting for approval.
+    public var pendingPairing: PairingInfo?
 
-    public init(enabled: Bool, listening: [String], failure: String? = nil, connections: Int) {
+    public init(enabled: Bool, listening: [String], failure: String? = nil, connections: Int, pendingPairing: PairingInfo? = nil) {
         self.enabled = enabled
         self.listening = listening
         self.failure = failure
         self.connections = connections
+        self.pendingPairing = pendingPairing
     }
 }

@@ -137,12 +137,24 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         return result
     }
 
-    /// Resets a selected remote host that is no longer registered to This Mac (nil). The selected session is left for
-    /// `reconciled(with:)` against the then-selected host's sessions.
-    public func reconciled(withHosts hosts: some Sequence<HostRef>) -> ClientSceneState {
+    /// Resets a selected remote host that is no longer registered to This Mac (nil), clearing the selected session with
+    /// it (a session id belongs to its host). This Mac is always valid. Other sessions are left for `reconciled(with:)`.
+    public func reconciled(withHosts hosts: Set<HostRef>) -> ClientSceneState {
         var result = self
-        if let selected = result.selectedHost, !hosts.contains(selected) { result.selectedHost = nil }
+        if let selected = result.selectedHost, !hosts.contains(selected) {
+            result.selectedHost = nil
+            result.selectedSession = nil
+        }
         return result
+    }
+
+    /// Switches the sidebar to `ref` (`.local` is stored as nil). The same host is a no-op; another host clears the
+    /// selected session, which belonged to the previous one.
+    public mutating func selectHost(_ ref: HostRef) {
+        let target: HostRef? = ref == .local ? nil : ref
+        guard target != selectedHost else { return }
+        selectedHost = target
+        selectedSession = nil
     }
 
     public func encoded() -> String {

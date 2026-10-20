@@ -105,8 +105,8 @@ import PercolatorProtocol
         #expect(state.reconciled(withHosts: [.local, .remote("h-0a1b2c3d")]).selectedHost == .remote("h-0a1b2c3d"))
         let reset = state.reconciled(withHosts: [.local, .remote("h-ffffffff")])
         #expect(reset.selectedHost == nil)
-        // The session is reconciled against the newly selected host's sessions, not here.
-        #expect(reset.selectedSession == Self.session.id)
+        // The session belonged to the removed host, so it goes with it.
+        #expect(reset.selectedSession == nil)
         // Reconciling sessions keeps the host.
         #expect(state.reconciled(with: [Self.session]).selectedHost == .remote("h-0a1b2c3d"))
         #expect(ClientSceneState().reconciled(withHosts: []).selectedHost == nil)

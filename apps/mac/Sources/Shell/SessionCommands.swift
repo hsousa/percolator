@@ -5,8 +5,10 @@ struct SessionCommands: Commands {
     @FocusedValue(\.sceneModel) private var scene
     @Environment(\.openWindow) private var openWindow
 
-    /// Nil when no window is focused.
-    private var actions: SceneActions? { scene.map { SceneActions(scene: $0, store: app.store) } }
+    /// Nil when no window is focused. Acts on the host the focused window shows.
+    private var actions: SceneActions? {
+        scene.map { SceneActions(scene: $0, store: app.shownScope(for: $0.selectedHost).store) }
+    }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -15,6 +17,13 @@ struct SessionCommands: Commands {
                 .disabled(scene == nil)
             Button("New Window") { openWindow(id: "main") }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+            Divider()
+            Button("Add Host…") {
+                app.addHostRequest = true
+                // No window left to take it: open one (it takes the request once it is active).
+                if scene == nil { app.bringWindowToFront(openWindow: openWindow) }
+            }
+            .keyboardShortcut("h", modifiers: [.command, .shift])
         }
         CommandMenu("Session") {
             Button("New Terminal") { actions?.newTerminal() }

@@ -109,7 +109,7 @@ actor RemoteService {
     func status() async -> RemoteStatus {
         RemoteStatus(
             enabled: enabled, listening: listening, failure: startupFailure ?? listenerFailure,
-            connections: await limiter.adoptedCount
+            connections: await limiter.adoptedCount, pendingPairing: await pairing.pending
         )
     }
 

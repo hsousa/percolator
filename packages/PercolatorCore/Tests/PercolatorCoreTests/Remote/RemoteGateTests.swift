@@ -90,6 +90,23 @@ import Testing
         await f.finish()
     }
 
+    @Test func remoteStatusShowsThePendingPairingToLocalConnectionsOnly() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let local = try await f.local()
+        let (other, _, info) = try await pending(f, source: "10.0.0.2")
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        try await remote.hello()
+        guard case .remoteStatus(let remoteStatus) = try await remote.request(.remoteStatus) else { Issue.record("expected a status"); return }
+        #expect(remoteStatus.pendingPairing == nil)
+        #expect(remoteStatus.enabled)
+        guard case .remoteStatus(let localStatus) = try await local.request(.remoteStatus) else { Issue.record("expected a status"); return }
+        #expect(localStatus.pendingPairing == info)
+        _ = other
+        await f.finish()
+    }
+
     // MARK: Pairing
 
     @Test func unknownDeviceGetsAPairingCodeMatchingBothEnds() async throws {

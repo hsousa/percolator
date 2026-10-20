@@ -6,9 +6,9 @@ import SwiftUI
 /// A session's workspace: tab strip and main surface on top, a resizable bottom panel, a native inspector, all driven
 /// by the daemon's layout.
 struct SessionWorkspaceView: View {
-    @Environment(AppModel.self) private var app
     let session: Session
     let scene: SceneModel
+    let host: HostScope
     @State private var dragFraction: Double?
 
     /// Whether a dragged size still overrides the daemon's: until the daemon's value catches up with it.
@@ -24,20 +24,22 @@ struct SessionWorkspaceView: View {
             VStack(spacing: 0) {
                 EditorTabStrip(
                     session: session, region: .main, surfaces: layout.main, selected: selection.main,
-                    style: .editor, scene: scene
+                    style: .editor, scene: scene, host: host
                 )
                 Divider()
-                SurfaceBody(surface: selection.main, session: session, scene: scene)
+                SurfaceBody(surface: selection.main, session: session, scene: scene, host: host)
                 if !layout.bottomCollapsed {
                     divider(height: proxy.size.height)
-                    BottomPanel(session: session, surfaces: layout.bottom, selected: selection.bottom, scene: scene)
+                    BottomPanel(
+                        session: session, surfaces: layout.bottom, selected: selection.bottom, scene: scene, host: host
+                    )
                         .frame(height: bottomHeight(layout: layout, total: proxy.size.height))
                 }
             }
             .coordinateSpace(.named("workspace"))
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            TrustBanner(projectID: session.projectID, scene: scene)
+            TrustBanner(projectID: session.projectID, scene: scene, host: host)
         }
         .onChange(of: session.id) { dragFraction = nil } // the view is reused across sessions: a drag is per session
         .onChange(of: layout.bottomFraction) { _, daemon in
@@ -48,7 +50,7 @@ struct SessionWorkspaceView: View {
         .modifier(
             InspectorHost(
                 session: session, surfaces: layout.side, sideCollapsed: layout.sideCollapsed,
-                selected: selection.side, scene: scene
+                selected: selection.side, scene: scene, host: host
             )
         )
         .navigationTitle(session.name)
@@ -77,14 +79,14 @@ struct SessionWorkspaceView: View {
         }
     }
 
-    private var actions: WorkspaceActions { WorkspaceActions(store: app.store, scene: scene) }
+    private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }
 
     private var projectColor: Color {
-        ProjectTint.color(hex: app.store.projects.first { $0.id == session.projectID }?.tint)
+        ProjectTint.color(hex: host.store.projects.first { $0.id == session.projectID }?.tint)
     }
 
     private var subtitle: String {
-        let project = app.store.projects.first { $0.id == session.projectID }?.name ?? ""
+        let project = host.store.projects.first { $0.id == session.projectID }?.name ?? ""
         if case .worktree(_, let branch?, _, _) = session.workspace { return "\(project) · \(branch)" }
         return project
     }

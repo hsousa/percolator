@@ -17,7 +17,7 @@ struct ConnectionBanner: View {
                 }
                 Text(message)
                 Spacer()
-                if app.store.mismatchPersists, app.launcher != nil {
+                if app.local.store.mismatchPersists, app.launcher != nil {
                     Button("Replace") { Task { await app.replaceDaemon() } }
                         .help("Restart the daemon from this copy. Running terminals and agents stop.")
                         .accessibilityIdentifier("replace-daemon-button")
@@ -35,7 +35,7 @@ struct ConnectionBanner: View {
 
     /// A registration problem is a warning, not progress.
     private var showsSpinner: Bool {
-        if app.store.mismatchPersists { return false }
+        if app.local.store.mismatchPersists { return false }
         switch app.launchState {
         case .requiresApproval?, .failed?: return false
         case .enabled?, nil: return true
@@ -45,10 +45,10 @@ struct ConnectionBanner: View {
     /// Connected: nothing to say. Otherwise the registration problem (it explains the missing daemon), else the
     /// connection's. The initial `connecting` state says nothing, so the banner doesn't flash at launch.
     private var message: String? {
-        if case .connected = app.store.connection { return nil }
+        if case .connected = app.local.store.connection { return nil }
         // The automatic replacement already ran once and the daemon still differs: the person decides.
-        if app.store.mismatchPersists {
-            let detail = app.store.mismatchDetail.map { " (\($0))" } ?? ""
+        if app.local.store.mismatchPersists {
+            let detail = app.local.store.mismatchDetail.map { " (\($0))" } ?? ""
             return "Another copy of Percolator owns the daemon\(detail)."
         }
         switch app.launchState {
@@ -56,7 +56,7 @@ struct ConnectionBanner: View {
         case .failed(let reason)?: return "Couldn't start the background service: \(reason)"
         case .enabled?, nil: break
         }
-        switch app.store.connection {
+        switch app.local.store.connection {
         case .connected, .connecting: return nil
         case .reconnecting: return "Reconnecting to the daemon…"
         case .versionMismatch: return "Restarting the daemon: it is a different version."

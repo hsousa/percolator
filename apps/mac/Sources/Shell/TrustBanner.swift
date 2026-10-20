@@ -5,12 +5,12 @@ import SwiftUI
 /// Shown above a session whose project's repo commits commands nobody has approved. Never blocks the session.
 /// Stays hidden until the daemon has answered for the project.
 struct TrustBanner: View {
-    @Environment(AppModel.self) private var app
     let projectID: ProjectID
     let scene: SceneModel
+    let host: HostScope
 
     var body: some View {
-        if app.trust.needsReview(projectID), let status = app.trust.status(for: projectID) {
+        if host.trust.needsReview(projectID), let status = host.trust.status(for: projectID) {
             HStack(spacing: Spacing.m) {
                 Image(systemName: "lock.shield").foregroundStyle(.orange)
                 Text(message(status))
@@ -23,7 +23,7 @@ struct TrustBanner: View {
             .background(.bar)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("trust-banner")
-        } else if app.trust.status(for: projectID) != nil {
+        } else if host.trust.status(for: projectID) != nil {
             // Nothing to review and the daemon has answered: UI tests wait for this before asserting no banner.
             Color.clear.frame(height: 1)
                 .accessibilityElement()

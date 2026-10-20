@@ -6,11 +6,11 @@ import SwiftUI
 /// Lists what a repo asks Percolator to run. It holds the status the person was shown, so an approval names exactly
 /// that fingerprint; the daemon refuses it if the repo has changed since.
 struct TrustReviewSheet: View {
-    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let status: ProjectTrustStatus
     let changedWhileReviewing: Bool
     let scene: SceneModel
+    let host: HostScope
     @State private var isApproving = false
     @State private var failure: String?
     @State private var expanded: Set<String> = []
@@ -90,12 +90,12 @@ struct TrustReviewSheet: View {
         failure = nil
         Task {
             do {
-                switch try await app.trust.approve(status) {
+                switch try await host.trust.approve(status) {
                 case .approved:
                     dismiss()
                 case .changedSinceShown:
                     // Show what the repo asks for now, in this same sheet, so nothing is approved unseen.
-                    if app.trust.needsReview(status.projectID), let fresh = app.trust.status(for: status.projectID) {
+                    if host.trust.needsReview(status.projectID), let fresh = host.trust.status(for: status.projectID) {
                         scene.trustReview = SceneModel.TrustReview(status: fresh, changedWhileReviewing: true)
                         isApproving = false
                     } else {

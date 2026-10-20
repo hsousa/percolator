@@ -50,7 +50,7 @@ import PercolatorProtocol
         try await store.setSessionAccount(session.id, accountID: "work")
         try await store.setProjectDefaultAccount(project.id, accountID: nil)
         try await store.createSession(projectID: project.id, name: "n", workspace: nil, accountID: "work")
-        #expect(link.requests == [
+        #expect(link.intents == [
             .accountCreate(AccountCreateParams(label: "Work")),
             .accountRename(AccountRenameParams(accountID: "work", label: "Job")),
             .accountRemove(AccountRemoveParams(accountID: "work", force: true)),

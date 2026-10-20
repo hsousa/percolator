@@ -1,0 +1,151 @@
+import Foundation
+import Observation
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+import SwiftUI
+
+/// Edits a remote host's name, URL and header secrets with the Add Host rules (`HostForm`), then
+/// `HostsStore.updateHost`.
+/// Only what changed is sent: unchanged headers aren't rewritten (no reconnect), an unchanged URL keeps the connector.
+@MainActor @Observable
+final class HostEditModel {
+    enum Message {
+        static let headersUnreadable = String(localized: """
+            This host's saved headers couldn't be read from the Keychain. Add them again to replace them; \
+            otherwise they are left as they are.
+            """)
+    }
+
+    let ref: HostRef
+    var name: String
+    var url: String
+    var headers: [AddHostModel.Header]
+    /// Why the headers start empty although the host has some (nil when they were read).
+    let headersNote: String?
+    private(set) var errorMessage: String?
+    private(set) var isSaving = false
+    /// The saved headers as loaded; nil when they couldn't be read.
+    @ObservationIgnored private let savedHeaders: [String: String]?
+
+    init(connection: HostConnection, registry: HostRegistry) {
+        ref = connection.ref
+        name = connection.name
+        url = connection.remote?.url.absoluteString ?? ""
+        let id = connection.remote?.id ?? ""
+        let loaded = try? registry.headers(for: id)
+        savedHeaders = loaded
+        headers = (loaded ?? [:]).sorted { $0.key < $1.key }.map { AddHostModel.Header(name: $0.key, value: $0.value) }
+        headersNote = loaded == nil ? Message.headersUnreadable : nil
+    }
+
+    /// Validates and saves. Returns whether it saved (the sheet then closes); otherwise `errorMessage` says why.
+    func save(hosts: HostsStore) async -> Bool {
+        guard !isSaving, case .remote(let id) = ref else { return false }
+        let parsed: HostForm.Parsed
+        switch HostForm.validate(name: name, url: url, headers: headers, hosts: hosts, excluding: ref) {
+        case .success(let value): parsed = value
+        case .failure(let invalid):
+            errorMessage = invalid.message
+            return false
+        }
+        // Headers that couldn't be read are only replaced when the person entered some.
+        let newHeaders: [String: String]? = switch savedHeaders {
+        case let saved?: parsed.headers == saved ? nil : parsed.headers
+        case nil: parsed.headers.isEmpty ? nil : parsed.headers
+        }
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            try await hosts.updateHost(id, name: parsed.name, url: parsed.url, headers: newHeaders)
+        } catch {
+            errorMessage = UserMessage.text(for: error)
+            return false
+        }
+        errorMessage = nil
+        return true
+    }
+}
+
+/// Settings > Hosts' Edit…: name, URL and optional headers; errors stay in the sheet.
+struct HostEditSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    /// Built once by the caller (it reads the Keychain), not per body evaluation.
+    @Bindable var model: HostEditModel
+    @State private var showsHeaders: Bool
+
+    init(model: HostEditModel) {
+        self.model = model
+        _showsHeaders = State(initialValue: !model.headers.isEmpty || model.headersNote != nil)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.l) {
+            Text("Edit Host").font(.title2.weight(.semibold))
+            Form {
+                TextField("Name", text: $model.name)
+                    .accessibilityIdentifier("hosts-edit-name")
+                TextField("URL", text: $model.url, prompt: Text(verbatim: "wss://studio.example.com"))
+                    .accessibilityIdentifier("hosts-edit-url")
+                DisclosureGroup("Headers", isExpanded: $showsHeaders) { headerRows }
+                    .accessibilityIdentifier("hosts-edit-headers")
+            }
+            .formStyle(.grouped)
+            .disabled(model.isSaving)
+            if let message = model.errorMessage {
+                Text(message)
+                    .foregroundStyle(.red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("hosts-edit-error")
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("hosts-edit-cancel")
+                Button("Save") { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.isSaving)
+                    .accessibilityIdentifier("hosts-edit-save")
+            }
+        }
+        .padding(Spacing.xl)
+        .frame(width: 460)
+    }
+
+    @ViewBuilder
+    private var headerRows: some View {
+        if let note = model.headersNote {
+            Text(note).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        }
+        ForEach(Array($model.headers.enumerated()), id: \.element.id) { index, $header in
+            HStack {
+                TextField("Name", text: $header.name, prompt: Text(verbatim: "CF-Access-Client-Id"))
+                    .accessibilityIdentifier("hosts-edit-header-name-\(index)")
+                SecureField("Value", text: $header.value)
+                    .accessibilityIdentifier("hosts-edit-header-value-\(index)")
+                Button("Remove", systemImage: "minus.circle") {
+                    model.headers.removeAll { $0.id == header.id }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("hosts-edit-header-remove-\(index)")
+            }
+        }
+        Button("Add Header", systemImage: "plus") { model.headers.append(AddHostModel.Header()) }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("hosts-edit-header-add")
+        Text("For a host behind Cloudflare Access: its service token headers. They are kept in the Keychain.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    private func save() {
+        let hosts = app.hosts
+        Task {
+            if await model.save(hosts: hosts) { dismiss() }
+        }
+    }
+}

@@ -1,0 +1,510 @@
+import CryptoKit
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+
+@Suite(.timeLimit(.minutes(1))) struct RemoteGateTests {
+    private let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "p"), name: "p", path: "/p", isGitRepository: false)
+
+    /// A pending remote client: handshaken and answered with `pairing`.
+    private func pending(_ f: RemoteFixture, key: Curve25519.KeyAgreement.PrivateKey = .init(), name: String? = "iPad", source: String = "10.0.0.1")
+        async throws -> (Peer, SecureTransport, PairingInfo) {
+        let (peer, secure, _) = try await f.remoteClient(key: key, source: source)
+        let response = try await peer.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, transport: "remote", deviceName: name)))
+        guard case .pairing(let info) = response else { throw PeerError.unexpected("\(response)") }
+        return (peer, secure, info)
+    }
+
+    // MARK: Paired devices
+
+    @Test func pairedDeviceSaysHelloAndIsTouched() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let device = try await f.pair(key)
+        #expect(device.lastSeen == nil)
+        let (peer, _, _) = try await f.remoteClient(key: key)
+        // What the client claims about its transport and name is not what the handler sees.
+        try await peer.hello(transport: "local", deviceName: "Spoofed")
+        let hello = try #require(await f.handler.hellos.last)
+        #expect(hello.transport == "remote")
+        #expect(hello.deviceName == nil)
+        #expect(await f.devices.all().first?.lastSeen != nil)
+        #expect(await f.limiter.adoptedCount == 1)
+        #expect(await f.limiter.preAuthCount == 0)
+        // Full authority: an ordinary request reaches the handler.
+        #expect(try await peer.request(.accountList) == .accepted)
+        #expect(await f.handler.methods.contains("account.list"))
+        await f.finish()
+    }
+
+    @Test func localHelloIsStampedLocalWhateverItClaims() async throws {
+        let f = try await RemoteFixture()
+        let (client, served) = LoopbackTransport.pair()
+        f.server.adopt(served)
+        try await Peer(client).hello(transport: "remote", deviceName: "x")
+        let hello = try #require(await f.handler.hellos.last)
+        #expect(hello.transport == "local")
+        #expect(hello.deviceName == nil)
+        await f.finish()
+    }
+
+    @Test func remoteConnectionsNeverSeePairingOrDeviceEvents() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        try await remote.hello()
+        let local = try await f.local()
+        let info = PairingInfo(id: "x", code: "123456", expiresAt: Date(timeIntervalSince1970: 1_800_000_000))
+        await f.store.publishNotice(.pairingRequested(info))
+        await f.store.publishNotice(.pairingResult(PairingResult(id: "x", outcome: .denied)))
+        await f.store.publishNotice(.devicesUpdated([]))
+        await f.store.publishNotice(.projectUpserted(project))
+        #expect(try await remote.event() == .projectUpserted(project))
+        // Local connections get all of them, in order.
+        #expect(try await local.event() == .pairingRequested(info))
+        #expect(try await local.event() == .pairingResult(PairingResult(id: "x", outcome: .denied)))
+        #expect(try await local.event() == .devicesUpdated([]))
+        #expect(try await local.event() == .projectUpserted(project))
+        await f.finish()
+    }
+
+    @Test func remoteCallerCannotApproveOrDeny() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (other, _, info) = try await pending(f, source: "10.0.0.2")
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        try await remote.hello()
+        for request in [Request.pairingApprove(id: info.id), .pairingDeny(id: info.id)] {
+            guard case .failure(let error) = try await remote.request(request) else { Issue.record("expected a refusal"); continue }
+            #expect(error.code == .invalidRequest)
+        }
+        #expect(await f.remote.pairing.pending?.id == info.id)
+        #expect(await f.devices.all().count == 1)
+        // Other remote requests are allowed.
+        guard case .devices(let list) = try await remote.request(.deviceList) else { Issue.record("expected devices"); return }
+        #expect(list.count == 1)
+        _ = other
+        await f.finish()
+    }
+
+    // MARK: Pairing
+
+    @Test func unknownDeviceGetsAPairingCodeMatchingBothEnds() async throws {
+        let f = try await RemoteFixture()
+        let local = try await f.local()
+        let (_, secure, info) = try await pending(f)
+        let hash = try #require(secure.handshakeHash)
+        #expect(info.code == PairingCode.code(handshakeHash: hash))
+        #expect(info.code.count == 6 && info.code.allSatisfy(\.isNumber))
+        #expect(info.deviceName == "iPad")
+        #expect(try await local.event() == .pairingRequested(info))
+        // The handler never saw the pending connection.
+        #expect(await f.handler.hellos.count == 1)
+        await f.finish()
+    }
+
+    @Test func approveSendsTheResultAndTheDeviceSaysHelloAgain() async throws {
+        let f = try await RemoteFixture()
+        let local = try await f.local()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let (remote, _, info) = try await pending(f, key: key)
+        #expect(try await local.event() == .pairingRequested(info))
+
+        #expect(try await local.request(.pairingApprove(id: info.id)) == .pairing(info))
+        #expect(try await remote.event() == .pairingResult(PairingResult(id: info.id, outcome: .approved)))
+        try await remote.hello()
+        #expect(await f.handler.hellos.last?.transport == "remote")
+        #expect(await f.limiter.adoptedCount == 1)
+
+        // Persisted.
+        let reloaded = DeviceStore(file: f.temp.url.appending(path: "remote/devices.json"))
+        await reloaded.load()
+        let device = try #require(await reloaded.device(forKey: key.publicKey.rawRepresentation))
+        #expect(device.name == "iPad")
+        // Local clients hear the result and the new list (their order is not fixed: the result is a queued notice).
+        var events = [try await local.event(), try await local.event()]
+        events.sort { $0.name < $1.name }
+        guard case .devicesUpdated(let list) = events[0] else { Issue.record("expected devices, got \(events)"); return }
+        #expect(list.map(\.id) == [device.id])
+        #expect(events[1] == .pairingResult(PairingResult(id: info.id, outcome: .approved)))
+        await f.finish()
+    }
+
+    @Test func denyClosesThePendingConnection() async throws {
+        let f = try await RemoteFixture()
+        let local = try await f.local()
+        let (remote, _, info) = try await pending(f)
+        #expect(try await local.event() == .pairingRequested(info))
+        #expect(try await local.request(.pairingDeny(id: info.id)) == .pairing(info))
+        #expect(try await remote.event() == .pairingResult(PairingResult(id: info.id, outcome: .denied)))
+        #expect(await remote.closes())
+        #expect(await f.devices.all().isEmpty)
+        #expect(await pollUntil { f.server.connectionCount == 1 })
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        #expect(await f.handler.ended.count == 0)
+        await f.finish()
+    }
+
+    @Test func timeoutClosesThePendingConnectionAndLocalSeesItExpire() async throws {
+        let f = try await RemoteFixture()
+        let local = try await f.local()
+        let (remote, _, info) = try await pending(f)
+        #expect(try await local.event() == .pairingRequested(info))
+        await f.clock.waitForSleepers()
+        f.clock.advance(by: .seconds(120))
+        #expect(try await remote.event() == .pairingResult(PairingResult(id: info.id, outcome: .expired)))
+        #expect(await remote.closes())
+        #expect(try await local.event() == .pairingResult(PairingResult(id: info.id, outcome: .expired)))
+        #expect(await f.remote.pairing.pending == nil)
+        await f.finish()
+    }
+
+    @Test func pendingConnectionGetsNotPairedAndNoEvents() async throws {
+        let f = try await RemoteFixture()
+        let (remote, _, info) = try await pending(f)
+        let agent = AgentID(host: HostID(rawValue: "t"), local: "a")
+        for request in [Request.accountList, .agentSubscribe(AgentTarget(agentID: agent)), .deviceList, .pairingApprove(id: info.id)] {
+            guard case .failure(let error) = try await remote.requestBeforeAnyEvent(request) else { Issue.record("expected notPaired for \(request.method)"); continue }
+            #expect(error.code == .notPaired)
+        }
+        // Terminal input is ignored.
+        try await remote.transport.send(TerminalData(streamID: 1, offset: 0, bytes: Data("x".utf8)).frame())
+        await f.store.publishNotice(.projectUpserted(project))
+        await f.store.publishNotice(.pairingResult(PairingResult(id: "other", outcome: .denied)))
+        // The next thing to arrive is this answer, not an event.
+        guard case .failure(let error) = try await remote.requestBeforeAnyEvent(.accountList) else { Issue.record("expected notPaired"); return }
+        #expect(error.code == .notPaired)
+        // A second hello is answered with the same pairing.
+        #expect(try await remote.requestBeforeAnyEvent(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios))) == .pairing(info))
+        #expect(await f.handler.methods.isEmpty)
+        #expect(await f.remote.pairing.pending?.id == info.id)
+        await f.finish()
+    }
+
+    @Test func pendingHelloWithTheWrongVersionIsRefusedWithoutPairing() async throws {
+        let f = try await RemoteFixture()
+        let (remote, _, _) = try await f.remoteClient()
+        guard case .failure(let error) = try await remote.request(.hello(Hello(protocolVersion: 999, clientKind: .ios))) else {
+            Issue.record("expected versionMismatch")
+            return
+        }
+        #expect(error.code == .versionMismatch)
+        #expect(await f.remote.pairing.pending == nil)
+        await f.finish()
+    }
+
+    @Test func secondUnknownDeviceWhileOneIsPendingIsBusyAndClosed() async throws {
+        let f = try await RemoteFixture()
+        let (_, _, info) = try await pending(f)
+        let (second, _, _) = try await f.remoteClient(source: "10.0.0.2")
+        guard case .failure(let error) = try await second.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios))) else {
+            Issue.record("expected pairingBusy")
+            return
+        }
+        #expect(error.code == .pairingBusy)
+        #expect(await second.closes())
+        #expect(await f.remote.pairing.pending?.id == info.id)
+        await f.finish()
+    }
+
+    @Test func droppingThePendingConnectionDropsTheRequest() async throws {
+        let f = try await RemoteFixture()
+        let local = try await f.local()
+        let (_, secure, info) = try await pending(f)
+        #expect(try await local.event() == .pairingRequested(info))
+        secure.cancel()
+        #expect(try await local.event() == .pairingResult(PairingResult(id: info.id, outcome: .expired)))
+        #expect(await f.remote.pairing.pending == nil)
+        #expect(await pollUntil { f.server.connectionCount == 1 })
+        #expect(await f.handler.ended.isEmpty)
+        await f.finish()
+    }
+
+    /// An unpaired peer doesn't get the full frame limit: one frame over `maxPendingFrameSize` closes it.
+    @Test func oversizedFrameFromAnUnknownDeviceClosesIt() async throws {
+        let f = try await RemoteFixture()
+        let local = try await f.local()
+        let (remote, _, info) = try await pending(f)
+        #expect(try await local.event() == .pairingRequested(info))
+        #expect(await f.limiter.preAuthCount == 1)
+        try await remote.transport.send(Frame(kind: .data, payload: Data(count: DaemonServer.maxPendingFrameSize + 1)))
+        #expect(await remote.closes())
+        #expect(try await local.event() == .pairingResult(PairingResult(id: info.id, outcome: .expired)))
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        #expect(await f.remote.pairing.pending == nil)
+        await f.finish()
+    }
+
+    /// A frame at the limit is still read (and ignored like any data frame while pending).
+    @Test func frameAtThePendingLimitKeepsTheConnection() async throws {
+        let f = try await RemoteFixture()
+        let (remote, _, info) = try await pending(f)
+        try await remote.transport.send(Frame(kind: .data, payload: Data(count: DaemonServer.maxPendingFrameSize)))
+        #expect(try await remote.requestBeforeAnyEvent(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios))) == .pairing(info))
+        await f.finish()
+    }
+
+    // MARK: Revocation
+
+    @Test func revokeClosesTheLiveConnectionAndReconnectingIsPendingAgain() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let device = try await f.pair(key)
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        try await remote.hello()
+        let local = try await f.local()
+        #expect(f.server.connectionCount == 2)
+
+        #expect(try await local.request(.deviceRevoke(id: device.id)) == .accepted)
+        #expect(await remote.closes())
+        #expect(await pollUntil { f.server.connectionCount == 1 })
+        #expect(try await local.event() == .devicesUpdated([]))
+        #expect(await pollUntil { await f.limiter.adoptedCount == 0 })
+
+        let (_, _, info) = try await pending(f, key: key)
+        #expect(info.code.count == 6)
+        await f.finish()
+    }
+
+    @Test func revokeWhileTheConnectionIsBeingAdmittedClosesItWithoutAWelcome() async throws {
+        // Revoked after the paired-device lookup but before the device is recorded on the connection: revocation's
+        // disconnect finds nothing to close, so only the re-check after recording can stop it.
+        let f = try await RemoteFixture(beforeAdmission: { remote, deviceID in
+            #expect(await remote.handle(.deviceRevoke(id: deviceID)) == .accepted)
+        })
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        try await remote.send(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios)))
+        #expect(await remote.closes())
+        #expect(await f.handler.hellos.isEmpty)
+        #expect(await f.devices.all().isEmpty)
+        #expect(await pollUntil { f.server.connectionCount == 0 })
+        #expect(await pollUntil { await f.limiter.adoptedCount == 0 })
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        await f.finish()
+    }
+
+    // MARK: Hello deadlines
+
+    @Test func silentUnknownDeviceIsClosedAtTheHelloDeadline() async throws {
+        let f = try await RemoteFixture()
+        let (remote, _, _) = try await f.remoteClient()
+        #expect(await pollUntil { await f.limiter.preAuthCount == 1 })
+        await f.clock.waitForSleepers()
+        f.clock.advance(by: .seconds(15))
+        #expect(await remote.closes())
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        #expect(await pollUntil { f.server.connectionCount == 0 })
+        #expect(await f.remote.pairing.pending == nil)
+        await f.finish()
+    }
+
+    @Test func unknownDeviceSendingOnlyOtherRequestsIsClosedAtTheHelloDeadline() async throws {
+        let f = try await RemoteFixture()
+        let (remote, _, _) = try await f.remoteClient()
+        await f.clock.waitForSleepers()
+        f.clock.advance(by: .seconds(14))
+        // Still open just before the deadline; non-hello requests don't extend it.
+        for _ in 0..<3 {
+            guard case .failure(let error) = try await remote.request(.accountList) else { Issue.record("expected notPaired"); return }
+            #expect(error.code == .notPaired)
+        }
+        f.clock.advance(by: .seconds(1))
+        #expect(await remote.closes())
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        #expect(await f.handler.methods.isEmpty)
+        await f.finish()
+    }
+
+    @Test func approvedDeviceThatNeverSaysHelloAgainIsClosedAfterTheGrace() async throws {
+        let f = try await RemoteFixture()
+        let local = try await f.local()
+        let (remote, _, info) = try await pending(f)
+        #expect(try await local.event() == .pairingRequested(info))
+        #expect(try await local.request(.pairingApprove(id: info.id)) == .pairing(info))
+        #expect(try await remote.event() == .pairingResult(PairingResult(id: info.id, outcome: .approved)))
+        // The pairing timeout was cancelled with the approval: the only sleeper is the grace.
+        await f.clock.waitForSleepers()
+        #expect(f.clock.sleeperCount == 1)
+        f.clock.advance(by: .seconds(15))
+        #expect(await remote.closes())
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        #expect(await f.limiter.adoptedCount == 0)
+        #expect(await f.handler.hellos.count == 1)   // the local client's
+        await f.finish()
+    }
+
+    @Test func pendingPairingIsBoundByThePairingTimeoutNotTheHelloDeadline() async throws {
+        let f = try await RemoteFixture()
+        let (remote, _, info) = try await pending(f)
+        await f.clock.waitForSleepers()
+        // Only the pairing timeout is running: the hello deadline was lifted.
+        #expect(f.clock.sleeperCount == 1)
+        f.clock.advance(by: .seconds(15))
+        #expect(await f.remote.pairing.pending?.id == info.id)
+        guard case .failure(let error) = try await remote.requestBeforeAnyEvent(.accountList) else { Issue.record("expected notPaired"); return }
+        #expect(error.code == .notPaired)
+        await f.finish()
+    }
+
+    @Test func silentPairedDeviceIsClosedAtTheHelloDeadline() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        #expect(await pollUntil { await f.limiter.adoptedCount == 1 })
+        await f.clock.waitForSleepers()
+        f.clock.advance(by: .seconds(15))
+        #expect(await remote.closes())
+        #expect(await pollUntil { await f.limiter.adoptedCount == 0 })
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        #expect(await f.handler.hellos.isEmpty)
+        await f.finish()
+    }
+
+    @Test func welcomedPairedDeviceOutlivesTheHelloDeadline() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        try await remote.hello()
+        f.clock.advance(by: .seconds(60))
+        #expect(try await remote.request(.accountList) == .accepted)
+        #expect(f.clock.sleeperCount == 0)
+        await f.finish()
+    }
+
+    @Test func silentConnectionsNoLongerLockOutAPairedDeviceAfterTheDeadline() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        var silent: [Peer] = []
+        for index in 0..<16 {
+            let (peer, _, _) = try await f.remoteClient(source: "10.0.1.\(index)")
+            silent.append(peer)
+        }
+        #expect(await pollUntil { await f.limiter.preAuthCount == 16 })
+        // Locked out while they hold every pre-auth slot.
+        let (client, served) = LoopbackTransport.pair()
+        f.server.adopt(served, kind: .remote(source: "10.0.0.1"))
+        #expect(await Peer(client).closes())
+        #expect(served.startCount == 0)
+
+        await f.clock.waitForSleepers(16)
+        f.clock.advance(by: .seconds(15))
+        for peer in silent { #expect(await peer.closes()) }
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        let (remote, _, _) = try await f.remoteClient(key: key, source: "10.0.0.2")
+        try await remote.hello()
+        #expect(await f.limiter.adoptedCount == 1)
+        await f.finish()
+    }
+
+    // MARK: Gate failures and limits
+
+    @Test func handshakeFailureNeverReachesTheHandler() async throws {
+        let f = try await RemoteFixture()
+        let (client, served) = LoopbackTransport.pair()
+        f.server.adopt(served, kind: .remote(source: "10.0.0.1"))
+        // A control frame where the first handshake message belongs.
+        try await client.send(Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios))).frame())
+        #expect(await Peer(client).closes())
+        #expect(await pollUntil { f.server.connectionCount == 0 })
+        #expect(await f.limiter.preAuthCount == 0)
+        #expect(await f.handler.methods.isEmpty)
+        #expect(await f.handler.ended.isEmpty)
+        await f.finish()
+    }
+
+    @Test func handshakeTimeoutClosesAndReleasesTheSlot() async throws {
+        let f = try await RemoteFixture(handshakeTimeout: .milliseconds(100))
+        let (client, served) = LoopbackTransport.pair()
+        f.server.adopt(served, kind: .remote(source: "10.0.0.1"))
+        #expect(await Peer(client).closes())
+        #expect(await pollUntil { f.server.connectionCount == 0 })
+        #expect(await f.limiter.preAuthCount == 0)
+        #expect(await f.handler.ended.isEmpty)
+        await f.finish()
+    }
+
+    @Test func remoteConnectionWithoutAHostKeyIsRefused() async throws {
+        let f = try await RemoteFixture(enabled: false)
+        let (client, served) = LoopbackTransport.pair()
+        f.server.adopt(served, kind: .remote(source: "10.0.0.1"))
+        #expect(await Peer(client).closes())
+        #expect(served.startCount == 0)
+        #expect(await f.limiter.preAuthCount == 0)
+        await f.finish()
+    }
+
+    @Test func theSeventeenthUnauthenticatedConnectionIsRefused() async throws {
+        let f = try await RemoteFixture()
+        var held: [LoopbackTransport] = []
+        for index in 0..<16 {
+            let (client, served) = LoopbackTransport.pair()
+            f.server.adopt(served, kind: .remote(source: "10.0.1.\(index)"))
+            held.append(client)
+        }
+        #expect(await pollUntil { await f.limiter.preAuthCount == 16 })
+        let (client, served) = LoopbackTransport.pair()
+        f.server.adopt(served, kind: .remote(source: "10.0.2.1"))
+        #expect(await Peer(client).closes())
+        #expect(served.startCount == 0)
+        #expect(await f.limiter.preAuthCount == 16)
+        // Local connections are not limited.
+        _ = try await f.local()
+        _ = held
+        await f.finish()
+        #expect(await f.limiter.preAuthCount == 0)
+    }
+
+    @Test func handshakesPerSourceAreRateLimited() async throws {
+        let f = try await RemoteFixture()
+        var held: [LoopbackTransport] = []
+        for _ in 0..<10 {
+            let (client, served) = LoopbackTransport.pair()
+            f.server.adopt(served, kind: .remote(source: "10.0.0.9"))
+            held.append(client)
+        }
+        #expect(await pollUntil { await f.limiter.preAuthCount == 10 })
+        let (client, served) = LoopbackTransport.pair()
+        f.server.adopt(served, kind: .remote(source: "10.0.0.9"))
+        #expect(await Peer(client).closes())
+        #expect(served.startCount == 0)
+        // Another source still gets in.
+        let (other, _, _) = try await f.remoteClient(source: "10.0.0.10")
+        _ = other
+        _ = held
+        await f.finish()
+    }
+
+    @Test func pairedDevicePastTheAdoptedCapIsClosed() async throws {
+        let f = try await RemoteFixture(limiter: ConnectionLimiter(maxAdopted: 1))
+        let first = Curve25519.KeyAgreement.PrivateKey(), second = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(first, name: "A")
+        try await f.pair(second, name: "B")
+        let (one, _, _) = try await f.remoteClient(key: first)
+        try await one.hello()
+        let (two, _, _) = try await f.remoteClient(key: second, source: "10.0.0.2")
+        #expect(await two.closes())
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        #expect(await f.limiter.adoptedCount == 1)
+        #expect(await f.handler.hellos.count == 1)
+        await f.finish()
+    }
+
+    @Test func stopWithAPendingPairingLeavesNothingRunning() async throws {
+        let f = try await RemoteFixture()
+        let (remote, _, _) = try await pending(f)
+        await f.server.stop()
+        #expect(f.server.connectionCount == 0)
+        #expect(await remote.closes())
+        #expect(await f.remote.pairing.pending == nil)
+        #expect(await f.limiter.preAuthCount == 0)
+        await f.finish()
+    }
+}

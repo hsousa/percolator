@@ -37,6 +37,11 @@ public enum Request: Sendable, Equatable {
     case accountLoginCancel(AccountTarget)
     case sessionSetAccount(SetAccountParams)
     case projectSetDefaultAccount(SetProjectAccountParams)
+    case pairingApprove(id: String)
+    case pairingDeny(id: String)
+    case deviceList
+    case deviceRevoke(id: String)
+    case remoteStatus
 
     public var method: String {
         switch self {
@@ -76,6 +81,11 @@ public enum Request: Sendable, Equatable {
         case .accountLoginCancel: "account.loginCancel"
         case .sessionSetAccount: "session.setAccount"
         case .projectSetDefaultAccount: "project.setDefaultAccount"
+        case .pairingApprove: "pairing.approve"
+        case .pairingDeny: "pairing.deny"
+        case .deviceList: "device.list"
+        case .deviceRevoke: "device.revoke"
+        case .remoteStatus: "remote.status"
         }
     }
 
@@ -117,6 +127,8 @@ public enum Request: Sendable, Equatable {
         case .accountLoginCancel(let params): try container.encode(params, forKey: key)
         case .sessionSetAccount(let params): try container.encode(params, forKey: key)
         case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
+        case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id): try container.encode(id, forKey: key)
+        case .deviceList, .remoteStatus: break
         }
     }
 
@@ -158,6 +170,11 @@ public enum Request: Sendable, Equatable {
         case "account.loginCancel": .accountLoginCancel(try container.decode(AccountTarget.self, forKey: key))
         case "session.setAccount": .sessionSetAccount(try container.decode(SetAccountParams.self, forKey: key))
         case "project.setDefaultAccount": .projectSetDefaultAccount(try container.decode(SetProjectAccountParams.self, forKey: key))
+        case "pairing.approve": .pairingApprove(id: try container.decode(String.self, forKey: key))
+        case "pairing.deny": .pairingDeny(id: try container.decode(String.self, forKey: key))
+        case "device.list": .deviceList
+        case "device.revoke": .deviceRevoke(id: try container.decode(String.self, forKey: key))
+        case "remote.status": .remoteStatus
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
         }
     }
@@ -180,6 +197,10 @@ public enum Response: Sendable, Equatable {
     case account(Account)
     /// `account.login`'s answer: Claude's sign-in link (http or https), for the client to open.
     case accountLoginURL(String)
+    /// `pairing.approve`/`pairing.deny` echo the pairing request.
+    case pairing(PairingInfo)
+    case devices([Device])
+    case remoteStatus(RemoteStatus)
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -225,6 +246,15 @@ public enum Response: Sendable, Equatable {
         case .accountLoginURL(let value):
             try container.encode("accountLoginURL", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .pairing(let value):
+            try container.encode("pairing", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .devices(let value):
+            try container.encode("devices", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .remoteStatus(let value):
+            try container.encode("remoteStatus", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -246,6 +276,9 @@ public enum Response: Sendable, Equatable {
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))
+        case "pairing": .pairing(try container.decode(PairingInfo.self, forKey: key))
+        case "devices": .devices(try container.decode([Device].self, forKey: key))
+        case "remoteStatus": .remoteStatus(try container.decode(RemoteStatus.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }
     }
@@ -260,6 +293,12 @@ public enum Event: Sendable, Equatable {
     case accountLoginNeedsCode(AccountTarget)
     /// A browser sign-in that handed out its link ended (see `AccountLoginResult`). Carries no state.
     case accountLoginResult(AccountLoginResult)
+    /// A new device asked to pair (shown to the person on the Mac). Carries no state.
+    case pairingRequested(PairingInfo)
+    /// A pairing ended. Carries no state.
+    case pairingResult(PairingResult)
+    /// The full paired-device list, sent whenever it changes.
+    case devicesUpdated([Device])
 
     public var name: String {
         switch self {
@@ -268,6 +307,9 @@ public enum Event: Sendable, Equatable {
         case .accountsUpdated: "accounts"
         case .accountLoginNeedsCode: "account.loginNeedsCode"
         case .accountLoginResult: "account.loginResult"
+        case .pairingRequested: "pairing.requested"
+        case .pairingResult: "pairing.result"
+        case .devicesUpdated: "devices"
         }
     }
 
@@ -278,6 +320,9 @@ public enum Event: Sendable, Equatable {
         case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
         case .accountLoginNeedsCode(let target): try container.encode(target, forKey: key)
         case .accountLoginResult(let result): try container.encode(result, forKey: key)
+        case .pairingRequested(let info): try container.encode(info, forKey: key)
+        case .pairingResult(let result): try container.encode(result, forKey: key)
+        case .devicesUpdated(let devices): try container.encode(devices, forKey: key)
         }
     }
 
@@ -288,6 +333,9 @@ public enum Event: Sendable, Equatable {
         case "accounts": .accountsUpdated(try container.decode([Account].self, forKey: key))
         case "account.loginNeedsCode": .accountLoginNeedsCode(try container.decode(AccountTarget.self, forKey: key))
         case "account.loginResult": .accountLoginResult(try container.decode(AccountLoginResult.self, forKey: key))
+        case "pairing.requested": .pairingRequested(try container.decode(PairingInfo.self, forKey: key))
+        case "pairing.result": .pairingResult(try container.decode(PairingResult.self, forKey: key))
+        case "devices": .devicesUpdated(try container.decode([Device].self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

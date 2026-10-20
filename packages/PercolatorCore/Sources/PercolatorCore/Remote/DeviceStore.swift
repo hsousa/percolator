@@ -1,0 +1,132 @@
+import Foundation
+import OSLog
+import PercolatorProtocol
+
+/// The devices paired with this Mac (`<home>/remote/devices.json`, 0600).
+actor DeviceStore {
+    private static let schemaVersion = 1
+    private static let touchInterval: TimeInterval = 60
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "devices")
+
+    private struct File: Codable {
+        var version: Int
+        var devices: [Device]
+
+        init(version: Int, devices: [Device]) {
+            self.version = version
+            self.devices = devices
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            version = try container.decode(Int.self, forKey: .version)
+            devices = try container.decodeIfPresent([Device].self, forKey: .devices) ?? []
+        }
+    }
+
+    private let file: URL
+    private let now: @Sendable () -> Date
+    private var devices: [Device] = []
+    private var lastSaved: [String: Date] = [:]
+    /// Bumped by every change to `devices`.
+    private(set) var revision = 0
+
+    init(file: URL, now: @Sendable @escaping () -> Date = Date.init) {
+        self.file = file
+        self.now = now
+    }
+
+    /// Missing file is empty; an unreadable one, or one written by a newer version, also loads empty (logged) and is left
+    /// untouched until a later change is saved.
+    func load() {
+        devices = []
+        lastSaved = [:]
+        revision += 1
+        guard let data = try? Data(contentsOf: file) else { return }
+        do {
+            let decoded = try PercolatorJSON.decoder().decode(File.self, from: data)
+            guard decoded.version <= Self.schemaVersion else {
+                Self.logger.error("devices.json is version \(decoded.version), newer than \(Self.schemaVersion); ignoring it")
+                return
+            }
+            var seenIDs = Set<String>()
+            var seenKeys = Set<String>()
+            // First wins: a later entry with a repeated id or public key is dropped.
+            devices = decoded.devices.filter {
+                PercolatorPaths.isSafeFileName($0.id) && !seenIDs.contains($0.id) && !seenKeys.contains($0.publicKey)
+                    && seenIDs.insert($0.id).inserted && seenKeys.insert($0.publicKey).inserted
+            }
+        } catch {
+            Self.logger.error("devices.json is unreadable: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    func all() -> [Device] { devices }
+
+    /// The list with the revision it was read at, read in one actor turn (for `StateStore.setDevices`).
+    func listing() -> (devices: [Device], revision: Int) { (devices, revision) }
+
+    func device(forKey raw: Data) -> Device? {
+        let encoded = raw.base64EncodedString()
+        return devices.first { $0.publicKey == encoded }
+    }
+
+    func add(name: String, key: Data) throws -> Device {
+        let encoded = key.base64EncodedString()
+        guard key.count == 32 else { throw ProtocolError(code: .invalidRequest, message: "A device key is 32 bytes.") }
+        guard !devices.contains(where: { $0.publicKey == encoded }) else {
+            throw ProtocolError(code: .invalidRequest, message: "This device is already paired.")
+        }
+        var id: String
+        repeat {
+            id = "d-" + (0..<4).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+        } while devices.contains(where: { $0.id == id })
+        let device = Device(id: id, name: DeviceName.sanitized(name), publicKey: encoded, addedAt: Self.wholeSeconds(now()))
+        devices.append(device)
+        do { try save() } catch {
+            devices.removeAll { $0.id == id }
+            throw error
+        }
+        revision += 1
+        return device
+    }
+
+    func remove(id: String) throws -> Device? {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = devices.remove(at: index)
+        do { try save() } catch {
+            devices.insert(removed, at: index)
+            throw error
+        }
+        lastSaved[id] = nil
+        revision += 1
+        return removed
+    }
+
+    /// Records `lastSeen` in memory; written to disk at most once a minute per device (best effort: a failed save is
+    /// logged and leaves the new `lastSeen` in memory, there is no rollback).
+    func touch(id: String, at date: Date) {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
+        devices[index].lastSeen = Self.wholeSeconds(date)
+        revision += 1
+        if let last = lastSaved[id], date.timeIntervalSince(last) < Self.touchInterval { return }
+        do {
+            try save()
+            lastSaved[id] = date
+        } catch {
+            Self.logger.error("devices.json not saved: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Dates are stored to the second, so what is in memory is what a reload returns.
+    private static func wholeSeconds(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+    }
+
+    private func save() throws {
+        let directory = file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let data = try PercolatorJSON.encoder().encode(File(version: Self.schemaVersion, devices: devices))
+        try PrivateFile.write(data, to: file)
+    }
+}

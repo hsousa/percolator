@@ -41,6 +41,12 @@ struct PercolatorDaemonMain {
             fail(error)
         }
         FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))
+        let remote = await daemon.remoteStatus
+        if remote.enabled {
+            let listening = remote.listening.isEmpty ? "nothing" : remote.listening.joined(separator: ", ")
+            let failure = remote.failure.map { " (\($0))" } ?? ""
+            FileHandle.standardError.write(Data("percolatord remote access: listening on \(listening)\(failure)\n".utf8))
+        }
 
         while true {
             try await Task.sleep(for: .seconds(3600))

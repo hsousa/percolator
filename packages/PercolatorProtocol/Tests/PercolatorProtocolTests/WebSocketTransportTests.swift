@@ -37,31 +37,6 @@ private final class RawListener: @unchecked Sendable {
     func stop() { listener.cancel() }
 }
 
-/// Waits for a raw `NWConnection` to become ready.
-private func startAndWait(_ connection: NWConnection) async throws {
-    try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-        let once = ResumeOnce()
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready: if once.claim() { done.resume() }
-            case .failed(let error), .waiting(let error): if once.claim() { done.resume(throwing: error) }
-            case .cancelled: if once.claim() { done.resume(throwing: CancellationError()) }
-            default: break
-            }
-        }
-        connection.start(queue: DispatchQueue(label: "test.raw-connection"))
-    }
-}
-
-private func sendRaw(_ connection: NWConnection, _ data: Data, opcode: NWProtocolWebSocket.Opcode) async throws {
-    let context = NWConnection.ContentContext(identifier: "raw", metadata: [NWProtocolWebSocket.Metadata(opcode: opcode)])
-    try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-        connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { error in
-            if let error { done.resume(throwing: error) } else { done.resume() }
-        })
-    }
-}
-
 /// A listener-side transport and a dialed client transport, connected over loopback.
 private func pair() async throws -> (client: WebSocketTransport, server: WebSocketTransport, listener: WebSocketListener) {
     let listener = WebSocketListener(host: "127.0.0.1", port: 0)
@@ -70,25 +45,9 @@ private func pair() async throws -> (client: WebSocketTransport, server: WebSock
     var accepted = listener.accepted.makeAsyncIterator()
     let server = try #require(await accepted.next())
     try await server.start()
+    // No Noise on top here: lift the pre-handshake message limit as a completed handshake would.
+    server.handshakeCompleted()
     return (try await client, server, listener)
-}
-
-private func collect(_ transport: WebSocketTransport, count: Int) async throws -> [Frame] {
-    var out: [Frame] = []
-    var iterator = transport.frames.makeAsyncIterator()
-    while out.count < count, let frame = try await iterator.next() { out.append(frame) }
-    return out
-}
-
-/// Runs `operation` and reports whether it finished within `seconds` (a bounded wait instead of a fixed sleep).
-private func finishes(within seconds: Double = 10, _ operation: @escaping @Sendable () async -> Void) async -> Bool {
-    await withTaskGroup(of: Bool.self) { group in
-        group.addTask { await operation(); return true }
-        group.addTask { try? await Task.sleep(for: .seconds(seconds)); return false }
-        let first = await group.next() ?? false
-        group.cancelAll()
-        return first
-    }
 }
 
 /// Dials until a dial is refused. A parallel test may re-bind the freed ephemeral port; such a dial connects,
@@ -104,22 +63,6 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         }
     }
     return false
-}
-
-/// Dials plain TCP (no WebSocket) and waits until connected.
-private func dialTCP(port: UInt16) async throws -> NWConnection {
-    let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
-    try await startAndWait(connection)
-    return connection
-}
-
-/// Completes when the peer closed (or reset) the connection.
-private func awaitClosed(_ connection: NWConnection) async {
-    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
-            if isComplete || error != nil { done.resume() }
-        }
-    }
 }
 
 @Suite struct WebSocketTransportTests {
@@ -156,25 +99,18 @@ private func awaitClosed(_ connection: NWConnection) async {
     }
 
     /// Dials the listener with a raw connection and returns it with the accepted, started transport.
-    private func rawPair() async throws -> (raw: NWConnection, server: WebSocketTransport, listener: WebSocketListener) {
+    /// `gated` keeps the pre-handshake message limit (no handshake on top ever completes).
+    private func rawPair(gated: Bool = false, headers: [String: String] = [:]) async throws -> (raw: NWConnection, server: WebSocketTransport, listener: WebSocketListener) {
         let listener = WebSocketListener(host: "127.0.0.1", port: 0)
         let port = try await listener.start()
-        let raw = NWConnection(to: .url(URL(string: "ws://127.0.0.1:\(port)")!), using: WebSocketTransport.parameters(tls: false, headers: [:]))
+        let raw = NWConnection(to: .url(URL(string: "ws://127.0.0.1:\(port)")!), using: WebSocketTransport.parameters(tls: false, headers: headers))
         async let ready: Void = startAndWait(raw)
         var accepted = listener.accepted.makeAsyncIterator()
         let server = try #require(await accepted.next())
         try await server.start()
+        if !gated { server.handshakeCompleted() }
         try await ready
         return (raw, server, listener)
-    }
-
-    private func finalError(of transport: WebSocketTransport) async -> (any Error)? {
-        do {
-            for try await _ in transport.frames {}
-            return nil
-        } catch {
-            return error
-        }
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -305,25 +241,27 @@ private func awaitClosed(_ connection: NWConnection) async {
         let port = try await listener.start()
         defer { listener.stop() }
         let extra = 6
-        let rawCount = WebSocketListener.acceptBacklog + extra - 1
-        var raws: [NWConnection] = []
-        defer { raws.forEach { $0.cancel() } }
-        for _ in 0..<rawCount { raws.append(try await dialTCP(port: port)) }
-        async let newest = WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
+        var clients: [WebSocketTransport] = []
+        defer { clients.forEach { $0.cancel() } }
+        // Only upgraded connections are queued: dial real WebSocket clients, one at a time so the queue order
+        // is dial order.
+        for _ in 0..<(WebSocketListener.acceptBacklog + extra) {
+            clients.append(try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!))
+        }
 
         // The `extra` oldest connections are evicted and cancelled: their peers see the close.
-        for evicted in raws.prefix(extra) {
-            #expect(await finishes { await awaitClosed(evicted) })
+        for evicted in clients.prefix(extra) {
+            #expect(await finishes { _ = await finalError(of: evicted) })
         }
 
         var accepted = listener.accepted.makeAsyncIterator()
         var last: WebSocketTransport?
         for _ in 0..<WebSocketListener.acceptBacklog { last = await accepted.next() }
         let server = try #require(last)
-        try await server.start() // the newest dial is the last queued one and is served
-        let client = try await newest
-        defer { client.cancel(); server.cancel() }
-        try await client.send(Frame(kind: .data, payload: Data([1])))
+        defer { server.cancel() }
+        server.handshakeCompleted()
+        let newest = try #require(clients.last)
+        try await newest.send(Frame(kind: .data, payload: Data([1])))
         #expect(try await collect(server, count: 1) == [Frame(kind: .data, payload: Data([1]))])
     }
 
@@ -399,6 +337,56 @@ private func awaitClosed(_ connection: NWConnection) async {
             do { try await server.start(); try await Task.sleep(for: .milliseconds(10)) } catch { threw = true }
         }
         #expect(threw)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func firstMessageOverTheHandshakeLimitClosesTheConnection() async throws {
+        let (raw, server, listener) = try await rawPair(gated: true)
+        defer { raw.cancel(); server.cancel(); listener.stop() }
+        try? await sendRaw(raw, Data(count: 4096), opcode: .binary)
+        let error = await finalError(of: server)
+        guard case .handshakeMessageTooLarge(let read)? = error as? WebSocketTransportError else {
+            Issue.record("expected handshakeMessageTooLarge, got \(String(describing: error))"); return
+        }
+        // Read in chunks: the transport stops one byte past the limit instead of buffering the whole message.
+        #expect(read == WebSocketTransport.maxHandshakeMessageSize + 1)
+        #expect(await finishes { await awaitClosed(raw) })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aMessageAtTheHandshakeLimitPasses() async throws {
+        let (raw, server, listener) = try await rawPair(gated: true)
+        defer { raw.cancel(); server.cancel(); listener.stop() }
+        let payload = Data(repeating: 7, count: SecureTransport.maxHandshakeMessageLength)
+        try await sendRaw(raw, Data([FrameKind.data.rawValue]) + payload, opcode: .binary)
+        try await sendRaw(raw, Data(), opcode: .ping)
+        try await sendRaw(raw, Data([FrameKind.data.rawValue, 1]), opcode: .binary)
+        #expect(try await collect(server, count: 2) == [Frame(kind: .data, payload: payload), Frame(kind: .data, payload: Data([1]))])
+    }
+
+    /// After the messages the handshake reads, nothing more is received until it completes (then without the limit),
+    /// so a frame sent right after the handshake is never judged by the pre-handshake limit.
+    @Test(.timeLimit(.minutes(1)))
+    func receivingPausesAfterTheHandshakeMessagesUntilItCompletes() async throws {
+        let (raw, server, listener) = try await rawPair(gated: true)
+        defer { raw.cancel(); server.cancel(); listener.stop() }
+        server.beginHandshake(receiving: 1)
+        let big = Frame(kind: .data, payload: Data(repeating: 0xCD, count: 1 << 20))
+        try await sendRaw(raw, Data([FrameKind.data.rawValue, 1]), opcode: .binary)
+        try await sendRaw(raw, try FrameCodec.encodeBody(big), opcode: .binary)
+        var iterator = server.frames.makeAsyncIterator()
+        #expect(try await iterator.next() == Frame(kind: .data, payload: Data([1])))
+        try await Task.sleep(for: .milliseconds(300))
+        server.handshakeCompleted()
+        #expect(try await iterator.next() == big)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func acceptedTransportsKnowTheirPeerAddress() async throws {
+        let (client, server, listener) = try await pair()
+        defer { client.cancel(); server.cancel(); listener.stop() }
+        #expect(server.remoteAddress == "127.0.0.1")
+        #expect(client.remoteAddress == nil)
     }
 
     @Test(.timeLimit(.minutes(1)))

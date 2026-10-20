@@ -535,3 +535,59 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
         #expect(link.serverBase.sent.isEmpty)
     }
 }
+
+/// Noise over a real loopback `WebSocketListener`: the accepted side caps cleartext messages until the
+/// handshake completes, then carries full-size frames.
+@Suite(.timeLimit(.minutes(1))) struct SecureTransportOverWebSocketTests {
+    private struct Rig {
+        let listener: WebSocketListener
+        let client: SecureTransport
+        let server: SecureTransport
+
+        func cancel() { client.cancel(); server.cancel(); listener.stop() }
+    }
+
+    private func rig() async throws -> Rig {
+        let listener = WebSocketListener(host: "127.0.0.1", port: 0)
+        let port = try await listener.start()
+        async let dialed = WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
+        var accepted = listener.accepted.makeAsyncIterator()
+        let base = try #require(await accepted.next())
+        let server = SecureTransport(base: base, role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        let client = SecureTransport(base: try await dialed, role: .initiator, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        return Rig(listener: listener, client: client, server: server)
+    }
+
+    @Test func oneMiBFramesPassBothWaysAfterTheHandshake() async throws {
+        let rig = try await rig()
+        defer { rig.cancel() }
+        async let serverStarted: Void = rig.server.start()
+        try await rig.client.start()
+        try await serverStarted
+        // Sent the moment the initiator's start() returns: it may reach the responder before its reader has
+        // processed the last handshake message.
+        let big = Frame(kind: .data, payload: Data(repeating: 0x5A, count: 1 << 20))
+        try await rig.client.send(big)
+        try await rig.client.send(Frame(kind: .control, payload: Data("after".utf8)))
+        #expect(try await receive(rig.server, count: 2) == [big, Frame(kind: .control, payload: Data("after".utf8))])
+        try await rig.server.send(big)
+        #expect(try await receive(rig.client, count: 1) == [big])
+    }
+
+    @Test func anOversizedFirstMessageFailsTheResponder() async throws {
+        let listener = WebSocketListener(host: "127.0.0.1", port: 0)
+        let port = try await listener.start()
+        defer { listener.stop() }
+        async let dialed = WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
+        var accepted = listener.accepted.makeAsyncIterator()
+        let server = SecureTransport(base: try #require(await accepted.next()), role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        let raw = try await dialed
+        defer { raw.cancel(); server.cancel() }
+        async let started = startError(server)
+        try await raw.send(Frame(kind: .data, payload: Data(count: 64 * 1024)))
+        guard case .handshakeMessageTooLarge? = try await started as? WebSocketTransportError else {
+            Issue.record("expected the base's handshakeMessageTooLarge"); return
+        }
+        #expect(await finishes { _ = await finalError(of: raw) })
+    }
+}

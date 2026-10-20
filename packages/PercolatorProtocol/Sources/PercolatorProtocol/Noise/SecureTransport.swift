@@ -215,6 +215,8 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
 
     private func run() async {
         do {
+            // XX: the responder reads messages 1 and 3, the initiator message 2.
+            (base as? any HandshakeGatedTransport)?.beginHandshake(receiving: role == .responder ? 2 : 1)
             try await base.start()
             var iterator = base.frames.makeAsyncIterator()
             var receiver = try await handshake(&iterator)
@@ -259,6 +261,7 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
         }
         guard let established else { throw CancellationError() }
         established.timer?.cancel()
+        (base as? any HandshakeGatedTransport)?.handshakeCompleted()
         for waiter in established.waiters { waiter.resume() }
         return receiver
     }

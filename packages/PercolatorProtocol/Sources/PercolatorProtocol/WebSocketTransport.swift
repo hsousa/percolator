@@ -5,6 +5,9 @@ import Synchronization
 public enum WebSocketTransportError: Error, Equatable, Sendable {
     /// The peer sent a message that is not binary (text, or an unknown opcode).
     case unexpectedOpcode
+    /// Before the handshake on top of an accepted connection completed, the peer sent a message over
+    /// `WebSocketTransport.maxHandshakeMessageSize` bytes (the count read so far).
+    case handshakeMessageTooLarge(Int)
 }
 
 /// A WebSocket connection speaking Percolator frames: one frame per binary message (tag byte + payload).
@@ -20,23 +23,55 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
     private struct State {
         var phase = Phase.idle
         var waiters: [CheckedContinuation<Void, any Error>] = []
+        /// Messages are capped at `maxHandshakeMessageSize` (accepted connections until the handshake completes).
+        var limited = false
+        /// Messages the handshake reads (`beginHandshake`); after that many, receiving pauses until it completes.
+        var handshakeMessages: Int?
+        var receivedMessages = 0
+        var paused = false
     }
+
+    /// Largest message an accepted connection takes before the handshake on top of it completes: a tag byte
+    /// plus `SecureTransport.maxHandshakeMessageLength`. Network's `maximumMessageSize` can't change on a live
+    /// connection, so this is enforced while receiving (in chunks, so nothing larger is ever buffered).
+    public static let maxHandshakeMessageSize = 1 + SecureTransport.maxHandshakeMessageLength
 
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "percolator.websocket-transport")
     private let state = Mutex(State())
     private let continuation: AsyncThrowingStream<Frame, any Error>.Continuation
     public let frames: AsyncThrowingStream<Frame, any Error>
+    /// The peer's IP address (no port) for a connection a `WebSocketListener` accepted; nil for dialled ones.
+    public let remoteAddress: String?
 
-    public init(_ connection: NWConnection, frameCapacity: Int = FramedConnection.defaultFrameCapacity) {
+    public convenience init(_ connection: NWConnection, frameCapacity: Int = FramedConnection.defaultFrameCapacity) {
+        self.init(connection, accepted: false, frameCapacity: frameCapacity)
+    }
+
+    /// `accepted`: the listener side, which records `remoteAddress` and caps messages until a handshake completes.
+    init(_ connection: NWConnection, accepted: Bool, frameCapacity: Int = FramedConnection.defaultFrameCapacity) {
         precondition(frameCapacity > 0, "frameCapacity must be positive")
         self.connection = connection
+        self.remoteAddress = accepted ? Self.address(of: connection.endpoint) : nil
+        if accepted { state.withLock { $0.limited = true } }
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingOldest(frameCapacity))
         self.frames = stream
         self.continuation = continuation
         // The consumer dropped or cancelled its iteration (or the transport finished it): release the socket.
         // Captures the connection only, never `self`.
         continuation.onTermination = { _ in connection.cancel() }
+    }
+
+    private static func address(of endpoint: NWEndpoint) -> String? {
+        guard case .hostPort(let host, _) = endpoint else { return nil }
+        switch host {
+        case .ipv4(let address): return "\(address)"
+        case .ipv6(let address):
+            // Drop the interface scope ("fe80::1%en0"): the address alone identifies the peer.
+            return String("\(address)".split(separator: "%", maxSplits: 1).first ?? "")
+        case .name(let name, _): return name
+        @unknown default: return nil
+        }
     }
 
     /// Parameters for a WS listener or dialer: `tcp` or `tls` with the WebSocket framer on top.
@@ -158,51 +193,117 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         }
     }
 
+    private enum ReceiveMode { case full, limited, pause }
+
     private func receiveNext() {
-        connection.receiveMessage { [weak self] data, context, isComplete, error in
-            guard let self else { return }
-            let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
-            switch metadata?.opcode {
-            case .binary:
-                do {
-                    let frame = try FrameCodec.decodeBody(data ?? Data())
-                    if case .dropped = self.continuation.yield(frame) {
-                        throw FramedConnectionError.receiveBufferOverflow
-                    }
-                } catch {
-                    self.continuation.finish(throwing: error)
-                    self.connection.cancel()
-                    return
-                }
-            case .close:
-                self.continuation.finish()
-                self.connection.cancel()
-                return
-            case .ping, .pong:
-                // Control frames carry no Percolator data (Network answers pings itself); keep receiving.
-                break
-            case .some:
-                self.continuation.finish(throwing: WebSocketTransportError.unexpectedOpcode)
-                self.connection.cancel()
-                return
-            case nil:
-                if let error {
-                    self.continuation.finish(throwing: error)
-                    self.connection.cancel()
-                    return
-                }
-                if isComplete {
-                    self.continuation.finish()
-                    self.connection.cancel()
-                    return
-                }
+        let mode = state.withLock { state -> ReceiveMode in
+            guard state.limited else { return .full }
+            if let count = state.handshakeMessages, state.receivedMessages >= count {
+                state.paused = true
+                return .pause
             }
-            if let error {
-                self.continuation.finish(throwing: error)
-                self.connection.cancel()
-                return
-            }
-            self.receiveNext()
+            return .limited
         }
+        switch mode {
+        case .full:
+            connection.receiveMessage { [weak self] data, context, isComplete, error in
+                self?.handleMessage(data, context: context, isComplete: isComplete, error: error)
+            }
+        case .limited: receiveLimited(Data())
+        case .pause: break
+        }
+    }
+
+    /// Reads one message in chunks, failing as soon as it grows over `maxHandshakeMessageSize` while the
+    /// limit holds. A read already in flight when the handshake completes finishes its message without the limit.
+    private func receiveLimited(_ buffer: Data) {
+        let limit = Self.maxHandshakeMessageSize
+        let limited = state.withLock { $0.limited }
+        let maximum = limited ? limit + 1 - buffer.count : FrameCodec.maxFrameLength
+        connection.receive(minimumIncompleteLength: 1, maximumLength: max(1, maximum)) { [weak self] data, context, isComplete, error in
+            guard let self else { return }
+            var buffer = buffer
+            if let data { buffer.append(data) }
+            if buffer.count > limit, self.state.withLock({ $0.limited }) {
+                self.continuation.finish(throwing: WebSocketTransportError.handshakeMessageTooLarge(buffer.count))
+                self.connection.cancel()
+                return
+            }
+            if isComplete || error != nil || context == nil {
+                self.handleMessage(buffer.isEmpty && data == nil ? nil : buffer, context: context, isComplete: isComplete, error: error)
+            } else {
+                self.receiveLimited(buffer)
+            }
+        }
+    }
+
+    private func handleMessage(_ data: Data?, context: NWConnection.ContentContext?, isComplete: Bool, error: NWError?) {
+        let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+        switch metadata?.opcode {
+        case .binary:
+            state.withLock { $0.receivedMessages += 1 }
+            do {
+                let frame = try FrameCodec.decodeBody(data ?? Data())
+                if case .dropped = continuation.yield(frame) {
+                    throw FramedConnectionError.receiveBufferOverflow
+                }
+            } catch {
+                continuation.finish(throwing: error)
+                connection.cancel()
+                return
+            }
+        case .close:
+            continuation.finish()
+            connection.cancel()
+            return
+        case .ping, .pong:
+            // Control frames carry no Percolator data (Network answers pings itself); keep receiving.
+            break
+        case .some:
+            continuation.finish(throwing: WebSocketTransportError.unexpectedOpcode)
+            connection.cancel()
+            return
+        case nil:
+            if let error {
+                continuation.finish(throwing: error)
+                connection.cancel()
+                return
+            }
+            if isComplete {
+                continuation.finish()
+                connection.cancel()
+                return
+            }
+        }
+        if let error {
+            continuation.finish(throwing: error)
+            connection.cancel()
+            return
+        }
+        receiveNext()
+    }
+}
+
+extension WebSocketTransport {
+    /// Server side, once ready: a header of the upgrade response the listener sent (read from the connection's
+    /// WebSocket metadata).
+    func upgradeResponseHeader(_ name: String) -> String? {
+        let metadata = connection.metadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+        return metadata?.additionalServerHeaders?.first { $0.0.caseInsensitiveCompare(name) == .orderedSame }?.1
+    }
+}
+
+extension WebSocketTransport: HandshakeGatedTransport {
+    func beginHandshake(receiving messages: Int) {
+        state.withLock { $0.handshakeMessages = messages }
+    }
+
+    func handshakeCompleted() {
+        let resume = state.withLock { state -> Bool in
+            state.limited = false
+            defer { state.paused = false }
+            return state.paused
+        }
+        if resume { receiveNext() }
     }
 }

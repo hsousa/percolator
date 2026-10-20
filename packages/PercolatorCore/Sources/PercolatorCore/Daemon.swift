@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import OSLog
 import PercolatorProtocol
 import Synchronization
 
@@ -75,7 +77,12 @@ public final class Daemon: Sendable {
     private let accountService: AccountService
     /// Internal for tests (watch counts).
     let diffs: DiffService
+    /// Internal for tests.
+    let remote: RemoteService
+    /// Present only when remote access is on and its host key loaded.
+    let remoteListener: RemoteListener?
     private let server: DaemonServer
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "daemon")
     private let instanceLock: SingleInstanceLock
     private let registry: ProcessGroupRegistry
     private let ledger: ProcessGroupLedger?
@@ -165,9 +172,11 @@ public final class Daemon: Sendable {
             logins: AccountLoginService(store: accounts, binary: claudeBinary, environment: base, registry: registry),
             binary: claudeBinary, environment: base
         )
+        let remoteConfig = loader.load(repositoryRoot: nil).config.remote
+        let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, accounts: accountService,
-            hostID: hostID, daemonVersion: version
+            remote: remote, hostID: hostID, daemonVersion: version
         )
         self.instanceLock = instanceLock
         self.registry = registry
@@ -180,7 +189,47 @@ public final class Daemon: Sendable {
         self.terminals = terminals
         self.accountService = accountService
         self.diffs = diffs
-        self.server = DaemonServer(socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs)
+        self.remote = remote
+        let server = DaemonServer(
+            socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, remote: remote
+        )
+        self.server = server
+        // Without a host key no remote connection could be served: nothing listens (status says why).
+        remoteListener = remote.hostKey == nil ? nil : RemoteListener(config: remoteConfig, server: server, service: remote)
+    }
+
+    /// Remote access: the paired devices always load (read only; `device.list`/`device.revoke` work with remote access
+    /// off), the host key only when remote access is on. `remote/` is created (or tightened) to 0700 first. A host key
+    /// that can't be read, a `remote/` that can't be made private, or remote access on without a bind address leaves
+    /// remote connections refused (status says why) and never stops the local daemon.
+    private static func makeRemote(paths: PercolatorPaths, config: ResolvedRemote, store: StateStore) async -> RemoteService {
+        var rootFailure: String?
+        do {
+            try paths.createRemoteRoot()
+        } catch {
+            rootFailure = "remote access is off: \(paths.remoteRoot.path) can't be made private (\(String(describing: error)))"
+            logger.error("\(rootFailure ?? "", privacy: .public)")
+        }
+        let devices = DeviceStore(file: paths.devicesFile)
+        await devices.load()
+        let enabled = config.enabled
+        var hostKey: Curve25519.KeyAgreement.PrivateKey?
+        var failure: String?
+        if enabled {
+            if let rootFailure {
+                failure = rootFailure
+            } else if config.bind.isEmpty {
+                failure = ConfigLoader.remoteWithoutBind
+            } else {
+                do {
+                    hostKey = try HostKeyStore.loadOrCreate(at: paths.hostKeyFile)
+                } catch {
+                    failure = "remote access is off: \(paths.hostKeyFile.path) is unusable (\(String(describing: error)))"
+                }
+            }
+        }
+        if let failure, failure != rootFailure { logger.error("\(failure, privacy: .public)") }
+        return RemoteService(enabled: enabled, hostKey: hostKey, devices: devices, state: store, startupFailure: failure)
     }
 
     public func start() async throws {
@@ -197,6 +246,8 @@ public final class Daemon: Sendable {
             await terminals.restoreAll()
             await manager.resumeHandoffs()
             try await server.start()
+            // After the local socket: a remote address that can't bind is reported, never a failed start.
+            await remoteListener?.start()
         } catch {
             // A failed start must not leave restored shells running (or rerun preset commands on every retry) or the lock held.
             await stop()
@@ -238,18 +289,31 @@ public final class Daemon: Sendable {
     public func stop() async {
         // First: once the server drains, its connections end, which must not read as clients abandoning new accounts.
         await accountService.beginShutdown()
+        // Before the server drains: no new remote connection arrives, live ones close and the ports are freed.
+        await remoteListener?.stop()
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()
         async let diffsDone: Void = diffs.shutdown()
         async let loginsDone: Void = accountService.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone)
+        async let remoteDone: Void = remote.shutdown()
+        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }
         registry.observe(nil)
         if registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()
+    }
+
+    /// The remote ports bound now, in config order (empty when remote access is off or nothing bound).
+    public var remoteBoundPorts: [UInt16] {
+        get async { await remoteListener?.boundPorts ?? [] }
+    }
+
+    /// What `remote.status` answers (for the daemon's startup log and tests).
+    public var remoteStatus: RemoteStatus {
+        get async { await remote.status() }
     }
 
     /// SIGKILLs every process group this daemon owns (the shutdown watchdog's last resort).

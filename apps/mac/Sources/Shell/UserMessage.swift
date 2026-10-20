@@ -35,6 +35,8 @@ enum UserMessage {
         case .accountUnavailable: String(localized: "The session's Claude account isn't available.")
         case .accountExists: String(localized: "An account with that name already exists.")
         case .accountInUse: String(localized: "Sessions still use this account.")
+        case .pairingBusy: String(localized: "Another device is already pairing.")
+        case .notPaired: String(localized: "This device isn't paired with the Mac.")
         }
     }
 

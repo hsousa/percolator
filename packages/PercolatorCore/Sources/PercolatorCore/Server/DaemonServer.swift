@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import PercolatorProtocol
@@ -28,23 +29,37 @@ public final class DaemonServer: @unchecked Sendable {
     private let conversations: (any ConversationSubscribing)?
     private let terminals: (any TerminalAttaching)?
     private let diffs: (any DiffSubscribing)?
+    private let remote: RemoteService?
     private let streamStopTimeout: Duration
+    /// Test seam: runs before a remote connection's device is recorded on it (see `serveRemote`).
+    private let beforeAdmission: (@Sendable (String) async -> Void)?
     private let queue = DispatchQueue(label: "percolator.daemon-server")
     private let lock = NSLock()
     private var listener: NWListener?
     private var stopped = false
-    private var connections: [UUID: (connection: any FrameTransport, task: Task<Void, Never>)] = [:]
+    private struct Connection {
+        let transport: any FrameTransport
+        let task: Task<Void, Never>
+        let kind: ConnectionKind
+        /// The paired device a remote connection was admitted as, once it is.
+        var deviceID: String?
+    }
+    private var connections: [UUID: Connection] = [:]
 
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
-         diffs: (any DiffSubscribing)? = nil, streamStopTimeout: Duration = DaemonServer.streamStopTimeout) {
+         diffs: (any DiffSubscribing)? = nil, remote: RemoteService? = nil, streamStopTimeout: Duration = DaemonServer.streamStopTimeout,
+         beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
         self.socketPath = socketPath
         self.handler = handler
         self.hub = hub
         self.conversations = conversations
         self.terminals = terminals
         self.diffs = diffs
+        self.remote = remote
         self.streamStopTimeout = streamStopTimeout
+        self.beforeAdmission = beforeAdmission
+        remote?.onDisconnect { [weak self] deviceID in self?.disconnect(deviceID: deviceID) }
     }
 
     public func start() async throws {
@@ -106,7 +121,7 @@ public final class DaemonServer: @unchecked Sendable {
         listener?.cancel()
         for entry in live {
             entry.task.cancel()
-            entry.connection.cancel()
+            entry.transport.cancel()
         }
         // serve() leaves its task group only once in-flight handlers return, so this drains them.
         for entry in live {
@@ -119,24 +134,59 @@ public final class DaemonServer: @unchecked Sendable {
         adopt(FramedConnection(connection))
     }
 
-    /// Serves any transport. If the server is already stopped the transport is cancelled and not served.
-    func adopt(_ transport: any FrameTransport) {
+    /// Serves any transport. If the server is already stopped the transport is cancelled and not served. A `.remote`
+    /// transport goes through the gate first (limits, Noise handshake, paired-device check); without a `RemoteService`
+    /// (or with remote access off) it is cancelled.
+    func adopt(_ transport: any FrameTransport, kind: ConnectionKind = .local) {
         let id = UUID()
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, terminals, diffs, streamStopTimeout, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, remote, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs,
-                    connectionID: id, streamStopTimeout: streamStopTimeout
+                    connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote,
+                    admitted: { [weak self] deviceID in
+                        await beforeAdmission?(deviceID)
+                        return self?.admit(deviceID: deviceID, connection: id) ?? false
+                    }
                 )
                 self?.lock.withLock { _ = self?.connections.removeValue(forKey: id) }
             }
-            connections[id] = (transport, task)
+            connections[id] = Connection(transport: transport, task: task, kind: kind)
             return true
         }
         // A connection arriving after stop() would otherwise be served by a dead daemon.
         if !accepted { transport.cancel() }
+    }
+
+    /// Records the device a remote connection was admitted as, so `disconnect(deviceID:)` finds it. False once the
+    /// connection is no longer registered (stopped).
+    private func admit(deviceID: String, connection id: UUID) -> Bool {
+        lock.withLock {
+            guard connections[id] != nil else { return false }
+            connections[id]?.deviceID = deviceID
+            return true
+        }
+    }
+
+    /// Closes every live connection admitted as `deviceID` (the device was revoked). Its tasks end on their own.
+    func disconnect(deviceID: String) {
+        let live = lock.withLock { connections.values.filter { $0.deviceID == deviceID } }
+        for entry in live {
+            entry.task.cancel()
+            entry.transport.cancel()
+        }
+    }
+
+    /// Closes every live remote connection (the remote listener stopped). Their tasks end on their own; local
+    /// connections are untouched.
+    func disconnectRemote() {
+        let live = lock.withLock { connections.values.filter { $0.kind.isRemote } }
+        for entry in live {
+            entry.task.cancel()
+            entry.transport.cancel()
+        }
     }
 
     /// Live connections, for tests.
@@ -339,6 +389,14 @@ public final class DaemonServer: @unchecked Sendable {
         return frame
     }
 
+    /// Events only local connections receive: pairing prompts and results, and the device list.
+    static func isLocalOnly(_ event: Event) -> Bool {
+        switch event {
+        case .pairingRequested, .pairingResult, .devicesUpdated: true
+        default: false
+        }
+    }
+
     /// `event` as a frame, or a `truncated` stand-in with the same seq when it wouldn't fit one.
     static func streamFrame(_ event: AgentStreamEvent) throws -> Frame {
         let frame = try Envelope.stream(event).frame()
@@ -377,17 +435,199 @@ public final class DaemonServer: @unchecked Sendable {
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
     /// Each request after hello goes to `handle(_:connection:)` with `connectionID`; once every request it sent has
     /// returned, `connectionEnded(connectionID)` runs.
+    /// A `.remote` connection is first gated (`serveRemote`); one that never gets past the gate reaches neither
+    /// `handle` nor `connectionEnded`. `admitted` records the paired device a remote connection was admitted as.
     static func serve(
-        _ connection: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
+        _ transport: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, connectionID: UUID = UUID(),
-        streamStopTimeout: Duration = DaemonServer.streamStopTimeout
+        streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
+        admitted: @escaping @Sendable (String) async -> Bool = { _ in true }
     ) async {
+        let served = Served(
+            handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs,
+            connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind
+        )
+        switch kind {
+        case .local:
+            do {
+                try await transport.start()
+            } catch {
+                transport.cancel()
+                return
+            }
+            await run(served, on: transport, frames: transport.frames.makeAsyncIterator(), replaying: nil)
+        case .remote(let source):
+            guard let remote, let hostKey = remote.hostKey, let ticket = await remote.limiter.admit(source: source) else {
+                transport.cancel()
+                return
+            }
+            await serveRemote(transport, hostKey: hostKey, ticket: ticket, remote: remote, served: served, admitted: admitted)
+            await remote.limiter.release(ticket)
+        }
+    }
+
+    /// What one connection's served loop needs, past any gate.
+    struct Served: Sendable {
+        let handler: any RequestHandling
+        let hub: EventHub
+        let conversations: (any ConversationSubscribing)?
+        let terminals: (any TerminalAttaching)?
+        let diffs: (any DiffSubscribing)?
+        let connectionID: UUID
+        let streamStopTimeout: Duration
+        let kind: ConnectionKind
+    }
+
+    /// The remote gate: Noise handshake as responder, then the paired-device check. A known key goes straight to the
+    /// served loop; an unknown one waits in `pendingPairing` until approved (and says hello again) or closed. A handshake
+    /// failure, a full adopted cap or a device revoked while being admitted closes the connection.
+    /// Past the handshake a deadline bounds how long the connection may go without a welcome, so a silent or
+    /// non-hello peer can't hold its limiter ticket: `helloTimeout` for the first valid hello (lifted while a pairing is
+    /// pending, which the pairing timeout bounds), then `approvedHelloGrace` after approval for the second.
+    private static func serveRemote(
+        _ base: any FrameTransport, hostKey: Curve25519.KeyAgreement.PrivateKey, ticket: ConnectionLimiter.Ticket,
+        remote: RemoteService, served: Served, admitted: @Sendable (String) async -> Bool
+    ) async {
+        let secure = SecureTransport(base: base, role: .responder, staticKey: hostKey, handshakeTimeout: remote.handshakeTimeout)
         do {
-            try await connection.start()
+            try await secure.start()
         } catch {
-            connection.cancel()
+            secure.cancel()
             return
         }
+        guard let key = secure.peerStaticKey?.rawRepresentation, let hash = secure.handshakeHash else {
+            secure.cancel()
+            return
+        }
+        let deadline = ConnectionDeadline(clock: remote.clock, connection: secure)
+        deadline.arm(remote.helloTimeout)
+        defer { deadline.close() }
+        var frames = secure.frames.makeAsyncIterator()
+        var replay: Frame?
+        var device = await remote.devices.device(forKey: key)
+        if device == nil {
+            guard let (paired, hello) = await pendingPairing(
+                secure, frames: &frames, key: key, hash: hash, remote: remote, deadline: deadline
+            ) else {
+                secure.cancel()
+                return
+            }
+            device = paired
+            replay = hello
+        }
+        guard let device, await remote.limiter.authenticated(ticket), await admitted(device.id),
+              // Revoked between the lookup and `admitted`: revocation removes first, then disconnects what it finds.
+              await remote.devices.device(forKey: key)?.id == device.id else {
+            secure.cancel()
+            return
+        }
+        await remote.devices.touch(id: device.id, at: Date())
+        await run(served, on: secure, frames: frames, replaying: replay, welcomed: { deadline.disarm() })
+    }
+
+    /// Largest frame payload an unknown device may send while pending (a hello is tiny): a bigger one closes the
+    /// connection, so an unpaired peer can't make the daemon buffer and decode 16 MiB frames.
+    static let maxPendingFrameSize = 64 * 1024
+
+    /// An unknown device's connection: only `hello` is answered (with `pairing`, after the version check); anything
+    /// else gets `notPaired`, data frames are ignored and no hub event is sent, only this pairing's `pairing.result`.
+    /// Returns the device and the hello frame once a hello finds the key paired (approved: the client says hello
+    /// again), or nil to close: denied, expired, busy, or the connection ended (which drops the pending request).
+    /// `deadline` is lifted once the pairing is pending and armed with `approvedHelloGrace` once it is approved.
+    private static func pendingPairing(
+        _ connection: any FrameTransport, frames: inout AsyncThrowingStream<Frame, any Error>.AsyncIterator, key: Data,
+        hash: Data, remote: RemoteService, deadline: ConnectionDeadline
+    ) async -> (Device, Frame)? {
+        var pending: PairingInfo?
+        var outcomeTask: Task<Void, Never>?
+        var result: (Device, Frame)?
+        do {
+            reading: while let frame = try await frames.next() {
+                guard frame.payload.count <= maxPendingFrameSize else { break reading }
+                guard frame.kind == .control else { continue }
+                let envelope: Envelope
+                do {
+                    envelope = try Envelope(frame: frame)
+                } catch {
+                    if let header = EnvelopeHeader(frame: frame), header.type == "req", let id = header.id {
+                        try await send(.failure(ProtocolError(code: .invalidRequest, message: "Malformed request")), id: id, on: connection)
+                    }
+                    continue
+                }
+                guard case let .request(id, request) = envelope else { continue }
+                guard case let .hello(hello) = request else {
+                    try await send(.failure(ProtocolError(code: .notPaired, message: "This device isn't paired with this Mac.")), id: id, on: connection)
+                    continue
+                }
+                guard hello.protocolVersion == ProtocolVersion.current else {
+                    let message = "Daemon speaks protocol \(ProtocolVersion.current), client sent \(hello.protocolVersion)"
+                    try await send(.failure(ProtocolError(code: .versionMismatch, message: message)), id: id, on: connection)
+                    continue
+                }
+                if let device = await remote.devices.device(forKey: key) {
+                    result = (device, frame)
+                    break reading
+                }
+                if let pending {
+                    try await send(.pairing(pending), id: id, on: connection)
+                    continue
+                }
+                let pairing: (info: PairingInfo, outcome: AsyncStream<PairingOutcome>)
+                do {
+                    pairing = try await remote.pairing.request(deviceName: hello.deviceName, key: key, handshakeHash: hash)
+                } catch {
+                    // Busy (or shutting down): answer, then close.
+                    let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
+                    try await send(.failure(failure), id: id, on: connection)
+                    break reading
+                }
+                pending = pairing.info
+                // The pairing timeout bounds the wait from here.
+                deadline.disarm()
+                try await send(.pairing(pairing.info), id: id, on: connection)
+                let pairingID = pairing.info.id
+                let grace = remote.approvedHelloGrace
+                outcomeTask = Task {
+                    var outcomes = pairing.outcome.makeAsyncIterator()
+                    // Ended without an outcome: the request was dropped (connection gone, shutdown).
+                    guard let outcome = await outcomes.next() else {
+                        connection.cancel()
+                        return
+                    }
+                    let event = SequencedEvent(seq: 0, event: .pairingResult(PairingResult(id: pairingID, outcome: outcome)))
+                    do {
+                        try await connection.send(Envelope.event(event).frame())
+                    } catch {
+                        connection.cancel()
+                        return
+                    }
+                    // Approved: the connection stays open for the client's second hello, for a while.
+                    if outcome == .approved { deadline.arm(grace) } else { connection.cancel() }
+                }
+            }
+        } catch {
+            // Dropped or sent garbage.
+        }
+        if result != nil {
+            // Paired: the result goes out before the welcome.
+            await outcomeTask?.value
+        } else {
+            outcomeTask?.cancel()
+            if let pending { await remote.pairing.connectionGone(id: pending.id) }
+        }
+        return result
+    }
+
+    /// The served loop of a connection past any gate (see `serve`). `replay` is a frame the gate already read (the
+    /// hello that found the device paired); it is handled before `frames`. `welcomed` runs once hello is answered
+    /// with a welcome.
+    private static func run(
+        _ served: Served, on connection: any FrameTransport, frames: AsyncThrowingStream<Frame, any Error>.AsyncIterator,
+        replaying replay: Frame?, welcomed onWelcome: @Sendable () -> Void = {}
+    ) async {
+        let handler = served.handler, hub = served.hub, conversations = served.conversations, terminals = served.terminals
+        let diffs = served.diffs, connectionID = served.connectionID, streamStopTimeout = served.streamStopTimeout
+        let kind = served.kind
         var forwarding: Task<Void, Never>?
         var streams: [AgentID: AgentStream] = [:]
         var diffStreams: [SessionID: Task<Void, Never>] = [:]
@@ -404,6 +644,8 @@ public final class DaemonServer: @unchecked Sendable {
         // belong to the refused paste and stay dropped. An ID's latch goes when it leaves `retired` or on unsubscribe.
         var latched: Set<UInt32> = []
         var welcomed = false
+        var frames = frames
+        var replay = replay
         defer {
             forwarding?.cancel()
             for stream in streams.values { stream.task.cancel() }
@@ -415,7 +657,16 @@ public final class DaemonServer: @unchecked Sendable {
         await withTaskGroup(of: Void.self) { group in
             var inFlight = 0
             do {
-                for try await frame in connection.frames {
+                while true {
+                    let next: Frame
+                    if let replayed = replay {
+                        replay = nil
+                        next = replayed
+                    } else {
+                        guard let read = try await frames.next() else { break }
+                        next = read
+                    }
+                    let frame = next
                     if frame.kind == .data {
                         // Input stays in this loop so it is serial and ordered; `write` only queues, so it can't stall reads.
                         // A client flooding input is disconnected by the receive-buffer bound, not slowed.
@@ -453,8 +704,12 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                         continue
                     }
-                    guard case let .request(id, request) = envelope else { continue }
-                    if request.method == "hello" {
+                    guard case .request(let id, var request) = envelope else { continue }
+                    if case var .hello(hello) = request {
+                        // The connection's kind is how it was adopted, never what the client claims.
+                        hello.transport = kind.transportName
+                        hello.deviceName = nil
+                        request = .hello(hello)
                         guard !welcomed else {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Already said hello")), id: id, on: connection)
                             continue
@@ -466,8 +721,11 @@ public final class DaemonServer: @unchecked Sendable {
                         try await send(response, id: id, on: connection)
                         if case let .welcome(welcome) = response {
                             welcomed = true
+                            onWelcome()
                             forwarding = Task {
                                 for await event in subscription where event.seq > welcome.seq {
+                                    // Pairing and device notices are for people at the host only.
+                                    if kind.isRemote, Self.isLocalOnly(event.event) { continue }
                                     do {
                                         try await connection.send(Envelope.event(event).frame())
                                     } catch {
@@ -486,6 +744,11 @@ public final class DaemonServer: @unchecked Sendable {
                         continue
                     }
                     switch request {
+                    case .pairingApprove where kind.isRemote, .pairingDeny where kind.isRemote:
+                        // Approval must come from a person at the host.
+                        let failure = ProtocolError(code: .invalidRequest, message: "\(request.method) is only accepted from this Mac")
+                        try await send(.failure(failure), id: id, on: connection)
+                        continue
                     case .agentSubscribe(let target):
                         guard let conversations else {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Conversations aren't available")), id: id, on: connection)

@@ -26,6 +26,9 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var worktreesRoot: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
     public var accountsRoot: URL { root.appending(path: "accounts", directoryHint: .isDirectory) }
     public var accountsFile: URL { accountsRoot.appending(path: "accounts.json") }
+    public var remoteRoot: URL { root.appending(path: "remote", directoryHint: .isDirectory) }
+    public var hostKeyFile: URL { remoteRoot.appending(path: "host.key") }
+    public var devicesFile: URL { remoteRoot.appending(path: "devices.json") }
     public var logsRoot: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
 
     /// True for a name that is safe as one path component under the root: not empty, at most 128 bytes, not starting with
@@ -50,6 +53,17 @@ public struct PercolatorPaths: Sendable, Equatable {
             at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
         guard chmod(root.path, 0o700) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPERM)
+        }
+    }
+
+    /// Creates `remote/` and forces it to 0700 on every call: it holds the host key and the paired devices.
+    public func createRemoteRoot() throws {
+        try createRoot()
+        try FileManager.default.createDirectory(
+            at: remoteRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        guard chmod(remoteRoot.path, 0o700) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPERM)
         }
     }

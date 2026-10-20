@@ -43,6 +43,8 @@ public actor StateStore {
     public private(set) var accounts: [Account] = []
     /// The `AccountStore` revision `accounts` came from (`setAccounts`).
     private var accountsRevision: UInt64 = 0
+    /// The `DeviceStore` revision last published (`setDevices`).
+    private var devicesRevision = 0
 
     public init(paths: PercolatorPaths, hub: EventHub) {
         self.paths = paths
@@ -246,6 +248,15 @@ public actor StateStore {
         guard accounts != self.accounts else { return }
         self.accounts = accounts
         hub.publish(.accountsUpdated(accounts))
+    }
+
+    /// Publishes the paired-device list (`DeviceStore` owns it; it is not in snapshots, clients ask with `device.list`).
+    /// `revision` is `DeviceStore.listing()`'s: a list older than the last one published is dropped, since two publishers
+    /// can arrive here out of order.
+    func setDevices(_ devices: [Device], revision: Int) {
+        guard revision > devicesRevision else { return }
+        devicesRevision = revision
+        hub.publish(.devicesUpdated(devices))
     }
 
     /// Publishes an event that carries no state (`account.loginNeedsCode`, `account.loginResult`). Nothing in a snapshot

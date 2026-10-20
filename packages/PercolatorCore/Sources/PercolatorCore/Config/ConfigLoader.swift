@@ -65,6 +65,10 @@ public struct ConfigLoader: Sendable {
                 issues.append(ConfigIssue(file: layer.url.path, message: #""claude" is only allowed in the global config; ignored"#))
                 config.claude = nil
             }
+            if layer.isRepository, config.remote != nil {
+                issues.append(ConfigIssue(file: layer.url.path, message: #""remote" is only allowed in the global config; ignored"#))
+                config.remote = nil
+            }
             if !layer.isTrusted && !honoured {
                 config = config.removingTrustedOnlyKeys(file: layer.url.path, issues: &issues)
             }
@@ -73,8 +77,14 @@ public struct ConfigLoader: Sendable {
         if let settings = merged.claude?.settings {
             merged.claude?.settings = validatedClaudeSettings(settings, issues: &issues)
         }
+        if merged.remote?.enabled == true, merged.remote?.bind?.isEmpty ?? true {
+            issues.append(ConfigIssue(file: paths.configFile.path, message: Self.remoteWithoutBind))
+        }
         return (ResolvedConfig(merged), issues, Trust(hash: hash, items: items, honoured: honoured))
     }
+
+    /// Remote access is on but nothing would listen (also `RemoteStatus.failure`).
+    static let remoteWithoutBind = "remote is enabled but no bind address is configured"
 
     /// SHA-256 over the items' file, key and value, in a fixed order and unambiguous framing.
     static func hash(of items: [TrustItem]) -> String {

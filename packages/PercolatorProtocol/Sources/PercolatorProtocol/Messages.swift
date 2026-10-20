@@ -7,10 +7,16 @@ public enum ClientKind: String, Codable, Hashable, Sendable {
 public struct Hello: Codable, Hashable, Sendable {
     public var protocolVersion: Int
     public var clientKind: ClientKind
+    /// "local" or "remote"; nil from a client that predates it.
+    public var transport: String?
+    /// The paired device's display name (remote clients); nil otherwise.
+    public var deviceName: String?
 
-    public init(protocolVersion: Int, clientKind: ClientKind) {
+    public init(protocolVersion: Int, clientKind: ClientKind, transport: String? = nil, deviceName: String? = nil) {
         self.protocolVersion = protocolVersion
         self.clientKind = clientKind
+        self.transport = transport
+        self.deviceName = deviceName
     }
 }
 
@@ -114,6 +120,7 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case invalidRequest, notFound, gitFailed, workspaceDirty, versionMismatch, internalError, sessionBusy, launchFailed
         case notAGitRepo, turnActive, inTerminal, invalidTint
         case accountLocked, accountUnavailable, accountExists, accountInUse
+        case pairingBusy, notPaired
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

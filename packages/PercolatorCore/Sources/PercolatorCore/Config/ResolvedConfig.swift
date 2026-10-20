@@ -1,5 +1,11 @@
 import Foundation
 
+public struct ResolvedRemote: Sendable, Equatable {
+    public var enabled: Bool
+    public var bind: [String]
+    public var port: UInt16
+}
+
 /// Config with every default applied. Produced by `ConfigLoader`.
 public struct ResolvedConfig: Sendable, Equatable {
     public var defaultWorkspace: WorkspaceKind
@@ -20,6 +26,7 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var tint: String
     public var claudeBinaryPath: String?
     public var claudeSettings: [String: String]
+    public var remote: ResolvedRemote
 
     init(_ config: PercolatorConfig) {
         defaultWorkspace = config.sessions?.defaultWorkspace ?? .worktree
@@ -36,6 +43,9 @@ public struct ResolvedConfig: Sendable, Equatable {
         tint = config.appearance?.tint ?? "#B3122E"
         claudeBinaryPath = config.claude?.binaryPath
         claudeSettings = config.claude?.settings ?? [:]
+        remote = ResolvedRemote(
+            enabled: config.remote?.enabled ?? false, bind: config.remote?.bind ?? [], port: config.remote?.port ?? 7777
+        )
     }
 
     /// `path` with `~` expanded and `.`/`..` resolved, or nil when it isn't absolute: a relative path would resolve against

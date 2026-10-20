@@ -41,6 +41,13 @@ public struct ClaudeConfig: Codable, Sendable, Equatable {
     public var settings: [String: String]?
 }
 
+/// Global-only settings (ignored in repo layers): the remote listener. Off unless `enabled`; binds only `bind`.
+public struct RemoteConfig: Codable, Sendable, Equatable {
+    public var enabled: Bool?
+    public var bind: [String]?
+    public var port: UInt16?
+}
+
 /// One config layer as written on disk; every field optional.
 public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var version: Int?
@@ -51,9 +58,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var env: [String: String]?
     public var appearance: AppearanceConfig?
     public var claude: ClaudeConfig?
+    public var remote: RemoteConfig?
 
     public static let knownKeys: Set<String> = [
-        "version", "sessions", "worktrees", "agent", "terminals", "env", "appearance", "claude",
+        "version", "sessions", "worktrees", "agent", "terminals", "env", "appearance", "claude", "remote",
     ]
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -137,6 +145,11 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             claude: ClaudeConfig(
                 binaryPath: overlay.claude?.binaryPath ?? claude?.binaryPath,
                 settings: overlay.claude?.settings ?? claude?.settings
+            ),
+            remote: RemoteConfig(
+                enabled: overlay.remote?.enabled ?? remote?.enabled,
+                bind: overlay.remote?.bind ?? remote?.bind,
+                port: overlay.remote?.port ?? remote?.port
             )
         )
     }

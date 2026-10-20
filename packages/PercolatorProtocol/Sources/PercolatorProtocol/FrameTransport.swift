@@ -32,3 +32,14 @@ extension FrameCodec {
         return Frame(kind: kind, payload: Data(data.dropFirst()))
     }
 }
+
+/// A base transport that holds cleartext messages small until a handshake on top of it completes
+/// (an accepted `WebSocketTransport`). `SecureTransport` drives it; other transports ignore it.
+protocol HandshakeGatedTransport: AnyObject {
+    /// The handshake reads `messages` messages from this transport; after them, receiving pauses until
+    /// `handshakeCompleted()`. Accepted transports are already started, so messages may have arrived before this call;
+    /// the count is retroactive (messages already received count), which is what keeps pausing correct.
+    func beginHandshake(receiving messages: Int)
+    /// Lifts the pre-handshake message limit and resumes receiving.
+    func handshakeCompleted()
+}

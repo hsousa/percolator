@@ -164,6 +164,8 @@ public final class DaemonStore {
             accountLogins[target.accountID] = asked == .checkingCode || asked == .codeRejected ? .codeRejected : .needsCode
         case .accountLoginResult(let result):
             accountLogins[result.accountID] = .finished(error: result.ok ? nil : result.error ?? String(localized: "The sign-in failed."))
+        case .pairingRequested, .pairingResult, .devicesUpdated:
+            break // Remote pairing is surfaced by #157 (per-host stores).
         }
     }
 

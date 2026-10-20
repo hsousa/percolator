@@ -332,4 +332,40 @@ import Testing
         let defaults = ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config
         #expect(defaults.worktreeDirectory(projectName: "..", paths: f.paths).path == f.paths.worktreesRoot.appending(path: "project").path)
     }
+
+    @Test func remoteDefaultsToOff() throws {
+        let f = try Fixture()
+        let remote = ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config.remote
+        #expect(remote == ResolvedRemote(enabled: false, bind: [], port: 7777))
+    }
+
+    @Test func remoteParsesFromTheGlobalConfigAndToleratesUnknownSubKeys() throws {
+        let f = try Fixture()
+        try f.write(#"{"remote": {"enabled": true, "bind": ["100.64.0.1"], "port": 9000, "future": 1}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.remote == ResolvedRemote(enabled: true, bind: ["100.64.0.1"], port: 9000))
+        #expect(issues.isEmpty)
+    }
+
+    @Test func remoteIsIgnoredInRepoLayersAndReported() throws {
+        let f = try Fixture()
+        try f.write(#"{"remote": {"enabled": true, "bind": ["1.2.3.4"]}}"#, to: f.repoFile)
+        try f.write(#"{"remote": {"port": 1}}"#, to: f.localFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        #expect(config.remote == ResolvedRemote(enabled: false, bind: [], port: 7777))
+        #expect(issues.count == 2)
+        #expect(issues.allSatisfy { $0.message == #""remote" is only allowed in the global config; ignored"# })
+    }
+
+    @Test(arguments: [#"{"remote": {"enabled": true, "bind": []}}"#, #"{"remote": {"enabled": true}}"#])
+    func remoteEnabledWithoutABindAddressIsReported(json: String) throws {
+        let f = try Fixture()
+        try f.write(json, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(config.remote.enabled)
+        #expect(issues == [ConfigIssue(file: f.paths.configFile.path, message: "remote is enabled but no bind address is configured")])
+        // Off without addresses is not a problem.
+        try f.write(#"{"remote": {"enabled": false}}"#, to: f.global)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: nil).issues.isEmpty)
+    }
 }

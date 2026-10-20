@@ -24,16 +24,18 @@ public struct RequestHandler: RequestHandling {
     let terminals: TerminalSupervisor
     let diffs: (any DiffSubscribing)?
     let accounts: AccountService?
+    let remote: RemoteService?
     let hostID: HostID
     let daemonVersion: String
 
-    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor, diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, hostID: HostID, daemonVersion: String) {
+    init(manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor, diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, daemonVersion: String) {
         self.manager = manager
         self.store = store
         self.agents = agents
         self.terminals = terminals
         self.diffs = diffs
         self.accounts = accounts
+        self.remote = remote
         self.hostID = hostID
         self.daemonVersion = daemonVersion
     }
@@ -126,6 +128,10 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.setSessionAccount(params))
             case .projectSetDefaultAccount(let params):
                 return .project(try await manager.setProjectDefaultAccount(params))
+            case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus:
+                if let remote, let response = await remote.handle(request) { return response }
+                if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0)) }
+                return .failure(ProtocolError(code: .invalidRequest, message: "remote access is not available"))
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel:
                 guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }
                 return try await handle(request, accounts: accounts, connection: connection)

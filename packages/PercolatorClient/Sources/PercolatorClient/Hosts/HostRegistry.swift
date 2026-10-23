@@ -31,6 +31,8 @@ public enum HostRegistryLoadProblem: Equatable, Sendable {
 @MainActor
 public final class HostRegistry {
     private static let schemaVersion = 1
+    /// Routes kept per host.
+    public static let maxRoutes = 4
     private static let logger = Logger(subsystem: "dev.percolator.client", category: "hosts")
 
     public private(set) var hosts: [RemoteHost] = []
@@ -64,14 +66,22 @@ public final class HostRegistry {
 
     @discardableResult
     public func add(name: String, url: URL, headers: [String: String] = [:]) throws -> RemoteHost {
+        try add(name: name, urls: [url], headers: headers)
+    }
+
+    /// Adds a host with 1...`maxRoutes` routes (the first is `url`). `pinnedKey` (base64, 32 bytes) is stored at
+    /// add time, as when the host's key is known from an invitation. Every route is checked against every route of
+    /// every host.
+    @discardableResult
+    public func add(name: String, urls: [URL], pinnedKey: String? = nil, headers: [String: String] = [:]) throws -> RemoteHost {
         try checkWritable()
         let name = try Self.validName(name)
-        try Self.validate(url)
+        try validateRoutes(urls, excluding: nil)
+        if let pinnedKey { try Self.validate(key: pinnedKey) }
         try Self.validate(headers: headers)
-        try checkDuplicate(url, excluding: nil)
         var id = Self.makeID()
         while isTaken(id) { id = Self.makeID() }
-        var host = RemoteHost(id: id, name: name, url: url)
+        var host = RemoteHost(id: id, name: name, urls: urls, pinnedHostKey: pinnedKey)
         if !headers.isEmpty {
             try secrets.set(try JSONEncoder().encode(headers), for: Self.headersAccount(id))
             host.hasHeaderSecrets = true
@@ -83,6 +93,44 @@ public final class HostRegistry {
             throw error
         }
         return host
+    }
+
+    /// Remembers the route that just worked so the next connect tries it first. A route that isn't one of the
+    /// host's is ignored; an unknown host throws `unknownHost`; nothing is saved when it is already the last good one.
+    public func recordGoodRoute(_ id: String, url: URL) throws {
+        try checkWritable()
+        guard let host = host(id) else { throw HostRegistryError.unknownHost }
+        guard host.urls.contains(url), host.lastGoodURL != url else { return }
+        try change(id) { $0.setLastGood(url) }
+    }
+
+    /// Replaces all of the host's routes (validated like `add`); the last good route is kept only if still a route.
+    public func updateRoutes(_ id: String, urls: [URL]) throws {
+        try checkWritable()
+        guard host(id) != nil else { throw HostRegistryError.unknownHost }
+        try validateRoutes(urls, excluding: id)
+        try change(id) { $0.setRoutes(urls) }
+    }
+
+    /// Adds `urls` the host doesn't have yet after its own routes (in order, duplicates of its routes or of each
+    /// other skipped), up to `maxRoutes` in all, as when a fresh invitation link lists them. Every URL is validated
+    /// and checked against other hosts' routes before anything is saved; nothing new saves nothing.
+    @discardableResult
+    public func mergeRoutes(_ id: String, urls: [URL]) throws -> RemoteHost {
+        try checkWritable()
+        guard let host = host(id) else { throw HostRegistryError.unknownHost }
+        for url in urls {
+            try Self.validate(url)
+            try checkDuplicate(url, excluding: id)
+        }
+        var routes = host.urls
+        var seen = Set(routes.map(Self.normalized))
+        for url in urls where routes.count < Self.maxRoutes && seen.insert(Self.normalized(url)).inserted {
+            routes.append(url)
+        }
+        guard routes != host.urls else { return host }
+        try change(id) { $0.setRoutes(routes) }
+        return self.host(id) ?? host
     }
 
     public func rename(_ id: String, name: String) throws {
@@ -97,7 +145,7 @@ public final class HostRegistry {
         try checkWritable()
         guard host(id) != nil else { throw HostRegistryError.unknownHost }
         try Self.validate(url)
-        try checkDuplicate(url, excluding: id)
+        try checkDuplicate(url, excluding: id, among: host(id)?.urls.dropFirst() ?? [])
         try change(id) { $0.url = url }
     }
 
@@ -115,7 +163,7 @@ public final class HostRegistry {
         let name = try name.map(Self.validName)
         if let url {
             try Self.validate(url)
-            try checkDuplicate(url, excluding: id)
+            try checkDuplicate(url, excluding: id, among: hosts[index].urls.dropFirst())
         }
         if let headers { try Self.validate(headers: headers) }
 
@@ -237,9 +285,24 @@ public final class HostRegistry {
         return "\(scheme)://\(url.host()?.lowercased() ?? ""):\(port)\(path)"
     }
 
-    private func checkDuplicate(_ url: URL, excluding id: String?) throws {
+    /// Duplicate of a route of any other host, or of one of `among` (the same host's other routes).
+    private func checkDuplicate(_ url: URL, excluding id: String?, among own: ArraySlice<URL> = []) throws {
         let key = Self.normalized(url)
-        if hosts.contains(where: { $0.id != id && Self.normalized($0.url) == key }) { throw HostRegistryError.duplicateURL }
+        if hosts.contains(where: { $0.id != id && $0.urls.contains { Self.normalized($0) == key } })
+            || own.contains(where: { Self.normalized($0) == key }) {
+            throw HostRegistryError.duplicateURL
+        }
+    }
+
+    /// 1...`maxRoutes` valid URLs, no duplicates among them or with another host's routes.
+    private func validateRoutes(_ urls: [URL], excluding id: String?) throws {
+        guard (1...Self.maxRoutes).contains(urls.count) else { throw HostRegistryError.invalidURL }
+        for url in urls { try Self.validate(url) }
+        var seen = Set<String>()
+        for url in urls {
+            guard seen.insert(Self.normalized(url)).inserted else { throw HostRegistryError.duplicateURL }
+            try checkDuplicate(url, excluding: id)
+        }
     }
 
     private func checkWritable() throws {
@@ -292,13 +355,15 @@ public final class HostRegistry {
         }
         let decoder = PercolatorJSON.decoder()
         var seenIDs = Set<String>()
-        var seenURLs = Set<String>()
+        var firstRoutes = Set<String>()
+        var admitted: [RemoteHost] = []
+        // First every host by its `url`, so another host's extra route never costs a host its place.
         for entry in entries {
             guard JSONSerialization.isValidJSONObject(entry),
                   let entryData = try? JSONSerialization.data(withJSONObject: entry),
                   var host = try? decoder.decode(RemoteHost.self, from: entryData),
                   Self.isValidID(host.id), (try? Self.validate(host.url)) != nil,
-                  !seenIDs.contains(host.id), !seenURLs.contains(Self.normalized(host.url)) else {
+                  !seenIDs.contains(host.id), !firstRoutes.contains(Self.normalized(host.url)) else {
                 Self.logger.error("hosts.json: an entry is invalid; ignoring it but keeping it in the file")
                 droppedEntries.append(entry)
                 continue
@@ -306,7 +371,18 @@ public final class HostRegistry {
             // A name that wouldn't pass today's checks (hand edits, older versions) shows as the URL's host instead.
             host.name = (try? Self.validName(host.name)) ?? host.url.host() ?? host.id
             seenIDs.insert(host.id)
-            seenURLs.insert(Self.normalized(host.url))
+            firstRoutes.insert(Self.normalized(host.url))
+            admitted.append(host)
+        }
+        // Then the other routes: valid, neither any host's first route nor an earlier kept route, `maxRoutes` in all.
+        var taken = firstRoutes
+        for var host in admitted {
+            var routes = [host.url]
+            for extra in host.urls.dropFirst() where routes.count < Self.maxRoutes {
+                guard (try? Self.validate(extra)) != nil, taken.insert(Self.normalized(extra)).inserted else { continue }
+                routes.append(extra)
+            }
+            host.setRoutes(routes)
             hosts.append(host)
         }
     }

@@ -155,6 +155,36 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         #expect(await dialEventuallyRefused(port: port))
     }
 
+    /// A plain TCP server that accepts and never answers the upgrade: the dial hangs until it is cancelled, which
+    /// ends it at once (not when the OS gives up) and closes the socket.
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingADialThatNeverUpgradesReturnsPromptlyAndClosesTheSocket() async throws {
+        let raw = try RawListener(parameters: .tcp)
+        let port = try await raw.start()
+        defer { raw.stop() }
+        let dial = Task { try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!) }
+        var accepted = raw.connections.makeAsyncIterator()
+        let server = try #require(await accepted.next())
+        defer { server.cancel() }
+        server.start(queue: DispatchQueue(label: "test.silent-server"))
+        try await Task.sleep(for: .milliseconds(100))
+        let cancelled = ContinuousClock.now
+        dial.cancel()
+        await #expect(throws: (any Error).self) { _ = try await dial.value }
+        #expect(ContinuousClock.now - cancelled < .seconds(2))
+        // The client's socket is gone: the server reads the upgrade request, then the end of the stream.
+        #expect(await finishes(within: 5) { await Self.readUntilClosed(server) })
+    }
+
+    /// Reads until the peer closes (or the connection fails).
+    private static func readUntilClosed(_ connection: NWConnection) async {
+        while await withCheckedContinuation({ (more: CheckedContinuation<Bool, Never>) in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, isComplete, error in
+                more.resume(returning: !isComplete && error == nil)
+            }
+        }) {}
+    }
+
     /// Network.framework exposes the upgrade request server-side through `setClientRequestHandler`, so a real
     /// `NWListener` with that handler checks the header; no raw TCP server is needed.
     @Test(.timeLimit(.minutes(1)))

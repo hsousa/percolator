@@ -123,6 +123,9 @@ final class AddHostModel {
         case .hostKeyChanged:
             String(localized: "\(name) presented another key than the one this Mac trusts. Nothing was trusted.")
         case .notAuthorized: String(localized: "\(name) refused this Mac.")
+        case .invitationExpired: String(localized: "The invitation from \(name) has expired. Ask for a new one.")
+        case .invitationUsed: String(localized: "The invitation from \(name) was already used. Ask for a new one.")
+        case .invitationInvalid: String(localized: "\(name) didn't accept the invitation. Ask for a new one.")
         case .versionMismatch: String(localized: "\(name) runs another version of Percolator. Update it there first.")
         }
     }

@@ -40,7 +40,8 @@ enum HostStateModel: Equatable, Sendable {
         case .pairingDenied: return .pairingDenied(name: name)
         case .pairingExpired: return .pairingExpired(name: name)
         case .pairingCodeMismatch: return .codeMismatch(name: name)
-        case .notAuthorized: return .notAuthorized(name: name)
+        // A refused invitation: its token is gone, so Retry pairs the ordinary way.
+        case .notAuthorized, .invitationExpired, .invitationUsed, .invitationInvalid: return .notAuthorized(name: name)
         case .versionMismatch: return .versionMismatch(name: name)
         }
     }

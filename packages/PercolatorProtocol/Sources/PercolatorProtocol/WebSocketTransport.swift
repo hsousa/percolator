@@ -96,12 +96,26 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         let connection = NWConnection(to: .url(url), using: parameters(tls: scheme == "wss", headers: headers))
         let transport = WebSocketTransport(connection)
         try await transport.start()
+        // Ready just as the dial was cancelled: nobody takes the transport, so close it here.
+        if Task.isCancelled {
+            transport.cancel()
+            throw CancellationError()
+        }
         return transport
     }
 
     /// Starts the connection and waits until it is ready. Safe to call again (or on an accepted connection
-    /// that is already ready): later calls wait for the same outcome.
+    /// that is already ready): later calls wait for the same outcome. Cancelling a caller's task before the
+    /// connection is ready cancels the connection (every waiter throws `CancellationError`); a ready one is kept.
     public func start() async throws {
+        try await withTaskCancellationHandler {
+            try await waitUntilReady()
+        } onCancel: {
+            cancel(unlessReady: true)
+        }
+    }
+
+    private func waitUntilReady() async throws {
         try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, any Error>) in
             enum Action { case resume, fail(any Error), begin, wait }
             let action = state.withLock { state -> Action in
@@ -142,11 +156,18 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
     }
 
     public func cancel() {
-        let waiters = state.withLock { state -> [CheckedContinuation<Void, any Error>] in
+        cancel(unlessReady: false)
+    }
+
+    /// `unlessReady`: leaves a ready connection alone (decided atomically with the phase change).
+    private func cancel(unlessReady: Bool) {
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, any Error>]? in
+            if unlessReady, case .ready = state.phase { return nil }
             if case .failed = state.phase {} else { state.phase = .failed(CancellationError()) }
             defer { state.waiters = [] }
             return state.waiters
         }
+        guard let waiters else { return }
         for waiter in waiters { waiter.resume(throwing: CancellationError()) }
         continuation.finish()
         connection.cancel()

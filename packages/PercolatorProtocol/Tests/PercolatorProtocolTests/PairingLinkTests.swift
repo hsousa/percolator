@@ -71,8 +71,12 @@ import Testing
     }
 
     static func fails(_ text: String, _ failure: PairingLink.Failure) {
-        do { _ = try PairingLink.parse(text); Issue.record("parsed \(text)") }
-        catch { #expect(error == failure, "\(text)") }
+        do {
+            _ = try PairingLink.parse(text)
+            Issue.record("parsed \(text)")
+        } catch {
+            #expect(error == failure, "\(text)")
+        }
     }
 
     static func raw(

@@ -60,6 +60,10 @@ final class WaitingConnector: DaemonConnecting, Sendable {
     private(set) var statusSinks: [String: @Sendable (RemoteHostStatus) -> Void] = [:]
     private(set) var made: [String: Int] = [:]
     private(set) var urls: [String: URL] = [:]
+    /// Each connector's invitation, in the order they were made (nil: none).
+    private(set) var invitations: [String: [PairingInvitationBox?]] = [:]
+    /// Each connector's registry entry as handed to the factory, in the order they were made.
+    private(set) var hosts: [String: [RemoteHost]] = [:]
 
     /// The connector the next connection to `id` gets (made now if needed, so links can be queued before the store exists).
     func connector(_ id: String) -> WaitingConnector {
@@ -80,6 +84,15 @@ final class WaitingConnector: DaemonConnecting, Sendable {
             statusSinks[host.id] = status
             urls[host.id] = host.url
             return connector(host.id)
+        }
+    }
+
+    /// Like `factory`, keeping the invitation each connector was given.
+    var invitingFactory: HostsStore.InvitingConnectorFactory {
+        { [self] host, invitation, status in
+            invitations[host.id, default: []].append(invitation)
+            hosts[host.id, default: []].append(host)
+            return factory(host, status)
         }
     }
 }

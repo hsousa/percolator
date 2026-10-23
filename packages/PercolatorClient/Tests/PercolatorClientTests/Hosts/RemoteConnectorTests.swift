@@ -5,57 +5,6 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-/// Records what the connector reports and lets a test wait for a given status.
-private final class StatusLog: Sendable {
-    private let log = Mutex<[RemoteHostStatus]>([])
-    let stream: AsyncStream<RemoteHostStatus>
-    private let continuation: AsyncStream<RemoteHostStatus>.Continuation
-
-    init() { (stream, continuation) = AsyncStream.makeStream(of: RemoteHostStatus.self) }
-
-    var all: [RemoteHostStatus] { log.withLock { $0 } }
-    var callback: @Sendable (RemoteHostStatus) -> Void {
-        { [self] status in
-            log.withLock { $0.append(status) }
-            continuation.yield(status)
-        }
-    }
-
-    func waitFor(_ match: (RemoteHostStatus) -> Bool) async {
-        for await status in stream where match(status) { return }
-    }
-}
-
-/// A pin store the test controls: `reads` are returned in order (the last one repeats).
-private final class PinBox: Sendable {
-    private struct State {
-        var reads: [String?]
-        var written: [String] = []
-        var failure: (any Error)?
-    }
-    private let state: Mutex<State>
-
-    init(_ reads: [String?] = [nil], failure: (any Error)? = nil) {
-        state = Mutex(State(reads: reads, failure: failure))
-    }
-
-    var written: [String] { state.withLock { $0.written } }
-
-    func read() -> String? {
-        state.withLock { state in
-            if let written = state.written.last { return written }
-            return state.reads.count > 1 ? state.reads.removeFirst() : state.reads.first ?? nil
-        }
-    }
-
-    func write(_ key: String) throws {
-        try state.withLock { state in
-            if let failure = state.failure { throw failure }
-            state.written.append(key)
-        }
-    }
-}
-
 @Suite struct RemoteConnectorTests {
     private static let url = URL(string: "wss://studio.example.com/percolator")!
     private static let pairingID = "pair-1"
@@ -597,6 +546,8 @@ private final class PinBox: Sendable {
         _ = await iterator.next()
         attempt.cancel()
         await #expect(throws: CancellationError.self) { _ = try await attempt.value }
+        // The abandoned dial hands its transport back later (200 ms): it is closed then, not when the attempt throws.
+        for _ in 0..<250 where clientEnd.cancelCount == 0 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(clientEnd.cancelCount > 0)
     }
 }

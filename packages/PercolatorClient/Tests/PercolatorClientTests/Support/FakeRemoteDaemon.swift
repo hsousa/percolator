@@ -5,7 +5,8 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 /// The daemon end of a remote connection, in memory: each dial hands the connector one end of a `LoopbackTransport`
-/// pair and serves the other through a responder `SecureTransport`, answering each hello from `script`.
+/// pair and serves the other through a responder `SecureTransport`, answering each hello from `script`. Each URL can
+/// behave on its own (`routes`): refuse the dial, hang it, never answer the handshake, or answer with another key.
 final class FakeRemoteDaemon: Sendable {
     enum Action: Sendable {
         /// Answers the hello (with its request id).
@@ -18,6 +19,31 @@ final class FakeRemoteDaemon: Sendable {
     /// `connection` and `hello` count from 0: the actions for that connection's nth hello.
     typealias Script = @Sendable (_ connection: Int, _ hello: Int, Hello) -> [Action]
 
+    /// What a script sees of a hello: `connection` (the dial's index) and `hello` count from 0; `handshakeHash` is the
+    /// responder's own (to check an invitation proof as a host does).
+    struct HelloContext: Sendable {
+        let connection: Int
+        let hello: Int
+        let message: Hello
+        let url: URL
+        let handshakeHash: Data
+    }
+
+    /// How the fake answers a dial to one URL.
+    enum Route: Sendable {
+        /// Serves the connection with `key` (nil: the daemon's own `hostKey`).
+        case serve(key: Curve25519.KeyAgreement.PrivateKey? = nil)
+        /// The dial fails at once.
+        case refuse
+        /// The dial never returns (until cancelled).
+        case hang
+        /// The dial succeeds but the handshake is never answered.
+        case silent
+        /// The dial ignores cancellation and returns only after `releaseStuckDials()`, with a connection that never
+        /// answers the handshake (a dialer that only gives up when the OS does).
+        case stuck
+    }
+
     struct Dial: Sendable {
         let url: URL
         let headers: [String: String]
@@ -27,9 +53,14 @@ final class FakeRemoteDaemon: Sendable {
         var dials: [Dial] = []
         var clientEnds: [LoopbackTransport] = []
         var hellos: [Int: [Hello]] = [:]
+        var handshakeHashes: [Int: Data] = [:]
         var deviceKeys: [Int: Data] = [:]
         var codes: [Int: String] = [:]
         var servers: [Task<Void, Never>] = []
+        var stuck: [CheckedContinuation<Void, Never>] = []
+        var released = false
+        /// `.stuck` dials that haven't returned yet.
+        var stuckDials = 0
     }
 
     /// A pairing code the fake replaces with the one derived from that connection's handshake hash, as a real host does.
@@ -39,13 +70,22 @@ final class FakeRemoteDaemon: Sendable {
 
     let hostKey = Curve25519.KeyAgreement.PrivateKey()
     var hostKeyBase64: String { hostKey.publicKey.rawRepresentation.base64EncodedString() }
-    private let script: Script
+    private let script: @Sendable (HelloContext) -> [Action]
     /// False: never answers the handshake (the connector's handshake timeout fires).
     private let handshakes: Bool
+    /// Per URL; any other URL is served with `hostKey`.
+    private let routes: [URL: Route]
     private let state = Mutex(State())
 
     init(handshakes: Bool = true, script: @escaping Script) {
         self.handshakes = handshakes
+        self.routes = [:]
+        self.script = { script($0.connection, $0.hello, $0.message) }
+    }
+
+    init(routes: [URL: Route] = [:], script: @escaping @Sendable (HelloContext) -> [Action]) {
+        self.handshakes = true
+        self.routes = routes
         self.script = script
     }
 
@@ -63,6 +103,10 @@ final class FakeRemoteDaemon: Sendable {
     var clientEnds: [LoopbackTransport] { state.withLock { $0.clientEnds } }
     func hellos(_ connection: Int) -> [Hello] { state.withLock { $0.hellos[connection] ?? [] } }
     func deviceKey(_ connection: Int) -> Data? { state.withLock { $0.deviceKeys[connection] } }
+    /// The responder's handshake hash on that connection (nil until its handshake completed).
+    func handshakeHash(_ connection: Int) -> Data? { state.withLock { $0.handshakeHashes[connection] } }
+    /// The connection indexes (dial order) that dialled `url`.
+    func connections(to url: URL) -> [Int] { dials.indices.filter { dials[$0].url == url } }
     /// The pairing code derived from that connection's handshake hash (the same on both ends).
     func code(_ connection: Int) -> String? { state.withLock { $0.codes[connection] } }
 
@@ -74,7 +118,18 @@ final class FakeRemoteDaemon: Sendable {
     }
 
     var dialer: RemoteConnector.Dialer {
-        { [self] url, headers in dial(url, headers) }
+        { [self] url, headers in try await dial(url, headers) }
+    }
+
+    /// Lets every `.stuck` dial (now and later) return its connection, and waits until they have.
+    func releaseStuckDials() async {
+        let waiting = state.withLock { state in
+            state.released = true
+            defer { state.stuck = [] }
+            return state.stuck
+        }
+        for dial in waiting { dial.resume() }
+        while state.withLock({ $0.stuckDials > 0 }) { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     /// Waits until every connection served so far has ended (the client closed it or the script did).
@@ -94,36 +149,61 @@ final class FakeRemoteDaemon: Sendable {
         return .pairing(info)
     }
 
-    private func dial(_ url: URL, _ headers: [String: String]) -> any FrameTransport {
-        let (client, server) = LoopbackTransport.pair()
-        state.withLock { state in
-            let index = state.dials.count
+    private func dial(_ url: URL, _ headers: [String: String]) async throws -> any FrameTransport {
+        let route = routes[url] ?? .serve()
+        let index = state.withLock { state in
             state.dials.append(Dial(url: url, headers: headers))
+            return state.dials.count - 1
+        }
+        switch route {
+        case .refuse: throw URLError(.cannotConnectToHost)
+        case .hang:
+            try await Task.sleep(for: .seconds(3600))
+            throw URLError(.timedOut)
+        case .stuck:
+            state.withLock { $0.stuckDials += 1 }
+            await withCheckedContinuation { (release: CheckedContinuation<Void, Never>) in
+                let now = state.withLock { state in
+                    if !state.released { state.stuck.append(release) }
+                    return state.released
+                }
+                if now { release.resume() }
+            }
+        case .serve, .silent: break
+        }
+        let (client, server) = LoopbackTransport.pair()
+        let key: Curve25519.KeyAgreement.PrivateKey? = if case .serve(let key) = route { key ?? hostKey } else { nil }
+        state.withLock { state in
             state.clientEnds.append(client)
-            state.servers.append(Task { await self.serve(server, connection: index) })
+            state.servers.append(Task { await self.serve(server, connection: index, url: url, key: key) })
+            if case .stuck = route { state.stuckDials -= 1 }
         }
         return client
     }
 
-    private func serve(_ base: LoopbackTransport, connection: Int) async {
-        guard handshakes else {
+    /// `key` nil: never answers the handshake.
+    private func serve(_ base: LoopbackTransport, connection: Int, url: URL, key: Curve25519.KeyAgreement.PrivateKey?) async {
+        guard handshakes, let key else {
             do { for try await _ in base.frames {} } catch {}
             return
         }
-        let secure = SecureTransport(base: base, role: .responder, staticKey: hostKey)
+        let secure = SecureTransport(base: base, role: .responder, staticKey: key)
         defer { secure.cancel() }
         do {
             try await secure.start()
-            let code = PairingCode.code(handshakeHash: secure.handshakeHash ?? Data())
+            let hash = secure.handshakeHash ?? Data()
+            let code = PairingCode.code(handshakeHash: hash)
             state.withLock { state in
                 state.deviceKeys[connection] = secure.peerStaticKey?.rawRepresentation
+                state.handshakeHashes[connection] = hash
                 state.codes[connection] = code
             }
             var helloCount = 0
             for try await frame in secure.frames {
                 guard case let .request(id, .hello(hello))? = try? Envelope(frame: frame) else { continue }
                 state.withLock { $0.hellos[connection, default: []].append(hello) }
-                for action in script(connection, helloCount, hello) {
+                let context = HelloContext(connection: connection, hello: helloCount, message: hello, url: url, handshakeHash: hash)
+                for action in script(context) {
                     switch action {
                     case .respond(let response): try await secure.send(Envelope.response(id: id, Self.withCode(code, response)).frame())
                     case .event(let event): try await secure.send(Envelope.event(event).frame())

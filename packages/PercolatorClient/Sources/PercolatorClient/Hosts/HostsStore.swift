@@ -46,8 +46,9 @@ public final class HostConnection {
 
     @ObservationIgnored private let makeStore: @MainActor (any DaemonConnecting) -> DaemonStore
     @ObservationIgnored private let lookUp: @MainActor () -> RemoteHost?
-    /// A connector for the host's current registry entry (nil once it's gone), reporting to the given sink.
-    @ObservationIgnored private let makeReplacement: @MainActor (@escaping StatusSink) -> (any DaemonConnecting)?
+    /// A connector for the host's current registry entry (nil once it's gone), pairing from the given invitation (if
+    /// any) and reporting to the given sink.
+    @ObservationIgnored private let makeReplacement: @MainActor (PairingInvitationBox?, @escaping StatusSink) -> (any DaemonConnecting)?
     /// Reports tagged with their connector's generation.
     @ObservationIgnored private let statusContinuation: AsyncStream<(Int, RemoteHostStatus)>.Continuation
     @ObservationIgnored private var statusTask: Task<Void, Never>?
@@ -61,16 +62,22 @@ public final class HostConnection {
     /// Started (and not stopped since): a replaced store starts too.
     @ObservationIgnored private var wanted = false
     @ObservationIgnored private var closed = false
+    /// The invitation the current connector pairs from (in memory only; the discard rules are on
+    /// `PairingInvitationBox`). Set at creation or by `reinvite`.
+    @ObservationIgnored private(set) var invitation: PairingInvitationBox?
 
     /// - Parameters:
     ///   - lookUp: the host's current registry entry (pins land there behind the connection's back).
     ///   - connector: makes the first connector, given the sink its status reports go to.
-    ///   - replacement: makes a connector after the URL changed, from the current registry entry.
+    ///   - replacement: makes a connector from the current registry entry, after the URL changed (no invitation) or
+    ///     for a fresh invitation (`reinvite`).
+    ///   - invitation: what the first connector pairs from, if anything (a URL change's replacement never gets it).
     init(
         ref: HostRef, name: String, remote: RemoteHost?, lookUp: @escaping @MainActor () -> RemoteHost?,
         makeStore: @escaping @MainActor (any DaemonConnecting) -> DaemonStore,
+        invitation: PairingInvitationBox? = nil,
         connector: @MainActor (_ statusSink: @escaping StatusSink) -> any DaemonConnecting,
-        replacement: @escaping @MainActor (_ statusSink: @escaping StatusSink) -> (any DaemonConnecting)? = { _ in nil }
+        replacement: @escaping @MainActor (_ invitation: PairingInvitationBox?, _ statusSink: @escaping StatusSink) -> (any DaemonConnecting)? = { _, _ in nil }
     ) {
         self.ref = ref
         self.name = name
@@ -78,6 +85,7 @@ public final class HostConnection {
         self.lookUp = lookUp
         self.makeStore = makeStore
         self.makeReplacement = replacement
+        self.invitation = invitation
         let (statuses, continuation) = AsyncStream.makeStream(of: (Int, RemoteHostStatus).self)
         statusContinuation = continuation
         store = makeStore(connector(Self.sink(continuation, generation: 0)))
@@ -88,6 +96,7 @@ public final class HostConnection {
                 self.handledReports += 1
                 guard generation == self.generation else { continue }
                 self.reported = status
+                if Self.spendsInvitation(status) { self.invitation?.discard() }
                 if let current = self.lookUp() { self.remote = current }
             }
         }
@@ -117,13 +126,30 @@ public final class HostConnection {
         return reported == .connected ? .connecting : reported
     }
 
+    /// A welcome or the host's verdict on the invitation: either way it is spent.
+    private static func spendsInvitation(_ status: RemoteHostStatus) -> Bool {
+        switch status {
+        case .connected, .invitationExpired, .invitationUsed, .invitationInvalid: true
+        default: false
+        }
+    }
+
     static func status(for error: any PermanentConnectError) -> RemoteHostStatus {
-        switch error as? RemoteTrustError {
-        case .hostKeyMismatch(let expected, let actual)?: .hostKeyChanged(expected: expected, actual: actual)
-        case .pairingDenied?: .pairingDenied
-        case .pairingExpired?: .pairingExpired
-        case .pairingCodeMismatch?: .pairingCodeMismatch
-        case nil: .notAuthorized
+        switch error {
+        case let error as RemoteTrustError:
+            switch error {
+            case .hostKeyMismatch(let expected, let actual): .hostKeyChanged(expected: expected, actual: actual)
+            case .pairingDenied: .pairingDenied
+            case .pairingExpired: .pairingExpired
+            case .pairingCodeMismatch: .pairingCodeMismatch
+            }
+        case let error as RemoteInvitationError:
+            switch error {
+            case .expired: .invitationExpired
+            case .used: .invitationUsed
+            case .invalid: .invitationInvalid
+            }
+        default: .notAuthorized
         }
     }
 
@@ -196,7 +222,10 @@ public final class HostConnection {
             let old = store
             await old.stop()
             guard !closed, request == latestReplacement, store === old,
-                  let connector = makeReplacement(Self.sink(statusContinuation, generation: generation + 1)) else { return }
+                  let connector = makeReplacement(nil, Self.sink(statusContinuation, generation: generation + 1)) else { return }
+            // The new connector pairs the ordinary way: the invitation was for the old one.
+            invitation?.discard()
+            invitation = nil
             generation += 1
             store = makeStore(connector)
             statusContinuation.yield((generation, .connecting))
@@ -204,10 +233,39 @@ public final class HostConnection {
         }
     }
 
+    /// A fresh invitation for this host (re-added from a new link): the old store stops and a new one, whose connector
+    /// pairs from `box`, takes over and starts. It is a replacement like `replaceConnector` (of overlapping ones only
+    /// the latest makes a connector); the previous invitation is discarded, and `box` too if this one is superseded.
+    @discardableResult
+    func reinvite(with box: PairingInvitationBox) -> Task<Void, Never> {
+        latestReplacement += 1
+        let request = latestReplacement
+        return enqueue { [self] in
+            guard !closed, request == latestReplacement else { return box.discard() }
+            wanted = true
+            let old = store
+            await old.stop()
+            guard !closed, request == latestReplacement, store === old,
+                  let connector = makeReplacement(box, Self.sink(statusContinuation, generation: generation + 1)) else { return box.discard() }
+            invitation?.discard()
+            invitation = box
+            generation += 1
+            store = makeStore(connector)
+            statusContinuation.yield((generation, .connecting))
+            store.start()
+        }
+    }
+
+    /// The person accepted another host key: the invitation (issued for the old one) is never presented to it.
+    func discardInvitation() {
+        invitation?.discard()
+    }
+
     /// For good: nothing queued or in flight starts the store again; it stops (closing its link) with the reports.
     @discardableResult
     func close() -> Task<Void, Never> {
         closed = true
+        invitation?.discard()
         return enqueue { [self] in
             wanted = false
             statusTask?.cancel()
@@ -247,11 +305,16 @@ public final class HostConnection {
 public final class HostsStore {
     /// Makes a remote host's connector; its status reports go to the given sink.
     public typealias ConnectorFactory = @MainActor (RemoteHost, @escaping @Sendable (RemoteHostStatus) -> Void) -> any DaemonConnecting
+    /// Like `ConnectorFactory`, with the invitation the connector pairs from (only for the first connector of a host
+    /// added from a link, or the one a fresh link re-invites it with; nil otherwise).
+    public typealias InvitingConnectorFactory = @MainActor (
+        RemoteHost, PairingInvitationBox?, @escaping @Sendable (RemoteHostStatus) -> Void
+    ) -> any DaemonConnecting
 
     public let local: HostConnection
     public private(set) var remotes: [HostConnection] = []
     @ObservationIgnored public let registry: HostRegistry
-    @ObservationIgnored private let connectorFactory: ConnectorFactory
+    @ObservationIgnored private let connectorFactory: InvitingConnectorFactory
     @ObservationIgnored private let makeRemoteStore: @MainActor (any DaemonConnecting) -> DaemonStore
 
     /// - Parameters:
@@ -260,7 +323,7 @@ public final class HostsStore {
     public init(
         local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable () async -> Void)? = nil, registry: HostRegistry,
         backoff: Backoff = .standard, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        connectorFactory: @escaping ConnectorFactory
+        connectorFactory: @escaping InvitingConnectorFactory
     ) {
         self.registry = registry
         self.connectorFactory = connectorFactory
@@ -271,8 +334,19 @@ public final class HostsStore {
             makeStore: { DaemonStore(connector: $0, backoff: backoff, sleep: sleep, onVersionMismatch: onLocalVersionMismatch) },
             connector: { _ in local }
         )
-        remotes = registry.hosts.map(makeConnection)
+        remotes = registry.hosts.map { makeConnection($0) }
         self.local.owner = self
+    }
+
+    /// A factory that ignores invitations (a host added from a link then pairs the ordinary way).
+    public convenience init(
+        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable () async -> Void)? = nil, registry: HostRegistry,
+        backoff: Backoff = .standard, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        connectorFactory: @escaping ConnectorFactory
+    ) {
+        self.init(local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff, sleep: sleep) { host, _, status in
+            connectorFactory(host, status)
+        }
     }
 
     /// Remote hosts connect with `RemoteConnector` (this device's identity, the registry's pins and header secrets).
@@ -280,8 +354,11 @@ public final class HostsStore {
         local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable () async -> Void)? = nil, registry: HostRegistry,
         identity: DeviceIdentity, deviceName: String, clientKind: ClientKind = .mac, backoff: Backoff = .standard
     ) {
-        self.init(local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff) { [registry] host, status in
-            RemoteConnector(host: host.id, registry: registry, identity: identity, deviceName: deviceName, clientKind: clientKind, status: status)
+        self.init(local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff) { [registry] host, invitation, status in
+            RemoteConnector(
+                host: host.id, registry: registry, identity: identity, deviceName: deviceName, clientKind: clientKind,
+                invitation: invitation, status: status
+            )
         }
     }
 
@@ -340,6 +417,35 @@ public final class HostsStore {
         return connection
     }
 
+    /// Registers the host from an invitation link (every route, its key pinned) and starts pairing from the
+    /// invitation, which only this host's first connector holds, in memory. `name` defaults to the link's host name,
+    /// else the first route's host. A route already registered to another host throws `duplicateURL` and adds nothing.
+    ///
+    /// A host already registered with the link's key (pinned) is re-invited instead: no new host, the link's new routes
+    /// are appended to its own (`HostRegistry.mergeRoutes`, saved before connecting), its name is kept (`name` is
+    /// ignored), and its connection pairs again from the fresh invitation (`HostConnection.reinvite`).
+    @discardableResult
+    public func addHost(link: PairingLink, name: String? = nil) throws -> HostConnection {
+        let urls = try link.urls.map { text in
+            guard let url = URL(string: text) else { throw HostRegistryError.invalidURL }
+            return url
+        }
+        let key = link.hostKey.base64EncodedString()
+        let invitation = PairingInvitationBox(PairingInvitation(link: link))
+        if let known = registry.hosts.first(where: { $0.pinnedHostKey == key }), let connection = connection(for: known.ref) {
+            try registry.mergeRoutes(known.id, urls: urls)
+            connection.refresh()
+            connection.reinvite(with: invitation)
+            return connection
+        }
+        let name = name ?? link.hostName ?? urls.first?.host() ?? ""
+        let host = try registry.add(name: name, urls: urls, pinnedKey: key)
+        let connection = makeConnection(host, invitation: invitation)
+        remotes.append(connection)
+        connection.start()
+        return connection
+    }
+
     /// Renames, moves and/or sets the header secrets of the host (nil leaves a field alone; `headers: [:]` clears
     /// them), all validated before anything is saved. A new URL reconnects with a new connector (the pin is kept); new
     /// headers reconnect so the next handshake carries them.
@@ -372,23 +478,25 @@ public final class HostsStore {
         if let leftover { throw leftover }
     }
 
-    /// The person accepts the host's changed key: it becomes the pin and the host connects again.
+    /// The person accepts the host's changed key: it becomes the pin and the host connects again. An invitation the
+    /// host was added from is discarded first (it was issued for the old key): the host then pairs the ordinary way.
     public func retrust(_ id: String) async throws {
         guard let connection = connection(for: .remote(id)) else { throw HostRegistryError.unknownHost }
         guard let key = connection.changedHostKey else { throw HostsStoreError.noChangedHostKey }
         try registry.trust(id, newKey: key)
+        connection.discardInvitation()
         connection.refresh()
         await connection.reconnect().value
     }
 
     // MARK: Private
 
-    private func makeConnection(_ host: RemoteHost) -> HostConnection {
+    private func makeConnection(_ host: RemoteHost, invitation: PairingInvitationBox? = nil) -> HostConnection {
         let id = host.id
         let connection = HostConnection(
             ref: host.ref, name: host.name, remote: host, lookUp: { [registry] in registry.host(id) },
-            makeStore: makeRemoteStore, connector: { connectorFactory(host, $0) },
-            replacement: { [registry, connectorFactory] sink in registry.host(id).map { connectorFactory($0, sink) } }
+            makeStore: makeRemoteStore, invitation: invitation, connector: { connectorFactory(host, invitation, $0) },
+            replacement: { [registry, connectorFactory] invitation, sink in registry.host(id).map { connectorFactory($0, invitation, sink) } }
         )
         connection.owner = self
         return connection

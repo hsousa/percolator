@@ -32,7 +32,7 @@ public final class DaemonStore {
     public private(set) var pendingPairing: PairingInfo?
     /// Devices paired with this daemon (`device.list`, then `devices` events).
     public private(set) var devices: [Device] = []
-    /// The remote listener's status as of the last connect or `refreshRemote()`; `nil` until answered. Its
+    /// The remote listener's status as of the last connect, `refreshRemote()` or `configureRemote(...)` answer; `nil` until answered. Its
     /// `pendingPairing` may be stale: read `pendingPairing`.
     public private(set) var remoteStatus: RemoteStatus?
     public private(set) var sessionsByID: [SessionID: Session] = [:]
@@ -410,6 +410,19 @@ public final class DaemonStore {
     /// Revokes a paired device; the list changes with the daemon's `devices` event.
     public func revokeDevice(_ id: String) async throws {
         _ = try await send(.deviceRevoke(id: id))
+    }
+
+    /// Applies a partial remote configuration (`remote.configure`); the answer is the new status. Throws on a refusal,
+    /// leaving `remoteStatus` as it was.
+    public func configureRemote(_ params: RemoteConfigureParams) async throws {
+        guard case .remoteStatus(let status) = try await send(.remoteConfigure(params)) else { throw ClientError.unexpectedResponse }
+        remoteStatus = status
+    }
+
+    /// The addresses this Mac could listen on (`remote.interfaces`), for the bind picker.
+    public func loadInterfaces() async throws -> [RemoteInterface] {
+        guard case .remoteInterfaces(let list) = try await send(.remoteInterfaces) else { throw ClientError.unexpectedResponse }
+        return list
     }
 
     private func clearPending(_ id: String) {

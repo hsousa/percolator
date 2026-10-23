@@ -18,8 +18,12 @@ enum InvitationURLs {
         for entry in listening {
             guard let (host, port) = split(entry), let address = parse(host) else { continue }
             if isWildcard(address) {
+                // Same family only: `0.0.0.0` is an IPv4 socket and `::` an IPv6 one. Whether `::` also takes IPv4
+                // (dual-stack) depends on the listener's socket options, which nothing here can vouch for, so an IPv6
+                // wildcard never yields an IPv4 route.
                 for interface in interfaces {
-                    if let parsed = parse(interface), !isWildcard(parsed) { candidates.append((interface, parsed, port)) }
+                    guard let parsed = parse(interface), !isWildcard(parsed), sameFamily(parsed, address) else { continue }
+                    candidates.append((interface, parsed, port))
                 }
             } else {
                 candidates.append((host, address, port))
@@ -62,6 +66,13 @@ enum InvitationURLs {
             return IPv6Address(host).map { .v6([UInt8]($0.rawValue)) }
         }
         return IPv4Address(host).map { .v4([UInt8]($0.rawValue)) }
+    }
+
+    private static func sameFamily(_ a: Address, _ b: Address) -> Bool {
+        switch (a, b) {
+        case (.v4, .v4), (.v6, .v6): true
+        default: false
+        }
     }
 
     private static func isWildcard(_ address: Address) -> Bool {

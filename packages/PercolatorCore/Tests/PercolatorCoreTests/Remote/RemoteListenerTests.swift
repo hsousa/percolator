@@ -5,88 +5,6 @@ import Testing
 @testable import PercolatorProtocol
 @testable import PercolatorCore
 
-/// What a `FakeListener` does on `start()`.
-private enum StartMode: Sendable {
-    /// Binds for real.
-    case real
-    /// Throws without binding (an address that can't be bound, deterministically).
-    case unbindable
-    /// Binds for real, then holds `start()` on the gate until the gate opens or the listener is stopped.
-    case gated(Gate)
-}
-
-private struct Unbindable: Error {}
-
-/// A real `WebSocketListener` behind `RemoteListening`, whose `start()` can fail or be held.
-private final class FakeListener: RemoteListening {
-    let inner: WebSocketListener
-    let mode: StartMode
-    private let bound = Mutex<UInt16?>(nil)
-
-    init(host: String, port: UInt16, mode: StartMode) {
-        inner = WebSocketListener(host: host, port: port)
-        self.mode = mode
-    }
-
-    /// The port `inner` bound (set before a gated `start()` waits).
-    var boundPort: UInt16? { bound.withLock { $0 } }
-    var accepted: AsyncStream<WebSocketTransport> { inner.accepted }
-    var stopped: AsyncStream<Void> { inner.stopped }
-
-    func start() async throws -> UInt16 {
-        if case .unbindable = mode { throw Unbindable() }
-        let port = try await inner.start()
-        bound.withLock { $0 = port }
-        if case .gated(let gate) = mode { await gate.wait() }
-        return port
-    }
-
-    func stop() {
-        inner.stop()
-        // As a real listener's `start()` ends once it is stopped.
-        if case .gated(let gate) = mode { gate.open() }
-    }
-}
-
-/// Every listener `RemoteListener` made, in order (the injected `makeListener`). `mode` picks each one's behaviour
-/// from its address and how many that address had before.
-private final class MadeListeners: Sendable {
-    private let made = Mutex<[(address: String, listener: FakeListener)]>([])
-    private let mode: @Sendable (String, Int) -> StartMode
-
-    init(mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real }) {
-        self.mode = mode
-    }
-
-    var all: [FakeListener] { made.withLock { $0.map(\.listener) } }
-    var count: Int { made.withLock { $0.count } }
-    func all(for address: String) -> [FakeListener] { made.withLock { $0.filter { $0.address == address }.map(\.listener) } }
-    func count(for address: String) -> Int { all(for: address).count }
-
-    func make(_ host: String, _ port: UInt16) -> any RemoteListening {
-        made.withLock { made in
-            let listener = FakeListener(host: host, port: port, mode: mode(host, made.filter { $0.address == host }.count))
-            made.append((host, listener))
-            return listener
-        }
-    }
-}
-
-/// A remote client over a real loopback WebSocket with a Noise handshake.
-private func dialRemote(port: UInt16, key: Curve25519.KeyAgreement.PrivateKey = .init()) async throws -> (Peer, SecureTransport) {
-    let ws = try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
-    let secure = SecureTransport(base: ws, role: .initiator, staticKey: key)
-    try await secure.start()
-    return (Peer(secure), secure)
-}
-
-/// Whether a plain listener can bind `port` on loopback now (the port is free).
-private func portIsFree(_ port: UInt16) async -> Bool {
-    let probe = WebSocketListener(host: "127.0.0.1", port: port)
-    defer { probe.stop() }
-    return (try? await probe.start()) != nil
-}
-
 @Suite(.timeLimit(.minutes(1))) struct RemoteListenerTests {
     private func listener(
         _ f: RemoteFixture, bind: [String] = ["127.0.0.1"], port: UInt16 = 0, made: MadeListeners = MadeListeners(),
@@ -105,7 +23,7 @@ private func portIsFree(_ port: UInt16) async -> Bool {
         let port = try #require(await listener.boundPorts.first)
         #expect(port != 0)
         let status = await listener.status
-        #expect(status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false))
+        #expect(status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777))
         // `remote.status` answers the same.
         #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(status))
         await listener.stop()
@@ -167,7 +85,7 @@ private func portIsFree(_ port: UInt16) async -> Bool {
         blocker.stop()
         // Recovery: bound on the same port, failure cleared.
         #expect(await pollUntil { await listener.boundPorts == [taken] })
-        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(taken)"], failure: nil, connections: 0, invitationOnly: false))
+        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(taken)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777))
         await listener.stop()
         await f.finish()
     }
@@ -274,7 +192,7 @@ private func portIsFree(_ port: UInt16) async -> Bool {
         await listener.stop()
         #expect(await peer.closes())
         #expect(await portIsFree(port))
-        #expect(await pollUntil { await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false) })
+        #expect(await pollUntil { await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777) })
         // Local connections are untouched.
         #expect(try await local.request(.deviceList) == .devices(await f.devices.all()))
         // Final: a later start binds nothing.
@@ -326,7 +244,7 @@ private func portIsFree(_ port: UInt16) async -> Bool {
         #expect(listener.liveTaskCount == 0)
         #expect(await portIsFree(port))
         #expect(await listener.boundPorts.isEmpty)
-        #expect(await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false))
+        #expect(await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777))
         await starting.value
         #expect(made.count == 1)
         await f.finish()
@@ -387,6 +305,180 @@ private func portIsFree(_ port: UInt16) async -> Bool {
         status = await f.remote.status()
         #expect(status.listening.isEmpty)
         #expect(status.failure == "new")
+        await f.finish()
+    }
+
+    // MARK: Reconfigure
+
+    private func config(_ bind: [String], port: UInt16 = 0, enabled: Bool = true) -> ResolvedRemote {
+        ResolvedRemote(enabled: enabled, bind: bind, port: port)
+    }
+
+    @Test func reconfigureAddsAndRemovesAddresses() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let made = MadeListeners.onLoopback()
+        let listener = listener(f, bind: ["10.0.0.1"], made: made)
+        await listener.start()
+        let first = try #require(await listener.boundPorts.first)
+
+        await listener.reconfigure(config(["10.0.0.2"]))
+        // Returned with the removed address's port free and the new one bound.
+        #expect(await portIsFree(first))
+        let second = try #require(await listener.boundPorts.first)
+        #expect(await listener.boundPorts.count == 1)
+        #expect(await listener.status.listening == ["10.0.0.2:\(second)"])
+        // One pump and one watcher: nothing of the removed address is left running.
+        #expect(listener.liveTaskCount == 2)
+
+        // A kept address is not rebound.
+        await listener.reconfigure(config(["10.0.0.2", "10.0.0.3"]))
+        #expect(made.count(for: "10.0.0.2") == 1)
+        #expect(made.count(for: "10.0.0.3") == 1)
+        let ports = await listener.boundPorts
+        #expect(ports.count == 2)
+        #expect(ports.first == second)
+        #expect(await listener.status.listening == ["10.0.0.2:\(second)", "10.0.0.3:\(ports[1])"])
+        await listener.stop()
+        #expect(listener.liveTaskCount == 0)
+        await f.finish()
+    }
+
+    @Test func reconfigureRemovingAnAddressClosesRemoteConnections() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let listener = listener(f, bind: ["10.0.0.1"], made: .onLoopback())
+        await listener.start()
+        let port = try #require(await listener.boundPorts.first)
+        let (peer, _) = try await dialRemote(port: port, key: key)
+        try await peer.hello()
+        await listener.reconfigure(config(["10.0.0.2"]))
+        #expect(await peer.closes())
+        await listener.stop()
+        await f.finish()
+    }
+
+    @Test func portChangeRebindsEveryAddress() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let made = MadeListeners()
+        let listener = listener(f, made: made)
+        await listener.start()
+        let old = try #require(await listener.boundPorts.first)
+        let new = try await freePort()
+
+        await listener.reconfigure(config(["127.0.0.1"], port: new))
+        #expect(await listener.boundPorts == [new])
+        #expect(await portIsFree(old))
+        #expect(made.count == 2)
+        #expect(await listener.status.listening == ["127.0.0.1:\(new)"])
+        #expect(listener.liveTaskCount == 2)
+        await listener.stop()
+        await f.finish()
+    }
+
+    @Test func reconfigureToDisabledReleasesPortsAndCanBeReenabled() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let made = MadeListeners.onLoopback()
+        let listener = listener(f, bind: ["10.0.0.1", "10.0.0.2"], made: made)
+        await listener.start()
+        let ports = await listener.boundPorts
+        #expect(ports.count == 2)
+
+        await listener.reconfigure(config(["10.0.0.1", "10.0.0.2"], enabled: false))
+        #expect(await listener.boundPorts.isEmpty)
+        #expect(listener.liveTaskCount == 0)
+        for port in ports { #expect(await portIsFree(port)) }
+        #expect(await listener.status.listening.isEmpty)
+
+        // Not final: enabling again binds.
+        await listener.reconfigure(config(["10.0.0.1"]))
+        #expect(await listener.boundPorts.count == 1)
+        await listener.stop()
+        #expect(listener.liveTaskCount == 0)
+        await f.finish()
+    }
+
+    @Test func stopAfterReconfigureIsStillFinal() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let made = MadeListeners.onLoopback()
+        let listener = listener(f, bind: ["10.0.0.1"], made: made)
+        await listener.start()
+        await listener.reconfigure(config(["10.0.0.2"]))
+        await listener.stop()
+        #expect(listener.liveTaskCount == 0)
+        let after = made.count
+        await listener.reconfigure(config(["10.0.0.3"]))
+        await listener.start()
+        #expect(made.count == after)
+        #expect(await listener.boundPorts.isEmpty)
+        #expect(await listener.status.listening.isEmpty)
+        await f.finish()
+    }
+
+    @Test func reconfigureBeforeStartBindsTheNewSetOnStart() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let made = MadeListeners.onLoopback()
+        let listener = listener(f, bind: ["10.0.0.1"], made: made)
+        await listener.reconfigure(config(["10.0.0.2"]))
+        #expect(made.count == 0)
+        await listener.start()
+        #expect(made.addresses == ["10.0.0.2"])
+        #expect(await listener.boundPorts.count == 1)
+        await listener.stop()
+        await f.finish()
+    }
+
+    @Test func reconfigureDuringAnInFlightBindStopsItAndFreesThePort() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let gate = Gate()
+        let made = MadeListeners.onLoopback { address, _ in address == "10.0.0.1" ? .gated(gate) : .real }
+        let listener = listener(f, bind: ["10.0.0.1"], made: made)
+        let starting = Task { await listener.start() }
+        #expect(await pollUntil { gate.entered == 1 })
+        let held = try #require(made.all.first?.boundPort)
+
+        await listener.reconfigure(config(["10.0.0.2"]))
+        #expect(await portIsFree(held))
+        let port = try #require(await listener.boundPorts.first)
+        #expect(await listener.boundPorts.count == 1)
+        #expect(await listener.status.listening == ["10.0.0.2:\(port)"])
+        #expect(await listener.status.failure == nil)
+        await starting.value
+        #expect(made.count(for: "10.0.0.1") == 1)
+        #expect(listener.liveTaskCount == 2)
+        await listener.stop()
+        await f.finish()
+    }
+
+    @Test func reconfigureDuringAPendingRebindCancelsIt() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let made = MadeListeners.onLoopback { address, _ in address == "10.0.0.1" ? .unbindable : .real }
+        // A rebind that would only come long after the test's time limit.
+        let listener = listener(f, bind: ["10.0.0.1"], made: made, backoff: [.seconds(3600)])
+        await listener.start()
+        #expect(await listener.status.bindFailures?["10.0.0.1"] != nil)
+
+        await listener.reconfigure(config(["10.0.0.2"]))
+        let status = await listener.status
+        #expect(status.failure == nil)
+        #expect(status.bindFailures == nil)
+        #expect(status.listening.count == 1)
+        #expect(listener.liveTaskCount == 2)
+        await listener.stop()
+        #expect(made.count(for: "10.0.0.1") == 1)
+        await f.finish()
+    }
+
+    @Test func bindFailuresAreReportedPerAddress() async throws {
+        let f = try await RemoteFixture(listening: nil)
+        let made = MadeListeners.onLoopback { address, _ in address == "192.0.2.1" ? .unbindable : .real }
+        let listener = listener(f, bind: ["192.0.2.1", "10.0.0.1"], made: made)
+        await listener.start()
+        let status = await listener.status
+        #expect(status.bindFailures?.keys.sorted() == ["192.0.2.1"])
+        #expect(status.bindFailures?["192.0.2.1"]?.contains("192.0.2.1") == true)
+        #expect(status.failure == status.bindFailures?["192.0.2.1"])
+        await listener.stop()
         await f.finish()
     }
 }

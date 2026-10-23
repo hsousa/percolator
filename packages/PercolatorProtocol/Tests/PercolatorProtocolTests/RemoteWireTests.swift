@@ -18,8 +18,21 @@ import Testing
         #expect(try roundTrip(status) == status)
     }
 
+    @Test func statusWithConfigurationRoundTrips() throws {
+        let status = RemoteStatus(enabled: true, listening: ["127.0.0.1:7788"], connections: 0, bind: ["127.0.0.1", "10.0.0.2"], port: 7788, bindFailures: ["10.0.0.2": "address not available"])
+        #expect(try roundTrip(status) == status)
+    }
+
+    @Test func statusFromVersion17DecodesWithoutTheNewFields() throws {
+        let json = #"{"connections":1,"enabled":true,"listening":["127.0.0.1:7777"]}"#
+        let status = try PercolatorJSON.decoder().decode(RemoteStatus.self, from: Data(json.utf8))
+        #expect(status.bind == nil && status.port == nil && status.bindFailures == nil)
+    }
+
     @Test func requestsRoundTripThroughTheEnvelope() throws {
-        let requests: [Request] = [.pairingApprove(id: "p1"), .pairingDeny(id: "p1"), .deviceList, .deviceRevoke(id: "d-1"), .remoteStatus]
+        let requests: [Request] = [.pairingApprove(id: "p1"), .pairingDeny(id: "p1"), .deviceList, .deviceRevoke(id: "d-1"), .remoteStatus,
+            .remoteConfigure(RemoteConfigureParams(enabled: true, bind: ["127.0.0.1"], port: 7788, invitationOnly: false, allInterfaces: nil)),
+            .remoteConfigure(RemoteConfigureParams()), .remoteInterfaces]
         for request in requests {
             let envelope = Envelope.request(id: 7, request)
             #expect(try roundTrip(envelope) == envelope)
@@ -27,7 +40,8 @@ import Testing
     }
 
     @Test func responsesAndEventsRoundTripThroughTheEnvelope() throws {
-        let responses: [Response] = [.pairing(Self.info), .devices([Self.device]), .remoteStatus(RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0))]
+        let responses: [Response] = [.pairing(Self.info), .devices([Self.device]), .remoteStatus(RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0)),
+            .remoteInterfaces([RemoteInterface(name: "en0", address: "192.168.1.5", label: "Wi-Fi", kind: .wifi)]), .remoteInterfaces([])]
         for response in responses {
             let envelope = Envelope.response(id: 7, response)
             #expect(try roundTrip(envelope) == envelope)

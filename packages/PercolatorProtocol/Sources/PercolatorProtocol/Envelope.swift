@@ -42,6 +42,8 @@ public enum Request: Sendable, Equatable {
     case deviceList
     case deviceRevoke(id: String)
     case remoteStatus
+    case remoteConfigure(RemoteConfigureParams)
+    case remoteInterfaces
     case invitationCreate
     case invitationCancel(id: String)
     case sub(Topic)
@@ -90,6 +92,8 @@ public enum Request: Sendable, Equatable {
         case .deviceList: "device.list"
         case .deviceRevoke: "device.revoke"
         case .remoteStatus: "remote.status"
+        case .remoteConfigure: "remote.configure"
+        case .remoteInterfaces: "remote.interfaces"
         case .invitationCreate: "invitation.create"
         case .invitationCancel: "invitation.cancel"
         case .sub: "sub"
@@ -137,7 +141,8 @@ public enum Request: Sendable, Equatable {
         case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
         case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id), .invitationCancel(let id): try container.encode(id, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
-        case .deviceList, .remoteStatus, .invitationCreate: break
+        case .remoteConfigure(let params): try container.encode(params, forKey: key)
+        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate: break
         }
     }
 
@@ -184,6 +189,8 @@ public enum Request: Sendable, Equatable {
         case "device.list": .deviceList
         case "device.revoke": .deviceRevoke(id: try container.decode(String.self, forKey: key))
         case "remote.status": .remoteStatus
+        case "remote.configure": .remoteConfigure(try container.decode(RemoteConfigureParams.self, forKey: key))
+        case "remote.interfaces": .remoteInterfaces
         case "invitation.create": .invitationCreate
         case "invitation.cancel": .invitationCancel(id: try container.decode(String.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
@@ -214,6 +221,7 @@ public enum Response: Sendable, Equatable {
     case pairing(PairingInfo)
     case devices([Device])
     case remoteStatus(RemoteStatus)
+    case remoteInterfaces([RemoteInterface])
     /// `invitation.create`'s answer: the open invitation.
     case invitation(Invitation)
     case failure(ProtocolError)
@@ -270,6 +278,9 @@ public enum Response: Sendable, Equatable {
         case .remoteStatus(let value):
             try container.encode("remoteStatus", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .remoteInterfaces(let value):
+            try container.encode("remoteInterfaces", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .invitation(let value):
             try container.encode("invitation", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
@@ -297,6 +308,7 @@ public enum Response: Sendable, Equatable {
         case "pairing": .pairing(try container.decode(PairingInfo.self, forKey: key))
         case "devices": .devices(try container.decode([Device].self, forKey: key))
         case "remoteStatus": .remoteStatus(try container.decode(RemoteStatus.self, forKey: key))
+        case "remoteInterfaces": .remoteInterfaces(try container.decode([RemoteInterface].self, forKey: key))
         case "invitation": .invitation(try container.decode(Invitation.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }

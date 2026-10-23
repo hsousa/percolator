@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import PercolatorProtocol
+import Synchronization
 import Testing
 @testable import PercolatorCore
 
@@ -47,10 +48,15 @@ struct RemoteFixture {
     let remote: RemoteService
     let handler: RemoteTestHandler
     let server: DaemonServer
-    let hostKey = Curve25519.KeyAgreement.PrivateKey()
+    let hostKey: Curve25519.KeyAgreement.PrivateKey
+    /// The global `config.json` that `remote.configure` writes.
+    let configFile: URL
+    /// Where the default `makeHostKey` keeps the key it creates.
+    let hostKeyFile: URL
 
     /// The hello deadlines run on `clock` (15 s each by default). `beforeAdmission` runs before a remote connection's
-    /// device is recorded on it.
+    /// device is recorded on it. `bind`/`port` are the configuration the service starts with; `makeHostKey` defaults to
+    /// `HostKeyStore` under the temp directory.
     init(
         limiter: ConnectionLimiter = ConnectionLimiter(), handshakeTimeout: Duration = .seconds(10), enabled: Bool = true,
         conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
@@ -58,17 +64,28 @@ struct RemoteFixture {
         beforeAdmission: (@Sendable (RemoteService, String) async -> Void)? = nil,
         invitationOnly: Bool = false, invitationLifetime: Duration = .seconds(300),
         listening: [String]? = ["127.0.0.1:7777"], interfaceAddresses: @escaping @Sendable () -> [String] = { [] },
-        startupFailure: String? = nil, withHostKey: Bool = true
+        startupFailure: String? = nil, withHostKey: Bool = true, bind: [String] = ["127.0.0.1"], port: UInt16 = 7777,
+        makeHostKey: (@Sendable () throws -> Curve25519.KeyAgreement.PrivateKey)? = nil,
+        listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { [] }
     ) async throws {
         temp = try TempDir()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        hostKey = key
+        configFile = temp.url.appending(path: "config.json")
+        let hostKeyFile = temp.url.appending(path: "remote/host.key")
+        self.hostKeyFile = hostKeyFile
         store = StateStore(paths: PercolatorPaths(root: temp.url), hub: hub)
         devices = DeviceStore(file: temp.url.appending(path: "remote/devices.json"))
         await devices.load()
         self.limiter = limiter
         remote = RemoteService(
-            enabled: enabled, hostKey: enabled && withHostKey ? hostKey : nil, devices: devices, state: store, limiter: limiter,
-            handshakeTimeout: handshakeTimeout, clock: clock, startupFailure: startupFailure, invitationOnly: invitationOnly,
-            invitationLifetime: invitationLifetime, interfaceAddresses: interfaceAddresses
+            hostKey: enabled && withHostKey ? key : nil, devices: devices, state: store, limiter: limiter,
+            handshakeTimeout: handshakeTimeout, clock: clock, startupFailure: startupFailure,
+            invitationLifetime: invitationLifetime, interfaceAddresses: interfaceAddresses,
+            current: ResolvedRemote(enabled: enabled, bind: bind, port: port, invitationOnly: invitationOnly),
+            configWriter: RemoteConfigWriter(file: configFile),
+            makeHostKey: makeHostKey ?? { try HostKeyStore.loadOrCreate(at: hostKeyFile) },
+            listInterfaces: listInterfaces
         )
         if let listening, enabled {
             await remote.recordListener(listening: listening, failure: nil, sequence: 1)
@@ -83,6 +100,34 @@ struct RemoteFixture {
             socketPath: temp.url.appending(path: "d.sock"), handler: handler, hub: hub, conversations: conversations, terminals: terminals,
             diffs: diffs, remote: remote, sessions: sessions, beforeAdmission: seam
         )
+    }
+
+    /// A `RemoteListener` over this fixture's server and service, built from the service's configuration and wired as
+    /// its reconfigurer (as `Daemon` does). Not started.
+    func attachListener(made: MadeListeners = MadeListeners(), backoff: [Duration] = [.seconds(30)]) -> RemoteListener {
+        let listener = RemoteListener(
+            config: remote.current, server: server, service: remote, makeListener: { made.make($0, $1) },
+            retryBackoff: backoff
+        )
+        remote.onReconfigure { [weak listener] in await listener?.reconfigure($0) }
+        return listener
+    }
+
+    /// `remote.configure` through the service.
+    func configure(_ params: RemoteConfigureParams) async -> Response {
+        await remote.handle(.remoteConfigure(params)) ?? .accepted
+    }
+
+    /// The bytes of `config.json`, or nil when it doesn't exist.
+    func configBytes() -> Data? {
+        try? Data(contentsOf: configFile)
+    }
+
+    /// `config.json`'s `remote` section.
+    func storedRemote() throws -> [String: Any]? {
+        guard let data = configBytes() else { return nil }
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return object?["remote"] as? [String: Any]
     }
 
     /// A local client that said hello.
@@ -214,4 +259,108 @@ func pollUntil(_ condition: () async -> Bool) async -> Bool {
         try? await Task.sleep(for: .milliseconds(10))
     }
     return await condition()
+}
+
+// MARK: - Listener stand-ins
+
+/// What a `FakeListener` does on `start()`.
+enum StartMode: Sendable {
+    /// Binds for real.
+    case real
+    /// Throws without binding (an address that can't be bound, deterministically).
+    case unbindable
+    /// Binds for real, then holds `start()` on the gate until the gate opens or the listener is stopped.
+    case gated(Gate)
+}
+
+struct Unbindable: Error {}
+
+/// A real `WebSocketListener` behind `RemoteListening`, whose `start()` can fail or be held.
+final class FakeListener: RemoteListening {
+    let inner: WebSocketListener
+    let mode: StartMode
+    private let bound = Mutex<UInt16?>(nil)
+
+    init(host: String, port: UInt16, mode: StartMode) {
+        inner = WebSocketListener(host: host, port: port)
+        self.mode = mode
+    }
+
+    /// The port `inner` bound (set before a gated `start()` waits).
+    var boundPort: UInt16? { bound.withLock { $0 } }
+    var accepted: AsyncStream<WebSocketTransport> { inner.accepted }
+    var stopped: AsyncStream<Void> { inner.stopped }
+
+    func start() async throws -> UInt16 {
+        if case .unbindable = mode { throw Unbindable() }
+        let port = try await inner.start()
+        bound.withLock { $0 = port }
+        if case .gated(let gate) = mode { await gate.wait() }
+        return port
+    }
+
+    func stop() {
+        inner.stop()
+        // As a real listener's `start()` ends once it is stopped.
+        if case .gated(let gate) = mode { gate.open() }
+    }
+}
+
+/// Every listener `RemoteListener` made, in order (the injected `makeListener`). `mode` picks each one's behaviour
+/// from its address and how many that address had before; `realHost` is the address it really binds.
+final class MadeListeners: Sendable {
+    private let made = Mutex<[(address: String, listener: FakeListener)]>([])
+    private let mode: @Sendable (String, Int) -> StartMode
+    private let realHost: @Sendable (String) -> String
+
+    init(
+        mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real },
+        realHost: @escaping @Sendable (String) -> String = { $0 }
+    ) {
+        self.mode = mode
+        self.realHost = realHost
+    }
+
+    /// Binds every address on loopback, whatever it is configured as (so tests can configure any address).
+    static func onLoopback(mode: @escaping @Sendable (String, Int) -> StartMode = { _, _ in .real }) -> MadeListeners {
+        MadeListeners(mode: mode, realHost: { _ in "127.0.0.1" })
+    }
+
+    var all: [FakeListener] { made.withLock { $0.map(\.listener) } }
+    var count: Int { made.withLock { $0.count } }
+    var addresses: [String] { made.withLock { $0.map(\.address) } }
+    func all(for address: String) -> [FakeListener] { made.withLock { $0.filter { $0.address == address }.map(\.listener) } }
+    func count(for address: String) -> Int { all(for: address).count }
+
+    func make(_ host: String, _ port: UInt16) -> any RemoteListening {
+        made.withLock { made in
+            let listener = FakeListener(host: realHost(host), port: port, mode: mode(host, made.filter { $0.address == host }.count))
+            made.append((host, listener))
+            return listener
+        }
+    }
+}
+
+/// A remote client over a real loopback WebSocket with a Noise handshake.
+func dialRemote(port: UInt16, key: Curve25519.KeyAgreement.PrivateKey = .init()) async throws -> (Peer, SecureTransport) {
+    let ws = try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
+    let secure = SecureTransport(base: ws, role: .initiator, staticKey: key)
+    try await secure.start()
+    return (Peer(secure), secure)
+}
+
+/// Whether a plain listener can bind `port` on loopback now (the port is free).
+func portIsFree(_ port: UInt16) async -> Bool {
+    let probe = WebSocketListener(host: "127.0.0.1", port: port)
+    defer { probe.stop() }
+    return (try? await probe.start()) != nil
+}
+
+/// A loopback port that is free now (bound by a probe, then released).
+func freePort() async throws -> UInt16 {
+    let probe = WebSocketListener(host: "127.0.0.1", port: 0)
+    let port = try await probe.start()
+    probe.stop()
+    for await _ in probe.stopped {}
+    return port
 }

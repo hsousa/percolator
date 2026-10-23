@@ -22,6 +22,9 @@ actor RemoteListener {
     typealias MakeListener = @Sendable (String, UInt16) -> any RemoteListening
 
     private struct Endpoint {
+        /// Tells this endpoint from one that replaced it at the same address (`reconfigure`): a bind, failure or
+        /// retry of an endpoint that is gone does nothing.
+        var generation: Int
         var listener: (any RemoteListening)?
         /// The listener whose `start()` is in flight (stopped by `stop()` so the attempt ends).
         var binding: (any RemoteListening)?
@@ -36,16 +39,20 @@ actor RemoteListener {
     }
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "remote")
-    private let config: ResolvedRemote
+    private var config: ResolvedRemote
     private let server: DaemonServer
     private let service: RemoteService
     private let makeListener: MakeListener
     private let retryBackoff: [Duration]
-    /// The configured addresses, deduplicated, in config order.
-    private let addresses: [String]
+    /// The addresses to listen on, deduplicated, in config order; empty when remote access is off.
+    private var addresses: [String]
     private var endpoints: [String: Endpoint] = [:]
+    private var nextGeneration = 0
     private var started = false
     private var stopped = false
+    /// `reconfigure` calls run one at a time, in arrival order.
+    private var reconfiguring = false
+    private var reconfigureWaiters: [CheckedContinuation<Void, Never>] = []
     /// Orders the snapshots `publish()` sends: the service drops one older than the last it recorded.
     private var publishSequence: UInt64 = 0
     private let tasks = TaskSet()
@@ -60,8 +67,13 @@ actor RemoteListener {
         self.service = service
         self.makeListener = makeListener
         self.retryBackoff = retryBackoff.isEmpty ? [.seconds(30)] : retryBackoff
+        addresses = Self.addresses(of: config)
+    }
+
+    private static func addresses(of config: ResolvedRemote) -> [String] {
+        guard config.enabled else { return [] }
         var seen = Set<String>()
-        addresses = config.bind.filter { seen.insert($0).inserted }
+        return config.bind.filter { seen.insert($0).inserted }
     }
 
     /// Binds every address (returns once each has bound or failed). One that fails is recorded (and retried); the
@@ -69,15 +81,84 @@ actor RemoteListener {
     func start() async {
         guard !started, !stopped else { return }
         started = true
-        for address in addresses { endpoints[address] = Endpoint() }
+        await bindAll(addresses)
+    }
+
+    /// Creates an endpoint for each of `added`, publishes, binds them all and returns once each has bound or failed.
+    private func bindAll(_ added: [String]) async {
+        var generations: [String: Int] = [:]
+        for address in added {
+            let endpoint = newEndpoint()
+            endpoints[address] = endpoint
+            generations[address] = endpoint.generation
+        }
         await publish()
+        guard !stopped else { return }
         var attempts: [Task<Void, Never>] = []
-        for address in addresses {
-            let attempt = spawn { [weak self] in await self?.bind(address) }
+        for address in added {
+            // A reconfigure while this published may have removed or replaced the endpoint: its owner binds it then.
+            guard let generation = generations[address], let endpoint = endpoints[address],
+                  endpoint.generation == generation, endpoint.attempt == nil else { continue }
+            let attempt = spawn { [weak self] in await self?.bind(address, generation: generation) }
             endpoints[address]?.attempt = attempt
             attempts.append(attempt)
         }
         for attempt in attempts { await attempt.value }
+    }
+
+    private func newEndpoint() -> Endpoint {
+        nextGeneration += 1
+        return Endpoint(generation: nextGeneration)
+    }
+
+    /// Applies a new configuration: the addresses no longer wanted (all of them when the port changed, or when remote
+    /// access is off) are stopped, with their in-flight binds and pending rebinds, and their ports are free when this
+    /// returns; their remote connections are closed. New addresses are bound (returns once each has bound or failed);
+    /// kept ones are left alone. Before `start()` it only records the configuration; after `stop()` it does nothing.
+    func reconfigure(_ new: ResolvedRemote) async {
+        await beginReconfiguring()
+        defer { endReconfiguring() }
+        guard !stopped else { return }
+        let wanted = Self.addresses(of: new)
+        let portChanged = new.port != config.port
+        let removed = addresses.filter { portChanged || !wanted.contains($0) }
+        config = new
+        addresses = wanted
+        guard started else { return }
+        if !removed.isEmpty {
+            var ending: [Task<Void, Never>] = []
+            for address in removed {
+                guard let endpoint = endpoints.removeValue(forKey: address) else { continue }
+                endpoint.attempt?.cancel()
+                endpoint.binding?.stop()
+                endpoint.listener?.stop()
+                // The attempt ends once its listener's start() does (freeing a port it bound late); the watcher once
+                // the listener is cancelled and its port released; the pump once it adopted what was still buffered.
+                ending += [endpoint.attempt, endpoint.watcher, endpoint.pump].compactMap { $0 }
+            }
+            for task in ending { await task.value }
+            // Connections that came in on a removed address, adopted before its pump ended.
+            server.disconnectRemote()
+            await publish()
+            guard !stopped else { return }
+        }
+        await bindAll(wanted.filter { endpoints[$0] == nil })
+    }
+
+    private func beginReconfiguring() async {
+        guard reconfiguring else {
+            reconfiguring = true
+            return
+        }
+        await withCheckedContinuation { reconfigureWaiters.append($0) }
+    }
+
+    private func endReconfiguring() {
+        if reconfigureWaiters.isEmpty {
+            reconfiguring = false
+        } else {
+            reconfigureWaiters.removeFirst().resume()
+        }
     }
 
     /// Stops every listener, in-flight bind and pending rebind, closes the live remote connections and frees the
@@ -85,16 +166,15 @@ actor RemoteListener {
     func stop() async {
         guard !stopped else { return }
         stopped = true
-        for address in addresses {
-            guard let endpoint = endpoints[address] else { continue }
+        for endpoint in endpoints.values {
             endpoint.attempt?.cancel()
             // An in-flight `start()` ends (cancelled) once its listener stops; the attempt then stops nothing more.
             endpoint.binding?.stop()
             // Stopping the listener finishes `accepted` (its pump adopts what is still buffered and ends) and, once
             // the listener is cancelled and its port released, `stopped` (its watcher ends without a yield).
             endpoint.listener?.stop()
-            endpoints[address] = Endpoint()
         }
+        endpoints.removeAll()
         // Every task this listener ran ends now: nothing new starts once `stopped` is set.
         while let task = tasks.any { await task.value }
         await service.listenerStopped()
@@ -129,22 +209,32 @@ actor RemoteListener {
         return task
     }
 
-    private func bind(_ address: String) async {
-        guard !stopped, !Task.isCancelled, endpoints[address] != nil else { return }
-        let listener = makeListener(address, config.port)
+    /// Whether `address`'s endpoint is still the one of `generation` (not removed or replaced by `reconfigure`).
+    private func isCurrent(_ address: String, _ generation: Int) -> Bool {
+        endpoints[address]?.generation == generation
+    }
+
+    private func bind(_ address: String, generation: Int) async {
+        guard !stopped, !Task.isCancelled, isCurrent(address, generation) else { return }
+        let configuredPort = config.port
+        let listener = makeListener(address, configuredPort)
         endpoints[address]?.binding = listener
         let port: UInt16
         do {
             port = try await listener.start()
         } catch {
             listener.stop()
-            guard !stopped else { return }
+            guard !stopped, isCurrent(address, generation) else { return }
             endpoints[address]?.binding = nil
-            await failed(address, "cannot listen on \(Self.display(address, config.port)): \(String(describing: error))")
+            await failed(
+                address, generation: generation,
+                "cannot listen on \(Self.display(address, configuredPort)): \(String(describing: error))"
+            )
             return
         }
-        // stop() ran while this address was binding: it awaits this attempt, so the port is free when it returns.
-        guard !stopped else {
+        // stop() ran, or reconfigure() removed this address, while it was binding: either awaits this attempt, so the
+        // port is free when it returns.
+        guard !stopped, isCurrent(address, generation) else {
             listener.stop()
             // Until it is cancelled (port released). Its own task: this attempt is cancelled, and a cancelled
             // iteration would end at once.
@@ -166,7 +256,8 @@ actor RemoteListener {
         }
         let recovered = endpoints[address]?.failure != nil
         endpoints[address] = Endpoint(
-            listener: listener, port: port, pump: pump, watcher: watcher, attempt: endpoints[address]?.attempt
+            generation: generation, listener: listener, port: port, pump: pump, watcher: watcher,
+            attempt: endpoints[address]?.attempt
         )
         if recovered {
             Self.logger.notice("remote listener on \(Self.display(address, port), privacy: .public) recovered")
@@ -179,12 +270,15 @@ actor RemoteListener {
         guard !stopped, let endpoint = endpoints[address], let listener = endpoint.listener,
               ObjectIdentifier(listener) == id else { return }
         // Its pump ends once it has adopted what `accepted` still buffers.
-        await failed(address, "listener on \(Self.display(address, endpoint.port ?? config.port)) stopped unexpectedly")
+        await failed(
+            address, generation: endpoint.generation,
+            "listener on \(Self.display(address, endpoint.port ?? config.port)) stopped unexpectedly"
+        )
     }
 
-    /// Records the failure and schedules the next attempt.
-    private func failed(_ address: String, _ message: String) async {
-        guard !stopped, var endpoint = endpoints[address] else { return }
+    /// Records the failure and schedules the next attempt (of the same endpoint).
+    private func failed(_ address: String, generation: Int, _ message: String) async {
+        guard !stopped, var endpoint = endpoints[address], endpoint.generation == generation else { return }
         let delay = retryBackoff[min(endpoint.failures, retryBackoff.count - 1)]
         Self.logger.error("remote: \(message, privacy: .public); retrying in \(delay, privacy: .public)")
         endpoint.listener = nil
@@ -199,25 +293,30 @@ actor RemoteListener {
         endpoint.attempt = spawn { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            await self?.bind(address)
+            await self?.bind(address, generation: generation)
         }
         endpoints[address] = endpoint
         await publish()
     }
 
-    /// Pushes the bound addresses and current failures to the service (`remote.status`). Snapshots are numbered:
-    /// one that reaches the service after a newer one is dropped.
+    /// Pushes the bound addresses and current failures (joined, and per bind address) to the service
+    /// (`remote.status`). Snapshots are numbered: one that reaches the service after a newer one is dropped.
     private func publish() async {
         var listening: [String] = []
         var failures: [String] = []
+        var byAddress: [String: String] = [:]
         for address in addresses {
             guard let endpoint = endpoints[address] else { continue }
             if let port = endpoint.port { listening.append(Self.display(address, port)) }
-            if let failure = endpoint.failure { failures.append(failure) }
+            if let failure = endpoint.failure {
+                failures.append(failure)
+                byAddress[address] = failure
+            }
         }
         publishSequence += 1
         await service.recordListener(
-            listening: listening, failure: failures.isEmpty ? nil : failures.joined(separator: "; "), sequence: publishSequence
+            listening: listening, failure: failures.isEmpty ? nil : failures.joined(separator: "; "), failures: byAddress,
+            sequence: publishSequence
         )
     }
 

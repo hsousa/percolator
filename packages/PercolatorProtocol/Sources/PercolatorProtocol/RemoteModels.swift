@@ -59,8 +59,18 @@ public struct RemoteStatus: Codable, Sendable, Equatable {
     /// The open invitation, if any; contains the secret, so local callers only.
     public var invitation: Invitation?
     public var invitationOnly: Bool?
+    /// The configured bind addresses (hosts, as in `config.json`).
+    public var bind: [String]?
+    /// The configured port.
+    public var port: UInt16?
+    /// Per bind address, why it could not be bound.
+    public var bindFailures: [String: String]?
 
-    public init(enabled: Bool, listening: [String], failure: String? = nil, connections: Int, pendingPairing: PairingInfo? = nil, invitation: Invitation? = nil, invitationOnly: Bool? = nil) {
+    public init(
+        enabled: Bool, listening: [String], failure: String? = nil, connections: Int, pendingPairing: PairingInfo? = nil,
+        invitation: Invitation? = nil, invitationOnly: Bool? = nil, bind: [String]? = nil, port: UInt16? = nil,
+        bindFailures: [String: String]? = nil
+    ) {
         self.enabled = enabled
         self.listening = listening
         self.failure = failure
@@ -68,5 +78,42 @@ public struct RemoteStatus: Codable, Sendable, Equatable {
         self.pendingPairing = pendingPairing
         self.invitation = invitation
         self.invitationOnly = invitationOnly
+        self.bind = bind
+        self.port = port
+        self.bindFailures = bindFailures
+    }
+}
+
+/// `remote.configure`: every field is optional; only the ones present change.
+public struct RemoteConfigureParams: Codable, Sendable, Equatable {
+    public var enabled: Bool?
+    public var bind: [String]?
+    public var port: UInt16?
+    public var invitationOnly: Bool?
+    public var allInterfaces: Bool?
+
+    public init(enabled: Bool? = nil, bind: [String]? = nil, port: UInt16? = nil, invitationOnly: Bool? = nil, allInterfaces: Bool? = nil) {
+        self.enabled = enabled
+        self.bind = bind
+        self.port = port
+        self.invitationOnly = invitationOnly
+        self.allInterfaces = allInterfaces
+    }
+}
+
+public enum RemoteInterfaceKind: String, Codable, Sendable { case wifi, ethernet, tailscale, loopback, other }
+
+/// A network interface address this Mac could listen on.
+public struct RemoteInterface: Codable, Sendable, Equatable {
+    public var name: String
+    public var address: String
+    public var label: String
+    public var kind: RemoteInterfaceKind
+
+    public init(name: String, address: String, label: String, kind: RemoteInterfaceKind) {
+        self.name = name
+        self.address = address
+        self.label = label
+        self.kind = kind
     }
 }

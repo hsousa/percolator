@@ -31,14 +31,6 @@ private struct DaemonHome {
     }
 }
 
-/// A remote client over a real loopback WebSocket with a Noise handshake.
-private func dialRemote(port: UInt16, key: Curve25519.KeyAgreement.PrivateKey) async throws -> (Peer, SecureTransport) {
-    let ws = try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
-    let secure = SecureTransport(base: ws, role: .initiator, staticKey: key)
-    try await secure.start()
-    return (Peer(secure), secure)
-}
-
 private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? {
     guard case .remoteStatus(let status) = try await client.request(.remoteStatus) else { return nil }
     return status
@@ -52,7 +44,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         try await daemon.start()
         #expect(await daemon.remoteBoundPorts.isEmpty)
         let client = try await home.local()
-        #expect(try await remoteStatus(client) == RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0, invitationOnly: false))
+        #expect(try await remoteStatus(client) == RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: [], port: 7777))
         #expect(!FileManager.default.fileExists(atPath: home.paths.hostKeyFile.path))
         await client.close()
         await daemon.stop()
@@ -66,9 +58,45 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         #expect(await daemon.remoteBoundPorts.isEmpty)
         #expect(await daemon.remoteStatus == RemoteStatus(
             enabled: true, listening: [], failure: "remote is enabled but no bind address is configured", connections: 0,
-            invitationOnly: false
+            invitationOnly: false, bind: [], port: 7777
         ))
         #expect(!FileManager.default.fileExists(atPath: home.paths.hostKeyFile.path))
+        await daemon.stop()
+    }
+
+    /// A daemon started with remote access off turns it on and off over a local connection, without a restart.
+    @Test func configureOverALocalConnectionAppliesLive() async throws {
+        let home = try DaemonHome(config: #"{"remote": {"enabled": false, "bind": ["127.0.0.1"], "port": 0}}"#)
+        defer { home.temp.remove() }
+        let daemon = try await home.daemon()
+        try await daemon.start()
+        #expect(await daemon.remoteBoundPorts.isEmpty)
+        let client = try await home.local()
+
+        guard case .remoteStatus(let on) = try await client.request(.remoteConfigure(RemoteConfigureParams(enabled: true))) else {
+            Issue.record("expected a status"); await client.close(); await daemon.stop(); return
+        }
+        #expect(on.enabled)
+        let port = try #require(await daemon.remoteBoundPorts.first)
+        #expect(on.listening == ["127.0.0.1:\(port)"])
+        #expect(FileManager.default.fileExists(atPath: home.paths.hostKeyFile.path))
+        let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: home.paths.configFile)) as? [String: Any]
+        #expect((stored?["remote"] as? [String: Any])?["enabled"] as? Bool == true)
+        // A paired device can reach it.
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        _ = try await daemon.remote.devices.add(name: "Phone", key: key.publicKey.rawRepresentation)
+        let (remote, _) = try await dialRemote(port: port, key: key)
+        try await remote.hello()
+
+        guard case .remoteStatus(let off) = try await client.request(.remoteConfigure(RemoteConfigureParams(enabled: false))) else {
+            Issue.record("expected a status"); await client.close(); await daemon.stop(); return
+        }
+        #expect(!off.enabled)
+        #expect(off.listening.isEmpty)
+        #expect(await daemon.remoteBoundPorts.isEmpty)
+        #expect(await remote.closes())
+        #expect(await portIsFree(port))
+        await client.close()
         await daemon.stop()
     }
 
@@ -192,7 +220,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         let daemon = try await home.daemon()
         try await daemon.start()
         let port = try #require(await daemon.remoteBoundPorts.first)
-        let listener = try #require(daemon.remoteListener)
+        let listener = daemon.remoteListener
         // A live remote connection: a device paired through a local client, welcomed.
         let (remote, _) = try await dialRemote(port: port, key: .init())
         let client = try await home.local()
@@ -209,7 +237,7 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         await daemon.stop()
         #expect(listener.liveTaskCount == 0)
         #expect(await daemon.remoteBoundPorts.isEmpty)
-        #expect(await daemon.remoteStatus == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false))
+        #expect(await daemon.remoteStatus == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 0))
         #expect(await remote.closes())
         let probe = WebSocketListener(host: "127.0.0.1", port: port)
         defer { probe.stop() }

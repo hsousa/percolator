@@ -1,0 +1,218 @@
+import CryptoKit
+import Foundation
+import PercolatorProtocol
+
+/// The remote gate of `DaemonServer`: the Noise handshake, the paired-device check and an unknown device's pending
+/// pairing, plus what a remote connection may see (local-only events, redacted responses, session topics).
+extension DaemonServer {
+    /// Events only local connections receive: pairing prompts and results, invitation results and the device list.
+    static func isLocalOnly(_ event: Event) -> Bool {
+        switch event {
+        case .pairingRequested, .pairingResult, .devicesUpdated, .invitationResult: true
+        default: false
+        }
+    }
+
+    /// `response` as a remote connection may see it: a pending pairing is for people at the host only, like the
+    /// pairing notices (`isLocalOnly`).
+    static func forRemote(_ response: Response) -> Response {
+        guard case .remoteStatus(var status) = response else { return response }
+        status.pendingPairing = nil
+        status.invitation = nil  // The link holds the invitation's secret.
+        return .remoteStatus(status)
+    }
+
+    static func notSubscribed(_ session: SessionID) -> ProtocolError {
+        ProtocolError(code: .invalidRequest, message: "Subscribe to session:\(session) first")
+    }
+
+    /// Why a remote connection may not open a stream of `owner`'s session, or nil when it may (or `owner` is unknown, which
+    /// the request's own handling answers with `notFound`). Without a resolver nothing can be admitted.
+    static func topicRefusal(owner: SessionID?, resolver: (any SessionResolving)?, topics: Set<SessionID>) -> ProtocolError? {
+        guard resolver != nil else {
+            return ProtocolError(code: .invalidRequest, message: "Streams need a session topic (session:<id>), which this daemon can't resolve")
+        }
+        guard let owner, !topics.contains(owner) else { return nil }
+        return notSubscribed(owner)
+    }
+
+    /// The remote gate: Noise handshake as responder, then the paired-device check. A known key goes straight to the
+    /// served loop; an unknown one waits in `pendingPairing` until approved (and says hello again) or closed. A handshake
+    /// failure, a full adopted cap or a device revoked while being admitted closes the connection.
+    /// Past the handshake a deadline bounds how long the connection may go without a welcome, so a silent or
+    /// non-hello peer can't hold its limiter ticket: `helloTimeout` for the first valid hello (lifted while a pairing is
+    /// pending, which the pairing timeout bounds), then `approvedHelloGrace` after approval for the second.
+    static func serveRemote(
+        _ base: any FrameTransport, hostKey: Curve25519.KeyAgreement.PrivateKey, ticket: ConnectionLimiter.Ticket,
+        remote: RemoteService, served: Served, admitted: @Sendable (String) async -> Bool
+    ) async {
+        let secure = SecureTransport(base: base, role: .responder, staticKey: hostKey, handshakeTimeout: remote.handshakeTimeout)
+        do {
+            try await secure.start()
+        } catch {
+            secure.cancel()
+            return
+        }
+        guard let key = secure.peerStaticKey?.rawRepresentation, let hash = secure.handshakeHash else {
+            secure.cancel()
+            return
+        }
+        let deadline = ConnectionDeadline(clock: remote.clock, connection: secure)
+        deadline.arm(remote.helloTimeout)
+        defer { deadline.close() }
+        var frames = secure.frames.makeAsyncIterator()
+        var replay: Frame?
+        var device = await remote.devices.device(forKey: key)
+        if device == nil {
+            guard let (paired, hello) = await pendingPairing(
+                secure, frames: &frames, key: key, hash: hash, remote: remote, deadline: deadline
+            ) else {
+                secure.cancel()
+                return
+            }
+            device = paired
+            replay = hello
+        }
+        guard let device, await remote.limiter.authenticated(ticket), await admitted(device.id),
+              // Revoked between the lookup and `admitted`: revocation removes first, then disconnects what it finds.
+              await remote.devices.device(forKey: key)?.id == device.id else {
+            secure.cancel()
+            return
+        }
+        await remote.devices.touch(id: device.id, at: Date())
+        await run(served, on: secure, frames: frames, replaying: replay, welcomed: { deadline.disarm() })
+    }
+
+    /// Largest frame payload an unknown device may send while pending (a hello is tiny): a bigger one closes the
+    /// connection, so an unpaired peer can't make the daemon buffer and decode 16 MiB frames.
+    static let maxPendingFrameSize = 64 * 1024
+
+    /// Redeems a hello's invitation proof (bound to this connection's handshake hash): the paired device, or the failure
+    /// to answer the hello with. The invitation's result reaches local clients before the new device list.
+    private static func redeem(
+        _ proof: InvitationProof, hello: Hello, key: Data, hash: Data, remote: RemoteService
+    ) async -> Result<Device, ProtocolError> {
+        do {
+            guard let invitations = remote.invitations else {
+                throw ProtocolError(code: .invitationInvalid, message: "This invitation isn't valid.")
+            }
+            let device = try await invitations.redeem(proof, handshakeHash: hash, deviceName: hello.deviceName, key: key)
+            await invitations.drainNotices()
+            await remote.publishDevices()
+            return .success(device)
+        } catch {
+            // A store error carries file paths: the redeeming peer gets a generic message instead.
+            return .failure(error as? ProtocolError ?? ProtocolError(code: .internalError, message: "Couldn't save the device."))
+        }
+    }
+
+    /// An unknown device's connection: only `hello` is answered (with `pairing`, after the version check); anything
+    /// else gets `notPaired`, data frames are ignored and no hub event is sent, only this pairing's `pairing.result`.
+    /// Returns the device and the hello frame once a hello finds the key paired (approved: the client says hello
+    /// again), or nil to close: denied, expired, busy, or the connection ended (which drops the pending request).
+    /// `deadline` is lifted once the pairing is pending and armed with `approvedHelloGrace` once it is approved.
+    /// Checks, per hello: version, then a key paired meanwhile, then this connection's pending pairing (a later hello's
+    /// invitation is ignored). Otherwise a hello carrying an invitation redeems it (`InvitationCoordinator`, bound to this
+    /// connection's handshake hash) without the pending slot: paired, it is returned like an approved device's hello (a
+    /// normal welcome follows); refused (`invitationInvalid`/`Expired`/`Used`, or the store failing), it is answered with
+    /// the failure and the connection closes. A hello without one is refused with `notPaired` and closed when
+    /// `remote.invitationOnly`, and asks for a pairing otherwise. The hello deadline bounds all of it until pending.
+    static func pendingPairing(
+        _ connection: any FrameTransport, frames: inout AsyncThrowingStream<Frame, any Error>.AsyncIterator, key: Data,
+        hash: Data, remote: RemoteService, deadline: ConnectionDeadline
+    ) async -> (Device, Frame)? {
+        var pending: PairingInfo?
+        var outcomeTask: Task<Void, Never>?
+        var result: (Device, Frame)?
+        do {
+            reading: while let frame = try await frames.next() {
+                guard frame.payload.count <= maxPendingFrameSize else { break reading }
+                guard frame.kind == .control else { continue }
+                let envelope: Envelope
+                do {
+                    envelope = try Envelope(frame: frame)
+                } catch {
+                    if let header = EnvelopeHeader(frame: frame), header.type == "req", let id = header.id {
+                        try await send(.failure(ProtocolError(code: .invalidRequest, message: "Malformed request")), id: id, on: connection)
+                    }
+                    continue
+                }
+                guard case let .request(id, request) = envelope else { continue }
+                guard case let .hello(hello) = request else {
+                    try await send(.failure(ProtocolError(code: .notPaired, message: "This device isn't paired with this Mac.")), id: id, on: connection)
+                    continue
+                }
+                guard hello.protocolVersion == ProtocolVersion.current else {
+                    let message = "Daemon speaks protocol \(ProtocolVersion.current), client sent \(hello.protocolVersion)"
+                    try await send(.failure(ProtocolError(code: .versionMismatch, message: message)), id: id, on: connection)
+                    continue
+                }
+                if let device = await remote.devices.device(forKey: key) {
+                    result = (device, frame)
+                    break reading
+                }
+                if let pending {
+                    try await send(.pairing(pending), id: id, on: connection)
+                    continue
+                }
+                if let proof = hello.invitation {
+                    // Never touches the pending slot: answered here, a failure closes the connection.
+                    switch await redeem(proof, hello: hello, key: key, hash: hash, remote: remote) {
+                    case .success(let device):
+                        // Paired: `serveRemote` handles this hello as a known device's, so the answer is a normal welcome.
+                        result = (device, frame)
+                    case .failure(let failure):
+                        try await send(.failure(failure), id: id, on: connection)
+                    }
+                    break reading
+                }
+                if remote.invitationOnly {
+                    try await send(.failure(ProtocolError(code: .notPaired, message: "This Mac only accepts invited devices.")), id: id, on: connection)
+                    break reading
+                }
+                let pairing: (info: PairingInfo, outcome: AsyncStream<PairingOutcome>)
+                do {
+                    pairing = try await remote.pairing.request(deviceName: hello.deviceName, key: key, handshakeHash: hash)
+                } catch {
+                    // Busy (or shutting down): answer, then close.
+                    let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
+                    try await send(.failure(failure), id: id, on: connection)
+                    break reading
+                }
+                pending = pairing.info
+                // The pairing timeout bounds the wait from here.
+                deadline.disarm()
+                try await send(.pairing(pairing.info), id: id, on: connection)
+                let pairingID = pairing.info.id
+                let grace = remote.approvedHelloGrace
+                outcomeTask = Task {
+                    var outcomes = pairing.outcome.makeAsyncIterator()
+                    // Ended without an outcome: the request was dropped (connection gone, shutdown).
+                    guard let outcome = await outcomes.next() else {
+                        connection.cancel()
+                        return
+                    }
+                    let event = SequencedEvent(seq: 0, event: .pairingResult(PairingResult(id: pairingID, outcome: outcome)))
+                    do {
+                        try await connection.send(Envelope.event(event).frame())
+                    } catch {
+                        connection.cancel()
+                        return
+                    }
+                    // Approved: the connection stays open for the client's second hello, for a while.
+                    if outcome == .approved { deadline.arm(grace) } else { connection.cancel() }
+                }
+            }
+        } catch {
+            // Dropped or sent garbage.
+        }
+        if result != nil {
+            // Paired: the result goes out before the welcome.
+            await outcomeTask?.value
+        } else {
+            outcomeTask?.cancel()
+            if let pending { await remote.pairing.connectionGone(id: pending.id) }
+        }
+        return result
+    }
+}

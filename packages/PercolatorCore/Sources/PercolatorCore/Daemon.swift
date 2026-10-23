@@ -79,8 +79,9 @@ public final class Daemon: Sendable {
     let diffs: DiffService
     /// Internal for tests.
     let remote: RemoteService
-    /// Present only when remote access is on and its host key loaded.
-    let remoteListener: RemoteListener?
+    /// Always present: it listens nowhere while remote access is off (or has no host key), and `remote.configure`
+    /// rebinds it live.
+    let remoteListener: RemoteListener
     private let server: DaemonServer
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "daemon")
     private let instanceLock: SingleInstanceLock
@@ -195,8 +196,13 @@ public final class Daemon: Sendable {
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, remote: remote, sessions: store
         )
         self.server = server
-        // Without a host key no remote connection could be served: nothing listens (status says why).
-        remoteListener = remote.hostKey == nil ? nil : RemoteListener(config: remoteConfig, server: server, service: remote)
+        // Without a host key no remote connection could be served: nothing listens (status says why) until
+        // `remote.configure` turns it on.
+        var listening = remoteConfig
+        if remote.hostKey == nil { listening.enabled = false }
+        let listener = RemoteListener(config: listening, server: server, service: remote)
+        remoteListener = listener
+        remote.onReconfigure { [weak listener] in await listener?.reconfigure($0) }
     }
 
     /// Remote access: the paired devices always load (read only; `device.list`/`device.revoke` work with remote access
@@ -230,7 +236,16 @@ public final class Daemon: Sendable {
             }
         }
         if let failure, failure != rootFailure { logger.error("\(failure, privacy: .public)") }
-        return RemoteService(enabled: enabled, hostKey: hostKey, devices: devices, state: store, startupFailure: failure, invitationOnly: config.invitationOnly)
+        return RemoteService(
+            hostKey: hostKey, devices: devices, state: store, startupFailure: failure,
+            interfaceAddresses: { InterfaceLister.addresses() }, current: config,
+            configWriter: RemoteConfigWriter(file: paths.configFile),
+            // Turning remote access on live: `remote/` made private (again, if that failed at startup) first.
+            makeHostKey: {
+                try paths.createRemoteRoot()
+                return try HostKeyStore.loadOrCreate(at: paths.hostKeyFile)
+            }
+        )
     }
 
     public func start() async throws {
@@ -248,7 +263,7 @@ public final class Daemon: Sendable {
             await manager.resumeHandoffs()
             try await server.start()
             // After the local socket: a remote address that can't bind is reported, never a failed start.
-            await remoteListener?.start()
+            await remoteListener.start()
         } catch {
             // A failed start must not leave restored shells running (or rerun preset commands on every retry) or the lock held.
             await stop()
@@ -291,7 +306,7 @@ public final class Daemon: Sendable {
         // First: once the server drains, its connections end, which must not read as clients abandoning new accounts.
         await accountService.beginShutdown()
         // Before the server drains: no new remote connection arrives, live ones close and the ports are freed.
-        await remoteListener?.stop()
+        await remoteListener.stop()
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()
@@ -309,7 +324,7 @@ public final class Daemon: Sendable {
 
     /// The remote ports bound now, in config order (empty when remote access is off or nothing bound).
     public var remoteBoundPorts: [UInt16] {
-        get async { await remoteListener?.boundPorts ?? [] }
+        get async { await remoteListener.boundPorts }
     }
 
     /// What `remote.status` answers (for the daemon's startup log and tests).

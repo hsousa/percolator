@@ -31,6 +31,12 @@ import Testing
         #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"]).isEmpty)
     }
 
+    @Test func wildcardTakesOnlyItsOwnFamily() {
+        let interfaces = ["192.168.1.5", "fd00::2"]
+        #expect(InvitationURLs.build(listening: ["0.0.0.0:7777"], interfaces: interfaces) == ["ws://192.168.1.5:7777"])
+        #expect(InvitationURLs.build(listening: ["[::]:7777"], interfaces: interfaces) == ["ws://[fd00::2]:7777"])
+    }
+
     @Test func malformedEntriesAreSkipped() {
         #expect(InvitationURLs.build(listening: ["nonsense", "192.168.1.5", "192.168.1.5:99999", "10.0.0.2:7777"]) == ["ws://10.0.0.2:7777"])
         #expect(InvitationURLs.build(listening: []).isEmpty)
@@ -74,8 +80,8 @@ import Testing
     }
 
     @Test func wildcardVariantsExpandWithInterfaces() {
-        #expect(InvitationURLs.build(listening: ["[::0]:7777"], interfaces: ["10.0.0.2"]) == ["ws://10.0.0.2:7777"])
-        #expect(InvitationURLs.build(listening: ["[0:0:0:0:0:0:0:0]:7777"], interfaces: ["10.0.0.2"]) == ["ws://10.0.0.2:7777"])
+        #expect(InvitationURLs.build(listening: ["[::0]:7777"], interfaces: ["fd00::2"]) == ["ws://[fd00::2]:7777"])
+        #expect(InvitationURLs.build(listening: ["[0:0:0:0:0:0:0:0]:7777"], interfaces: ["fd00::2"]) == ["ws://[fd00::2]:7777"])
     }
 
     @Test func wildcardWithOnlyLoopbackInterfacesReturnsTheLoopbackRoute() {

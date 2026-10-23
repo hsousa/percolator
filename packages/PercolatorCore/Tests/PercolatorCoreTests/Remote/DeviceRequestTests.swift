@@ -100,7 +100,7 @@ import Testing
         let f = try await RemoteFixture(listening: nil)
         #expect(await f.remote.status().pendingPairing == nil)
         let (info, _) = try await f.remote.pairing.request(deviceName: "Phone", key: key(1), handshakeHash: Data(count: 32))
-        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0, pendingPairing: info, invitationOnly: false)))
+        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0, pendingPairing: info, invitationOnly: false, bind: ["127.0.0.1"], port: 7777)))
         switch end {
         case .approve: _ = await f.remote.handle(.pairingApprove(id: info.id))
         case .deny: _ = await f.remote.handle(.pairingDeny(id: info.id))
@@ -116,12 +116,12 @@ import Testing
 
     @Test func remoteStatusReportsEnabledAndAdoptedConnections() async throws {
         let f = try await RemoteFixture(listening: nil)
-        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0, invitationOnly: false)))
+        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777)))
         let ticket = try #require(await f.limiter.admit(source: "a"))
         #expect(await f.limiter.authenticated(ticket))
-        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 1, invitationOnly: false)))
+        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 1, invitationOnly: false, bind: ["127.0.0.1"], port: 7777)))
         let off = try await RemoteFixture(enabled: false)
-        #expect(await off.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)))
+        #expect(await off.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777)))
         await f.finish()
         await off.finish()
     }
@@ -152,10 +152,10 @@ import Testing
         let devices = DeviceStore(file: m.temp.url.appending(path: "remote/devices.json"))
         await devices.load()
         let device = try await devices.add(name: "Phone", key: key(1))
-        let remote = RemoteService(enabled: false, hostKey: nil, devices: devices, state: m.store)
+        let remote = RemoteService(hostKey: nil, devices: devices, state: m.store)
         let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, remote: remote, hostID: ManagerFixture.host, daemonVersion: "test")
         #expect(await handler.handle(.deviceList) == .devices([device]))
-        #expect(await handler.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)))
+        #expect(await handler.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false, bind: [], port: 7777)))
         #expect(await handler.handle(.deviceRevoke(id: device.id)) == .accepted)
         #expect(await devices.all().isEmpty)
         await remote.shutdown()
@@ -166,9 +166,10 @@ import Testing
         defer { m.temp.remove() }
         let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
         #expect(await handler.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)))
-        for request in [Request.deviceList, .deviceRevoke(id: "d-1"), .pairingApprove(id: "x"), .pairingDeny(id: "x")] {
+        for request in [Request.deviceList, .deviceRevoke(id: "d-1"), .pairingApprove(id: "x"), .pairingDeny(id: "x"), .remoteConfigure(RemoteConfigureParams(enabled: true)), .remoteInterfaces] {
             guard case .failure(let error) = await handler.handle(request) else { Issue.record("expected a failure for \(request.method)"); continue }
             #expect(error.code == .invalidRequest)
+            #expect(error.message == "remote access is not available")
         }
     }
 }

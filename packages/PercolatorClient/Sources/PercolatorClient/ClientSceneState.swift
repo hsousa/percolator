@@ -43,7 +43,7 @@ public struct SurfaceSelection: Codable, Equatable, Sendable {
 }
 
 /// What one window restores on relaunch: selected host and session, per-session tab selection, composer drafts, sidebar filter and
-/// project folding. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
+/// which projects show their archived sessions. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
 public struct ClientSceneState: Codable, Equatable, Sendable {
     /// The host the sidebar shows; nil is This Mac (`.local` is stored as nil, so This Mac has one form). A session's
     /// id is qualified by the daemon's `HostID`, not by this.
@@ -54,7 +54,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     /// Keyed by `SessionID.description` (JSON object keys must be strings).
     public var selections: [String: SurfaceSelection]
     public var sidebarFilter: String
-    public var collapsedProjects: Set<ProjectID>
+    /// Projects whose archived sessions the sidebar lists.
     public var showArchived: Set<ProjectID>
     /// The focused surface per session, keyed like `selections`.
     public var focus: [String: Surface]
@@ -63,20 +63,19 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
-        sidebarFilter: String = "", collapsedProjects: Set<ProjectID> = [], showArchived: Set<ProjectID> = [],
+        sidebarFilter: String = "", showArchived: Set<ProjectID> = [],
         focus: [String: Surface] = [:], drafts: [String: String] = [:]
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
         self.selections = selections
         self.sidebarFilter = sidebarFilter
-        self.collapsedProjects = collapsedProjects
         self.showArchived = showArchived
         self.focus = focus
         self.drafts = drafts
     }
 
-    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, collapsedProjects, showArchived, focus, drafts }
+    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, showArchived, focus, drafts }
 
     /// Tolerant: any field may be missing (an older app version wrote the string).
     public init(from decoder: any Decoder) throws {
@@ -87,7 +86,6 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selectedSession = try container.decodeIfPresent(SessionID.self, forKey: .selectedSession)
         selections = try container.decodeIfPresent([String: SurfaceSelection].self, forKey: .selections) ?? [:]
         sidebarFilter = try container.decodeIfPresent(String.self, forKey: .sidebarFilter) ?? ""
-        collapsedProjects = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .collapsedProjects) ?? []
         showArchived = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .showArchived) ?? []
         focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
@@ -138,17 +136,29 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if text.isEmpty { drafts[agent.description] = nil } else { drafts[agent.description] = text }
     }
 
-    /// Drops the selected session and the per-session selections of sessions that are gone or archived.
+    /// Drops the selected session, the per-session selections and focus, and the drafts of sessions that are gone, or
+    /// archived while their project's archive is hidden (`showArchived`).
     public func reconciled(with sessions: [Session]) -> ClientSceneState {
         var result = self
-        let live = Set(sessions.filter { $0.status != .archived }.map(\.id))
-        if let selected = result.selectedSession, !live.contains(selected) { result.selectedSession = nil }
-        let liveKeys = Set(live.map(\.description))
-        result.selections = result.selections.filter { liveKeys.contains($0.key) }
-        result.focus = result.focus.filter { liveKeys.contains($0.key) }
-        let liveAgents = Set(sessions.filter { $0.status != .archived }.flatMap(\.agents).map(\.id.description))
-        result.drafts = result.drafts.filter { liveAgents.contains($0.key) }
+        let kept = sessions.filter { $0.status != .archived || showArchived.contains($0.projectID) }
+        let keptIDs = Set(kept.map(\.id))
+        if let selected = result.selectedSession, !keptIDs.contains(selected) { result.selectedSession = nil }
+        let keptKeys = Set(keptIDs.map(\.description))
+        result.selections = result.selections.filter { keptKeys.contains($0.key) }
+        result.focus = result.focus.filter { keptKeys.contains($0.key) }
+        let keptAgents = Set(kept.flatMap(\.agents).map(\.id.description))
+        result.drafts = result.drafts.filter { keptAgents.contains($0.key) }
         return result
+    }
+
+    /// Makes the sidebar list `session`: shows its project's archive if it is archived, and clears a filter that neither
+    /// its name nor its project's matches (the `SidebarModel` rule).
+    public mutating func reveal(_ session: Session, in projects: [Project]) {
+        if session.status == .archived { showArchived.insert(session.projectID) }
+        let query = sidebarFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        let projectName = projects.first { $0.id == session.projectID }?.name ?? ""
+        if !projectName.localizedStandardContains(query) && !session.name.localizedStandardContains(query) { sidebarFilter = "" }
     }
 
     /// Resets a selected remote host that is no longer registered to This Mac (nil), clearing the selected session with

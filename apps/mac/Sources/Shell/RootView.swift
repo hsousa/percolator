@@ -231,7 +231,8 @@ private struct SceneSideEffects: View {
 
     private func consumePendingSelection() {
         guard appearsActive, let target = app.takePendingSelection() else { return }
-        scene.show(target)
+        let store = app.scope(for: target.host)?.store
+        scene.show(target, sessions: store?.sessions ?? [], projects: store?.projects ?? [])
     }
 }
 

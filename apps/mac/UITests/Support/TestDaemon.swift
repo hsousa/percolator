@@ -329,6 +329,18 @@ final class TestDaemon: @unchecked Sendable {
         }
     }
 
+    /// Archives a session (`session.archive`, as the sidebar's Archive… does), keeping any worktree.
+    func archive(_ session: Session) async throws {
+        try await withConnection { client, _ in
+            let params = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true)
+            switch try await client.request(.sessionArchive(params)) {
+            case .session: return
+            case .failure(let error): throw error
+            default: throw ClientError.unexpectedResponse
+            }
+        }
+    }
+
     private func git(_ arguments: [String], in directory: URL) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")

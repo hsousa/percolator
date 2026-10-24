@@ -184,6 +184,26 @@ import Testing
         #expect(model.trustReview != nil)
     }
 
+    @Test func showingAnArchivedOrFilteredOutSessionRevealsItInTheSidebar() {
+        let project = Project(id: Self.session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
+        var archived = Self.session
+        archived.status = .archived
+        let model = SceneModel()
+        model.state.sidebarFilter = "zzz"
+        model.show(HostSession(host: .local, session: archived.id), sessions: [archived], projects: [project])
+        #expect(model.selectedSessionID == archived.id)
+        #expect(model.state.showArchived == [project.id])
+        #expect(model.state.sidebarFilter == "")
+
+        // A session the store doesn't know (yet) is still selected, and nothing is revealed.
+        let unknown = SceneModel()
+        unknown.state.sidebarFilter = "zzz"
+        unknown.show(HostSession(host: .local, session: archived.id), sessions: [], projects: [project])
+        #expect(unknown.selectedSessionID == archived.id)
+        #expect(unknown.state.showArchived.isEmpty)
+        #expect(unknown.state.sidebarFilter == "zzz")
+    }
+
     @Test func theWindowViewsTheShownHostsSessionOnlyWhileActiveAndAvailable() {
         let id = Self.session.id
         #expect(

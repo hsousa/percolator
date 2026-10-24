@@ -41,4 +41,26 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-feature").exists)
         waitUntilGone("session-row-main")
     }
+
+    func testShowArchivedListsAnArchivedSessionAndHidingItDropsItsSelection() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        try await daemon.archive(seed.sessions[1])
+        launchApp()
+
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertFalse(element("session-row-feature").exists)
+        let toggle = element("show-archived-demo")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.click()
+
+        XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 5))
+        element("session-row-feature").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        waitForWindowTitle("feature")
+
+        element("show-archived-demo").click()
+        waitUntilGone("session-row-feature")
+        waitUntilGone("workspace")
+        XCTAssertTrue(element("session-row-main").exists)
+    }
 }

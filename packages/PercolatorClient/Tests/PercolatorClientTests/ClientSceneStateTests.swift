@@ -18,7 +18,7 @@ import PercolatorProtocol
         var state = ClientSceneState()
         state.selectedSession = Self.session.id
         state.sidebarFilter = "x"
-        state.collapsedProjects = [Self.project.id]
+        state.showArchived = [Self.project.id]
         state.select(.diff, in: Self.session)
         let decoded = try #require(ClientSceneState(encoded: state.encoded()))
         #expect(decoded == state)
@@ -78,6 +78,103 @@ import PercolatorProtocol
         var state = ClientSceneState()
         state.selectedSession = Self.session.id
         #expect(state.reconciled(with: [Self.session]).selectedSession == Self.session.id)
+    }
+
+    @Test func aStringWrittenWithProjectFoldingStillDecodes() throws {
+        // Written while sidebar projects could be collapsed: the key is ignored, the rest kept.
+        let old = try #require(ClientSceneState(encoded: #"{"collapsedProjects":["\#(Self.project.id.description)"],"sidebarFilter":"x","showArchived":["\#(Self.project.id.description)"]}"#))
+        #expect(old.sidebarFilter == "x")
+        #expect(old.showArchived == [Self.project.id])
+        #expect(!old.encoded().contains("collapsedProjects"))
+    }
+
+    // MARK: archived sessions
+
+    static func archivedState() -> (Session, ClientSceneState) {
+        var archived = sessionWithDiff("old")
+        archived.status = .archived
+        var state = ClientSceneState()
+        state.selectedSession = archived.id
+        state.select(.diff, in: archived)
+        state.setFocus(.diff, in: archived)
+        state.setDraft("draft", for: archived.agents[0].id)
+        return (archived, state)
+    }
+
+    @Test func reconcilingKeepsAnArchivedSessionWhoseArchiveIsShown() {
+        let (archived, initial) = Self.archivedState()
+        var state = initial
+        state.showArchived = [Self.project.id]
+        let result = state.reconciled(with: [Self.session, archived])
+        #expect(result.selectedSession == archived.id)
+        #expect(result.selections.keys.contains(archived.id.description))
+        #expect(result.focus.keys.contains(archived.id.description))
+        #expect(result.draft(for: archived.agents[0].id) == "draft")
+    }
+
+    @Test func reconcilingDropsAnArchivedSessionWhoseArchiveIsHidden() {
+        let (archived, state) = Self.archivedState()
+        let result = state.reconciled(with: [Self.session, archived])
+        #expect(result.selectedSession == nil)
+        #expect(result.selections.isEmpty)
+        #expect(result.focus.isEmpty)
+        #expect(result.drafts.isEmpty)
+    }
+
+    @Test func reconcilingDropsAnArchivedSessionWhenOnlyAnotherProjectsArchiveIsShown() {
+        let (archived, initial) = Self.archivedState()
+        var state = initial
+        state.showArchived = [Fixtures.project("other").id]
+        let result = state.reconciled(with: [Self.session, archived])
+        #expect(result.selectedSession == nil)
+        #expect(result.selections.isEmpty)
+        #expect(result.focus.isEmpty)
+        #expect(result.drafts.isEmpty)
+    }
+
+    @Test func reconcilingDropsADeletedSessionEvenWithItsArchiveShown() {
+        var state = Self.archivedState().1
+        state.showArchived = [Self.project.id]
+        let result = state.reconciled(with: [Self.session])
+        #expect(result.selectedSession == nil)
+        #expect(result.selections.isEmpty)
+        #expect(result.focus.isEmpty)
+        #expect(result.drafts.isEmpty)
+    }
+
+    // MARK: reveal
+
+    @Test func revealingAnArchivedSessionShowsItsProjectsArchive() {
+        let (archived, _) = Self.archivedState()
+        var state = ClientSceneState()
+        state.reveal(archived, in: [Self.project])
+        #expect(state.showArchived == [Self.project.id])
+    }
+
+    @Test func revealingASessionTheFilterHidesClearsTheFilter() {
+        var state = ClientSceneState()
+        state.sidebarFilter = "zzz"
+        state.reveal(Self.session, in: [Self.project])
+        #expect(state.sidebarFilter == "")
+    }
+
+    @Test func revealingASessionTheFilterMatchesKeepsTheFilter() {
+        var state = ClientSceneState()
+        state.sidebarFilter = " MAI "
+        state.reveal(Self.session, in: [Self.project])
+        #expect(state.sidebarFilter == " MAI ")
+        state.sidebarFilter = "dem"
+        state.reveal(Self.session, in: [Self.project])
+        #expect(state.sidebarFilter == "dem", "the project's name matches")
+    }
+
+    @Test func revealingALiveSessionWithNoFilterChangesNothing() {
+        var state = ClientSceneState()
+        state.reveal(Self.session, in: [Self.project])
+        #expect(state == ClientSceneState())
+        state.sidebarFilter = "   "
+        state.reveal(Self.session, in: [Self.project])
+        #expect(state.sidebarFilter == "   ")
     }
 
     @Test func theSelectedHostRoundTripsAndAnOldStringStillDecodes() throws {

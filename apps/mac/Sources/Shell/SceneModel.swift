@@ -152,9 +152,11 @@ final class SceneModel {
     /// Shows a session a notification or the menu bar extra asked for: its host first (another host clears the
     /// session and the host's transient state), then the session. The scope of a host selected this way exists already
     /// (`AppModel.takePendingSelection` drops unknown hosts); the connect-time reconcile then checks the session
-    /// against that host's sessions.
-    func show(_ target: HostSession) {
+    /// against that host's sessions. `sessions` and `projects` are the target host's: a session found there is revealed
+    /// in the sidebar (its project's archive shown if it is archived, a filter that hides it cleared).
+    func show(_ target: HostSession, sessions: [Session] = [], projects: [Project] = []) {
         selectHost(target.host)
+        if let session = sessions.first(where: { $0.id == target.session }) { state.reveal(session, in: projects) }
         selectedSessionID = target.session
     }
 

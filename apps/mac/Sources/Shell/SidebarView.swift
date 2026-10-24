@@ -63,6 +63,10 @@ struct SidebarView: View {
                             .contextMenu { rowMenu(row, store: store) }
                             .tint(color(of: project))
                     }
+                    if showsArchiveToggle(section) {
+                        archiveToggle(section)
+                            .selectionDisabled()
+                    }
                 }
             }
         }
@@ -143,6 +147,9 @@ struct SidebarView: View {
         }
         .contextMenu {
             Button("Tint…") { scene.tintProject = section.id }
+            if showsArchiveToggle(section) {
+                Button(archiveToggleTitle(section)) { toggleArchived(section.id) }
+            }
             if let project, !store.accounts.isEmpty || project.defaultAccountID != nil {
                 defaultAccountPicker(project, store: store)
             }
@@ -162,6 +169,23 @@ struct SidebarView: View {
         .popover(isPresented: tintBinding(section.id)) {
             if let project { TintPopover(project: project, scene: scene, host: host) }
         }
+    }
+
+    private func showsArchiveToggle(_ section: SidebarModel.ProjectSection) -> Bool {
+        section.archivedCount > 0 || scene.state.showArchived.contains(section.id)
+    }
+
+    private func archiveToggleTitle(_ section: SidebarModel.ProjectSection) -> String {
+        scene.state.showArchived.contains(section.id) ? "Hide Archived" : "Show \(section.archivedCount) Archived"
+    }
+
+    /// The section's last row: shows or hides the project's archived sessions.
+    private func archiveToggle(_ section: SidebarModel.ProjectSection) -> some View {
+        Button(archiveToggleTitle(section)) { toggleArchived(section.id) }
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("show-archived-\(section.name)")
     }
 
     /// The account new sessions in the project start with (nil is Default).
@@ -230,6 +254,16 @@ struct SidebarView: View {
 
     private var filterBinding: Binding<String> {
         Binding(get: { scene.state.sidebarFilter }, set: { scene.state.sidebarFilter = $0 })
+    }
+
+    /// Shows or hides the project's archived sessions; hiding drops an archived selection (and its tab state).
+    private func toggleArchived(_ id: ProjectID) {
+        if scene.state.showArchived.contains(id) {
+            scene.state.showArchived.remove(id)
+            scene.reconcile(with: host.store.sessions)
+        } else {
+            scene.state.showArchived.insert(id)
+        }
     }
 
     private func tintBinding(_ id: ProjectID) -> Binding<Bool> {

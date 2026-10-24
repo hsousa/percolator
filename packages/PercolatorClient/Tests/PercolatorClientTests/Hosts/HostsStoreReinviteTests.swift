@@ -157,4 +157,24 @@ import PercolatorProtocol
         #expect(daemon.dials.isEmpty)
         await hosts.stopAll()
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func discardingAReinvitesInvitationDropsItsToken() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let known = try harness.registry.add(name: "Studio", urls: [Self.a], pinnedKey: HostFixtures.keyB)
+        let factory: HostsStore.InvitingConnectorFactory = { _, _, _ in WaitingConnector() }
+        let hosts = HostsStore(local: WaitingConnector(), registry: harness.registry, sleep: harness.gate.sleeper, connectorFactory: factory)
+        let key = try #require(Data(base64Encoded: HostFixtures.keyB))
+        let connection = try hosts.addHost(link: Self.link(key: key, token: Self.fresh, urls: [Self.a]))
+        #expect(connection.ref == known.ref)
+        await connection.idle()
+        let box = try #require(connection.invitation)
+        #expect(box.invitation != nil)
+
+        connection.discardInvitation()
+        #expect(box.invitation == nil, "a connector holding it connects as if it had none")
+        #expect(hosts.remotes.map(\.ref) == [known.ref], "the host stays")
+        await hosts.stopAll()
+    }
 }

@@ -227,6 +227,32 @@ final class TestDaemon: @unchecked Sendable {
         }
     }
 
+    /// Opens an invitation (`invitation.create`, local only), as Settings > Devices > Pair a device would; its `link`
+    /// is the `percolator-dev://pair?…` text. Replaces any invitation still open.
+    func createInvitation() async throws -> Invitation {
+        try await withConnection { client, _ in
+            switch try await client.request(.invitationCreate) {
+            case .invitation(let invitation): return invitation
+            case .failure(let error): throw error
+            default: throw ClientError.unexpectedResponse
+            }
+        }
+    }
+
+    /// Cancels the open invitation: a device presenting it afterwards is told `invitationInvalid`.
+    func cancelInvitation(_ id: String) async throws {
+        try await withConnection { client, _ in
+            if case let .failure(error) = try await client.request(.invitationCancel(id: id)) { throw error }
+        }
+    }
+
+    /// A harness device that pairs from `link` (its invitation, no prompt) and starts connecting.
+    func redeemInvitation(_ link: PairingLink, deviceName: String) -> RemoteDevice {
+        let device = RemoteDevice(link: link, name: deviceName)
+        device.connect()
+        return device
+    }
+
     /// A harness device (a fresh identity of its own) that starts asking this daemon's remote listener to pair, as
     /// another Mac would.
     func requestPairing(deviceName: String) -> RemoteDevice {

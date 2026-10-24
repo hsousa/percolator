@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct PercolatorApp: App {
     @State private var model = AppModel()
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
     /// Registered at launch. Without `NSQuitAlwaysKeepsWindows`, macOS's default ("Close windows when quitting an app")
     /// closes the windows before quitting and `@SceneStorage` restores nothing after ⌘Q.
@@ -21,7 +22,12 @@ struct PercolatorApp: App {
             RootView()
                 .environment(model)
                 .tint(.percolatorCrimson)
-                .task { model.start() }
+                .task {
+                    model.start()
+                    // Invitation links (`CFBundleURLTypes`) come through the delegate, never opening a window; the
+                    // active window shows Add Host with one (`AppModel.pendingInvitation`). Never connects.
+                    appDelegate.attach { [model] url in model.openURL(url) }
+                }
         }
         .defaultSize(width: 1100, height: 720)
         .commands { SessionCommands(app: model) }

@@ -185,9 +185,13 @@ private struct SceneSideEffects: View {
                 app.refreshLaunchState()
                 consumePendingSelection()
                 consumeAddHostRequest()
+                consumePendingInvitation()
             }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
             .onChange(of: app.addHostRequest, initial: true) { consumeAddHostRequest() }
+            .onChange(of: app.pendingInvitation, initial: true) { consumePendingInvitation() }
+            .onChange(of: scene.hasOtherPresentation) { consumePendingInvitation() }
+            .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
             .onChange(of: viewed, initial: true) { _, shown in app.setViewing(scene.id, shown) }
             .onChange(of: pairingReport, initial: true) { _, report in
                 app.pairingWindowChanged(scene.id, active: report.active, canPresent: report.canPresent)
@@ -217,6 +221,12 @@ private struct SceneSideEffects: View {
     private func consumeAddHostRequest() {
         guard appearsActive, app.takeAddHostRequest() else { return }
         scene.showsAddHost = true
+    }
+
+    /// Like `consumeAddHostRequest`, but taken only while nothing else window-modal is up (`takeInvitation`); the
+    /// sheet then still waits behind a pairing prompt or trust review (`SceneModel.sheet`).
+    private func consumePendingInvitation() {
+        scene.takeInvitation(from: app, active: appearsActive)
     }
 
     private func consumePendingSelection() {

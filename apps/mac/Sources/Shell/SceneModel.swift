@@ -24,6 +24,26 @@ final class SceneModel {
     var tintProject: ProjectID?
     /// The Add Host sheet is open in this window.
     var showsAddHost = false
+    /// An opened invitation link for the Add Host sheet to take (link mode, prefilled); the sheet clears it.
+    var addHostInvitation: String?
+
+    /// An opened `percolator://pair` URL: Add Host in link mode with it, once no other sheet is up (`sheet(pairing:)`).
+    func showInvitation(_ text: String) {
+        addHostInvitation = text
+        showsAddHost = true
+    }
+
+    /// Takes `app`'s opened invitation when this window can show it: it is the active window, nothing else
+    /// window-modal is up (an alert, a dialog, New Session, the folder panel: it stays pending until that goes), and
+    /// Add Host isn't open in Settings (that sheet takes it). Returns whether it took one.
+    @discardableResult
+    func takeInvitation(from app: AppModel, active: Bool) -> Bool {
+        guard active, !hasOtherPresentation, !app.detachedAddHostOpen, let text = app.takePendingInvitation() else {
+            return false
+        }
+        showInvitation(text)
+        return true
+    }
 
     struct TrustReview: Identifiable {
         /// What the person is shown, and therefore what an approval names.

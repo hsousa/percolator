@@ -256,8 +256,9 @@ public final class HostConnection {
         }
     }
 
-    /// The person accepted another host key: the invitation (issued for the old one) is never presented to it.
-    func discardInvitation() {
+    /// Drops the invitation the current connector pairs from, if any (it then connects as if it had none): the person
+    /// accepted another host key (`HostsStore.retrust`), or gave up on a re-invite (Add Host cancelled).
+    public func discardInvitation() {
         invitation?.discard()
     }
 

@@ -31,6 +31,14 @@ final class AppModel {
     var settingsTab: SettingsTab = .accounts
     /// File > Add Host… asked for the Add Host sheet; the active window takes it (`takeAddHostRequest()`).
     var addHostRequest = false
+    /// An opened invitation URL (`percolator://pair`, `percolator-dev` in Debug); the active window takes it
+    /// (`takePendingInvitation()`) and shows Add Host in link mode with it, or Add Host open in Settings does. Never
+    /// connects by itself. Dropped after `pendingInvitationLifetime` if nothing took it (it carries a bearer token).
+    private(set) var pendingInvitation: String?
+    @ObservationIgnored var pendingInvitationLifetime: Duration = .seconds(60)
+    @ObservationIgnored private var pendingInvitationExpiry: Task<Void, Never>?
+    /// Add Host is open in Settings (no window): an opened link goes into that sheet, not a second one in a window.
+    var detachedAddHostOpen = false
     /// Opens a window when none is left (captured by the menu bar label, which always exists).
     var openWindow: OpenWindowAction?
     /// Window -> the host and session it shows while it is the active window.
@@ -210,6 +218,28 @@ final class AppModel {
     func takeAddHostRequest() -> Bool {
         defer { addHostRequest = false }
         return addHostRequest
+    }
+
+    /// A URL the system opened with this app. Whatever it holds goes to Add Host, which shows the link or why it
+    /// can't be used (a malformed link or one for the other build).
+    func openURL(_ url: URL) {
+        let text = url.absoluteString
+        pendingInvitation = text
+        pendingInvitationExpiry?.cancel()
+        let lifetime = pendingInvitationLifetime
+        pendingInvitationExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: lifetime) } catch { return }
+            guard let self, pendingInvitation == text else { return }
+            pendingInvitation = nil
+        }
+    }
+
+    /// One-shot: the first active window (or Add Host in Settings) to take it shows the link.
+    func takePendingInvitation() -> String? {
+        pendingInvitationExpiry?.cancel()
+        pendingInvitationExpiry = nil
+        defer { pendingInvitation = nil }
+        return pendingInvitation
     }
 
     /// Re-runs `reconcileScopes()` whenever the remotes or one of their stores change, for the app's lifetime.

@@ -52,6 +52,19 @@ targets:
     buildToolPlugins:
       - plugin: SwiftLintBuildToolPlugin
         package: SwiftLintPlugins
+    # Merged with the generated keys (GENERATE_INFOPLIST_FILE): CFBundleURLTypes has no INFOPLIST_KEY_ setting.
+    # Invitation links: `percolator` (Release) or `percolator-dev` (Debug, so it never claims Release links).
+    info:
+      path: Info.plist
+      properties:
+        # XcodeGen writes fixed versions otherwise; keep the build settings'.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).pair
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes:
+              - $(PERCOLATOR_URL_SCHEME)
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
@@ -65,12 +78,14 @@ targets:
           INFOPLIST_KEY_CFBundleDisplayName: Percolator Dev
           ASSETCATALOG_COMPILER_APPICON_NAME: Percolator-dev
           PERCOLATOR_DAEMON_LABEL: com.butitworks.percolator.daemon.debug
+          PERCOLATOR_URL_SCHEME: percolator-dev
         Release:
           PRODUCT_NAME: Percolator
           PRODUCT_BUNDLE_IDENTIFIER: com.butitworks.percolator
           INFOPLIST_KEY_CFBundleDisplayName: Percolator
           ASSETCATALOG_COMPILER_APPICON_NAME: Percolator
           PERCOLATOR_DAEMON_LABEL: com.butitworks.percolator.daemon
+          PERCOLATOR_URL_SCHEME: percolator
 
   PercolatorMacTests:
     type: bundle.unit-test

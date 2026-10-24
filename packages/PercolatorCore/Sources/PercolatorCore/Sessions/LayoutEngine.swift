@@ -42,7 +42,7 @@ enum LayoutEngine {
             }
         case .diff:
             break
-        case .unknown(let kind, _):
+        case .unknown(let kind, _, _):
             throw ProtocolError(code: .invalidRequest, message: "Cannot open a \(kind) tab: unsupported by this daemon")
         }
     }

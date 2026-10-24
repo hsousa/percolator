@@ -26,7 +26,7 @@ struct SurfaceBody: View {
             DiffTab(session: session, scene: scene, host: host).id(session.id)
         case .terminal(let id)?:
             terminal(id)
-        case .unknown(let kind, _)?:
+        case .unknown(let kind, _, _)?:
             ContentUnavailableView(
                 "Unsupported Tab", systemImage: "questionmark.square.dashed",
                 description: Text("This version of Percolator can't show a \(kind) tab.")

@@ -44,6 +44,55 @@ import Testing
         #expect(surface == .unknown(kind: "agent", id: nil))
     }
 
+    @Test func anUnknownSurfaceKeepsItsOtherFieldsThroughARoundTrip() throws {
+        let json = #"{"device":"iPhone","id":"x","kind":"simulator","scale":{"x":2,"y":[1,null]}}"#
+        let surface = try PercolatorJSON.decoder().decode(Surface.self, from: Data(json.utf8))
+        guard case let .unknown(kind, id, extra) = surface else { Issue.record("expected unknown"); return }
+        #expect(kind == "simulator")
+        #expect(id == "x")
+        #expect(extra["device"] == .string("iPhone"))
+        #expect(Set(extra.keys) == ["device", "scale"])
+        let encoded = try #require(String(data: PercolatorJSON.encoder().encode(surface), encoding: .utf8))
+        #expect(encoded == json)
+    }
+
+    @Test func aKnownKindWithoutAUsableIDKeepsItsOtherFields() throws {
+        let surface = try PercolatorJSON.decoder().decode(Surface.self, from: Data(#"{"kind":"agent","note":1}"#.utf8))
+        #expect(surface == .unknown(kind: "agent", id: nil, extra: ["note": .number(1)]))
+    }
+
+    @Test func aSurfaceWithoutAKindDecodesAsUnknownAndEncodesWithoutOne() throws {
+        let surface = try PercolatorJSON.decoder().decode(Surface.self, from: Data(#"{"id":"x"}"#.utf8))
+        #expect(surface == .unknown(kind: "", id: "x"))
+        let encoded = try #require(String(data: PercolatorJSON.encoder().encode(surface), encoding: .utf8))
+        #expect(encoded == #"{"id":"x"}"#)
+        #expect(try PercolatorJSON.decoder().decode(Surface.self, from: Data("{}".utf8)) == .unknown(kind: "", id: nil))
+    }
+
+    @Test func aLayoutKeepsAMalformedNeighbourFromErasingKnownTabsAndStaysDecodable() throws {
+        let json = #"{"main":[{"kind":"diff"},{"kind":"simulator","id":"s","extra":true},{}]}"#
+        let layout = try PercolatorJSON.decoder().decode(SessionLayout.self, from: Data(json.utf8))
+        #expect(layout.main.count == 3)
+        #expect(layout.main[0] == .diff)
+    }
+
+    @Test func fractionsAreClampedOnDecode() throws {
+        let layout = try PercolatorJSON.decoder().decode(SessionLayout.self, from: Data(#"{"bottomFraction":5,"sideFraction":-1}"#.utf8))
+        #expect(layout.bottomFraction == SessionLayout.fractionRange.upperBound)
+        #expect(layout.sideFraction == SessionLayout.fractionRange.lowerBound)
+        let inRange = try PercolatorJSON.decoder().decode(SessionLayout.self, from: Data(#"{"bottomFraction":0.45}"#.utf8))
+        #expect(inRange.bottomFraction == 0.45)
+        #expect(inRange.sideFraction == SessionLayout.defaultSideFraction)
+    }
+
+    @Test func aNonFiniteFractionFallsBackToTheDefault() throws {
+        let decoder = PercolatorJSON.decoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        let layout = try decoder.decode(SessionLayout.self, from: Data(#"{"bottomFraction":"nan","sideFraction":"inf"}"#.utf8))
+        #expect(layout.bottomFraction == SessionLayout.defaultBottomFraction)
+        #expect(layout.sideFraction == SessionLayout.defaultSideFraction)
+    }
+
     @Test func surfaceIDsAreStableAndDistinct() {
         let ids = [Surface.agent(Self.agent), .diff, .terminal(Self.terminalA), .terminal(Self.terminalB), .unknown(kind: "simulator", id: "x")].map(\.id)
         #expect(Set(ids).count == 5)

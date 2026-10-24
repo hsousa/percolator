@@ -17,7 +17,8 @@ public enum Surface: Hashable, Sendable {
     case agent(AgentID)
     case diff
     case terminal(TerminalID)
-    case unknown(kind: String, id: String?)
+    /// `kind` is empty when the peer sent none; `extra` holds every other field it sent, so they survive a round trip.
+    case unknown(kind: String, id: String?, extra: [String: JSONValue] = [:])
 }
 
 extension Surface: Identifiable {
@@ -26,44 +27,64 @@ extension Surface: Identifiable {
         case .agent(let id): "agent:\(id)"
         case .diff: "diff"
         case .terminal(let id): "terminal:\(id)"
-        case .unknown(let kind, let id): "unknown:\(kind):\(id ?? "")"
+        case .unknown(let kind, let id, _): "unknown:\(kind):\(id ?? "")"
         }
     }
 }
 
 extension Surface: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, id }
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(_ string: String) { stringValue = string }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
 
+    private static let kindKey = AnyKey("kind")
+    private static let idKey = AnyKey("id")
+
+    /// Tolerant: a missing `kind` decodes as an unknown surface with an empty kind, and fields this peer doesn't model
+    /// are kept on an unknown surface.
     public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let kind = try container.decode(String.self, forKey: .kind)
-        let rawID = try container.decodeIfPresent(String.self, forKey: .id)
+        let container = try decoder.container(keyedBy: AnyKey.self)
+        let kind = try container.decodeIfPresent(String.self, forKey: Self.kindKey) ?? ""
+        let rawID = try container.decodeIfPresent(String.self, forKey: Self.idKey)
         switch kind {
         case "agent":
-            if let rawID, let id = AgentID(string: rawID) { self = .agent(id) } else { self = .unknown(kind: kind, id: rawID) }
+            if let rawID, let id = AgentID(string: rawID) { self = .agent(id) } else { self = try Self.unknown(kind, rawID, container) }
         case "diff":
             self = .diff
         case "terminal":
-            if let rawID, let id = TerminalID(string: rawID) { self = .terminal(id) } else { self = .unknown(kind: kind, id: rawID) }
+            if let rawID, let id = TerminalID(string: rawID) { self = .terminal(id) } else { self = try Self.unknown(kind, rawID, container) }
         default:
-            self = .unknown(kind: kind, id: rawID)
+            self = try Self.unknown(kind, rawID, container)
         }
     }
 
+    private static func unknown(_ kind: String, _ id: String?, _ container: KeyedDecodingContainer<AnyKey>) throws -> Surface {
+        var extra: [String: JSONValue] = [:]
+        for key in container.allKeys where key.stringValue != kindKey.stringValue && key.stringValue != idKey.stringValue {
+            extra[key.stringValue] = try container.decode(JSONValue.self, forKey: key)
+        }
+        return .unknown(kind: kind, id: id, extra: extra)
+    }
+
     public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
+        var container = encoder.container(keyedBy: AnyKey.self)
         switch self {
         case .agent(let id):
-            try container.encode("agent", forKey: .kind)
-            try container.encode(id, forKey: .id)
+            try container.encode("agent", forKey: Self.kindKey)
+            try container.encode(id, forKey: Self.idKey)
         case .diff:
-            try container.encode("diff", forKey: .kind)
+            try container.encode("diff", forKey: Self.kindKey)
         case .terminal(let id):
-            try container.encode("terminal", forKey: .kind)
-            try container.encode(id, forKey: .id)
-        case .unknown(let kind, let id):
-            try container.encode(kind, forKey: .kind)
-            try container.encodeIfPresent(id, forKey: .id)
+            try container.encode("terminal", forKey: Self.kindKey)
+            try container.encode(id, forKey: Self.idKey)
+        case .unknown(let kind, let id, let extra):
+            for (key, value) in extra { try container.encode(value, forKey: AnyKey(key)) }
+            if !kind.isEmpty { try container.encode(kind, forKey: Self.kindKey) }
+            try container.encodeIfPresent(id, forKey: Self.idKey)
         }
     }
 }
@@ -104,16 +125,22 @@ public struct SessionLayout: Codable, Hashable, Sendable {
         case main, bottom, side, bottomFraction, sideFraction, bottomCollapsed, sideCollapsed
     }
 
-    /// Tolerant: every field is optional on the wire and falls back to its default.
+    /// Tolerant: every field is optional on the wire and falls back to its default; fractions are clamped to `fractionRange`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         main = try container.decodeIfPresent([Surface].self, forKey: .main) ?? []
         bottom = try container.decodeIfPresent([Surface].self, forKey: .bottom) ?? []
         side = try container.decodeIfPresent([Surface].self, forKey: .side) ?? []
-        bottomFraction = try container.decodeIfPresent(Double.self, forKey: .bottomFraction) ?? Self.defaultBottomFraction
-        sideFraction = try container.decodeIfPresent(Double.self, forKey: .sideFraction) ?? Self.defaultSideFraction
+        bottomFraction = Self.clamped(try container.decodeIfPresent(Double.self, forKey: .bottomFraction), default: Self.defaultBottomFraction)
+        sideFraction = Self.clamped(try container.decodeIfPresent(Double.self, forKey: .sideFraction), default: Self.defaultSideFraction)
         bottomCollapsed = try container.decodeIfPresent(Bool.self, forKey: .bottomCollapsed) ?? false
         sideCollapsed = try container.decodeIfPresent(Bool.self, forKey: .sideCollapsed) ?? true
+    }
+
+    /// A decoded fraction pulled into `fractionRange`; a missing or non-finite one is the default.
+    private static func clamped(_ value: Double?, default fallback: Double) -> Double {
+        guard let value, value.isFinite else { return fallback }
+        return min(max(value, fractionRange.lowerBound), fractionRange.upperBound)
     }
 
     /// What a session shows before anyone has changed its layout: agents in main, terminals in the bottom panel.

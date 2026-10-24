@@ -375,6 +375,13 @@ public final class DaemonStore {
         return project
     }
 
+    /// What `createSession` with the same parameters would make (branch, directory), without making it.
+    public func previewWorkspace(projectID: ProjectID, name: String, workspace: WorkspaceRequest?) async throws -> WorkspacePreview {
+        let params = SessionPreviewParams(projectID: projectID, name: name, workspace: workspace)
+        guard case .workspacePreview(let preview) = try await send(.sessionPreviewWorkspace(params)) else { throw ClientError.unexpectedResponse }
+        return preview
+    }
+
     @discardableResult
     public func createSession(projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil) async throws -> Session {
         let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace, accountID: accountID)

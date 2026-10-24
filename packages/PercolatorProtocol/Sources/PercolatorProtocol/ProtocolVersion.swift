@@ -18,6 +18,7 @@
 /// 19: `Welcome.routes`
 /// 20: the invited remote Noise handshake, `Noise_XXpsk0` keyed by the invitation token (message 1 is `id ‖ e ‖ payload`, 96 bytes), and the one-byte `.control` refusal frame (#176)
 /// 21: `LayoutApplyParams.ops` (an atomic batch) replaces `op` (#80)
+/// 22: `session.previewWorkspace`, the `workspacePreview` result; `SessionPreviewParams`, `WorkspacePreview` (#116)
 public enum ProtocolVersion {
-    public static let current = 21
+    public static let current = 22
 }

@@ -30,6 +30,31 @@ final class SidebarUITests: PercolatorUITestCase {
         waitForWindowTitle("scratch")
     }
 
+    func testTheNewSessionSheetPreviewsTheWorkspaceAndBranch() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+
+        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
+        element("new-session-demo").click()
+        let name = element("new-session-name")
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.click()
+        name.typeText("Fix login")
+
+        let hint = element("new-session-workspace-hint")
+        XCTAssertTrue(hint.waitForExistence(timeout: 10))
+        let says = expectation(
+            for: NSPredicate(format: "label == 'Creates a new worktree' OR value == 'Creates a new worktree'"), evaluatedWith: hint)
+        await fulfillment(of: [says], timeout: 10)
+
+        element("new-session-workspace-picker").click()
+        app.menuItems["New worktree"].click()
+        let branch = element("new-session-branch")
+        XCTAssertTrue(branch.waitForExistence(timeout: 5))
+        let previewed = expectation(for: NSPredicate(format: "placeholderValue CONTAINS 'fix-login'"), evaluatedWith: branch)
+        await fulfillment(of: [previewed], timeout: 10)
+    }
+
     func testTheSidebarFilterNarrowsTheList() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()

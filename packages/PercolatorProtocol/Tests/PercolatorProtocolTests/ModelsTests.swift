@@ -80,6 +80,37 @@ import Testing
         #expect(try PercolatorJSON.decoder().decode(TrustState.self, from: Data(#""from-the-future""#.utf8)) == .untrusted)
     }
 
+    @Test func previewWorkspaceMessagesRoundTripAndHaveAPinnedShape() throws {
+        let projectID = ProjectID(host: Self.host, local: "p1")
+        let encoder = PercolatorJSON.encoder()
+        let preview = WorkspacePreview(kind: .worktree, branch: "percolator/fix-bug-2", directoryName: "fix-bug-2")
+        #expect(String(decoding: try encoder.encode(preview), as: UTF8.self)
+            == #"{"branch":"percolator/fix-bug-2","directoryName":"fix-bug-2","kind":"worktree"}"#)
+        #expect(String(decoding: try encoder.encode(WorkspacePreview(kind: .root)), as: UTF8.self) == #"{"kind":"root"}"#)
+        for envelope in [
+            Envelope.request(id: 1, .sessionPreviewWorkspace(SessionPreviewParams(projectID: projectID, name: "fix bug", workspace: nil))),
+            .request(id: 2, .sessionPreviewWorkspace(SessionPreviewParams(projectID: projectID, name: "", workspace: .newWorktree(branch: "b", baseRef: nil)))),
+            .response(id: 1, .workspacePreview(preview)),
+            .response(id: 2, .workspacePreview(WorkspacePreview(kind: .root))),
+        ] {
+            let data = try encoder.encode(envelope)
+            #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: data) == envelope)
+        }
+    }
+
+    @Test func workspacePreviewDecodesWithUnknownExtraFields() throws {
+        let preview = try PercolatorJSON.decoder().decode(
+            WorkspacePreview.self, from: Data(#"{"kind":"worktree","branch":"b","directoryName":"d","baseRef":"main","future":{"x":1}}"#.utf8)
+        )
+        #expect(preview == WorkspacePreview(kind: .worktree, branch: "b", directoryName: "d"))
+        // A newer daemon's result with a field this client doesn't know yet.
+        let sent = Envelope.response(id: 3, .workspacePreview(WorkspacePreview(kind: .root)))
+        let json = String(decoding: try PercolatorJSON.encoder().encode(sent), as: UTF8.self)
+        #expect(json.contains(#""kind":"root""#))
+        let withExtra = json.replacingOccurrences(of: #""kind":"root""#, with: #""extra":true,"kind":"root""#)
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: Data(withExtra.utf8)) == sent)
+    }
+
     @Test func olderStateDecodesWithDefaultsForV7Fields() throws {
         // A sessions.json entry and a project.json from before unread, mode, tint and agentID existed.
         let session = try PercolatorJSON.decoder().decode(Session.self, from: Data(

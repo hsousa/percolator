@@ -7,6 +7,7 @@ public enum Request: Sendable, Equatable {
     case projectSetTrust(SetTrustParams)
     case projectSetTint(SetTintParams)
     case sessionCreate(SessionCreateParams)
+    case sessionPreviewWorkspace(SessionPreviewParams)
     case sessionArchive(SessionArchiveParams)
     case layoutApply(LayoutApplyParams)
     case sessionMarkSeen(SessionTarget)
@@ -57,6 +58,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetTrust: "project.setTrust"
         case .projectSetTint: "project.setTint"
         case .sessionCreate: "session.create"
+        case .sessionPreviewWorkspace: "session.previewWorkspace"
         case .sessionArchive: "session.archive"
         case .layoutApply: "layout.apply"
         case .sessionMarkSeen: "session.markSeen"
@@ -109,6 +111,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTint(let params): try container.encode(params, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
+        case .sessionPreviewWorkspace(let params): try container.encode(params, forKey: key)
         case .sessionArchive(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
         case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
@@ -154,6 +157,7 @@ public enum Request: Sendable, Equatable {
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "project.setTint": .projectSetTint(try container.decode(SetTintParams.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
+        case "session.previewWorkspace": .sessionPreviewWorkspace(try container.decode(SessionPreviewParams.self, forKey: key))
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
@@ -205,6 +209,7 @@ public enum Response: Sendable, Equatable {
     case project(Project)
     case projectTrust(ProjectTrustStatus)
     case session(Session)
+    case workspacePreview(WorkspacePreview)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -239,6 +244,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .session(let value):
             try container.encode("session", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .workspacePreview(let value):
+            try container.encode("workspacePreview", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
@@ -295,6 +303,7 @@ public enum Response: Sendable, Equatable {
         case "project": .project(try container.decode(Project.self, forKey: key))
         case "projectTrust": .projectTrust(try container.decode(ProjectTrustStatus.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
+        case "workspacePreview": .workspacePreview(try container.decode(WorkspacePreview.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))

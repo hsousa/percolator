@@ -4,7 +4,7 @@ import PercolatorUI
 import SwiftUI
 
 struct NewSessionSheet: View {
-    private enum WorkspaceChoice: Hashable { case projectDefault, root, newWorktree }
+    private typealias WorkspaceChoice = NewSessionHints.WorkspaceChoice
 
     @Environment(\.dismiss) private var dismiss
     let project: Project
@@ -17,12 +17,14 @@ struct NewSessionSheet: View {
     @State private var accountID: AccountID?
     @State private var isCreating = false
     @State private var errorMessage: String?
+    @State private var hints: NewSessionHints
 
     /// `accounts` is the daemon's list when the sheet opens: a default whose account is gone starts on Default instead.
     init(project: Project, host: HostScope, accounts: [Account], onCreated: @escaping (Session) -> Void) {
         self.project = project
         self.host = host
         self.onCreated = onCreated
+        self._hints = State(initialValue: NewSessionHints(isGitRepository: project.isGitRepository))
         self.accountID = project.defaultAccountID.flatMap { id in accounts.contains { $0.id == id } ? id : nil }
     }
 
@@ -35,8 +37,16 @@ struct NewSessionSheet: View {
                 Text("Project folder").tag(WorkspaceChoice.root)
                 if project.isGitRepository { Text("New worktree").tag(WorkspaceChoice.newWorktree) }
             }
+            .accessibilityIdentifier("new-session-workspace-picker")
+            if let hint = hints.workspaceHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("new-session-workspace-hint")
+            }
             if choice == .newWorktree {
-                TextField("Branch (optional)", text: $branch)
+                TextField("Branch", text: $branch, prompt: Text(hints.branchPlaceholder))
+                    .accessibilityIdentifier("new-session-branch")
             }
             if !host.store.accounts.isEmpty || project.defaultAccountID != nil {
                 AccountPicker(accounts: host.store.accounts, selection: $accountID)
@@ -47,6 +57,8 @@ struct NewSessionSheet: View {
             }
         }
         .formStyle(.grouped)
+        .animation(.default, value: hints.workspaceHint)
+        .task(id: query) { await refreshPreview(query) }
         .frame(width: 420)
         .navigationTitle("New Session in \(project.name)")
         .toolbar {
@@ -59,12 +71,19 @@ struct NewSessionSheet: View {
         }
     }
 
-    private var workspace: WorkspaceRequest? {
-        switch choice {
-        case .projectDefault: nil
-        case .root: .root
-        case .newWorktree: .newWorktree(branch: branch.isEmpty ? nil : branch, baseRef: nil)
-        }
+    private var query: NewSessionHints.Query { .init(name: name, choice: choice, branch: branch) }
+
+    private var workspace: WorkspaceRequest? { NewSessionHints.request(choice: choice, branch: branch) }
+
+    /// Debounced; `.task(id:)` cancels the previous run, and `hints` drops a result for a query that is no longer current.
+    /// A failed preview only means the fallback texts.
+    private func refreshPreview(_ query: NewSessionHints.Query) async {
+        hints.begin(query)
+        guard query.isPreviewable else { return }
+        do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+        let preview = try? await host.store.previewWorkspace(projectID: project.id, name: query.name, workspace: query.workspace)
+        guard !Task.isCancelled else { return }
+        hints.record(preview, for: query)
     }
 
     private func create() {

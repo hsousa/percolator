@@ -83,6 +83,8 @@ public struct RequestHandler: RequestHandling {
                 return .project(try await manager.setProjectTrust(params))
             case .sessionCreate(let params):
                 return .session(try await manager.createSession(params))
+            case .sessionPreviewWorkspace(let params):
+                return .workspacePreview(try await manager.previewWorkspace(params))
             case .sessionArchive(let params):
                 return .session(try await manager.archiveSession(params))
             case .layoutApply(let params):

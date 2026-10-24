@@ -110,6 +110,38 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `session.previewWorkspace`: what `session.create` with the same parameters would make, without making it.
+public struct SessionPreviewParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var name: String
+    public var workspace: WorkspaceRequest?
+
+    public init(projectID: ProjectID, name: String, workspace: WorkspaceRequest?) {
+        self.projectID = projectID
+        self.name = name
+        self.workspace = workspace
+    }
+}
+
+/// The workspace a `session.create` would make. `branch` (full name, prefix and collision suffix included) and
+/// `directoryName` are set only for `.worktree`.
+public struct WorkspacePreview: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Hashable, Sendable {
+        case root
+        case worktree
+    }
+
+    public var kind: Kind
+    public var branch: String?
+    public var directoryName: String?
+
+    public init(kind: Kind, branch: String? = nil, directoryName: String? = nil) {
+        self.kind = kind
+        self.branch = branch
+        self.directoryName = directoryName
+    }
+}
+
 public struct SessionArchiveParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var removeWorktree: Bool

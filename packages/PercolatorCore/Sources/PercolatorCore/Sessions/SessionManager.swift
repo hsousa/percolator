@@ -187,25 +187,40 @@ public actor SessionManager {
 
     // MARK: Sessions
 
-    public func createSession(_ params: SessionCreateParams) async throws -> Session {
+    /// What `createSession` would make for the same parameters, without making it: no worktree, no state change.
+    /// Shares `planWorkspace` with `createSession`, so the two cannot drift. An empty name previews as the empty slug's
+    /// placeholder (`Slug.make`). Advisory only: a concurrent create can take the name, and create re-runs the collision check.
+    public func previewWorkspace(_ params: SessionPreviewParams) async throws -> WorkspacePreview {
         guard let project = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
         let name = params.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
-            throw ProtocolError(code: .invalidRequest, message: "Session name is empty")
-        }
-        // Before any worktree exists: a refused pin leaves nothing behind.
-        let accountID = try await validatedAccount(params.accountID ?? project.defaultAccountID)
-        let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
         let config = await configs.config(for: project)
-        let useRoot = config.defaultWorkspace == .root || !project.isGitRepository
-        let request = params.workspace ?? (useRoot ? .root : .newWorktree(branch: nil, baseRef: nil))
-
-        let workspace: Workspace
-        switch request {
+        switch try await planWorkspace(project: project, name: name, request: params.workspace, config: config) {
         case .root:
-            workspace = .root
+            return WorkspacePreview(kind: .root)
+        case let .newWorktree(directory, branch, _):
+            return WorkspacePreview(kind: .worktree, branch: branch, directoryName: directory.lastPathComponent)
+        case let .existingWorktree(path, branch):
+            return WorkspacePreview(kind: .worktree, branch: branch, directoryName: URL(fileURLWithPath: path).lastPathComponent)
+        }
+    }
+
+    /// Where a new session's workspace will be, decided but not made.
+    private enum WorkspacePlan {
+        case root
+        case newWorktree(directory: URL, branch: String, baseRef: String)
+        case existingWorktree(path: String, branch: String?)
+    }
+
+    /// The default (`useRoot` / `request`) and the worktree branch/directory selection (slug, collision suffix,
+    /// explicit branch), shared by `createSession` and `previewWorkspace`. Creates nothing.
+    private func planWorkspace(project: Project, name: String, request: WorkspaceRequest?, config: ResolvedConfig) async throws -> WorkspacePlan {
+        let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
+        let useRoot = config.defaultWorkspace == .root || !project.isGitRepository
+        switch request ?? (useRoot ? .root : .newWorktree(branch: nil, baseRef: nil)) {
+        case .root:
+            return .root
 
         case let .newWorktree(branch, baseRef):
             guard project.isGitRepository else {
@@ -245,10 +260,7 @@ public actor SessionManager {
             } catch is GitError {
                 throw ProtocolError(code: .invalidRequest, message: "Invalid branch name: \(branchName)")
             }
-            try await mappingGitErrors {
-                try await worktrees.add(repository: projectURL, path: directory, branch: branchName, baseRef: base)
-            }
-            workspace = .worktree(path: directory.canonicalized.path, branch: branchName, baseRef: base, owned: true)
+            return .newWorktree(directory: directory, branch: branchName, baseRef: base)
 
         case let .existingWorktree(path):
             guard project.isGitRepository else {
@@ -261,7 +273,34 @@ public actor SessionManager {
             guard let match else {
                 throw ProtocolError(code: .notFound, message: "No worktree of \(project.name) at \(path)")
             }
-            workspace = .worktree(path: target, branch: match.branch, baseRef: nil, owned: false)
+            return .existingWorktree(path: target, branch: match.branch)
+        }
+    }
+
+    public func createSession(_ params: SessionCreateParams) async throws -> Session {
+        guard let project = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        let name = params.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            throw ProtocolError(code: .invalidRequest, message: "Session name is empty")
+        }
+        // Before any worktree exists: a refused pin leaves nothing behind.
+        let accountID = try await validatedAccount(params.accountID ?? project.defaultAccountID)
+        let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
+        let config = await configs.config(for: project)
+
+        let workspace: Workspace
+        switch try await planWorkspace(project: project, name: name, request: params.workspace, config: config) {
+        case .root:
+            workspace = .root
+        case let .newWorktree(directory, branchName, base):
+            try await mappingGitErrors {
+                try await worktrees.add(repository: projectURL, path: directory, branch: branchName, baseRef: base)
+            }
+            workspace = .worktree(path: directory.canonicalized.path, branch: branchName, baseRef: base, owned: true)
+        case let .existingWorktree(path, branch):
+            workspace = .worktree(path: path, branch: branch, baseRef: nil, owned: false)
         }
 
         let timestamp = now()

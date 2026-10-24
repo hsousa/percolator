@@ -66,7 +66,7 @@ import PercolatorProtocol
         let status = StatusLog()
         let routes = [RemoteRoute(url: Self.reported, hostOrigin: true), RemoteRoute(url: Self.typed, hostOrigin: false)]
         let error = await #expect(throws: (any Error).self) {
-            _ = try await Self.connector(daemon, routes: routes, pins: PinBox([daemon.hostKeyBase64]), status: status).connect()
+            try await Self.connector(daemon, routes: routes, pins: PinBox([daemon.hostKeyBase64]), status: status).connect().close()
         }
         #expect(!(error is any PermanentConnectError), "retryable: \(String(describing: error))")
         #expect(status.all == [.connecting])
@@ -75,7 +75,7 @@ import PercolatorProtocol
         let onlyReported = FakeRemoteDaemon(routes: [Self.reported: .serve(key: Self.otherKey())]) { _ in [] }
         let single = [RemoteRoute(url: Self.reported, hostOrigin: true)]
         await #expect(throws: RemoteConnectError.unexpectedHostKey) {
-            _ = try await Self.connector(onlyReported, routes: single, pins: PinBox([onlyReported.hostKeyBase64])).connect()
+            try await Self.connector(onlyReported, routes: single, pins: PinBox([onlyReported.hostKeyBase64])).connect().close()
         }
     }
 
@@ -88,7 +88,7 @@ import PercolatorProtocol
         let status = StatusLog()
         let routes = [RemoteRoute(url: Self.reported, hostOrigin: true), RemoteRoute(url: Self.typed, hostOrigin: false)]
         await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: pinned, actual: actual)) {
-            _ = try await Self.connector(daemon, routes: routes, pins: PinBox([pinned]), status: status).connect()
+            try await Self.connector(daemon, routes: routes, pins: PinBox([pinned]), status: status).connect().close()
         }
         #expect(status.all == [.connecting, .hostKeyChanged(expected: pinned, actual: actual)])
     }

@@ -1,6 +1,6 @@
 import Testing
 @testable import PercolatorProtocol
 
-@Test func protocolVersionIsNineteen() {
-    #expect(ProtocolVersion.current == 19)
+@Test func protocolVersionIsTwenty() {
+    #expect(ProtocolVersion.current == 20)
 }

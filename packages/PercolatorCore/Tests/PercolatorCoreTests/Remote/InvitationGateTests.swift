@@ -4,7 +4,8 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-/// The remote gate redeeming a pairing invitation (`DaemonServer.pendingPairing`) and `remote.invitationOnly`.
+/// The remote gate redeeming a pairing invitation (`DaemonServer.pendingPairing`) and `remote.invitationOnly`, over real
+/// Noise on loopback: an invited join runs the invited (PSK) handshake (#176), which the open invitation keys and refuses.
 @Suite(.timeLimit(.minutes(1))) struct InvitationGateTests {
     private let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "p"), name: "p", path: "/p", isGitRepository: false)
 
@@ -13,12 +14,27 @@ import Testing
         InvitationProof(id: InvitationProofs.id(token: token), proof: InvitationProofs.proof(token: token, handshakeHash: hash))
     }
 
-    /// A remote client that completed the handshake, with the proof for `link` on its own handshake hash (nothing sent).
-    private func joiner(_ f: RemoteFixture, _ link: PairingLink, key: Curve25519.KeyAgreement.PrivateKey = .init(), source: String = "10.0.0.1")
-        async throws -> (Peer, SecureTransport, InvitationProof) {
-        let (peer, secure, _) = try await f.remoteClient(key: key, source: source)
+    /// A remote client that completed the invited handshake with `link`'s token (unless `plain`), with the proof for
+    /// `link` on its own handshake hash (nothing sent).
+    private func joiner(
+        _ f: RemoteFixture, _ link: PairingLink, key: Curve25519.KeyAgreement.PrivateKey = .init(), source: String = "10.0.0.1",
+        plain: Bool = false
+    ) async throws -> (Peer, SecureTransport, InvitationProof) {
+        let (peer, secure, _) = try await f.remoteClient(key: key, source: source, invitation: plain ? nil : link.token)
         let hash = try #require(secure.handshakeHash)
         return (peer, secure, proof(link.token, hash: hash))
+    }
+
+    /// How an invited handshake keyed by `token` fails (nil if it completed: the test fails then).
+    private func refusal(_ f: RemoteFixture, token: Data, source: String = "10.0.0.1") async -> SecureTransportError? {
+        do {
+            let (_, secure, _) = try await f.remoteClient(source: source, invitation: token)
+            secure.cancel()
+            Issue.record("the invited handshake completed")
+            return nil
+        } catch {
+            return error as? SecureTransportError
+        }
     }
 
     /// The response to a hello carrying `invitation`.
@@ -67,7 +83,8 @@ import Testing
         let local = try await f.local()
         let (invitation, link) = try await f.invite()
         let key = Curve25519.KeyAgreement.PrivateKey()
-        let (peer, _, proof) = try await joiner(f, link, key: key)
+        let (peer, secure, proof) = try await joiner(f, link, key: key)
+        #expect(secure.invitationID == InvitationProofs.idBytes(token: link.token))
         // `hello` throws on anything but a welcome: no `pairing` answer came first.
         try await peer.hello(transport: "local", deviceName: "Pixel", invitation: proof)
         let devices = await f.devices.all()
@@ -100,13 +117,13 @@ import Testing
         await f.finish()
     }
 
-    @Test func secondJoinWithTheSameLinkFailsUsedAndClosesTheConnection() async throws {
+    @Test func secondJoinWithTheSameLinkIsRefusedUsedInTheHandshake() async throws {
         let f = try await RemoteFixture()
         let (_, link) = try await f.invite()
         try await join(f, link)
-        let (second, _, proof) = try await joiner(f, link, source: "10.0.0.2")
-        #expect(code(try await hello(second, invitation: proof)) == .invitationUsed)
-        #expect(await second.closes())
+        let hellos = await f.handler.hellos.count
+        #expect(await refusal(f, token: link.token, source: "10.0.0.2") == .invitationRefused(.used))
+        #expect(await f.handler.hellos.count == hellos)
         #expect(await f.devices.all().count == 1)
         #expect(await f.remote.pairing.pending == nil)
         #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
@@ -122,15 +139,28 @@ import Testing
         f.clock.advance(by: .seconds(300))
         await f.remote.invitations?.drainNotices()
         #expect(try await local.event() == .invitationResult(InvitationResult(id: invitation.id, outcome: .expired)))
-        let (peer, _, proof) = try await joiner(f, link)
-        #expect(code(try await hello(peer, invitation: proof)) == .invitationExpired)
-        #expect(await peer.closes())
+        #expect(await refusal(f, token: link.token) == .invitationRefused(.expired))
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
         #expect(await f.devices.all().isEmpty)
         try await expectNothingElse(f, on: local)
         await f.finish()
     }
 
-    @Test func wrongTokenFailsInvalidAndLeavesTheInvitationOpen() async throws {
+    @Test func wrongTokenIsRefusedBeforeHelloAndLeavesTheInvitationOpen() async throws {
+        let f = try await RemoteFixture()
+        let (invitation, link) = try await f.invite()
+        #expect(await refusal(f, token: Data(repeating: 7, count: link.token.count)) == .invitationRefused(.invalid))
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
+        #expect(await f.handler.methods.isEmpty)
+        #expect(await f.remote.invitations?.open == invitation)
+        #expect(await f.remote.pairing.pending == nil)
+        #expect(await f.devices.all().isEmpty)
+        try await join(f, link, source: "10.0.0.2")
+        #expect(await f.devices.all().count == 1)
+        await f.finish()
+    }
+
+    @Test func wrongProofOnAnInvitedConnectionFailsInvalidAndLeavesTheInvitationOpen() async throws {
         let f = try await RemoteFixture()
         let (invitation, link) = try await f.invite()
         let (peer, secure, _) = try await joiner(f, link)
@@ -147,10 +177,11 @@ import Testing
         await f.finish()
     }
 
-    @Test func unknownIdFails() async throws {
+    @Test func helloForAnotherIdThanTheHandshakesFailsInvalid() async throws {
         let f = try await RemoteFixture()
         let (invitation, link) = try await f.invite()
         let (peer, secure, _) = try await joiner(f, link)
+        // A proof that checks out for its own token, but not the invitation the handshake authenticated.
         let other = proof(Data(repeating: 9, count: link.token.count), hash: try #require(secure.handshakeHash))
         #expect(code(try await hello(peer, invitation: other)) == .invitationInvalid)
         #expect(await peer.closes())
@@ -163,9 +194,7 @@ import Testing
         let f = try await RemoteFixture()
         let (invitation, link) = try await f.invite()
         #expect(await f.remote.handle(.invitationCancel(id: invitation.id)) == .accepted)
-        let (peer, _, proof) = try await joiner(f, link)
-        #expect(code(try await hello(peer, invitation: proof)) == .invitationInvalid)
-        #expect(await peer.closes())
+        #expect(await refusal(f, token: link.token) == .invitationRefused(.invalid))
         #expect(await f.devices.all().isEmpty)
         await f.finish()
     }
@@ -174,11 +203,32 @@ import Testing
         let f = try await RemoteFixture()
         let (_, old) = try await f.invite()
         let (_, new) = try await f.invite()
-        let (peer, _, proof) = try await joiner(f, old)
-        #expect(code(try await hello(peer, invitation: proof)) == .invitationInvalid)
-        #expect(await peer.closes())
+        #expect(await refusal(f, token: old.token) == .invitationRefused(.invalid))
         try await join(f, new, source: "10.0.0.2")
         #expect(await f.devices.all().count == 1)
+        await f.finish()
+    }
+
+    @Test func aValidProofOnAPlainHandshakeFailsInvalidAndLeavesTheInvitationOpen() async throws {
+        let f = try await RemoteFixture()
+        let (invitation, link) = try await f.invite()
+        // The right token's proof on this very handshake, but the handshake never proved the token (#176).
+        let (peer, secure, proof) = try await joiner(f, link, plain: true)
+        #expect(secure.invitationID == nil)
+        #expect(code(try await hello(peer, invitation: proof)) == .invitationInvalid)
+        #expect(await peer.closes())
+        #expect(await f.remote.invitations?.open == invitation)
+        #expect(await f.remote.pairing.pending == nil)
+        #expect(await f.devices.all().isEmpty)
+        try await join(f, link, source: "10.0.0.2")
+        #expect(await f.devices.all().count == 1)
+        await f.finish()
+    }
+
+    @Test func noInvitationsAtAllRefusesAnInvitedHandshakeAsInvalid() async throws {
+        let f = try await RemoteFixture()
+        #expect(await refusal(f, token: Data(repeating: 3, count: 16)) == .invitationRefused(.invalid))
+        #expect(await pollUntil { await f.limiter.preAuthCount == 0 })
         await f.finish()
     }
 
@@ -206,11 +256,12 @@ import Testing
         #expect(await f.remote.invitations?.open == invitation)
         #expect(await f.devices.all().isEmpty)
 
-        // Replay: a proof seen on an earlier connection (valid for that hash only) re-sent on a new one.
+        // Replay: a proof seen on an earlier connection (valid for that hash only) re-sent on a new one, even an invited
+        // one (the proof still binds the handshake hash).
         let (earlier, _, captured) = try await joiner(f, link, source: "10.0.0.2")
         #expect(code(try await hello(earlier, version: 16, invitation: captured)) == .versionMismatch)
         earlier.transport.cancel()
-        let (replayer, _, _) = try await f.remoteClient(source: "10.0.0.3")
+        let (replayer, _, _) = try await f.remoteClient(source: "10.0.0.3", invitation: link.token)
         #expect(code(try await hello(replayer, invitation: captured)) == .invitationInvalid)
         #expect(await replayer.closes())
         #expect(await f.remote.invitations?.open == invitation)
@@ -357,9 +408,7 @@ import Testing
         #expect(try await local.event() == .invitationResult(InvitationResult(id: invitation.id, outcome: .cancelled)))
         #expect(await f.devices.all().isEmpty)
         #expect(await f.remote.pairing.pending == nil)
-        let (second, _, again) = try await joiner(f, link, source: "10.0.0.2")
-        #expect(code(try await hello(second, invitation: again)) == .invitationUsed)
-        #expect(await second.closes())
+        #expect(await refusal(f, token: link.token, source: "10.0.0.2") == .invitationRefused(.used))
         try await expectNothingElse(f, on: local)
         await f.finish()
     }

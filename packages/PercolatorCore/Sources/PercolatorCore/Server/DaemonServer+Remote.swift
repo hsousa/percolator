@@ -46,7 +46,13 @@ extension DaemonServer {
         _ base: any FrameTransport, hostKey: Curve25519.KeyAgreement.PrivateKey, ticket: ConnectionLimiter.Ticket,
         remote: RemoteService, served: Served, admitted: @Sendable (String) async -> Bool
     ) async {
-        let secure = SecureTransport(base: base, role: .responder, staticKey: hostKey, handshakeTimeout: remote.handshakeTimeout)
+        // An invited handshake (#176) asks the open invitation for its PSK, read when it arrives (remote access may have
+        // no coordinator yet, or a new one): no coordinator refuses it as invalid.
+        let secure = SecureTransport(
+            base: base, role: .responder, staticKey: hostKey,
+            invitationLookup: { [weak remote] id in await remote?.invitations?.pskLookup(idBytes: id) ?? .refused(.invalid) },
+            handshakeTimeout: remote.handshakeTimeout
+        )
         do {
             try await secure.start()
         } catch {
@@ -65,7 +71,7 @@ extension DaemonServer {
         var device = await remote.devices.device(forKey: key)
         if device == nil {
             guard let (paired, hello) = await pendingPairing(
-                secure, frames: &frames, key: key, hash: hash, remote: remote, deadline: deadline
+                secure, frames: &frames, key: key, hash: hash, invitationID: secure.invitationID, remote: remote, deadline: deadline
             ) else {
                 secure.cancel()
                 return
@@ -88,12 +94,14 @@ extension DaemonServer {
     static let maxPendingFrameSize = 64 * 1024
 
     /// Redeems a hello's invitation proof (bound to this connection's handshake hash): the paired device, or the failure
-    /// to answer the hello with. The invitation's result reaches local clients before the new device list.
+    /// to answer the hello with. Only the invitation this connection's invited handshake authenticated (`invitationID`,
+    /// #176) can be redeemed: none (a plain handshake) or another id is `invitationInvalid`, and the invitation stays
+    /// open. The invitation's result reaches local clients before the new device list.
     private static func redeem(
-        _ proof: InvitationProof, hello: Hello, key: Data, hash: Data, remote: RemoteService
+        _ proof: InvitationProof, hello: Hello, key: Data, hash: Data, invitationID: Data?, remote: RemoteService
     ) async -> Result<Device, ProtocolError> {
         do {
-            guard let invitations = remote.invitations else {
+            guard let invitations = remote.invitations, let invitationID, invitationID.base64URL == proof.id else {
                 throw ProtocolError(code: .invitationInvalid, message: "This invitation isn't valid.")
             }
             let device = try await invitations.redeem(proof, handshakeHash: hash, deviceName: hello.deviceName, key: key)
@@ -113,13 +121,14 @@ extension DaemonServer {
     /// `deadline` is lifted once the pairing is pending and armed with `approvedHelloGrace` once it is approved.
     /// Checks, per hello: version, then a key paired meanwhile, then this connection's pending pairing (a later hello's
     /// invitation is ignored). Otherwise a hello carrying an invitation redeems it (`InvitationCoordinator`, bound to this
-    /// connection's handshake hash) without the pending slot: paired, it is returned like an approved device's hello (a
+    /// connection's handshake hash and to the invitation its invited handshake authenticated, `invitationID`) without the
+    /// pending slot: paired, it is returned like an approved device's hello (a
     /// normal welcome follows); refused (`invitationInvalid`/`Expired`/`Used`, or the store failing), it is answered with
     /// the failure and the connection closes. A hello without one is refused with `notPaired` and closed when
     /// `remote.invitationOnly`, and asks for a pairing otherwise. The hello deadline bounds all of it until pending.
     static func pendingPairing(
         _ connection: any FrameTransport, frames: inout AsyncThrowingStream<Frame, any Error>.AsyncIterator, key: Data,
-        hash: Data, remote: RemoteService, deadline: ConnectionDeadline
+        hash: Data, invitationID: Data?, remote: RemoteService, deadline: ConnectionDeadline
     ) async -> (Device, Frame)? {
         var pending: PairingInfo?
         var outcomeTask: Task<Void, Never>?
@@ -157,7 +166,7 @@ extension DaemonServer {
                 }
                 if let proof = hello.invitation {
                     // Never touches the pending slot: answered here, a failure closes the connection.
-                    switch await redeem(proof, hello: hello, key: key, hash: hash, remote: remote) {
+                    switch await redeem(proof, hello: hello, key: key, hash: hash, invitationID: invitationID, remote: remote) {
                     case .success(let device):
                         // Paired: `serveRemote` handles this hello as a known device's, so the answer is a normal welcome.
                         result = (device, frame)

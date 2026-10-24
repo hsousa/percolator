@@ -101,6 +101,23 @@ actor InvitationCoordinator {
         end(open, .cancelled)
     }
 
+    /// The invited handshake's PSK for the invitation whose raw id is `idBytes` (`InvitationProofs.idBytes`), without
+    /// consuming it: the open one (unless its `expiresAt` has passed on `now`, even before its timer ran) answers its PSK;
+    /// an ended one is refused as it ended (cancelled reads as invalid); anything else is invalid.
+    func pskLookup(idBytes: Data) -> InvitationPSKLookup {
+        guard !isShutDown else { return .refused(.invalid) }
+        if let open = current, InvitationProofs.idBytes(token: open.token) == idBytes {
+            guard now() < open.invitation.expiresAt else { return .refused(.expired) }
+            return .psk(InvitationProofs.psk(token: open.token))
+        }
+        prune()
+        switch tombstones.first(where: { $0.id == idBytes.base64URL })?.ended {
+        case .expired: return .refused(.expired)
+        case .used: return .refused(.used)
+        case .cancelled, nil: return .refused(.invalid)
+        }
+    }
+
     func redeem(_ proof: InvitationProof, handshakeHash: Data, deviceName: String?, key: Data) async throws -> Device {
         guard !isShutDown else { throw Self.invalid }
         guard let open = current, open.invitation.id == proof.id else { throw refusal(for: proof.id) }

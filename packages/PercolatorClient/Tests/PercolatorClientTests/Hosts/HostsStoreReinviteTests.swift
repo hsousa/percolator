@@ -39,7 +39,7 @@ import PercolatorProtocol
 
     /// Welcomes an ordinary hello and a valid proof of `fresh`; `spent` gets `verdict`.
     private static func host(verdict: ProtocolError.Code = .invitationUsed) -> FakeRemoteDaemon {
-        FakeRemoteDaemon { context in
+        FakeRemoteDaemon(tokens: [fresh, spent]) { context in
             let welcome = FakeRemoteDaemon.Action.respond(.welcome(FakeRemoteDaemon.welcome()))
             guard let invitation = context.message.invitation else { return [welcome] }
             if invitation.id == InvitationProofs.id(token: fresh),
@@ -98,21 +98,22 @@ import PercolatorProtocol
         await daemon.settle()
     }
 
-    /// Routes from the link are host-origin: another key there means another machine at that address, not a changed
-    /// key, so the host keeps retrying (never blocked, nothing to re-trust) and its invitation is kept.
+    /// Routes from the link are host-origin, but they came with the link's key: while its invitation is unspent,
+    /// another key on every one of them is the key problem (the sheet's "Wrong Mac answered"), not an unreachable host
+    /// to retry. The invitation is never presented, so it is kept.
     @Test(.timeLimit(.minutes(1)))
-    func aLinkHostWhoseRoutesShowAnotherKeyIsUnreachableNotBlocked() async throws {
+    func aLinkHostWhoseRoutesShowAnotherKeyIsBlockedAsAChangedKey() async throws {
         let harness = Harness()
         defer { harness.cleanUp() }
         let daemon = Self.host()
         let hosts = harness.makeStore(daemon)
         let linkKey = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
         let connection = try hosts.addHost(link: Self.link(key: linkKey, token: Self.fresh, urls: [Self.a, Self.b]))
-        while harness.gate.durations.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(connection.status == .connecting)
-        #expect(connection.changedHostKey == nil)
-        #expect(connection.store.blockingError == nil)
-        #expect(connection.invitation?.invitation != nil, "kept for the next attempt")
+        let changed = RemoteHostStatus.hostKeyChanged(expected: linkKey.base64EncodedString(), actual: daemon.hostKeyBase64)
+        await waitUntil { connection.status == changed }
+        #expect(connection.store.blockingError != nil)
+        #expect(harness.gate.durations.isEmpty, "no retry")
+        #expect(connection.invitation?.invitation != nil, "never presented, so kept")
         #expect(Self.allHellos(daemon).isEmpty, "nothing is sent to another key")
         await hosts.stopAll()
         await daemon.settle()
@@ -151,6 +152,70 @@ import PercolatorProtocol
         #expect(reread.host(id)?.pinnedHostKey == daemon.hostKeyBase64)
         await hosts.stopAll()
         await daemon.settle()
+    }
+
+    /// A host whose handshake refuses every invitation with `reason` (as the real one does for a used or expired
+    /// link, before it learns the device's key) and welcomes a plain hello.
+    private static func refusingHost(_ reason: InvitationRefusal) -> FakeRemoteDaemon {
+        FakeRemoteDaemon(routes: [a: .refuseInvitation(reason)]) { context in
+            guard context.message.invitation == nil else {
+                return [.respond(.failure(ProtocolError(code: .invitationInvalid, message: "invitationInvalid")))]
+            }
+            return [.respond(.welcome(FakeRemoteDaemon.welcome()))]
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [InvitationRefusal.used, .expired])
+    func aStaleLinkReopenedForAPairedHostJustConnects(reason: InvitationRefusal) async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let daemon = Self.refusingHost(reason)
+        let known = try harness.registry.add(name: "Studio", urls: [Self.a], pinnedKey: daemon.hostKeyBase64)
+        let hosts = harness.makeStore(daemon)
+        let again = try hosts.addHost(link: Self.link(key: Self.key(daemon), token: Self.spent, urls: [Self.a]))
+        #expect(again.ref == known.ref)
+        await waitUntil { Self.isConnected(again.store) }
+        #expect(again.status == .connected)
+        let box = try #require(again.invitation)
+        #expect(box.forKnownHost)
+        #expect(box.invitation == nil, "the stale token is dropped")
+        #expect(Self.allHellos(daemon).allSatisfy { $0.invitation == nil })
+        #expect(daemon.dials.indices.contains { daemon.invitationID($0) == nil && daemon.handshakeHash($0) != nil }, "a plain handshake")
+        await hosts.stopAll()
+        await daemon.settle()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        (InvitationRefusal.used, RemoteHostStatus.invitationUsed),
+        (.expired, .invitationExpired),
+    ])
+    func aStaleLinkForANewHostIsStillTheVerdict(reason: InvitationRefusal, status: RemoteHostStatus) async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let daemon = Self.refusingHost(reason)
+        let hosts = harness.makeStore(daemon)
+        let connection = try hosts.addHost(link: Self.link(key: Self.key(daemon), token: Self.spent, urls: [Self.a]))
+        await waitUntil { connection.status == status }
+        #expect(connection.invitation?.forKnownHost == false)
+        #expect(connection.invitation?.invitation == nil)
+        #expect(daemon.dials.count == 1, "blocked: no plain retry")
+        #expect(Self.allHellos(daemon).isEmpty)
+        await hosts.stopAll()
+        await daemon.settle()
+    }
+
+    @Test func aLinkWithAShortTokenAddsNothing() {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let hosts = harness.makeStore(FakeRemoteDaemon.welcoming())
+        #expect(throws: PairingLink.Failure.invalidToken) {
+            try hosts.addHost(link: Self.link(key: Data(repeating: 3, count: 32), token: Data([1, 2]), urls: [Self.a]))
+        }
+        #expect(throws: PairingLink.Failure.invalidHostKey) {
+            try hosts.addHost(link: Self.link(key: Data(repeating: 3, count: 31), token: Self.fresh, urls: [Self.a]))
+        }
+        #expect(hosts.remotes.isEmpty)
+        #expect(harness.registry.hosts.isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -428,7 +428,10 @@ public final class HostsStore {
     ///
     /// A host already registered with the link's key (pinned) is re-invited instead: no new host, the link's routes
     /// replace its host-origin ones (`HostRegistry.mergeRoutes`, saved before connecting), its name is kept (`name` is
-    /// ignored), and its connection pairs again from the fresh invitation (`HostConnection.reinvite`).
+    /// ignored), and its connection pairs again from the fresh invitation (`HostConnection.reinvite`). That invitation
+    /// is `forKnownHost`: if the host refuses it in the handshake (the link was used or expired), the token is dropped
+    /// and the connect goes on the ordinary way, so a device already paired just connects. A link whose token or key
+    /// has the wrong length throws `PairingLink.Failure` and changes nothing.
     @discardableResult
     public func addHost(link: PairingLink, name: String? = nil) throws -> HostConnection {
         let urls = try link.urls.map { text in
@@ -436,13 +439,17 @@ public final class HostsStore {
             return url
         }
         let key = link.hostKey.base64EncodedString()
-        let invitation = PairingInvitationBox(PairingInvitation(link: link))
+        guard let invited = PairingInvitation(link: link) else {
+            throw link.hostKey.count == 32 ? PairingLink.Failure.invalidToken : PairingLink.Failure.invalidHostKey
+        }
         if let known = registry.hosts.first(where: { $0.pinnedHostKey == key }), let connection = connection(for: known.ref) {
             try registry.mergeRoutes(known.id, urls: urls, hostOrigin: true)
             connection.refresh()
-            connection.reinvite(with: invitation)
+            // A stale link for a host this device already knows still connects (the ordinary way).
+            connection.reinvite(with: PairingInvitationBox(invited, forKnownHost: true))
             return connection
         }
+        let invitation = PairingInvitationBox(invited)
         let name = name ?? link.hostName ?? urls.first?.host() ?? ""
         let host = try registry.add(name: name, urls: urls, pinnedKey: key, hostOrigin: true)
         let connection = makeConnection(host, invitation: invitation)

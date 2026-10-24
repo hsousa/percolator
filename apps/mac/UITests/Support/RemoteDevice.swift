@@ -25,7 +25,7 @@ final class RemoteDevice: @unchecked Sendable {
     }
 
     /// A device pairing from an invitation link: every route of the link, its key pinned up front, the invitation
-    /// presented in Hello (no prompt on the host).
+    /// keying the invited handshake and proven in Hello (no prompt on the host).
     init(link: PairingLink, name: String) {
         self.name = name
         let pinned = PinBox()
@@ -35,7 +35,7 @@ final class RemoteDevice: @unchecked Sendable {
         connector = RemoteConnector(
             hostID: "harness-invited", routes: { routes }, identity: DeviceIdentity(secrets: InMemorySecretStore()),
             pinnedKey: { pinned.key }, pin: { pinned.key = $0 }, deviceName: name, clientKind: .test,
-            invitation: PairingInvitationBox(PairingInvitation(link: link)),
+            invitation: PairingInvitation(link: link).map { PairingInvitationBox($0) },
             status: { sink.report($0) }
         )
         sink.device = self

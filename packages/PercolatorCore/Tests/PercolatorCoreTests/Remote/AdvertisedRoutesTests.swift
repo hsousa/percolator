@@ -89,7 +89,7 @@ import Testing
     @Test func invitationPairedFirstWelcomeCarriesRoutes() async throws {
         let f = try await RemoteFixture(listening: ["192.168.1.5:7777"])
         let (_, link) = try await f.invite()
-        let (peer, secure, _) = try await f.remoteClient()
+        let (peer, secure, _) = try await f.remoteClient(invitation: link.token)
         let hash = try #require(secure.handshakeHash)
         let proof = InvitationProof(id: InvitationProofs.id(token: link.token), proof: InvitationProofs.proof(token: link.token, handshakeHash: hash))
         let hello = Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, deviceName: "Phone", invitation: proof)

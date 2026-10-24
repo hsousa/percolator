@@ -10,6 +10,9 @@ import PercolatorProtocol
 struct RouteFailures {
     /// The first typed route that showed another key than the expected one (base64 keys).
     var mismatch: (expected: String, actual: String)?
+    /// The first route that refused the invitation in its invited handshake (#176). Unauthenticated (anyone on a route
+    /// can send it), so it counts only when no route worked, and after a key mismatch.
+    var refusal: InvitationRefusal?
     var last: (any Error)?
 }
 

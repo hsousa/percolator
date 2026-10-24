@@ -47,7 +47,8 @@ public enum RemoteTrustError: PermanentConnectError, Equatable {
 }
 
 /// The host's verdict on the invitation this device paired from. Permanent for that invitation: the token is
-/// discarded and only a new invitation helps.
+/// discarded and only a new invitation helps. Never thrown for a handshake refusal of a re-invited known host
+/// (`PairingInvitationBox.forKnownHost`): that connect goes on with the plain handshake instead.
 public enum RemoteInvitationError: PermanentConnectError, Equatable {
     case expired
     case used
@@ -103,8 +104,9 @@ public struct RemoteConnector: DaemonConnecting {
     ///   - pinnedKey: the host's pinned key (base64), read on every connect.
     ///   - pin: stores the key of a host seen for the first time.
     ///   - handshakeTimeout: bounds each route's dial and Noise handshake together.
-    ///   - invitation: pair from this invitation while it holds a token (presented only to its host key, spent by a
-    ///     welcome or the host's verdict).
+    ///   - invitation: pair from this invitation while it holds a token (it keys the invited handshake; the hello and
+    ///     its proof go only to its host key; spent by a welcome or the host's verdict, or for a `forKnownHost` box by
+    ///     a refusal in the handshake, after which the same connect goes on the plain way).
     ///   - routeWorked: called once with the route that was welcomed.
     ///   - routesAdvertised: called once per welcome with the host's advertised routes and the route that carried the
     ///     connection; best effort.
@@ -225,6 +227,8 @@ public struct RemoteConnector: DaemonConnecting {
     /// Tries each route in order until one reaches the host with the expected key, then says hello there. A route
     /// that is down, silent or shows another key is skipped; once hello is sent the outcome is final. Header secrets
     /// go only to typed routes; another key on a host-origin route counts as unreachable, never as a changed key.
+    /// An invited handshake refused on a route is the invitation's verdict only if no route works, except for a
+    /// `forKnownHost` invitation, where it drops the token and every route is tried once more the plain way.
     public func connect() async throws -> any DaemonLink {
         status(.connecting)
         // Read before dialling: a removed host or missing secret never opens a connection.
@@ -237,22 +241,31 @@ public struct RemoteConnector: DaemonConnecting {
         return try await withTaskCancellationHandler {
             do {
                 var failures = RouteFailures()
-                for route in routes {
-                    // Read once per route: the key check and the hello agree on whether an invitation is unspent.
-                    let invited = invitation?.invitation
-                    let opened = attempts.next()
-                    // Header secrets (e.g. Cloudflare Access) are for the routes the person typed, never the host's.
-                    guard let reached = try await reach(
-                        route, headers: route.hostOrigin ? [:] : headers, deviceKey: deviceKey, invited: invited, opened: opened,
-                        failures: &failures
-                    ) else {
-                        continue
+                if let link = try await firstWelcome(routes, headers: headers, deviceKey: deviceKey, attempts: attempts, failures: &failures) {
+                    return link
+                }
+                // A link reopened for a host this device already knows (a re-invite) that the host refused in the
+                // handshake (used or expired): not a verdict on the host. The token is dropped and the routes are tried
+                // again with the plain handshake, so a paired device just connects (an unpaired one pairs the
+                // ordinary way). Safe though the refusal is unauthenticated: the plain handshake still has to show the
+                // pinned key, so a forged refusal only costs the token (as dropping the connection would).
+                if failures.refusal != nil, let invitation, invitation.forKnownHost {
+                    invitation.discard()
+                    failures = RouteFailures()
+                    if let link = try await firstWelcome(routes, headers: headers, deviceKey: deviceKey, attempts: attempts, failures: &failures) {
+                        return link
                     }
-                    return try await hello(over: reached.secure, route: route.url, unpinned: reached.unpinned, invited: invited, opened: opened)
                 }
                 if let mismatch = failures.mismatch {
                     status(.hostKeyChanged(expected: mismatch.expected, actual: mismatch.actual))
                     throw RemoteTrustError.hostKeyMismatch(expected: mismatch.expected, actual: mismatch.actual)
+                }
+                if let refusal = failures.refusal {
+                    switch refusal {
+                    case .expired: throw refused(.expired, shown: .invitationExpired)
+                    case .used: throw refused(.used, shown: .invitationUsed)
+                    case .invalid: throw refused(.invalid, shown: .invitationInvalid)
+                    }
                 }
                 throw failures.last ?? RemoteConnectError.noRoutes
             } catch {
@@ -270,10 +283,35 @@ public struct RemoteConnector: DaemonConnecting {
 
     // MARK: Private
 
+    /// One pass over `routes`: the link from the first route whose key checks out (hello there is final, whatever the
+    /// answer), or nil when none did (the reasons in `failures`).
+    private func firstWelcome(
+        _ routes: [RemoteRoute], headers: [String: String], deviceKey: Curve25519.KeyAgreement.PrivateKey, attempts: RouteAttempts,
+        failures: inout RouteFailures
+    ) async throws -> (any DaemonLink)? {
+        for route in routes {
+            // Read once per route: the key check and the hello agree on whether an invitation is unspent.
+            let invited = invitation?.invitation
+            let opened = attempts.next()
+            // Header secrets (e.g. Cloudflare Access) are for the routes the person typed, never the host's.
+            guard let reached = try await reach(
+                route, headers: route.hostOrigin ? [:] : headers, deviceKey: deviceKey, invited: invited, opened: opened,
+                failures: &failures
+            ) else {
+                continue
+            }
+            return try await hello(over: reached.secure, route: route.url, unpinned: reached.unpinned, invited: invited, opened: opened)
+        }
+        return nil
+    }
+
     /// Dials `url` and runs the Noise handshake (bounded together by `handshakeTimeout`), then checks the host's key
-    /// against the pin and the invitation's key (`invited`, the unspent one). Nil when the route can't be used (its connection closed, the reason
-    /// in `failures`): nothing was sent on it. On first contact (no pin) the presented key comes back as `unpinned`:
-    /// it is pinned only once the host proved to be in this handshake (a matching pairing code, or a welcome).
+    /// against the pin and the invitation's key (`invited`, the unspent one, whose token keys the invited handshake).
+    /// Nil when the route can't be used (its connection closed, the reason in `failures`). Nothing is sent on it after
+    /// the handshake (no hello) unless the key matches; the handshake itself goes to whoever answers the route, so an
+    /// invited message 1, with the invitation's id in clear (never the token), may reach another key before the check
+    /// (it can't finish that handshake without the token). On first contact (no pin) the presented key comes back as
+    /// `unpinned`: it is pinned only once the host proved to be in this handshake (a matching pairing code, or a welcome).
     private func reach(
         _ route: RemoteRoute, headers: [String: String], deviceKey: Curve25519.KeyAgreement.PrivateKey, invited: PairingInvitation?,
         opened: OpenedTransport, failures: inout RouteFailures
@@ -286,7 +324,11 @@ public struct RemoteConnector: DaemonConnecting {
                 let base = try await dialer(url, headers)
                 opened.set(base)
                 try Task.checkCancellation()
-                let secure = SecureTransport(base: base, role: .initiator, staticKey: deviceKey, handshakeTimeout: handshakeTimeout)
+                // An unspent invitation runs the invited handshake (#176), keyed by its token: only its host can finish it.
+                let secure = SecureTransport(
+                    base: base, role: .initiator, staticKey: deviceKey, invitation: invited.flatMap { InvitedHandshake.Token($0.token) },
+                    handshakeTimeout: handshakeTimeout
+                )
                 opened.set(secure)
                 try await secure.start()
                 return secure
@@ -295,6 +337,10 @@ public struct RemoteConnector: DaemonConnecting {
         } catch {
             await opened.close()
             if Task.isCancelled { throw CancellationError() }
+            // The invitation refused in the handshake: recorded like a key mismatch, a verdict only if no route works.
+            if case SecureTransportError.invitationRefused(let reason) = error {
+                failures.refusal = failures.refusal ?? reason
+            }
             failures.last = error
             return nil
         }
@@ -309,7 +355,11 @@ public struct RemoteConnector: DaemonConnecting {
         if let expected = [pinned, invitedKey].compactMap(\.self).first(where: { $0 != actual }) {
             await opened.close()
             // A host-origin address may belong to another machine now: unreachable, not the host's key changing.
-            if route.hostOrigin {
+            // Except while a first-time invitation is unspent: its link handed over these routes with its key, so
+            // another key there is the key problem ("Wrong Mac answered"). A re-invite (`forKnownHost`) also keeps
+            // older host-origin routes, which stay unreachable.
+            let linkRoute = invited != nil && invitation?.forKnownHost == false
+            if route.hostOrigin && !linkRoute {
                 failures.last = RemoteConnectError.unexpectedHostKey
             } else {
                 failures.mismatch = failures.mismatch ?? (expected, actual)

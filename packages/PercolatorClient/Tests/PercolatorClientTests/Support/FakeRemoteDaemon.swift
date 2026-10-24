@@ -6,7 +6,9 @@ import PercolatorProtocol
 
 /// The daemon end of a remote connection, in memory: each dial hands the connector one end of a `LoopbackTransport`
 /// pair and serves the other through a responder `SecureTransport`, answering each hello from `script`. Each URL can
-/// behave on its own (`routes`): refuse the dial, hang it, never answer the handshake, or answer with another key.
+/// behave on its own (`routes`): refuse the dial, hang it, never answer the handshake, answer with another key, or
+/// refuse an invited handshake. An invited handshake (#176) is keyed by whichever of `tokens` has its id (else refused
+/// as invalid), as the real host's open invitation does.
 final class FakeRemoteDaemon: Sendable {
     enum Action: Sendable {
         /// Answers the hello (with its request id).
@@ -39,6 +41,11 @@ final class FakeRemoteDaemon: Sendable {
         case hang
         /// The dial succeeds but the handshake is never answered.
         case silent
+        /// Served with the daemon's key, but every invited handshake is refused with this reason (unauthenticated:
+        /// anyone on the route could send it).
+        case refuseInvitation(InvitationRefusal)
+        /// Served with the daemon's key, but an invited handshake gets another PSK than its token's (it fails, unrefused).
+        case wrongPSK
         /// The dial ignores cancellation and returns only after `releaseStuckDials()`, with a connection that never
         /// answers the handshake (a dialer that only gives up when the OS does).
         case stuck
@@ -54,6 +61,7 @@ final class FakeRemoteDaemon: Sendable {
         var clientEnds: [LoopbackTransport] = []
         var hellos: [Int: [Hello]] = [:]
         var handshakeHashes: [Int: Data] = [:]
+        var invitationIDs: [Int: Data] = [:]
         var deviceKeys: [Int: Data] = [:]
         var codes: [Int: String] = [:]
         var servers: [Task<Void, Never>] = []
@@ -75,17 +83,21 @@ final class FakeRemoteDaemon: Sendable {
     private let handshakes: Bool
     /// Per URL; any other URL is served with `hostKey`.
     private let routes: [URL: Route]
+    /// The invitation tokens an invited handshake may be keyed by.
+    private let tokens: [Data]
     private let state = Mutex(State())
 
     init(handshakes: Bool = true, script: @escaping Script) {
         self.handshakes = handshakes
         self.routes = [:]
+        self.tokens = []
         self.script = { script($0.connection, $0.hello, $0.message) }
     }
 
-    init(routes: [URL: Route] = [:], script: @escaping @Sendable (HelloContext) -> [Action]) {
+    init(routes: [URL: Route] = [:], tokens: [Data] = [], script: @escaping @Sendable (HelloContext) -> [Action]) {
         self.handshakes = true
         self.routes = routes
+        self.tokens = tokens
         self.script = script
     }
 
@@ -105,6 +117,8 @@ final class FakeRemoteDaemon: Sendable {
     func deviceKey(_ connection: Int) -> Data? { state.withLock { $0.deviceKeys[connection] } }
     /// The responder's handshake hash on that connection (nil until its handshake completed).
     func handshakeHash(_ connection: Int) -> Data? { state.withLock { $0.handshakeHashes[connection] } }
+    /// The invitation id that connection's invited handshake authenticated (nil: plain, or not completed).
+    func invitationID(_ connection: Int) -> Data? { state.withLock { $0.invitationIDs[connection] } }
     /// The connection indexes (dial order) that dialled `url`.
     func connections(to url: URL) -> [Int] { dials.indices.filter { dials[$0].url == url } }
     /// The pairing code derived from that connection's handshake hash (the same on both ends).
@@ -132,9 +146,12 @@ final class FakeRemoteDaemon: Sendable {
         while state.withLock({ $0.stuckDials > 0 }) { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
-    /// Waits until every connection served so far has ended (the client closed it or the script did).
+    /// Waits until every connection served so far has ended (the client closed it or the script did). Cancelling the
+    /// waiting task (a test's `.timeLimit`) cancels the servers it waits on, so a connection left open can't hang it.
     func settle() async {
-        for server in state.withLock({ $0.servers }) { await server.value }
+        for server in state.withLock({ $0.servers }) {
+            await withTaskCancellationHandler { await server.value } onCancel: { server.cancel() }
+        }
     }
 
     /// Fills in a pairing answer's `ownCode`/`otherCode` from the connection's `code`.
@@ -169,25 +186,41 @@ final class FakeRemoteDaemon: Sendable {
                 }
                 if now { release.resume() }
             }
-        case .serve, .silent: break
+        case .serve, .silent, .refuseInvitation, .wrongPSK: break
         }
         let (client, server) = LoopbackTransport.pair()
-        let key: Curve25519.KeyAgreement.PrivateKey? = if case .serve(let key) = route { key ?? hostKey } else { nil }
+        let key: Curve25519.KeyAgreement.PrivateKey? = switch route {
+        case .serve(let key): key ?? hostKey
+        case .refuseInvitation, .wrongPSK: hostKey
+        default: nil
+        }
+        let lookup: InvitationPSKLookup? = switch route {
+        case .refuseInvitation(let reason): .refused(reason)
+        case .wrongPSK: .psk(Data(repeating: 0x5A, count: 32))
+        default: nil
+        }
         state.withLock { state in
             state.clientEnds.append(client)
-            state.servers.append(Task { await self.serve(server, connection: index, url: url, key: key) })
+            state.servers.append(Task { await self.serve(server, connection: index, url: url, key: key, lookup: lookup) })
             if case .stuck = route { state.stuckDials -= 1 }
         }
         return client
     }
 
     /// `key` nil: never answers the handshake.
-    private func serve(_ base: LoopbackTransport, connection: Int, url: URL, key: Curve25519.KeyAgreement.PrivateKey?) async {
+    private func serve(
+        _ base: LoopbackTransport, connection: Int, url: URL, key: Curve25519.KeyAgreement.PrivateKey?, lookup: InvitationPSKLookup?
+    ) async {
         guard handshakes, let key else {
             do { for try await _ in base.frames {} } catch {}
             return
         }
-        let secure = SecureTransport(base: base, role: .responder, staticKey: key)
+        let tokens = tokens
+        let secure = SecureTransport(base: base, role: .responder, staticKey: key, invitationLookup: { id in
+            if let lookup { return lookup }
+            guard let token = tokens.first(where: { InvitationProofs.idBytes(token: $0) == id }) else { return .refused(.invalid) }
+            return .psk(InvitationProofs.psk(token: token))
+        })
         defer { secure.cancel() }
         do {
             try await secure.start()
@@ -196,6 +229,7 @@ final class FakeRemoteDaemon: Sendable {
             state.withLock { state in
                 state.deviceKeys[connection] = secure.peerStaticKey?.rawRepresentation
                 state.handshakeHashes[connection] = hash
+                state.invitationIDs[connection] = secure.invitationID
                 state.codes[connection] = code
             }
             var helloCount = 0

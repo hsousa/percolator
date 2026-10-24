@@ -139,11 +139,13 @@ struct RemoteFixture {
         return peer
     }
 
-    /// A remote client that completed the Noise handshake (nothing sent yet).
-    func remoteClient(key: Curve25519.KeyAgreement.PrivateKey = .init(), source: String = "10.0.0.1") async throws -> (Peer, SecureTransport, LoopbackTransport) {
+    /// A remote client that completed the Noise handshake (nothing sent yet): the invited one (#176) keyed by `invitation`
+    /// (a link's token), else plain XX.
+    func remoteClient(key: Curve25519.KeyAgreement.PrivateKey = .init(), source: String = "10.0.0.1", invitation: Data? = nil)
+        async throws -> (Peer, SecureTransport, LoopbackTransport) {
         let (client, served) = LoopbackTransport.pair()
         server.adopt(served, kind: .remote(source: source))
-        let secure = SecureTransport(base: client, role: .initiator, staticKey: key)
+        let secure = SecureTransport(base: client, role: .initiator, staticKey: key, invitation: invitation.flatMap { InvitedHandshake.Token($0) })
         try await secure.start()
         return (Peer(secure), secure, served)
     }

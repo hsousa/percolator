@@ -16,6 +16,7 @@
 /// 17: `invitation.create`/`invitation.cancel`, the `invitation` result, the `invitation.result` event; `Invitation`, `InvitationProof`, `InvitationResult`, `Hello.invitation`, `RemoteStatus.invitation`/`invitationOnly`; error codes `invitationInvalid`, `invitationExpired`, `invitationUsed`, `remoteUnavailable`
 /// 18: `remote.configure`/`remote.interfaces`, the `remoteInterfaces` result; `RemoteConfigureParams`, `RemoteInterface`, `RemoteStatus.bind`/`port`/`bindFailures`
 /// 19: `Welcome.routes`
+/// 20: the invited remote Noise handshake, `Noise_XXpsk0` keyed by the invitation token (message 1 is `id ‖ e ‖ payload`, 96 bytes), and the one-byte `.control` refusal frame (#176)
 public enum ProtocolVersion {
-    public static let current = 19
+    public static let current = 20
 }

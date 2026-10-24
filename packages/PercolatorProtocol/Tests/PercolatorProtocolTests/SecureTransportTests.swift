@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 @testable import PercolatorProtocol
 
@@ -351,6 +352,15 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
         #expect(link.serverBase.isCancelled)
     }
 
+    @Test func aPlainInitiatorRejectsARefusalShapedControlFrame() async throws {
+        let link = Link()
+        defer { link.cancel() }
+        async let client = startResult(link.client)
+        try await within { await link.clientBase.waitUntilSent(atLeast: 1) }
+        link.clientBase.inject(Frame(kind: .control, payload: Data([1])))
+        #expect(try await client == .unexpectedFrameKind(.control))
+    }
+
     @Test func controlFrameAfterHandshakeFails() async throws {
         let link = Link()
         defer { link.cancel() }
@@ -697,15 +707,48 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
         func cancel() { client.cancel(); server.cancel(); listener.stop() }
     }
 
-    private func rig() async throws -> Rig {
+    private func rig(
+        invitation: InvitedHandshake.Token? = nil, lookup: (@Sendable (Data) async -> InvitationPSKLookup)? = nil
+    ) async throws -> Rig {
         let listener = WebSocketListener(host: "127.0.0.1", port: 0)
         let port = try await listener.start()
         async let dialed = WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
         var accepted = listener.accepted.makeAsyncIterator()
         let base = try #require(await accepted.next())
-        let server = SecureTransport(base: base, role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey())
-        let client = SecureTransport(base: try await dialed, role: .initiator, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        let server = SecureTransport(
+            base: base, role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey(), invitationLookup: lookup
+        )
+        let client = SecureTransport(
+            base: try await dialed, role: .initiator, staticKey: Curve25519.KeyAgreement.PrivateKey(), invitation: invitation
+        )
         return Rig(listener: listener, client: client, server: server)
+    }
+
+    /// The accepted side's pre-handshake cap (1025 bytes) and message gating still let the 96-byte invited
+    /// message 1 through, and lift after an invited handshake.
+    @Test func anInvitedHandshakePassesTheAcceptedSidesLimits() async throws {
+        #expect(InvitedHandshake.invitedMessageOneLength == 96)
+        #expect(InvitedHandshake.invitedMessageOneLength + 1 <= WebSocketTransport.maxHandshakeMessageSize)
+        let token = Data(repeating: 9, count: 16)
+        let rig = try await rig(invitation: InvitedHandshake.Token(token), lookup: InvitationLookupRecorder.knowing([token]).lookup)
+        defer { rig.cancel() }
+        async let serverStarted: Void = rig.server.start()
+        try await rig.client.start()
+        try await serverStarted
+        #expect(rig.server.invitationID == InvitationProofs.idBytes(token: token))
+        let big = Frame(kind: .data, payload: Data(repeating: 0x5A, count: 1 << 20))
+        try await rig.client.send(big)
+        #expect(try await receive(rig.server, count: 1) == [big])
+        try await rig.server.send(big)
+        #expect(try await receive(rig.client, count: 1) == [big])
+    }
+
+    @Test func aRefusalReachesTheInitiatorOverWebSocket() async throws {
+        let rig = try await rig(invitation: InvitedHandshake.Token(Data(repeating: 9, count: 16)), lookup: { _ in .refused(.used) })
+        defer { rig.cancel() }
+        async let server = startResult(rig.server)
+        #expect(try await startResult(rig.client) == .invitationRefused(.used))
+        #expect(try await server == .invitationRefused(.used))
     }
 
     @Test func oneMiBFramesPassBothWaysAfterTheHandshake() async throws {
@@ -739,5 +782,283 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
             Issue.record("expected the base's handshakeMessageTooLarge"); return
         }
         #expect(await finishes { _ = await finalError(of: raw) })
+    }
+}
+
+/// A responder's invitation lookup that records every id it is asked for. It never consumes: the same id always
+/// gets the same answer.
+private final class InvitationLookupRecorder: Sendable {
+    private let asked = Mutex<[Data]>([])
+    private let answer: @Sendable (Data) async -> InvitationPSKLookup
+
+    init(_ answer: @escaping @Sendable (Data) async -> InvitationPSKLookup) {
+        self.answer = answer
+    }
+
+    /// Answers the PSK of whichever of `tokens` has that id, else `.refused(.invalid)`.
+    static func knowing(_ tokens: [Data]) -> InvitationLookupRecorder {
+        InvitationLookupRecorder { id in
+            guard let token = tokens.first(where: { InvitationProofs.idBytes(token: $0) == id }) else { return .refused(.invalid) }
+            return .psk(InvitationProofs.psk(token: token))
+        }
+    }
+
+    var ids: [Data] { asked.withLock { $0 } }
+
+    var lookup: @Sendable (Data) async -> InvitationPSKLookup {
+        { id in
+            self.asked.withLock { $0.append(id) }
+            return await self.answer(id)
+        }
+    }
+}
+
+/// The invited handshake (#176): `Noise_XXpsk0` keyed by the invitation token, message 1 prefixed by its clear id.
+@Suite(.timeLimit(.minutes(1))) struct SecureTransportInvitationTests {
+    private struct InvitedLink {
+        let client: SecureTransport
+        let server: SecureTransport
+        let clientBase: MemoryTransport
+        let serverBase: MemoryTransport
+        let clientKey = Curve25519.KeyAgreement.PrivateKey()
+        let serverKey = Curve25519.KeyAgreement.PrivateKey()
+
+        init(token: Data?, lookup: InvitationLookupRecorder?, timeout: Duration = .seconds(10)) {
+            (clientBase, serverBase) = MemoryTransport.pair()
+            client = SecureTransport(
+                base: clientBase, role: .initiator, staticKey: clientKey,
+                invitation: token.flatMap { InvitedHandshake.Token($0) }, handshakeTimeout: timeout
+            )
+            server = SecureTransport(
+                base: serverBase, role: .responder, staticKey: serverKey, invitationLookup: lookup?.lookup, handshakeTimeout: timeout
+            )
+        }
+
+        func start() async throws {
+            let (client, server) = (client, server)
+            try await within {
+                async let a: Void = client.start()
+                async let b: Void = server.start()
+                _ = try await (a, b)
+            }
+        }
+
+        func cancel() {
+            client.cancel()
+            server.cancel()
+        }
+    }
+
+    private static let token = Data(repeating: 0x11, count: 16)
+    private static let otherToken = Data(repeating: 0x22, count: 16)
+    private static var id: Data { InvitationProofs.idBytes(token: token) }
+
+    @Test func tokensMustBeSixteenBytes() throws {
+        #expect(InvitedHandshake.Token(Data(count: 15)) == nil)
+        #expect(InvitedHandshake.Token(Data(count: 17)) == nil)
+        let token = try #require(InvitedHandshake.Token(Self.token))
+        #expect(token.id == Self.id)
+        #expect(!String(describing: token).contains(Self.token.hex))
+        var dumped = ""
+        dump(token, to: &dumped)
+        #expect(!dumped.contains(Self.token.hex))
+        #expect(!dumped.contains(Self.token.base64EncodedString()))
+        #expect(Mirror(reflecting: token).children.isEmpty)
+    }
+
+    @Test func invitedHandshakeAuthenticatesBothSidesAndCarriesTheID() async throws {
+        let lookup = InvitationLookupRecorder.knowing([Self.token])
+        let link = InvitedLink(token: Self.token, lookup: lookup)
+        defer { link.cancel() }
+        try await link.start()
+
+        #expect(link.client.peerStaticKey?.rawRepresentation == link.serverKey.publicKey.rawRepresentation)
+        #expect(link.server.peerStaticKey?.rawRepresentation == link.clientKey.publicKey.rawRepresentation)
+        let hash = try #require(link.client.handshakeHash)
+        #expect(link.server.handshakeHash == hash)
+        #expect(link.server.invitationID == Self.id)
+        #expect(link.client.invitationID == Self.id)
+        #expect(lookup.ids == [Self.id])
+        // id(16) ‖ e(32) ‖ enc(commitment)(48); the token itself never travels.
+        let messageOne = try #require(link.clientBase.sent.first)
+        #expect(messageOne.kind == .data)
+        #expect(messageOne.payload.count == 96)
+        #expect(messageOne.payload.prefix(16) == Self.id)
+        for frame in link.clientBase.sent + link.serverBase.sent {
+            #expect(frame.payload.range(of: Self.token) == nil)
+        }
+
+        try await link.client.send(Frame(kind: .control, payload: Data("hello".utf8)))
+        #expect(try await receive(link.server, count: 1) == [Frame(kind: .control, payload: Data("hello".utf8))])
+        try await link.server.send(Frame(kind: .data, payload: Data("back".utf8)))
+        #expect(try await receive(link.client, count: 1) == [Frame(kind: .data, payload: Data("back".utf8))])
+    }
+
+    @Test func plainHandshakeAgainstALookupIsUnchanged() async throws {
+        let lookup = InvitationLookupRecorder.knowing([Self.token])
+        let link = InvitedLink(token: nil, lookup: lookup)
+        defer { link.cancel() }
+        try await link.start()
+        #expect(link.client.handshakeHash == link.server.handshakeHash)
+        #expect(link.client.invitationID == nil)
+        #expect(link.server.invitationID == nil)
+        #expect(lookup.ids.isEmpty)
+        #expect(link.clientBase.sent.map(\.payload.count) == [64, 96])
+    }
+
+    @Test func wrongTokenFailsAndTheResponderNeverCompletes() async throws {
+        // The id is known, but the PSK behind it belongs to another token.
+        let lookup = InvitationLookupRecorder { _ in .psk(InvitationProofs.psk(token: Self.token)) }
+        let link = InvitedLink(token: Self.otherToken, lookup: lookup)
+        defer { link.cancel() }
+        async let client = startResult(link.client)
+        #expect(try await startResult(link.server) == .decryptionFailed)
+        #expect(try await client == .handshakeIncomplete)
+        #expect(link.serverBase.sent.isEmpty)
+        #expect(link.server.handshakeHash == nil)
+        #expect(link.server.invitationID == nil)
+        #expect(link.server.peerStaticKey == nil)
+        #expect(lookup.ids == [InvitationProofs.idBytes(token: Self.otherToken)])
+    }
+
+    @Test(arguments: InvitationRefusal.allCases)
+    func aRefusedIDFailsBothSidesWithTheReason(reason: InvitationRefusal) async throws {
+        let link = InvitedLink(token: Self.token, lookup: InvitationLookupRecorder { _ in .refused(reason) })
+        defer { link.cancel() }
+        async let server = startResult(link.server)
+        #expect(try await startResult(link.client) == .invitationRefused(reason))
+        #expect(try await server == .invitationRefused(reason))
+        // One cleartext control frame carrying the reason byte, then the responder closes.
+        #expect(link.serverBase.sent == [Frame(kind: .control, payload: Data([reason.rawValue]))])
+        #expect(link.serverBase.isCancelled)
+        #expect(link.client.invitationID == nil)
+    }
+
+    @Test func anUnknownIDIsRefusedAsInvalid() async throws {
+        let link = InvitedLink(token: Self.otherToken, lookup: InvitationLookupRecorder.knowing([Self.token]))
+        defer { link.cancel() }
+        async let server = startResult(link.server)
+        #expect(try await startResult(link.client) == .invitationRefused(.invalid))
+        #expect(try await server == .invitationRefused(.invalid))
+    }
+
+    @Test(arguments: [Data(), Data([0]), Data([4]), Data([1, 1]), Data("{}".utf8)])
+    func otherControlFramesDuringTheInitiatorsHandshakeStayUnexpected(payload: Data) async throws {
+        let link = InvitedLink(token: Self.token, lookup: nil)
+        defer { link.cancel() }
+        async let client = startResult(link.client)
+        try await within { await link.clientBase.waitUntilSent(atLeast: 1) }
+        link.clientBase.inject(Frame(kind: .control, payload: payload))
+        #expect(try await client == .unexpectedFrameKind(.control))
+    }
+
+    @Test func aRefusalFrameAfterTheHandshakeIsUnexpected() async throws {
+        let link = InvitedLink(token: Self.token, lookup: InvitationLookupRecorder.knowing([Self.token]))
+        defer { link.cancel() }
+        try await link.start()
+        link.clientBase.inject(Frame(kind: .control, payload: Data([InvitationRefusal.expired.rawValue])))
+        #expect(try await drain(link.client).error == .unexpectedFrameKind(.control))
+    }
+
+    @Test func theLookupNeverConsumes() async throws {
+        let lookup = InvitationLookupRecorder.knowing([Self.token])
+        for _ in 0..<2 {
+            let link = InvitedLink(token: Self.token, lookup: lookup)
+            defer { link.cancel() }
+            try await link.start()
+            #expect(link.server.invitationID == Self.id)
+        }
+        #expect(lookup.ids == [Self.id, Self.id])
+    }
+
+    @Test func anInvitedMessageOneToAPlainOnlyResponderFails() async throws {
+        let link = InvitedLink(token: Self.token, lookup: nil)
+        defer { link.cancel() }
+        async let client = startResult(link.client)
+        #expect(try await startResult(link.server) == .malformedHandshake)
+        #expect(try await client == .handshakeIncomplete)
+        #expect(link.serverBase.sent.isEmpty)
+    }
+
+    /// A recorded invited message 1 replayed to a fresh responder gets another responder ephemeral: without the
+    /// initiator's keys nobody can write a message 3 for it, and the recorded one fails.
+    @Test func aReplayedMessageOneCannotComplete() async throws {
+        let lookup = InvitationLookupRecorder.knowing([Self.token])
+        let recorded = InvitedLink(token: Self.token, lookup: lookup)
+        defer { recorded.cancel() }
+        try await recorded.start()
+        let messages = recorded.clientBase.sent
+        let originalReply = try #require(recorded.serverBase.sent.first)
+        #expect(messages.count == 2)
+
+        let (_, serverBase) = MemoryTransport.pair()
+        let server = SecureTransport(
+            base: serverBase, role: .responder, staticKey: Curve25519.KeyAgreement.PrivateKey(), invitationLookup: lookup.lookup
+        )
+        defer { server.cancel() }
+        async let result = startResult(server)
+        serverBase.inject(messages[0])
+        try await within { await serverBase.waitUntilSent(atLeast: 1) }
+        #expect(serverBase.sent.first?.payload.prefix(32) != originalReply.payload.prefix(32))
+        serverBase.inject(messages[1])
+        #expect(try await result == .decryptionFailed)
+        #expect(server.handshakeHash == nil)
+        #expect(server.invitationID == nil)
+    }
+
+    @Test(arguments: [0, 16, 63, 65, 80, 95, 97, 128])
+    func aMessageOneOfAnotherLengthIsMalformed(length: Int) async throws {
+        let lookup = InvitationLookupRecorder.knowing([Self.token])
+        let link = InvitedLink(token: nil, lookup: lookup)
+        defer { link.cancel() }
+        // Starts with a real id, so only the length decides.
+        let payload = (Self.id + Data(repeating: 9, count: max(0, length - 16))).prefix(length)
+        link.serverBase.inject(Frame(kind: .data, payload: Data(payload)))
+        #expect(try await startResult(link.server) == .malformedHandshake)
+        #expect(link.serverBase.sent.isEmpty)
+        #expect(lookup.ids.isEmpty)
+    }
+
+    @Test func aSlowLookupIsBoundedByTheHandshakeTimeout() async throws {
+        let lookup = InvitationLookupRecorder { _ in
+            try? await Task.sleep(for: .seconds(30))
+            return .refused(.invalid)
+        }
+        let link = InvitedLink(token: Self.token, lookup: lookup, timeout: .milliseconds(200))
+        defer { link.cancel() }
+        #expect(try await startResult(link.server) == .handshakeTimeout)
+        await link.server.waitForTasks()
+        #expect(link.serverBase.sent.isEmpty)
+    }
+
+    /// A relay holding its own invitation for each leg can't join them: the legs' hashes (which the Hello proof and
+    /// any code come from) differ, and swapping the clear id onto another leg's message 1 fails its PSK.
+    @Test func aRelayCannotJoinTwoLegsWithDifferentTokens() async throws {
+        let first = InvitedLink(token: Self.token, lookup: InvitationLookupRecorder.knowing([Self.token]))
+        let second = InvitedLink(token: Self.otherToken, lookup: InvitationLookupRecorder.knowing([Self.otherToken]))
+        defer { first.cancel(); second.cancel() }
+        try await first.start()
+        try await second.start()
+        // Each leg completes on its own token; only a relabelled id (below) breaks a leg.
+        #expect(first.server.invitationID == Self.id)
+        #expect(second.server.invitationID == InvitationProofs.idBytes(token: Self.otherToken))
+        // The legs' hashes differ, so a proof or code from one never fits the other.
+        let firstHash = try #require(first.client.handshakeHash)
+        let secondHash = try #require(second.client.handshakeHash)
+        #expect(firstHash != secondHash)
+        #expect(first.server.handshakeHash == firstHash)
+        #expect(second.server.handshakeHash == secondHash)
+
+        // Token A's message 1 relabelled with token B's id, delivered to a responder that knows only B.
+        let relabelled = InvitedLink(token: Self.token, lookup: InvitationLookupRecorder.knowing([Self.otherToken]))
+        defer { relabelled.cancel() }
+        let otherID = InvitationProofs.idBytes(token: Self.otherToken)
+        relabelled.clientBase.setOutgoing { index, frame in
+            guard index == 0 else { return [frame] }
+            return [Frame(kind: frame.kind, payload: otherID + frame.payload.dropFirst(16))]
+        }
+        async let client = startResult(relabelled.client)
+        #expect(try await startResult(relabelled.server) == .decryptionFailed)
+        #expect(try await client == .handshakeIncomplete)
     }
 }

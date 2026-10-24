@@ -2,13 +2,16 @@ import CryptoKit
 import Foundation
 
 /// Noise `HandshakeState` (spec §5.3) for `Noise_XX_25519_ChaChaPoly_SHA256`:
-/// `-> e`, `<- e, ee, s, es`, `-> s, se`.
+/// `-> e`, `<- e, ee, s, es`, `-> s, se`. With a `psk` it is `Noise_XXpsk0_25519_ChaChaPoly_SHA256`: the key is mixed
+/// before the first token and every `e` also does `MixKey(e.public)` (spec §9.2); without one nothing changes.
 struct HandshakeState: Sendable {
     enum Role: Sendable {
         case initiator, responder
     }
 
     static let protocolName = "Noise_XX_25519_ChaChaPoly_SHA256"
+    static let pskProtocolName = "Noise_XXpsk0_25519_ChaChaPoly_SHA256"
+    static let pskLength = 32
     private static let keyLength = 32
 
     let role: Role
@@ -20,18 +23,23 @@ struct HandshakeState: Sendable {
     private(set) var remoteStatic: Curve25519.KeyAgreement.PublicKey?
     /// Index of the next pattern message (0...2); 3 once complete.
     private var step = 0
+    private let usesPSK: Bool
 
-    init(role: Role, staticKey: Curve25519.KeyAgreement.PrivateKey, prologue: Data = Data()) {
-        self.init(role: role, staticKey: staticKey, ephemeral: nil, prologue: prologue)
+    /// `psk`, when given, must be 32 bytes (a programmer error otherwise).
+    init(role: Role, staticKey: Curve25519.KeyAgreement.PrivateKey, prologue: Data = Data(), psk: Data? = nil) {
+        self.init(role: role, staticKey: staticKey, ephemeral: nil, prologue: prologue, psk: psk)
     }
 
     /// Tests only: a fixed ephemeral key (test vectors).
-    init(role: Role, staticKey: Curve25519.KeyAgreement.PrivateKey, ephemeral: Curve25519.KeyAgreement.PrivateKey?, prologue: Data) {
+    init(role: Role, staticKey: Curve25519.KeyAgreement.PrivateKey, ephemeral: Curve25519.KeyAgreement.PrivateKey?, prologue: Data, psk: Data? = nil) {
+        precondition(psk == nil || psk?.count == Self.pskLength, "a Noise psk is 32 bytes")
         self.role = role
         s = staticKey
         e = ephemeral
-        symmetric = SymmetricState(protocolName: Self.protocolName)
+        usesPSK = psk != nil
+        symmetric = SymmetricState(protocolName: psk == nil ? Self.protocolName : Self.pskProtocolName)
         symmetric.mixHash(prologue)
+        if let psk { symmetric.mixKeyAndHash(psk) }
     }
 
     var isComplete: Bool { step == 3 }
@@ -95,6 +103,7 @@ struct HandshakeState: Sendable {
         e = ephemeral
         let key = ephemeral.publicKey.rawRepresentation
         symmetric.mixHash(key)
+        if usesPSK { symmetric.mixKey(key) }
         return key
     }
 
@@ -102,6 +111,7 @@ struct HandshakeState: Sendable {
         let bytes = try take(Self.keyLength, from: &rest)
         re = try publicKey(bytes)
         symmetric.mixHash(bytes)
+        if usesPSK { symmetric.mixKey(bytes) }
     }
 
     private mutating func readStatic(_ rest: inout Data.SubSequence) throws {

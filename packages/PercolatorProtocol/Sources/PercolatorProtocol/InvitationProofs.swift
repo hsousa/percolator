@@ -6,10 +6,22 @@ import Foundation
 public enum InvitationProofs {
     public static let tokenLength = 16
     private static let idDomain = Data("percolator-invite-id/1".utf8)
+    private static let pskSalt = Data("percolator-invite-psk/1".utf8)
     private static let proofDomain = Data("percolator-invite/1".utf8)
 
     public static func id(token: Data) -> String {
-        Data(SHA256.hash(data: idDomain + token).prefix(16)).base64URL
+        idBytes(token: token).base64URL
+    }
+
+    /// The id as its 16 raw bytes (what an invited Noise message 1 carries in clear).
+    public static func idBytes(token: Data) -> Data {
+        Data(SHA256.hash(data: idDomain + token).prefix(16))
+    }
+
+    /// The 32-byte Noise PSK for an invited handshake: HKDF-SHA256(salt, token). Never sent.
+    public static func psk(token: Data) -> Data {
+        let key = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: token), salt: pskSalt, info: Data(), outputByteCount: 32)
+        return key.withUnsafeBytes { Data($0) }
     }
 
     public static func proof(token: Data, handshakeHash: Data) -> String {

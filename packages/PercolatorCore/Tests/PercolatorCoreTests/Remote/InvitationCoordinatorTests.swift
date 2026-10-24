@@ -274,7 +274,7 @@ private struct ParkGate: Sendable {
         let invitation = try await created(f.coordinator)
         await f.clock.waitForSleepers(1)
         f.clock.advance(by: .seconds(300))
-        while await f.coordinator.open != nil { await Task.yield() }
+        #expect(await pollUntil { await f.coordinator.open == nil })
         #expect(await f.events == [result(invitation.id, .expired)])
         #expect(await f.coordinator.open == nil)
         let p = try proof(for: invitation, hash: hash(1))
@@ -306,7 +306,7 @@ private struct ParkGate: Sendable {
         #expect(await code { try await c.redeem(old, handshakeHash: hash(1), deviceName: nil, key: key(1)) } == .invitationInvalid)
         await f.settleTimers(1)
         f.clock.advance(by: .seconds(300))
-        while await f.coordinator.open != nil { await Task.yield() }
+        #expect(await pollUntil { await f.coordinator.open == nil })
         // The second one expires on its own; the first one's timer never published anything.
         #expect(await f.events == [result(first.id, .cancelled), result(second.id, .expired)])
     }
@@ -409,6 +409,83 @@ private struct ParkGate: Sendable {
         #expect(await code { try await c.redeem(p, handshakeHash: hash(1), deviceName: "A", key: key(1)) } == .invitationUsed)
         #expect(await f.events.count == 1)
         #expect(await f.coordinator.open == nil)
+    }
+
+    // MARK: PSK lookup (#176)
+
+    private func idBytes(_ invitation: Invitation) throws -> Data {
+        InvitationProofs.idBytes(token: try PairingLink.parse(invitation.link).token)
+    }
+
+    @Test func lookupAnswersTheOpenInvitationsPSKWithoutConsumingIt() async throws {
+        let f = try await Fixture()
+        let invitation = try await created(f.coordinator)
+        let token = try PairingLink.parse(invitation.link).token
+        let id = try idBytes(invitation)
+        #expect(await f.coordinator.pskLookup(idBytes: id) == .psk(InvitationProofs.psk(token: token)))
+        #expect(await f.coordinator.pskLookup(idBytes: id) == .psk(InvitationProofs.psk(token: token)))
+        #expect(await f.coordinator.open == invitation)
+        #expect(await f.events.isEmpty)
+        _ = try await f.coordinator.redeem(proof(for: invitation, hash: hash(1)), handshakeHash: hash(1), deviceName: nil, key: key(1))
+        #expect(await f.store.all().count == 1)
+    }
+
+    @Test func lookupRefusesAnEndedInvitationAsItEnded() async throws {
+        let f = try await Fixture()
+        let used = try await created(f.coordinator)
+        _ = try await f.coordinator.redeem(proof(for: used, hash: hash(1)), handshakeHash: hash(1), deviceName: nil, key: key(1))
+        #expect(await f.coordinator.pskLookup(idBytes: try idBytes(used)) == .refused(.used))
+
+        let cancelled = try await created(f.coordinator)
+        try await f.coordinator.cancel(id: cancelled.id)
+        #expect(await f.coordinator.pskLookup(idBytes: try idBytes(cancelled)) == .refused(.invalid))
+
+        let replaced = try await created(f.coordinator)
+        let current = try await created(f.coordinator)
+        #expect(await f.coordinator.pskLookup(idBytes: try idBytes(replaced)) == .refused(.invalid))
+        guard case .psk = await f.coordinator.pskLookup(idBytes: try idBytes(current)) else {
+            Issue.record("the open invitation wasn't answered")
+            return
+        }
+        await f.settleTimers(1)
+        f.clock.advance(by: .seconds(300))
+        #expect(await pollUntil { await f.coordinator.open == nil })
+        #expect(await f.coordinator.pskLookup(idBytes: try idBytes(current)) == .refused(.expired))
+        // Tombstones age out like a redemption's refusal.
+        f.time.advance(by: 3601)
+        #expect(await f.coordinator.pskLookup(idBytes: try idBytes(current)) == .refused(.invalid))
+        #expect(await f.coordinator.pskLookup(idBytes: try idBytes(used)) == .refused(.invalid))
+    }
+
+    @Test func lookupOfAnUnknownIdIsInvalid() async throws {
+        let f = try await Fixture()
+        #expect(await f.coordinator.pskLookup(idBytes: Data(count: 16)) == .refused(.invalid))
+        _ = try await created(f.coordinator)
+        #expect(await f.coordinator.pskLookup(idBytes: Data(count: 16)) == .refused(.invalid))
+        #expect(await f.coordinator.pskLookup(idBytes: Data()) == .refused(.invalid))
+    }
+
+    @Test func lookupJudgesExpiryByTheServiceTimeBeforeTheTimerRuns() async throws {
+        let f = try await Fixture()
+        let invitation = try await created(f.coordinator)
+        let id = try idBytes(invitation)
+        // Created at …000.75, expiring at …300 (rounded down): the timer hasn't fired, the time has passed.
+        f.time.advance(by: 299)
+        guard case .psk = await f.coordinator.pskLookup(idBytes: id) else {
+            Issue.record("refused before its expiry")
+            return
+        }
+        f.time.advance(by: 0.25)
+        #expect(await f.coordinator.pskLookup(idBytes: id) == .refused(.expired))
+        // Judging doesn't end it: the timer does.
+        #expect(await f.coordinator.open == invitation)
+    }
+
+    @Test func lookupAfterShutdownIsInvalid() async throws {
+        let f = try await Fixture()
+        let invitation = try await created(f.coordinator)
+        await f.coordinator.shutdown()
+        #expect(await f.coordinator.pskLookup(idBytes: try idBytes(invitation)) == .refused(.invalid))
     }
 
     @Test func noticesArriveInOrder() async throws {

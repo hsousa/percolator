@@ -75,7 +75,7 @@ import PercolatorProtocol
         let pins = PinBox([pinned])
         let status = StatusLog()
         await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: pinned, actual: daemon.hostKeyBase64)) {
-            _ = try await Self.connector(daemon, pins: pins, status: status).connect()
+            try await Self.connector(daemon, pins: pins, status: status).connect().close()
         }
         await daemon.settle()
         #expect(daemon.hellos(0).isEmpty)
@@ -114,7 +114,7 @@ import PercolatorProtocol
 
         let moved = RemoteConnector(host: host.id, registry: registry, identity: identity, deviceName: "Laptop", clientKind: .test, dialer: replaced.dialer)
         await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: original.hostKeyBase64, actual: replaced.hostKeyBase64)) {
-            _ = try await moved.connect()
+            try await moved.connect().close()
         }
         #expect(registry.host(host.id)?.pinnedHostKey == original.hostKeyBase64, "a mismatch never re-pins")
 
@@ -151,7 +151,7 @@ import PercolatorProtocol
         // Unpinned before dialling and at the handshake; pinned by someone else by the time the welcome arrives.
         let pins = PinBox([nil, nil, other], failure: HostRegistryError.alreadyPinned)
         await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: other, actual: daemon.hostKeyBase64)) {
-            _ = try await Self.connector(daemon, pins: pins).connect()
+            try await Self.connector(daemon, pins: pins).connect().close()
         }
         await daemon.settle()
         #expect(Self.allClosed(daemon))
@@ -202,7 +202,7 @@ import PercolatorProtocol
     func aHeaderProviderFailureFailsWithoutDialling() async throws {
         let daemon = FakeRemoteDaemon.welcoming()
         await #expect(throws: HostRegistryError.missingSecret) {
-            _ = try await Self.connector(daemon, headers: { throw HostRegistryError.missingSecret }).connect()
+            try await Self.connector(daemon, headers: { throw HostRegistryError.missingSecret }).connect().close()
         }
         #expect(daemon.dials.isEmpty)
     }
@@ -223,7 +223,7 @@ import PercolatorProtocol
     func aSilentHandshakeTimesOutAndCloses() async throws {
         let daemon = FakeRemoteDaemon(handshakes: false) { _, _, _ in [] }
         await #expect(throws: SecureTransportError.handshakeTimeout) {
-            _ = try await Self.connector(daemon, handshakeTimeout: .milliseconds(200)).connect()
+            try await Self.connector(daemon, handshakeTimeout: .milliseconds(200)).connect().close()
         }
         #expect(Self.allClosed(daemon))
     }
@@ -232,7 +232,7 @@ import PercolatorProtocol
     func anUnansweredHelloTimesOutAndCloses() async throws {
         let daemon = FakeRemoteDaemon { _, _, _ in [] }
         await #expect(throws: RemoteConnectError.timedOut) {
-            _ = try await Self.connector(daemon, responseTimeout: .milliseconds(200)).connect()
+            try await Self.connector(daemon, responseTimeout: .milliseconds(200)).connect().close()
         }
         #expect(Self.allClosed(daemon))
     }
@@ -242,7 +242,7 @@ import PercolatorProtocol
         let daemon = FakeRemoteDaemon { _, _, _ in [Self.failure(.versionMismatch)] }
         let status = StatusLog()
         await #expect(throws: ProtocolError(code: .versionMismatch, message: "versionMismatch")) {
-            _ = try await Self.connector(daemon, status: status).connect()
+            try await Self.connector(daemon, status: status).connect().close()
         }
         #expect(status.all == [.connecting, .versionMismatch])
         #expect(Self.allClosed(daemon))
@@ -261,7 +261,7 @@ import PercolatorProtocol
     func otherFailuresPassThrough() async throws {
         let daemon = FakeRemoteDaemon { _, _, _ in [Self.failure(.internalError)] }
         await #expect(throws: ProtocolError(code: .internalError, message: "internalError")) {
-            _ = try await Self.connector(daemon).connect()
+            try await Self.connector(daemon).connect().close()
         }
         #expect(Self.allClosed(daemon))
     }
@@ -397,7 +397,7 @@ import PercolatorProtocol
         let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(Self.info(expiresIn: -1)))] }
         let status = StatusLog()
         await #expect(throws: RemoteTrustError.pairingExpired) {
-            _ = try await Self.connector(daemon, pairingGrace: .milliseconds(200), status: status).connect()
+            try await Self.connector(daemon, pairingGrace: .milliseconds(200), status: status).connect().close()
         }
         #expect(status.all.last == .pairingExpired)
         #expect(Self.allClosed(daemon))
@@ -442,7 +442,7 @@ import PercolatorProtocol
         }
         let status = StatusLog()
         await #expect(throws: RemoteConnectError.timedOut) {
-            _ = try await Self.connector(daemon, responseTimeout: .milliseconds(200), status: status).connect()
+            try await Self.connector(daemon, responseTimeout: .milliseconds(200), status: status).connect().close()
         }
         #expect(daemon.hellos(0).count == 2)
         #expect(Self.allClosed(daemon))
@@ -465,7 +465,7 @@ import PercolatorProtocol
         let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.pairing(Self.info(expiresIn: 365 * 24 * 3600)))] }
         let status = StatusLog()
         await #expect(throws: RemoteTrustError.pairingExpired) {
-            _ = try await Self.connector(daemon, pairingGrace: .milliseconds(100), pairingTimeout: .milliseconds(100), status: status).connect()
+            try await Self.connector(daemon, pairingGrace: .milliseconds(100), pairingTimeout: .milliseconds(100), status: status).connect().close()
         }
         #expect(status.all.last == .pairingExpired)
         #expect(Self.allClosed(daemon))

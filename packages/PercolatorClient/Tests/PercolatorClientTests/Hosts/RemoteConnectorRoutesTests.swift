@@ -81,7 +81,7 @@ import PercolatorProtocol
         let daemon = FakeRemoteDaemon.welcoming()
         let status = StatusLog()
         let error = await #expect(throws: RemoteConnectError.noRoutes) {
-            _ = try await Self.connector(daemon, routes: [], status: status).connect()
+            try await Self.connector(daemon, routes: [], status: status).connect().close()
         }
         #expect(!((error as (any Error)?) is any PermanentConnectError))
         #expect(daemon.dials.isEmpty)
@@ -115,7 +115,7 @@ import PercolatorProtocol
         let status = StatusLog()
         let worked = RouteLog()
         await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: pinned, actual: actual)) {
-            _ = try await Self.connector(daemon, routes: [Self.a, Self.b], pins: PinBox([pinned]), worked: worked, status: status).connect()
+            try await Self.connector(daemon, routes: [Self.a, Self.b], pins: PinBox([pinned]), worked: worked, status: status).connect().close()
         }
         await daemon.settle()
         #expect(daemon.hellos(0).isEmpty && daemon.hellos(1).isEmpty)
@@ -132,7 +132,7 @@ import PercolatorProtocol
         let pinned = daemon.hostKeyBase64
         let actual = other.publicKey.rawRepresentation.base64EncodedString()
         await #expect(throws: RemoteTrustError.hostKeyMismatch(expected: pinned, actual: actual)) {
-            _ = try await Self.connector(daemon, routes: [Self.a, Self.b, Self.c], pins: PinBox([pinned]), handshakeTimeout: .milliseconds(200)).connect()
+            try await Self.connector(daemon, routes: [Self.a, Self.b, Self.c], pins: PinBox([pinned]), handshakeTimeout: .milliseconds(200)).connect().close()
         }
         #expect(daemon.dials.map(\.url) == [Self.a, Self.b, Self.c])
     }
@@ -142,7 +142,7 @@ import PercolatorProtocol
         let daemon = Self.welcoming([Self.a: .hang, Self.b: .refuse])
         let status = StatusLog()
         let error = await #expect(throws: URLError.self) {
-            _ = try await Self.connector(daemon, routes: [Self.a, Self.b], handshakeTimeout: .milliseconds(200), status: status).connect()
+            try await Self.connector(daemon, routes: [Self.a, Self.b], handshakeTimeout: .milliseconds(200), status: status).connect().close()
         }
         #expect(!((error as (any Error)?) is any PermanentConnectError))
         #expect(status.all == [.connecting])
@@ -153,7 +153,7 @@ import PercolatorProtocol
     func everyRouteTimingOutLastIsATimeout() async throws {
         let daemon = Self.welcoming([Self.a: .refuse, Self.b: .hang, Self.c: .silent])
         await #expect(throws: SecureTransportError.handshakeTimeout) {
-            _ = try await Self.connector(daemon, routes: [Self.a, Self.b, Self.c], handshakeTimeout: .milliseconds(200)).connect()
+            try await Self.connector(daemon, routes: [Self.a, Self.b, Self.c], handshakeTimeout: .milliseconds(200)).connect().close()
         }
         await daemon.settle()
         #expect(daemon.dials.map(\.url) == [Self.a, Self.b, Self.c])
@@ -168,14 +168,14 @@ import PercolatorProtocol
         let daemon = FakeRemoteDaemon { _ in [.respond(.failure(mismatch))] }
         let status = StatusLog()
         await #expect(throws: mismatch) {
-            _ = try await Self.connector(daemon, routes: [Self.a, Self.b], status: status).connect()
+            try await Self.connector(daemon, routes: [Self.a, Self.b], status: status).connect().close()
         }
         #expect(daemon.dials.map(\.url) == [Self.a])
         #expect(status.all == [.connecting, .versionMismatch])
 
         let silent = FakeRemoteDaemon { _ in [] }
         await #expect(throws: RemoteConnectError.timedOut) {
-            _ = try await Self.connector(silent, routes: [Self.a, Self.b], responseTimeout: .milliseconds(200)).connect()
+            try await Self.connector(silent, routes: [Self.a, Self.b], responseTimeout: .milliseconds(200)).connect().close()
         }
         #expect(silent.dials.map(\.url) == [Self.a])
     }
@@ -282,7 +282,7 @@ import PercolatorProtocol
         let other = FakeRemoteDaemon(routes: [Self.a: .serve(key: Self.otherKey())]) { _ in [.respond(.welcome(FakeRemoteDaemon.welcome(routes: ["ws://10.0.0.9:7000"])))] }
         let advertised = AdvertisedLog()
         await #expect(throws: RemoteTrustError.self) {
-            _ = try await Self.connector(other, routes: [Self.a], pins: PinBox([daemon.hostKeyBase64]), advertised: advertised).connect()
+            try await Self.connector(other, routes: [Self.a], pins: PinBox([daemon.hostKeyBase64]), advertised: advertised).connect().close()
         }
         #expect(advertised.all.isEmpty)
     }
@@ -293,7 +293,7 @@ import PercolatorProtocol
         let daemon = FakeRemoteDaemon { _ in [.respond(.failure(mismatch))] }
         let advertised = AdvertisedLog()
         await #expect(throws: mismatch) {
-            _ = try await Self.connector(daemon, routes: [Self.a], advertised: advertised).connect()
+            try await Self.connector(daemon, routes: [Self.a], advertised: advertised).connect().close()
         }
         #expect(advertised.all.isEmpty)
     }

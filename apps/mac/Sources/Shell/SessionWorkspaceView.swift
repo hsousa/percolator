@@ -49,7 +49,7 @@ struct SessionWorkspaceView: View {
         .accessibilityIdentifier("workspace")
         .modifier(
             InspectorHost(
-                session: session, surfaces: layout.side, sideCollapsed: layout.sideCollapsed,
+                session: session, surfaces: layout.side, sideCollapsed: layout.sideCollapsed, sideFraction: layout.sideFraction,
                 selected: selection.side, scene: scene, host: host
             )
         )

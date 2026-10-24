@@ -51,9 +51,10 @@ struct SessionCommands: Commands {
                 .disabled(actions?.hasSession != true)
             Divider()
             ForEach(1 ... 9, id: \.self) { number in
-                Button("Session \(number)") { actions?.switchToSession(at: number - 1) }
+                let item = scene?.quickSwitch.indices.contains(number - 1) == true ? scene?.quickSwitch[number - 1] : nil
+                Button(item?.name ?? "Session \(number)") { actions?.switchToSession(at: number - 1) }
                     .keyboardShortcut(KeyEquivalent(Character("\(number)")))
-                    .disabled(scene == nil)
+                    .disabled(item == nil)
             }
         }
     }

@@ -383,7 +383,10 @@ final class AppModel {
     /// Activates the app and shows a window, opening one if every window was closed.
     func bringWindowToFront(openWindow: OpenWindowAction) {
         NSApp.activate()
-        if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
+        let windows = NSApp.windows
+        if let index = WindowCandidate.target(in: windows.map(WindowCandidate.init)) {
+            let window = windows[index]
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {
             openWindow(id: "main")

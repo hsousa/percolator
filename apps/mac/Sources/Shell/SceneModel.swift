@@ -112,6 +112,14 @@ final class SceneModel {
         set { state.selectedSession = newValue }
     }
 
+    /// The sessions ⌘1–9 reach, in the order the sidebar shows them (this window's filter applies). Kept here, set only
+    /// when it changes, so the Session menu follows this alone and not every session update.
+    private(set) var quickSwitch: [SidebarModel.QuickSwitchItem] = []
+
+    func setQuickSwitch(_ items: [SidebarModel.QuickSwitchItem]) {
+        if items != quickSwitch { quickSwitch = items }
+    }
+
     /// The string `@SceneStorage` keeps.
     var encoded: String { state.encoded() }
 

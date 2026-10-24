@@ -119,4 +119,13 @@ import PercolatorProtocol
         #expect(model.quickSwitchOrder.first == sessions[10].id)
         #expect(!model.quickSwitchOrder.contains(sessions[11].id))
     }
+
+    @Test func quickSwitchItemsCarryTheNamesInSidebarOrder() {
+        let b = Fixtures.session("beta-one", in: Self.beta, activity: 100)
+        let a = Fixtures.session("alpha-one", in: Self.alpha, activity: 1)
+        let old = Fixtures.session("old", in: Self.alpha, status: .archived, activity: 50)
+        let model = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [b, old, a], showArchived: [Self.alpha.id])
+        #expect(model.quickSwitch.map(\.name) == ["alpha-one", "beta-one"])
+        #expect(model.quickSwitch.map(\.id) == model.quickSwitchOrder)
+    }
 }

@@ -19,6 +19,17 @@ public struct SidebarModel: Equatable, Sendable {
         fileprivate let lastActivityAt: Date
     }
 
+    /// A ⌘1–9 target: just what the menu needs, so a window can keep it without following every session change.
+    public struct QuickSwitchItem: Equatable, Sendable {
+        public let id: SessionID
+        public let name: String
+
+        public init(id: SessionID, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
     public struct ProjectSection: Identifiable, Equatable, Sendable {
         public let id: ProjectID
         public let name: String
@@ -30,7 +41,8 @@ public struct SidebarModel: Equatable, Sendable {
     public let runningCount: Int
     public let waitingCount: Int
     /// Up to nine live sessions in the order the sidebar shows them (project order, then row order; the filter applies), for ⌘1–9.
-    public let quickSwitchOrder: [SessionID]
+    public let quickSwitch: [QuickSwitchItem]
+    public var quickSwitchOrder: [SessionID] { quickSwitch.map(\.id) }
 
     public init(projects: [Project], sessions: [Session], filter: String = "", showArchived: Set<ProjectID> = []) {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -52,7 +64,7 @@ public struct SidebarModel: Equatable, Sendable {
         let live = sessions.filter { $0.status != .archived }
         runningCount = live.filter { $0.status == .running }.count
         waitingCount = live.filter { $0.status == .waiting }.count
-        quickSwitchOrder = sections.flatMap(\.rows).filter { !$0.isArchived }.prefix(9).map(\.id)
+        quickSwitch = sections.flatMap(\.rows).filter { !$0.isArchived }.prefix(9).map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }
 
     public static func badge(for status: SessionStatus, unread: Bool = false) -> Badge {

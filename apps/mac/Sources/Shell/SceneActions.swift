@@ -57,11 +57,10 @@ struct SceneActions {
         scene.cycleMainTab(step, in: session)
     }
 
-    /// ⌘1–9: the nth live session the sidebar shows (so the window's filter applies).
+    /// ⌘1–9: the nth live session the sidebar shows (so the window's filter applies), the one the menu item names.
     func switchToSession(at index: Int) {
-        let model = SidebarModel(projects: store.projects, sessions: store.sessions, filter: scene.state.sidebarFilter)
-        let order = model.quickSwitchOrder
-        if order.indices.contains(index) { scene.selectedSessionID = order[index] }
+        let items = scene.quickSwitch
+        if items.indices.contains(index) { scene.selectedSessionID = items[index].id }
     }
 }
 

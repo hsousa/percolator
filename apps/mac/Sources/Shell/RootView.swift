@@ -157,12 +157,19 @@ private struct SceneSideEffects: View {
     @Binding var storedState: String
     @Environment(\.appearsActive) private var appearsActive
 
+    private var quickSwitch: [SidebarModel.QuickSwitchItem] {
+        let store = host.store
+        return SidebarModel(projects: store.projects, sessions: store.sessions, filter: scene.state.sidebarFilter).quickSwitch
+    }
+
     var body: some View {
         Color.clear
             .onChange(of: scene.encoded) { _, encoded in
                 storedState = encoded
                 if let id = scene.windowID { app.windows.save(encoded, for: id) }
             }
+            // Reads every session, so it lives here: the Session menu follows `scene.quickSwitch` only.
+            .onChange(of: quickSwitch, initial: true) { _, items in scene.setQuickSwitch(items) }
             // A removed selected host falls back to This Mac (nothing selected).
             .onChange(of: app.knownHostRefs) { _, known in scene.reconcile(withHosts: known) }
             // Keyed on the store too: switching between two connected hosts reconciles the new host's sessions and

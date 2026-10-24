@@ -2,6 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
+import Synchronization
 import Testing
 @testable import Percolator_Dev
 
@@ -12,6 +13,29 @@ import Testing
         workspace: .root, status: .idle, agents: [],
         createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
     )
+
+    @Test func quickSwitchChangesOnlyWhenTheItemsDo() {
+        let model = SceneModel()
+        let item = SidebarModel.QuickSwitchItem(id: Self.session.id, name: "main")
+        model.setQuickSwitch([item])
+        #expect(model.quickSwitch == [item])
+        let changes = Mutex(0)
+        withObservationTracking { _ = model.quickSwitch } onChange: { changes.withLock { $0 += 1 } }
+        model.setQuickSwitch([item])
+        #expect(changes.withLock { $0 } == 0)
+        model.setQuickSwitch([])
+        #expect(changes.withLock { $0 } == 1)
+    }
+
+    @Test func switchingFollowsTheMenuItems() {
+        let model = SceneModel()
+        model.setQuickSwitch([.init(id: Self.session.id, name: "main")])
+        let actions = SceneActions(scene: model, store: DaemonStore(connector: HostScopeFixtures.NeverConnects()))
+        actions.switchToSession(at: 3)
+        #expect(model.selectedSessionID == nil)
+        actions.switchToSession(at: 0)
+        #expect(model.selectedSessionID == Self.session.id)
+    }
 
     @Test func openingTheAgentInATerminalNeedsARenderedAgent() {
         var session = Self.session

@@ -87,6 +87,23 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         )
     }
 
+    func testAFreshAgentInvitesTheFirstPromptAndGoesAwayOnceSent() async throws {
+        try installFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element("agent-empty-state").waitForExistence(timeout: 10))
+        // The composer already has the cursor: typing needs no click.
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        app.typeText("hello")
+        XCTAssertEqual(field.value as? String, "hello")
+        element("composer-send").click()
+        XCTAssertTrue(app.staticTexts["hello"].waitForExistence(timeout: 20))
+        XCTAssertFalse(element("agent-empty-state").exists)
+    }
+
     func testAnUnsentPromptSurvivesSwitchingSessions() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
         launchApp()

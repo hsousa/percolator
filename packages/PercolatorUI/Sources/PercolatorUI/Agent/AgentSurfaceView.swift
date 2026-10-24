@@ -32,17 +32,24 @@ public struct AgentSurfaceView: View {
 
     public var body: some View {
         let conversation = session.conversation
+        let showsEmptyState = AgentSurfaceRules.showsEmptyState(
+            phase: session.phase, hasItems: !conversation.items.isEmpty, isTurnActive: activity.isTurnActive, mode: activity.mode
+        )
         VStack(spacing: 0) {
             if activity.mode == .terminal { HandoffBanner(onReturn: onReturn) }
-            TranscriptView(
-                rows: TranscriptBuilder.rows(from: conversation, activity: activity),
-                isTurnActive: activity.isTurnActive,
-                retry: AgentSurfaceRules.canRetry(mode: activity.mode) ? retry(for: conversation) : nil,
-                hasMore: session.hasMore,
-                isLoadingOlder: session.isLoadingOlder,
-                loadOlder: { [session] in await session.loadOlder() },
-                followRequest: followRequest
-            )
+            if showsEmptyState {
+                AgentEmptyState()
+            } else {
+                TranscriptView(
+                    rows: TranscriptBuilder.rows(from: conversation, activity: activity),
+                    isTurnActive: activity.isTurnActive,
+                    retry: AgentSurfaceRules.canRetry(mode: activity.mode) ? retry(for: conversation) : nil,
+                    hasMore: session.hasMore,
+                    isLoadingOlder: session.isLoadingOlder,
+                    loadOlder: { [session] in await session.loadOlder() },
+                    followRequest: followRequest
+                )
+            }
             TodoStrip(items: TodoState.current(in: conversation))
             ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in
                 PendingRequestView(
@@ -73,6 +80,10 @@ public struct AgentSurfaceView: View {
             try? await Task.sleep(for: .milliseconds(100))
             composerFocused = true
         }
+        .onChange(of: showsEmptyState) { _, shows in
+            // A fresh agent invites its first prompt: put the cursor where it is typed.
+            if shows { composerFocused = true }
+        }
         .onChange(of: conversation.pendingRequests.first?.id) { old, new in
             // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.
             if PendingShortcuts.shouldResignComposerFocus(previousFirst: old, currentFirst: new) { composerFocused = false }
@@ -94,6 +105,11 @@ public struct AgentSurfaceView: View {
 }
 
 enum AgentSurfaceRules {
+    /// A live agent that has never said or been told anything: invite the first prompt instead of a blank transcript.
+    static func showsEmptyState(phase: AgentSession.Phase, hasItems: Bool, isTurnActive: Bool, mode: AgentMode) -> Bool {
+        phase == .live && !hasItems && !isTurnActive && mode != .terminal
+    }
+
     /// A terminal-mode conversation is read-only: no Retry on its transcript.
     static func canRetry(mode: AgentMode) -> Bool { mode != .terminal }
 }

@@ -422,7 +422,7 @@ public final class DaemonServer: @unchecked Sendable {
     ) async {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, sessions: sessions,
-            connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind
+            connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote
         )
         switch kind {
         case .local:
@@ -455,6 +455,8 @@ public final class DaemonServer: @unchecked Sendable {
         let connectionID: UUID
         let streamStopTimeout: Duration
         let kind: ConnectionKind
+        /// Where a remote connection's welcome gets its `routes`.
+        let remote: RemoteService?
     }
 
     /// The served loop of a connection past any gate (see `serve`). `replay` is a frame the gate already read (the
@@ -578,7 +580,11 @@ public final class DaemonServer: @unchecked Sendable {
                         // Subscribe before the snapshot is taken so no event can fall in the gap;
                         // events the snapshot already reflects (seq <= watermark) are skipped below.
                         let subscription = hub.subscribe()
-                        let response = await handler.handle(request)
+                        var response = await handler.handle(request)
+                        if kind.isRemote, case var .welcome(welcome) = response {
+                            welcome.routes = await served.remote?.advertisedRoutes()
+                            response = .welcome(welcome)
+                        }
                         try await send(response, id: id, on: connection)
                         if case let .welcome(welcome) = response {
                             welcomed = true

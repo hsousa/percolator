@@ -16,7 +16,7 @@ import Testing
 
     @Test func helloRequestGolden() throws {
         let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":18},"type":"req"}"#)
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":19},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -107,6 +107,24 @@ import Testing
         #expect(try PercolatorJSON.decoder().decode(Welcome.self, from: data) == withEpoch)
         let without = Welcome(protocolVersion: 1, daemonVersion: "0.1.0", hostID: host, snapshot: snapshot, seq: 3)
         #expect(!String(decoding: try PercolatorJSON.encoder().encode(without), as: UTF8.self).contains("epoch"))
+    }
+}
+
+@Suite struct WelcomeRoutesTests {
+    @Test func routesRoundTripAndAreOmittedWhenNil() throws {
+        let host = HostID(rawValue: "h")
+        let snapshot = Snapshot(projects: [], sessions: [])
+        let with = Welcome(protocolVersion: 19, daemonVersion: "0.1.0", hostID: host, snapshot: snapshot, seq: 3, routes: ["ws://192.168.1.5:7000"])
+        let data = try PercolatorJSON.encoder().encode(with)
+        #expect(try PercolatorJSON.decoder().decode(Welcome.self, from: data) == with)
+        #expect(try PercolatorJSON.decoder().decode(Welcome.self, from: data).routes == ["ws://192.168.1.5:7000"])
+        let without = Welcome(protocolVersion: 19, daemonVersion: "0.1.0", hostID: host, snapshot: snapshot, seq: 3)
+        #expect(!String(decoding: try PercolatorJSON.encoder().encode(without), as: UTF8.self).contains("routes"))
+    }
+
+    @Test func welcomeWithoutRoutesDecodesAsNil() throws {
+        let json = #"{"protocolVersion":18,"daemonVersion":"0.1.0","hostID":"h","snapshot":{"projects":[],"sessions":[]},"seq":1}"#
+        #expect(try PercolatorJSON.decoder().decode(Welcome.self, from: Data(json.utf8)).routes == nil)
     }
 }
 

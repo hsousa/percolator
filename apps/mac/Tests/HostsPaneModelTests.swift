@@ -401,6 +401,24 @@ struct ChangedKeyConnector: DaemonConnecting {
         #expect(try hosts.registry.headers(for: studio.remote!.id) == ["X-Token": "t"])
     }
 
+    /// The routes changed behind the open sheet (the host advertised others): a save that leaves the URL alone never
+    /// writes the prefilled one back (nor fails because it is now another route).
+    @Test func anUneditedURLIsNotSentEvenWhenTheRoutesChangedMeanwhile() async throws {
+        let made = F.Made()
+        let hosts = F.hosts(made: made)
+        let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let id = try #require(studio.remote?.id)
+        let model = HostEditModel(connection: studio, registry: hosts.registry)
+        try hosts.registry.updateRoutes(id, urls: [F.url("studio-2"), F.url("studio")])
+        let before = made.value
+        model.name = "Studio Mac"
+        #expect(await model.save(hosts: hosts))
+        #expect(model.errorMessage == nil)
+        #expect(hosts.registry.host(id)?.urls == [F.url("studio-2"), F.url("studio")])
+        #expect(studio.remote?.url == F.url("studio-2"))
+        #expect(made.value == before)
+    }
+
     @Test func headersCanBeReplacedAndCleared() async throws {
         let hosts = F.hosts()
         let studio = try hosts.addHost(name: "Studio", url: F.url("studio"), headers: ["X-Token": "t"])

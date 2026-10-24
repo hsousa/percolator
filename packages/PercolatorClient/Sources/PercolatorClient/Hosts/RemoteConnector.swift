@@ -65,6 +65,9 @@ public enum RemoteConnectError: Error, Equatable, Sendable {
     case timedOut
     /// The host has no route to try (retryable: routes are read again on each connect).
     case noRoutes
+    /// A route the host reported (not one the person typed) answered with another key than the expected one: it is
+    /// skipped like a route that is down, never a changed key (the address may simply belong to another machine now).
+    case unexpectedHostKey
 }
 
 /// Connects to one remote host over the first of its routes that answers with the expected key: WebSocket (`dialer`),
@@ -77,8 +80,9 @@ public struct RemoteConnector: DaemonConnecting {
     public static let pairingTimeout: Duration = .seconds(120)
 
     public let hostID: String
-    private let routes: @Sendable () async throws -> [URL]
+    private let routes: @Sendable () async throws -> [RemoteRoute]
     private let routeWorked: @Sendable (URL) async -> Void
+    private let routesAdvertised: @Sendable ([URL], URL) async -> Void
     private let invitation: PairingInvitationBox?
     private let identity: DeviceIdentity
     private let pinnedKey: @Sendable () async throws -> String?
@@ -94,18 +98,21 @@ public struct RemoteConnector: DaemonConnecting {
     private let status: @Sendable (RemoteHostStatus) -> Void
 
     /// - Parameters:
-    ///   - routes: the URLs to try, in order, read on every connect.
+    ///   - remoteRoutes: the routes to try, in order, read on every connect; a host-origin one is dialled without
+    ///     `headers`, and another key on it only makes it unreachable.
     ///   - pinnedKey: the host's pinned key (base64), read on every connect.
     ///   - pin: stores the key of a host seen for the first time.
     ///   - handshakeTimeout: bounds each route's dial and Noise handshake together.
     ///   - invitation: pair from this invitation while it holds a token (presented only to its host key, spent by a
     ///     welcome or the host's verdict).
     ///   - routeWorked: called once with the route that was welcomed.
+    ///   - routesAdvertised: called once per welcome with the host's advertised routes and the route that carried the
+    ///     connection; best effort.
     ///   - responseTimeout: bounds each wait for an answer to hello.
     ///   - pairingGrace: how long past the pairing's `expiresAt` the result is still awaited (clock skew, latency).
     ///   - pairingTimeout: the longest a pairing is awaited (before `pairingGrace`) whatever `expiresAt` the host sends.
     public init(
-        hostID: String, routes: @escaping @Sendable () async throws -> [URL], identity: DeviceIdentity,
+        hostID: String, remoteRoutes: @escaping @Sendable () async throws -> [RemoteRoute], identity: DeviceIdentity,
         pinnedKey: @escaping @Sendable () async throws -> String?, pin: @escaping @Sendable (String) async throws -> Void,
         headers: @escaping @Sendable () async throws -> [String: String] = { [:] },
         deviceName: String, clientKind: ClientKind = .mac,
@@ -113,11 +120,13 @@ public struct RemoteConnector: DaemonConnecting {
         dialer: @escaping Dialer = { url, headers in try await WebSocketTransport.connect(url: url, headers: headers) },
         invitation: PairingInvitationBox? = nil,
         routeWorked: @escaping @Sendable (URL) async -> Void = { _ in },
+        routesAdvertised: @escaping @Sendable ([URL], URL) async -> Void = { _, _ in },
         status: @escaping @Sendable (RemoteHostStatus) -> Void = { _ in }
     ) {
         self.hostID = hostID
-        self.routes = routes
+        self.routes = remoteRoutes
         self.routeWorked = routeWorked
+        self.routesAdvertised = routesAdvertised
         self.invitation = invitation
         self.identity = identity
         self.pinnedKey = pinnedKey
@@ -131,6 +140,27 @@ public struct RemoteConnector: DaemonConnecting {
         self.pairingTimeout = pairingTimeout
         self.dialer = dialer
         self.status = status
+    }
+
+    /// Every route typed (as when the person entered them all): header secrets go to each.
+    public init(
+        hostID: String, routes: @escaping @Sendable () async throws -> [URL], identity: DeviceIdentity,
+        pinnedKey: @escaping @Sendable () async throws -> String?, pin: @escaping @Sendable (String) async throws -> Void,
+        headers: @escaping @Sendable () async throws -> [String: String] = { [:] },
+        deviceName: String, clientKind: ClientKind = .mac,
+        handshakeTimeout: Duration = .seconds(10), responseTimeout: Duration = .seconds(20), pairingGrace: Duration = .seconds(10), pairingTimeout: Duration = RemoteConnector.pairingTimeout,
+        dialer: @escaping Dialer = { url, headers in try await WebSocketTransport.connect(url: url, headers: headers) },
+        invitation: PairingInvitationBox? = nil,
+        routeWorked: @escaping @Sendable (URL) async -> Void = { _ in },
+        routesAdvertised: @escaping @Sendable ([URL], URL) async -> Void = { _, _ in },
+        status: @escaping @Sendable (RemoteHostStatus) -> Void = { _ in }
+    ) {
+        self.init(
+            hostID: hostID, remoteRoutes: { try await routes().map { RemoteRoute(url: $0, hostOrigin: false) } }, identity: identity,
+            pinnedKey: pinnedKey, pin: pin, headers: headers, deviceName: deviceName, clientKind: clientKind,
+            handshakeTimeout: handshakeTimeout, responseTimeout: responseTimeout, pairingGrace: pairingGrace, pairingTimeout: pairingTimeout,
+            dialer: dialer, invitation: invitation, routeWorked: routeWorked, routesAdvertised: routesAdvertised, status: status
+        )
     }
 
     /// One route: `url`.
@@ -151,8 +181,8 @@ public struct RemoteConnector: DaemonConnecting {
         )
     }
 
-    /// Reads the routes (the last one that worked first), the pin and the header secrets from `registry` on each
-    /// connect (so a re-trust or an edited route applies to the next attempt), and remembers the route that worked
+    /// Reads the routes (the last one that worked first, each typed or host-origin), the pin and the header secrets
+    /// from `registry` on each connect (so a re-trust or an edited route applies to the next attempt), and remembers the route that worked
     /// (best effort: failing to remember never fails a connect). A host removed from the registry fails with
     /// `HostRegistryError.unknownHost`.
     @MainActor
@@ -166,9 +196,9 @@ public struct RemoteConnector: DaemonConnecting {
         // An unknown id still makes a connector (its connects fail), so callers needn't special-case a race with removal.
         self.init(
             hostID: id,
-            routes: { @MainActor [weak registry] in
+            remoteRoutes: { @MainActor [weak registry] in
                 guard let host = registry?.host(id) else { throw HostRegistryError.unknownHost }
-                return host.routes
+                return host.classifiedRoutes
             },
             identity: identity,
             pinnedKey: { @MainActor [weak registry] in
@@ -187,12 +217,14 @@ public struct RemoteConnector: DaemonConnecting {
             handshakeTimeout: handshakeTimeout, responseTimeout: responseTimeout, pairingGrace: pairingGrace, pairingTimeout: pairingTimeout,
             dialer: dialer, invitation: invitation,
             routeWorked: { @MainActor [weak registry] url in try? registry?.recordGoodRoute(id, url: url) },
+            routesAdvertised: { @MainActor [weak registry] urls, carrying in try? registry?.applyAdvertised(id, urls: urls, carrying: carrying) },
             status: status
         )
     }
 
     /// Tries each route in order until one reaches the host with the expected key, then says hello there. A route
-    /// that is down, silent or shows another key is skipped; once hello is sent the outcome is final.
+    /// that is down, silent or shows another key is skipped; once hello is sent the outcome is final. Header secrets
+    /// go only to typed routes; another key on a host-origin route counts as unreachable, never as a changed key.
     public func connect() async throws -> any DaemonLink {
         status(.connecting)
         // Read before dialling: a removed host or missing secret never opens a connection.
@@ -205,16 +237,18 @@ public struct RemoteConnector: DaemonConnecting {
         return try await withTaskCancellationHandler {
             do {
                 var failures = RouteFailures()
-                for url in routes {
+                for route in routes {
                     // Read once per route: the key check and the hello agree on whether an invitation is unspent.
                     let invited = invitation?.invitation
                     let opened = attempts.next()
+                    // Header secrets (e.g. Cloudflare Access) are for the routes the person typed, never the host's.
                     guard let reached = try await reach(
-                        url, headers: headers, deviceKey: deviceKey, invited: invited, opened: opened, failures: &failures
+                        route, headers: route.hostOrigin ? [:] : headers, deviceKey: deviceKey, invited: invited, opened: opened,
+                        failures: &failures
                     ) else {
                         continue
                     }
-                    return try await hello(over: reached.secure, route: url, unpinned: reached.unpinned, invited: invited, opened: opened)
+                    return try await hello(over: reached.secure, route: route.url, unpinned: reached.unpinned, invited: invited, opened: opened)
                 }
                 if let mismatch = failures.mismatch {
                     status(.hostKeyChanged(expected: mismatch.expected, actual: mismatch.actual))
@@ -241,9 +275,10 @@ public struct RemoteConnector: DaemonConnecting {
     /// in `failures`): nothing was sent on it. On first contact (no pin) the presented key comes back as `unpinned`:
     /// it is pinned only once the host proved to be in this handshake (a matching pairing code, or a welcome).
     private func reach(
-        _ url: URL, headers: [String: String], deviceKey: Curve25519.KeyAgreement.PrivateKey, invited: PairingInvitation?,
+        _ route: RemoteRoute, headers: [String: String], deviceKey: Curve25519.KeyAgreement.PrivateKey, invited: PairingInvitation?,
         opened: OpenedTransport, failures: inout RouteFailures
     ) async throws -> (secure: SecureTransport, unpinned: String?)? {
+        let url = route.url
         try Task.checkCancellation()
         let secure: SecureTransport
         do {
@@ -273,7 +308,12 @@ public struct RemoteConnector: DaemonConnecting {
         let invitedKey = invited?.hostKey.base64EncodedString()
         if let expected = [pinned, invitedKey].compactMap(\.self).first(where: { $0 != actual }) {
             await opened.close()
-            failures.mismatch = failures.mismatch ?? (expected, actual)
+            // A host-origin address may belong to another machine now: unreachable, not the host's key changing.
+            if route.hostOrigin {
+                failures.last = RemoteConnectError.unexpectedHostKey
+            } else {
+                failures.mismatch = failures.mismatch ?? (expected, actual)
+            }
             return nil
         }
         return (secure, pinned == nil ? actual : nil)
@@ -297,6 +337,12 @@ public struct RemoteConnector: DaemonConnecting {
         guard opened.commit() else { throw CancellationError() }
         status(.connected)
         await routeWorked(url)
+        // A bounded prefix only: a hostile host can't make the registry do unbounded work.
+        let listed = welcome.routes?.prefix(HostRegistry.advertisedInputLimit) ?? []
+        let advertised = listed.compactMap { URL(string: $0, encodingInvalidCharacters: false) }
+        if !advertised.isEmpty {
+            await routesAdvertised(advertised, url)
+        }
         return DaemonClientLink(client: client, welcome: welcome)
     }
 

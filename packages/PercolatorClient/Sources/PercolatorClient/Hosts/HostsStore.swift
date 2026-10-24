@@ -337,6 +337,9 @@ public final class HostsStore {
         )
         remotes = registry.hosts.map { makeConnection($0) }
         self.local.owner = self
+        // Changes made behind a connection's back (advertised routes, a link taking a route, a pin) show at once, so
+        // what the UI shows and edits is the registry's current entry.
+        registry.hostChanged = { [weak self] id in self?.connection(for: .remote(id))?.refresh() }
     }
 
     /// A factory that ignores invitations (a host added from a link then pairs the ordinary way).
@@ -420,10 +423,11 @@ public final class HostsStore {
 
     /// Registers the host from an invitation link (every route, its key pinned) and starts pairing from the
     /// invitation, which only this host's first connector holds, in memory. `name` defaults to the link's host name,
-    /// else the first route's host. A route already registered to another host throws `duplicateURL` and adds nothing.
+    /// else the first route's host. A route another host typed (or holds as its only route) throws `duplicateURL` and
+    /// adds nothing; one another host holds only as host-origin is taken from it.
     ///
-    /// A host already registered with the link's key (pinned) is re-invited instead: no new host, the link's new routes
-    /// are appended to its own (`HostRegistry.mergeRoutes`, saved before connecting), its name is kept (`name` is
+    /// A host already registered with the link's key (pinned) is re-invited instead: no new host, the link's routes
+    /// replace its host-origin ones (`HostRegistry.mergeRoutes`, saved before connecting), its name is kept (`name` is
     /// ignored), and its connection pairs again from the fresh invitation (`HostConnection.reinvite`).
     @discardableResult
     public func addHost(link: PairingLink, name: String? = nil) throws -> HostConnection {
@@ -434,13 +438,13 @@ public final class HostsStore {
         let key = link.hostKey.base64EncodedString()
         let invitation = PairingInvitationBox(PairingInvitation(link: link))
         if let known = registry.hosts.first(where: { $0.pinnedHostKey == key }), let connection = connection(for: known.ref) {
-            try registry.mergeRoutes(known.id, urls: urls)
+            try registry.mergeRoutes(known.id, urls: urls, hostOrigin: true)
             connection.refresh()
             connection.reinvite(with: invitation)
             return connection
         }
         let name = name ?? link.hostName ?? urls.first?.host() ?? ""
-        let host = try registry.add(name: name, urls: urls, pinnedKey: key)
+        let host = try registry.add(name: name, urls: urls, pinnedKey: key, hostOrigin: true)
         let connection = makeConnection(host, invitation: invitation)
         remotes.append(connection)
         connection.start()

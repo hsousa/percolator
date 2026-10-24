@@ -7,7 +7,8 @@ import SwiftUI
 
 /// Edits a remote host's name, URL and header secrets with the Add Host rules (`HostForm`), then
 /// `HostsStore.updateHost`.
-/// Only what changed is sent: unchanged headers aren't rewritten (no reconnect), an unchanged URL keeps the connector.
+/// Only what changed is sent: unchanged headers aren't rewritten (no reconnect), an unedited URL isn't sent (the
+/// connector is kept, and routes that changed since the sheet opened are left as they are).
 @MainActor @Observable
 final class HostEditModel {
     enum Message {
@@ -27,11 +28,15 @@ final class HostEditModel {
     private(set) var isSaving = false
     /// The saved headers as loaded; nil when they couldn't be read.
     @ObservationIgnored private let savedHeaders: [String: String]?
+    /// The first route as prefilled: sent back only when the person changed it (the routes may have changed since,
+    /// as when the host advertised others, and writing a stale one back would move the host).
+    @ObservationIgnored private let prefilledURL: URL?
 
     init(connection: HostConnection, registry: HostRegistry) {
         ref = connection.ref
         name = connection.name
         url = connection.remote?.url.absoluteString ?? ""
+        prefilledURL = connection.remote?.url
         let id = connection.remote?.id ?? ""
         let loaded = try? registry.headers(for: id)
         savedHeaders = loaded
@@ -57,7 +62,8 @@ final class HostEditModel {
         isSaving = true
         defer { isSaving = false }
         do {
-            try await hosts.updateHost(id, name: parsed.name, url: parsed.url, headers: newHeaders)
+            let newURL = parsed.url == prefilledURL ? nil : parsed.url
+            try await hosts.updateHost(id, name: parsed.name, url: newURL, headers: newHeaders)
         } catch {
             errorMessage = UserMessage.text(for: error)
             return false

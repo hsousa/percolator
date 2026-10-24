@@ -54,6 +54,13 @@ final class PinBox: Sendable {
 }
 
 /// The URLs a connector reported as working, in order.
+final class AdvertisedLog: Sendable {
+    struct Call: Equatable { let urls: [URL]; let carrying: URL }
+    private let log = Mutex<[Call]>([])
+    var all: [Call] { log.withLock { $0 } }
+    var callback: @Sendable ([URL], URL) async -> Void { { [self] urls, carrying in log.withLock { $0.append(Call(urls: urls, carrying: carrying)) } } }
+}
+
 final class RouteLog: Sendable {
     private let log = Mutex<[URL]>([])
     var all: [URL] { log.withLock { $0 } }

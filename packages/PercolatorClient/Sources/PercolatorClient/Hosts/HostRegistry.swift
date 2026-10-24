@@ -33,6 +33,8 @@ public final class HostRegistry {
     private static let schemaVersion = 1
     /// Routes kept per host.
     public static let maxRoutes = 4
+    /// How many of a welcome's routes are looked at, at most (a hostile host can't make a merge do unbounded work).
+    nonisolated public static let advertisedInputLimit = 16
     private static let logger = Logger(subsystem: "dev.percolator.client", category: "hosts")
 
     public private(set) var hosts: [RemoteHost] = []
@@ -42,6 +44,9 @@ public final class HostRegistry {
     private var droppedEntries: [Any] = []
     private let file: URL
     private let secrets: any SecretStore
+    /// Called with a host's id after a saved change to it (its routes, pin, name or header flag), including hosts a
+    /// link took a route from and hosts added. `HostsStore` refreshes that host's connection.
+    public var hostChanged: ((String) -> Void)?
 
     /// Loads synchronously: a missing file is an empty registry; a corrupt one is moved aside; a newer or unreadable
     /// one is kept untouched and makes the registry read-only.
@@ -71,27 +76,40 @@ public final class HostRegistry {
 
     /// Adds a host with 1...`maxRoutes` routes (the first is `url`). `pinnedKey` (base64, 32 bytes) is stored at
     /// add time, as when the host's key is known from an invitation. Every route is checked against every route of
-    /// every host.
+    /// every host. `hostOrigin` marks all of them as reported by the host (an invitation link), not typed; such a
+    /// link also takes a route another host holds only as host-origin (`reclaiming`).
     @discardableResult
-    public func add(name: String, urls: [URL], pinnedKey: String? = nil, headers: [String: String] = [:]) throws -> RemoteHost {
+    public func add(name: String, urls: [URL], pinnedKey: String? = nil, headers: [String: String] = [:],
+                    hostOrigin: Bool = false) throws -> RemoteHost {
         try checkWritable()
         let name = try Self.validName(name)
-        try validateRoutes(urls, excluding: nil)
+        guard (1...Self.maxRoutes).contains(urls.count) else { throw HostRegistryError.invalidURL }
+        for url in urls { try Self.validate(url) }
         if let pinnedKey { try Self.validate(key: pinnedKey) }
         try Self.validate(headers: headers)
+        let before = hosts
+        if hostOrigin { hosts = try reclaiming(urls, for: nil) }
+        do { try validateRoutes(urls, excluding: nil) } catch {
+            hosts = before
+            throw error
+        }
         var id = Self.makeID()
         while isTaken(id) { id = Self.makeID() }
-        var host = RemoteHost(id: id, name: name, urls: urls, pinnedHostKey: pinnedKey)
+        var host = RemoteHost(id: id, name: name, urls: urls, pinnedHostKey: pinnedKey, advertisedURLs: hostOrigin ? urls : [])
         if !headers.isEmpty {
-            try secrets.set(try JSONEncoder().encode(headers), for: Self.headersAccount(id))
+            do { try secrets.set(try JSONEncoder().encode(headers), for: Self.headersAccount(id)) } catch {
+                hosts = before
+                throw error
+            }
             host.hasHeaderSecrets = true
         }
         hosts.append(host)
         do { try save() } catch {
-            hosts.removeLast()
+            hosts = before
             if host.hasHeaderSecrets { try? secrets.delete(Self.headersAccount(id)) }
             throw error
         }
+        announce(changesSince: before)
         return host
     }
 
@@ -104,33 +122,94 @@ public final class HostRegistry {
         try change(id) { $0.setLastGood(url) }
     }
 
-    /// Replaces all of the host's routes (validated like `add`); the last good route is kept only if still a route.
+    /// Replaces all of the host's routes (validated like `add`) as typed ones (none stays advertised); the last good
+    /// route is kept only if still a route.
     public func updateRoutes(_ id: String, urls: [URL]) throws {
         try checkWritable()
         guard host(id) != nil else { throw HostRegistryError.unknownHost }
         try validateRoutes(urls, excluding: id)
-        try change(id) { $0.setRoutes(urls) }
+        try change(id) {
+            $0.setRoutes(urls)
+            $0.setAdvertised([])  // the caller declares these routes, so all are typed
+        }
     }
 
     /// Adds `urls` the host doesn't have yet after its own routes (in order, duplicates of its routes or of each
-    /// other skipped), up to `maxRoutes` in all, as when a fresh invitation link lists them. Every URL is validated
-    /// and checked against other hosts' routes before anything is saved; nothing new saves nothing.
+    /// other skipped), up to `maxRoutes` in all. Every URL is validated and checked against other hosts' routes before
+    /// anything is saved; nothing new saves nothing.
+    ///
+    /// With `hostOrigin` (a fresh invitation link from the host) the link's routes replace the host's host-origin ones
+    /// (never typed ones): typed routes, then the link's, then the old host-origin ones the link omits while there is
+    /// room, the link's marked host-origin (one the host already has typed stays typed). A link route another host
+    /// holds only as host-origin is taken from it (`reclaiming`).
     @discardableResult
-    public func mergeRoutes(_ id: String, urls: [URL]) throws -> RemoteHost {
+    public func mergeRoutes(_ id: String, urls: [URL], hostOrigin: Bool = false) throws -> RemoteHost {
         try checkWritable()
         guard let host = host(id) else { throw HostRegistryError.unknownHost }
-        for url in urls {
-            try Self.validate(url)
-            try checkDuplicate(url, excluding: id)
+        for url in urls { try Self.validate(url) }
+        let before = hosts
+        if hostOrigin { hosts = try reclaiming(urls, for: id) }
+        do {
+            for url in urls { try checkDuplicate(url, excluding: id) }
+        } catch {
+            hosts = before
+            throw error
         }
-        var routes = host.urls
-        var seen = Set(routes.map(Self.normalized))
-        for url in urls where routes.count < Self.maxRoutes && seen.insert(Self.normalized(url)).inserted {
-            routes.append(url)
+        let typed = host.urls.filter { !host.advertisedURLs.contains($0) }
+        let routes: [URL]
+        let advertised: [URL]
+        if hostOrigin {
+            routes = Self.merged(typed + urls + host.advertisedURLs)
+            advertised = routes.filter { !typed.contains($0) }
+        } else {
+            routes = Self.merged(host.urls + urls)
+            advertised = host.advertisedURLs
         }
-        guard routes != host.urls else { return host }
-        try change(id) { $0.setRoutes(routes) }
+        guard routes != host.urls || advertised != host.advertisedURLs, let index = hosts.firstIndex(where: { $0.id == id }) else {
+            hosts = before
+            return host
+        }
+        hosts[index].setRoutes(routes)
+        hosts[index].setAdvertised(advertised)
+        do { try save() } catch {
+            hosts = before
+            throw error
+        }
+        announce(changesSince: before)
         return self.host(id) ?? host
+    }
+
+    /// Applies the routes a host reported in its welcome. Usable ones (valid, not loopback, not another host's, no
+    /// duplicates; only the first `advertisedInputLimit` entries are looked at, and at most `maxRoutes` are taken) give:
+    /// the typed routes, then the listed ones in the host's order, then the previously host-origin ones the list omits
+    /// (briefly absent, say), in their old order, while there is room in `maxRoutes` (listed ones win the slots).
+    /// `carrying` (the route this connection is on), when host-origin and not listed, goes first among the listed
+    /// ones so this advertisement never drops it; when listed it keeps the host's order. Nothing usable, or no change,
+    /// saves nothing; the host always keeps at least one route.
+    public func applyAdvertised(_ id: String, urls: [URL], carrying: URL?) throws {
+        try checkWritable()
+        guard let host = host(id) else { throw HostRegistryError.unknownHost }
+        var candidates: [URL] = []
+        var seen = Set<String>()
+        for url in urls.prefix(Self.advertisedInputLimit) where candidates.count < Self.maxRoutes {
+            guard (try? Self.validate(url)) != nil, !Self.isLoopback(url) else { continue }
+            do { try checkDuplicate(url, excluding: id) } catch { continue }
+            if seen.insert(Self.normalized(url)).inserted { candidates.append(url) }
+        }
+        if candidates.isEmpty { return }
+        let typed = host.urls.filter { !host.advertisedURLs.contains($0) }
+        var listed = candidates
+        if let carrying, host.advertisedURLs.contains(carrying), !seen.contains(Self.normalized(carrying)) {
+            listed.insert(carrying, at: 0)
+        }
+        let routes = Self.merged(typed + listed + host.advertisedURLs)
+        guard !routes.isEmpty else { return }
+        let advertised = routes.filter { !typed.contains($0) }
+        if routes == host.urls, advertised == host.advertisedURLs { return }
+        try change(id) {
+            $0.setRoutes(routes)
+            $0.setAdvertised(advertised)
+        }
     }
 
     public func rename(_ id: String, name: String) throws {
@@ -187,6 +266,7 @@ public final class HostRegistry {
             }
             throw error
         }
+        hostChanged?(id)
         // Cleared: deleted only once the host no longer claims it (a failure here leaves an unused secret, not a gap).
         if let headers, headers.isEmpty { try secrets.delete(account) }
     }
@@ -276,6 +356,31 @@ public final class HostRegistry {
         guard let data = Data(base64Encoded: key), data.count == 32 else { throw HostRegistryError.invalidKey }
     }
 
+    /// Loopback or unspecified in any spelling: `localhost` (any case, trailing dot), IPv4 `127/8` and `0/8` (also
+    /// short forms like `127.1`), IPv6 `::1` and `::` (expanded, bracketed or IPv4-mapped).
+    private static func isLoopback(_ url: URL) -> Bool {
+        guard var host = url.host()?.lowercased() else { return false }
+        host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        while host.hasSuffix(".") { host.removeLast() }
+        if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
+        if host == "localhost" || host.hasSuffix(".localhost") { return true }
+        var v4 = in_addr()
+        if inet_aton(host, &v4) != 0 { return isLocalIPv4(UInt32(bigEndian: v4.s_addr)) }
+        var v6 = in6_addr()
+        guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
+        let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+        if bytes[0..<15].allSatisfy({ $0 == 0 }) { return bytes[15] <= 1 }
+        if bytes[0..<10].allSatisfy({ $0 == 0 }), bytes[10] == 0xFF, bytes[11] == 0xFF {
+            return isLocalIPv4(bytes[12..<16].reduce(0) { $0 << 8 | UInt32($1) })
+        }
+        return false
+    }
+
+    private static func isLocalIPv4(_ address: UInt32) -> Bool {
+        let first = address >> 24
+        return first == 127 || first == 0
+    }
+
     /// Scheme and host case-insensitive, default port (ws 80, wss 443) implied, no trailing slash.
     private static func normalized(_ url: URL) -> String {
         var path = url.path(percentEncoded: true)
@@ -321,6 +426,37 @@ public final class HostRegistry {
             hosts[index] = before
             throw error
         }
+        hostChanged?(id)
+    }
+
+    /// Calls `hostChanged` for every host that differs from (or is missing in) `before`.
+    private func announce(changesSince before: [RemoteHost]) {
+        for host in hosts where !before.contains(host) { hostChanged?(host.id) }
+    }
+
+    /// In order, normalized duplicates dropped (the first spelling wins), at most `maxRoutes`.
+    private static func merged(_ urls: [URL]) -> [URL] {
+        var routes: [URL] = []
+        var taken = Set<String>()
+        for url in urls where routes.count < maxRoutes && taken.insert(normalized(url)).inserted { routes.append(url) }
+        return routes
+    }
+
+    /// For a link from the host: `hosts` with every one of `urls` that another host (not `id`) holds only as a
+    /// host-origin route taken from it. One that host typed, or its last route, is `duplicateURL` (nothing changes).
+    private func reclaiming(_ urls: [URL], for id: String?) throws -> [RemoteHost] {
+        var next = hosts
+        let keys = Set(urls.map(Self.normalized))
+        for index in next.indices where next[index].id != id {
+            let holder = next[index]
+            let held = holder.urls.filter { keys.contains(Self.normalized($0)) }
+            guard !held.isEmpty else { continue }
+            guard held.allSatisfy(holder.advertisedURLs.contains), held.count < holder.urls.count else {
+                throw HostRegistryError.duplicateURL
+            }
+            next[index].setRoutes(holder.urls.filter { !held.contains($0) })
+        }
+        return next
     }
 
     private func save() throws {
@@ -382,7 +518,7 @@ public final class HostRegistry {
                 guard (try? Self.validate(extra)) != nil, taken.insert(Self.normalized(extra)).inserted else { continue }
                 routes.append(extra)
             }
-            host.setRoutes(routes)
+            host.setRoutes(routes)  // also narrows `advertisedURLs` to the routes kept
             hosts.append(host)
         }
     }

@@ -204,6 +204,14 @@ actor RemoteService {
         }
     }
 
+    /// The addresses a remote device can dial now, for its welcome (#178): never loopback, nil when there are none or
+    /// while a configure that moves the addresses runs (`listening` is stale then).
+    func advertisedRoutes() -> [String]? {
+        if movingAddresses { return nil }
+        let urls = InvitationURLs.build(listening: listening, interfaces: interfaceAddresses(), includeLoopback: false)
+        return urls.isEmpty ? nil : urls
+    }
+
     /// `enabled`, `bind` and `port` are the configuration; `failure` says why remote access configured on isn't (fully)
     /// running, `bindFailures` which address failed (nil when none did).
     func status() async -> RemoteStatus {

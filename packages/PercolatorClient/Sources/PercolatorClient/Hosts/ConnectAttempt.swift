@@ -4,10 +4,11 @@ import PercolatorProtocol
 
 // What one `RemoteConnector.connect` keeps track of while it tries its routes.
 
-/// Why the routes tried so far failed: a different host key on any of them is the key problem; otherwise the last
-/// error (dial, handshake, timeout) is reported.
+/// Why the routes tried so far failed: a different host key on any typed route is the key problem; otherwise the last
+/// error (dial, handshake, timeout, or another key on a host-origin route: `RemoteConnectError.unexpectedHostKey`) is
+/// reported.
 struct RouteFailures {
-    /// The first route that showed another key than the expected one (base64 keys).
+    /// The first typed route that showed another key than the expected one (base64 keys).
     var mismatch: (expected: String, actual: String)?
     var last: (any Error)?
 }

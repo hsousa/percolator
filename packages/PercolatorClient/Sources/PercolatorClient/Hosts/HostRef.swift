@@ -50,6 +50,10 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
     public var hasHeaderSecrets: Bool
     /// The route that last completed a handshake; always one of `urls` (or nil).
     public private(set) var lastGoodURL: URL?
+    /// The routes the host itself reported (its welcome or an invitation link) rather than the person typed; always
+    /// a subset of `urls`. A new report puts its routes first and keeps the omitted ones while there is room
+    /// (`HostRegistry.applyAdvertised`); they are dialled without header secrets.
+    public private(set) var advertisedURLs: [URL] = []
 
     /// The first route: what older readers of `hosts.json` use. Setting it replaces the first route only and doesn't
     /// check that the new URL isn't one of the other routes (`HostRegistry` refuses that with `duplicateURL`).
@@ -72,7 +76,7 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
 
     /// `urls` must not be empty (the first is `url`).
     public init(id: String, name: String, urls: [URL], pinnedHostKey: String? = nil, hasHeaderSecrets: Bool = false,
-                lastGoodURL: URL? = nil) {
+                lastGoodURL: URL? = nil, advertisedURLs: [URL] = []) {
         precondition(!urls.isEmpty, "a host needs at least one route")
         self.id = id
         self.name = name
@@ -80,6 +84,12 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
         self.pinnedHostKey = pinnedHostKey
         self.hasHeaderSecrets = hasHeaderSecrets
         self.lastGoodURL = lastGoodURL.flatMap { urls.contains($0) ? $0 : nil }
+        self.advertisedURLs = advertisedURLs.filter { urls.contains($0) }
+    }
+
+    /// `routes`, each marked as typed or host-origin (for the connector: header secrets go to typed ones only).
+    public var classifiedRoutes: [RemoteRoute] {
+        routes.map { RemoteRoute(url: $0, hostOrigin: advertisedURLs.contains($0)) }
     }
 
     /// Replaces all routes (not empty); `lastGoodURL` stays only if it is still one of them.
@@ -87,6 +97,12 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
         precondition(!newRoutes.isEmpty, "a host needs at least one route")
         urls = newRoutes
         if let lastGoodURL, !newRoutes.contains(lastGoodURL) { self.lastGoodURL = nil }
+        advertisedURLs = advertisedURLs.filter { newRoutes.contains($0) }
+    }
+
+    /// Marks which routes came from the host; only members of `urls` are kept.
+    public mutating func setAdvertised(_ routes: [URL]) {
+        advertisedURLs = routes.filter { urls.contains($0) }
     }
 
     /// Remembers the route that worked; ignored when it isn't one of the routes.
@@ -95,7 +111,7 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, url, urls, pinnedHostKey, hasHeaderSecrets, lastGoodURL
+        case id, name, url, urls, pinnedHostKey, hasHeaderSecrets, lastGoodURL, advertisedURLs
     }
 
     /// One element of a possibly hostile `urls` array: anything that isn't a URL string becomes nil instead of failing.
@@ -119,6 +135,8 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
         hasHeaderSecrets = try container.decodeIfPresent(Bool.self, forKey: .hasHeaderSecrets) ?? false
         let good = (try? container.decodeIfPresent(URL.self, forKey: .lastGoodURL)) ?? nil
         lastGoodURL = good.flatMap { urls.contains($0) ? $0 : nil }
+        let advertised = ((try? container.decodeIfPresent([LenientURL].self, forKey: .advertisedURLs)) ?? nil)?.compactMap(\.value) ?? []
+        advertisedURLs = advertised.filter { urls.contains($0) }
     }
 
     /// `url` is always written (first route, for older readers); `urls` only with more than one route.
@@ -131,9 +149,22 @@ public struct RemoteHost: Hashable, Sendable, Codable, Identifiable {
         try container.encodeIfPresent(pinnedHostKey, forKey: .pinnedHostKey)
         try container.encode(hasHeaderSecrets, forKey: .hasHeaderSecrets)
         try container.encodeIfPresent(lastGoodURL, forKey: .lastGoodURL)
+        if !advertisedURLs.isEmpty { try container.encode(advertisedURLs, forKey: .advertisedURLs) }
     }
 
     public var ref: HostRef { .remote(id) }
+}
+
+/// One route to try: typed by the person, or reported by the host (`hostOrigin`: never sent header secrets, and a key
+/// mismatch on it is only "unreachable").
+public struct RemoteRoute: Hashable, Sendable {
+    public var url: URL
+    public var hostOrigin: Bool
+
+    public init(url: URL, hostOrigin: Bool) {
+        self.url = url
+        self.hostOrigin = hostOrigin
+    }
 }
 
 /// Lets `[HostRef: V]` encode as a JSON object keyed by `rawValue` (not as a flat array).

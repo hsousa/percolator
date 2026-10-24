@@ -21,13 +21,13 @@ import PercolatorProtocol
     private static func connector(
         _ daemon: FakeRemoteDaemon, routes: [URL], pins: PinBox = PinBox(), handshakeTimeout: Duration = .seconds(10),
         responseTimeout: Duration = .seconds(10), worked: RouteLog = RouteLog(), status: StatusLog = StatusLog(),
-        dialer: RemoteConnector.Dialer? = nil
+        dialer: RemoteConnector.Dialer? = nil, advertised: AdvertisedLog = AdvertisedLog()
     ) -> RemoteConnector {
         RemoteConnector(
             hostID: "h-00000001", routes: { routes }, identity: DeviceIdentity(secrets: InMemorySecretStore()),
             pinnedKey: { pins.read() }, pin: { try pins.write($0) }, deviceName: "Laptop", clientKind: .test,
             handshakeTimeout: handshakeTimeout, responseTimeout: responseTimeout,
-            dialer: dialer ?? daemon.dialer, routeWorked: worked.callback, status: status.callback
+            dialer: dialer ?? daemon.dialer, routeWorked: worked.callback, routesAdvertised: advertised.callback, status: status.callback
         )
     }
 
@@ -250,6 +250,71 @@ import PercolatorProtocol
         try registry.remove(host.id)
         await #expect(throws: HostRegistryError.unknownHost) { _ = try await connector.connect() }
         #expect(daemon.dials.isEmpty)
+    }
+
+    // MARK: Advertised routes
+
+    private static func advertising(_ routes: [String]?) -> FakeRemoteDaemon {
+        FakeRemoteDaemon { _ in [.respond(.welcome(FakeRemoteDaemon.welcome(routes: routes)))] }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aWelcomeReportsItsParseableRoutesWithTheCarryingRoute() async throws {
+        let daemon = Self.advertising(["ws://10.0.0.2:7000", "not a url"])
+        let advertised = AdvertisedLog()
+        let worked = RouteLog()
+        try await Self.connector(daemon, routes: [Self.a], worked: worked, advertised: advertised).connect().close()
+        let expected = AdvertisedLog.Call(urls: [URL(string: "ws://10.0.0.2:7000")!], carrying: Self.a)
+        #expect(advertised.all == [expected])
+        #expect(worked.all == [Self.a])
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [nil, [], ["not a url"]] as [[String]?])
+    func aWelcomeWithoutUsableRoutesReportsNothing(routes: [String]?) async throws {
+        let advertised = AdvertisedLog()
+        try await Self.connector(Self.advertising(routes), routes: [Self.a], advertised: advertised).connect().close()
+        #expect(advertised.all.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRouteWithAnotherKeyNeverReportsRoutes() async throws {
+        let daemon = Self.advertising(["ws://10.0.0.2:7000"])
+        let other = FakeRemoteDaemon(routes: [Self.a: .serve(key: Self.otherKey())]) { _ in [.respond(.welcome(FakeRemoteDaemon.welcome(routes: ["ws://10.0.0.9:7000"])))] }
+        let advertised = AdvertisedLog()
+        await #expect(throws: RemoteTrustError.self) {
+            _ = try await Self.connector(other, routes: [Self.a], pins: PinBox([daemon.hostKeyBase64]), advertised: advertised).connect()
+        }
+        #expect(advertised.all.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedHelloNeverReportsRoutes() async throws {
+        let mismatch = ProtocolError(code: .versionMismatch, message: "v")
+        let daemon = FakeRemoteDaemon { _ in [.respond(.failure(mismatch))] }
+        let advertised = AdvertisedLog()
+        await #expect(throws: mismatch) {
+            _ = try await Self.connector(daemon, routes: [Self.a], advertised: advertised).connect()
+        }
+        #expect(advertised.all.isEmpty)
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func theRegistryConnectorMergesAdvertisedRoutesIdempotently() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-routes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let registry = HostRegistry(file: directory.appending(path: "hosts.json"), secrets: secrets)
+        let host = try registry.add(name: "Studio", urls: [Self.a])
+        let daemon = Self.advertising(["ws://10.0.0.2:7000", "ws://127.0.0.1:7000"])
+        let connector = RemoteConnector(host: host.id, registry: registry, identity: DeviceIdentity(secrets: secrets), deviceName: "Laptop", clientKind: .test, dialer: daemon.dialer)
+        let expected = [Self.a, URL(string: "ws://10.0.0.2:7000")!]
+
+        try await connector.connect().close()
+        #expect(registry.host(host.id)?.urls == expected)
+        #expect(registry.host(host.id)?.advertisedURLs == [expected[1]])
+        try await connector.connect().close()
+        #expect(registry.host(host.id)?.urls == expected)
+        #expect(registry.host(host.id)?.advertisedURLs == [expected[1]])
     }
 
     // MARK: Cancellation

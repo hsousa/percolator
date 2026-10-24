@@ -55,17 +55,20 @@ public struct Welcome: Codable, Hashable, Sendable {
     /// Identifies one run of the daemon: `seq` restarts at 0 with every run, so a client resuming from a seq it
     /// remembers may only trust it when this matches the epoch it saw that seq under. `nil` from a daemon that predates it.
     public var epoch: String?
+    /// The host's current reachable addresses for a remote connection (`ws://…`); nil from a local connection, an older daemon or when it has none.
+    public var routes: [String]?
 
-    public init(protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64, epoch: String? = nil) {
+    public init(protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64, epoch: String? = nil, routes: [String]? = nil) {
         self.protocolVersion = protocolVersion
         self.daemonVersion = daemonVersion
         self.hostID = hostID
         self.snapshot = snapshot
         self.seq = seq
         self.epoch = epoch
+        self.routes = routes
     }
 
-    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch }
+    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch, routes }
 
     /// Tolerant: a daemon that predates `seq` decodes as 0, meaning "every event is newer".
     public init(from decoder: any Decoder) throws {
@@ -76,6 +79,7 @@ public struct Welcome: Codable, Hashable, Sendable {
         snapshot = try container.decode(Snapshot.self, forKey: .snapshot)
         seq = try container.decodeIfPresent(UInt64.self, forKey: .seq) ?? 0
         epoch = try container.decodeIfPresent(String.self, forKey: .epoch)
+        routes = try container.decodeIfPresent([String].self, forKey: .routes)
     }
 }
 

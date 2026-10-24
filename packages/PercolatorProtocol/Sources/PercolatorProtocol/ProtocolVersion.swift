@@ -15,6 +15,7 @@
 /// 16: `RemoteStatus.pendingPairing`
 /// 17: `invitation.create`/`invitation.cancel`, the `invitation` result, the `invitation.result` event; `Invitation`, `InvitationProof`, `InvitationResult`, `Hello.invitation`, `RemoteStatus.invitation`/`invitationOnly`; error codes `invitationInvalid`, `invitationExpired`, `invitationUsed`, `remoteUnavailable`
 /// 18: `remote.configure`/`remote.interfaces`, the `remoteInterfaces` result; `RemoteConfigureParams`, `RemoteInterface`, `RemoteStatus.bind`/`port`/`bindFailures`
+/// 19: `Welcome.routes`
 public enum ProtocolVersion {
-    public static let current = 18
+    public static let current = 19
 }

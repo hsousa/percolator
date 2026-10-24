@@ -94,9 +94,9 @@ final class FakeRemoteDaemon: Sendable {
         FakeRemoteDaemon { _, _, _ in [.respond(.welcome(welcome()))] }
     }
 
-    static func welcome(seq: UInt64 = 0) -> Welcome {
+    static func welcome(seq: UInt64 = 0, routes: [String]? = nil) -> Welcome {
         Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: HostID(rawValue: "remote-mac"),
-                snapshot: Snapshot(projects: [], sessions: []), seq: seq)
+                snapshot: Snapshot(projects: [], sessions: []), seq: seq, routes: routes)
     }
 
     var dials: [Dial] { state.withLock { $0.dials } }

@@ -80,6 +80,8 @@ import PercolatorProtocol
         let linkKey = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
         let connection = try hosts.addHost(link: Self.link(key: linkKey, token: Self.fresh, urls: [Self.a, Self.b]))
         guard case .remote(let id) = connection.ref else { throw HostRegistryError.unknownHost }
+        // The person typed them (before the first connect reads them): a mismatch on a typed route is a changed key.
+        try harness.registry.updateRoutes(id, urls: [Self.a, Self.b])
         let changed = RemoteHostStatus.hostKeyChanged(expected: linkKey.base64EncodedString(), actual: daemon.hostKeyBase64)
         await waitUntil { connection.status == changed }
         #expect(Self.allHellos(daemon).isEmpty, "nothing is sent to another key")
@@ -92,6 +94,26 @@ import PercolatorProtocol
         let hellos = Self.allHellos(daemon)
         #expect(hellos.count == 1)
         #expect(hellos.allSatisfy { $0.invitation == nil }, "the token never reaches the re-trusted key")
+        await hosts.stopAll()
+        await daemon.settle()
+    }
+
+    /// Routes from the link are host-origin: another key there means another machine at that address, not a changed
+    /// key, so the host keeps retrying (never blocked, nothing to re-trust) and its invitation is kept.
+    @Test(.timeLimit(.minutes(1)))
+    func aLinkHostWhoseRoutesShowAnotherKeyIsUnreachableNotBlocked() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let daemon = Self.host()
+        let hosts = harness.makeStore(daemon)
+        let linkKey = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
+        let connection = try hosts.addHost(link: Self.link(key: linkKey, token: Self.fresh, urls: [Self.a, Self.b]))
+        while harness.gate.durations.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(connection.status == .connecting)
+        #expect(connection.changedHostKey == nil)
+        #expect(connection.store.blockingError == nil)
+        #expect(connection.invitation?.invitation != nil, "kept for the next attempt")
+        #expect(Self.allHellos(daemon).isEmpty, "nothing is sent to another key")
         await hosts.stopAll()
         await daemon.settle()
     }
@@ -122,10 +144,10 @@ import PercolatorProtocol
         let last = try #require(Self.allHellos(daemon).last)
         #expect(last.invitation?.id == InvitationProofs.id(token: Self.fresh))
         #expect(again.invitation?.invitation == nil, "spent by the welcome")
-        // The link's new route is appended after the existing ones, and saved.
-        #expect(harness.registry.host(id)?.urls == [Self.a, Self.b])
+        // The link's routes replace the host-origin ones, in the link's order, and are saved.
+        #expect(harness.registry.host(id)?.urls == [Self.b, Self.a])
         let reread = HostRegistry(file: harness.directory.appending(path: "hosts.json"), secrets: harness.secrets)
-        #expect(reread.host(id)?.urls == [Self.a, Self.b])
+        #expect(reread.host(id)?.urls == [Self.b, Self.a])
         #expect(reread.host(id)?.pinnedHostKey == daemon.hostKeyBase64)
         await hosts.stopAll()
         await daemon.settle()
@@ -175,6 +197,21 @@ import PercolatorProtocol
         connection.discardInvitation()
         #expect(box.invitation == nil, "a connector holding it connects as if it had none")
         #expect(hosts.remotes.map(\.ref) == [known.ref], "the host stays")
+        await hosts.stopAll()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func reinvitingAHostWithTypedRoutesAdvertisesOnlyTheLinksNewOnes() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let known = try harness.registry.add(name: "Studio", urls: [Self.a], pinnedKey: HostFixtures.keyB)
+        let factory: HostsStore.InvitingConnectorFactory = { _, _, _ in WaitingConnector() }
+        let hosts = HostsStore(local: WaitingConnector(), registry: harness.registry, sleep: harness.gate.sleeper, connectorFactory: factory)
+        let key = try #require(Data(base64Encoded: HostFixtures.keyB))
+        _ = try hosts.addHost(link: Self.link(key: key, token: Self.fresh, urls: [Self.a, Self.b]))
+        let host = try #require(harness.registry.host(known.id))
+        #expect(host.urls == [Self.a, Self.b])
+        #expect(host.advertisedURLs == [Self.b], "the typed route stays out")
         await hosts.stopAll()
     }
 }

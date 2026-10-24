@@ -73,6 +73,20 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func linkRoutesAreHostOriginForANewHostAndAReinvite() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let hosts = harness.makeStore()
+        let connection = try hosts.addHost(link: Self.link(["wss://a.example.com/p"]))
+        let id = try id(connection)
+        #expect(harness.registry.host(id)?.advertisedURLs == [URL(string: "wss://a.example.com/p")!])
+        _ = try hosts.addHost(link: Self.link(["wss://b.example.com/p"]))
+        #expect(harness.registry.host(id)?.urls.count == 2)
+        #expect(harness.registry.host(id)?.advertisedURLs == harness.registry.host(id)?.urls)
+        await hosts.stopAll()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func theNameDefaultsToTheLinksHostNameThenTheFirstRoutesHost() async throws {
         let harness = Harness()
         defer { harness.cleanUp() }

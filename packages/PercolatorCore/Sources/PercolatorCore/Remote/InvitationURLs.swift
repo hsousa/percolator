@@ -13,7 +13,8 @@ enum InvitationURLs {
         case v6([UInt8])
     }
 
-    static func build(listening: [String], interfaces: [String] = []) -> [String] {
+    /// `includeLoopback: false` never falls back to loopback: with nothing else bound the result is empty.
+    static func build(listening: [String], interfaces: [String] = [], includeLoopback: Bool = true) -> [String] {
         var candidates: [(host: String, address: Address, port: Int)] = []
         for entry in listening {
             guard let (host, port) = split(entry), let address = parse(host) else { continue }
@@ -38,7 +39,7 @@ enum InvitationURLs {
             return (rank(candidate.address), url)
         }
         let routable = ranked.filter { $0.0 != .loopback }
-        let chosen = routable.isEmpty ? ranked : routable
+        let chosen = routable.isEmpty && includeLoopback ? ranked : routable
         // Stable: equal ranks keep the listener's order.
         let sorted = chosen.enumerated().sorted { ($0.element.0.rawValue, $0.offset) < ($1.element.0.rawValue, $1.offset) }
         return sorted.prefix(maxRoutes).map(\.element.1)

@@ -13,6 +13,13 @@ import Testing
         #expect(InvitationURLs.build(listening: ["127.0.0.1:7777", "192.168.1.5:7777"]) == ["ws://192.168.1.5:7777"])
     }
 
+    @Test func withoutLoopbackNeverFallsBackToIt() {
+        #expect(InvitationURLs.build(listening: ["127.0.0.1:7000"], includeLoopback: false).isEmpty)
+        #expect(InvitationURLs.build(listening: ["[::1]:7000"], includeLoopback: false).isEmpty)
+        #expect(InvitationURLs.build(listening: ["127.0.0.1:7000", "192.168.1.5:7000"], includeLoopback: false) == ["ws://192.168.1.5:7000"])
+        #expect(InvitationURLs.build(listening: ["127.0.0.1:7000"]) == ["ws://127.0.0.1:7000"])
+    }
+
     @Test func ipv6AddressesAreBracketedAndClassified() {
         #expect(InvitationURLs.build(listening: ["[2001:db8::1]:7777", "[fd00::1]:7777", "[fe80::1]:7777"])
             == ["ws://[fd00::1]:7777", "ws://[fe80::1]:7777", "ws://[2001:db8::1]:7777"])

@@ -46,6 +46,27 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func sessionsAndProjectsWithEqualKeysOrderByID() async {
+        let twinA = Project(id: ProjectID(host: Fixtures.host, local: "p-a"), name: "same", path: "/tmp/a", isGitRepository: true)
+        let twinB = Project(id: ProjectID(host: Fixtures.host, local: "p-b"), name: "same", path: "/tmp/b", isGitRepository: true)
+        let first = Fixtures.session("first", in: twinA, created: 7)
+        let second = Fixtures.session("second", in: twinA, created: 7)
+        let third = Fixtures.session("third", in: twinA, created: 7)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [twinB], sessions: [third, first], seq: 1))
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = makeStore(connector)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        link.emit(2, .projectUpserted(twinA))
+        link.emit(3, .sessionUpserted(second))
+        await waitUntil { store.lastSeq == 3 }
+        #expect(store.projects.map(\.id) == [twinA.id, twinB.id])
+        #expect(store.sessions.map(\.name) == ["first", "second", "third"])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aNewProjectAndSessionAppearAndProjectsStayNameSorted() async {
         let beta = Fixtures.project("beta")
         let alpha = Fixtures.project("alpha")

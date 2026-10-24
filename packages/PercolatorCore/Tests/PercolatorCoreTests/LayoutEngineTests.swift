@@ -63,6 +63,16 @@ import PercolatorProtocol
         #expect(code(.moveTab(.diff, to: .side, at: nil)) == .notFound)
     }
 
+    @Test func movingATabClampsItsIndexToTheTargetList() throws {
+        let end = try LayoutEngine.apply(.moveTab(.terminal(Self.t1), to: .main, at: 99), to: Self.layout(), in: Self.session())
+        #expect(end.main == [.agent(Self.agent), .terminal(Self.t1)])
+        #expect(end.bottom == [.terminal(Self.t2)])
+        let start = try LayoutEngine.apply(.moveTab(.terminal(Self.t1), to: .main, at: -5), to: Self.layout(), in: Self.session())
+        #expect(start.main == [.terminal(Self.t1), .agent(Self.agent)])
+        let within = try LayoutEngine.apply(.moveTab(.terminal(Self.t1), to: .bottom, at: 99), to: Self.layout(), in: Self.session())
+        #expect(within.bottom == [.terminal(Self.t2), .terminal(Self.t1)])
+    }
+
     @Test func fractionsAreClampedAndMainHasNone() throws {
         let low = try LayoutEngine.apply(.setFraction(.bottom, 0.0), to: Self.layout(), in: Self.session())
         #expect(low.bottomFraction == SessionLayout.fractionRange.lowerBound)
@@ -76,5 +86,14 @@ import PercolatorProtocol
         let result = try LayoutEngine.apply(.setCollapsed(.side, false), to: Self.layout(), in: Self.session())
         #expect(!result.sideCollapsed)
         #expect(code(.setCollapsed(.main, true)) == .invalidRequest)
+    }
+
+    @Test func collapsingTheBottomRegionLeavesTheSideAlone() throws {
+        let collapsed = try LayoutEngine.apply(.setCollapsed(.bottom, true), to: Self.layout(), in: Self.session())
+        #expect(collapsed.bottomCollapsed)
+        #expect(collapsed.sideCollapsed == Self.layout().sideCollapsed)
+        let expanded = try LayoutEngine.apply(.setCollapsed(.bottom, false), to: collapsed, in: Self.session())
+        #expect(!expanded.bottomCollapsed)
+        #expect(expanded == Self.layout())
     }
 }

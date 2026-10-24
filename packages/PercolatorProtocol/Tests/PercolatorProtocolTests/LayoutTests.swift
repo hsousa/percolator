@@ -97,6 +97,7 @@ import Testing
         let ids = [Surface.agent(Self.agent), .diff, .terminal(Self.terminalA), .terminal(Self.terminalB), .unknown(kind: "simulator", id: "x")].map(\.id)
         #expect(Set(ids).count == 5)
         #expect(Surface.diff.id == "diff")
+        #expect(Surface.agent(Self.agent).id == "agent:h:a")
         #expect(Surface.terminal(Self.terminalA).id == "terminal:h:t1")
     }
 

@@ -341,8 +341,11 @@ public actor SessionManager {
     }
 
     public func applyLayout(_ params: LayoutApplyParams) async throws -> Session {
-        guard await store.session(params.sessionID) != nil else {
+        guard let current = await store.session(params.sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
+        guard current.status != .archived else {
+            throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
         }
         return try await store.applyLayout(params.op, to: params.sessionID)
     }

@@ -80,6 +80,28 @@ import PercolatorProtocol
         #expect(model.quickSwitchOrder == model.sections.flatMap(\.rows).filter { !$0.isArchived }.map(\.id))
     }
 
+    @Test func equalActivityFallsBackToTheIDWhateverTheInputOrder() {
+        let a = Fixtures.session("a", in: Self.alpha, activity: 5)
+        let b = Fixtures.session("b", in: Self.alpha, activity: 5)
+        let c = Fixtures.session("c", in: Self.alpha, activity: 5)
+        for input in [[a, b, c], [c, b, a], [b, c, a]] {
+            let model = SidebarModel(projects: [Self.alpha], sessions: input)
+            #expect(model.sections[0].rows.map(\.name) == ["a", "b", "c"])
+            #expect(model.quickSwitchOrder == [a.id, b.id, c.id])
+        }
+    }
+
+    @Test func tiesBreakWithinEachGroupAndGroupsKeepTheirPrecedence() {
+        let archivedNew = Fixtures.session("archived-new", in: Self.alpha, status: .archived, activity: 99)
+        let wtB = Self.worktree("wt-b", in: Self.alpha, path: "/w/b", activity: 9)
+        let wtA = Self.worktree("wt-a", in: Self.alpha, path: "/w/a", activity: 9)
+        let rootB = Fixtures.session("root-b", in: Self.alpha, activity: 1)
+        let rootA = Fixtures.session("root-a", in: Self.alpha, activity: 1)
+        let model = SidebarModel(projects: [Self.alpha], sessions: [archivedNew, wtB, rootB, wtA, rootA], showArchived: [Self.alpha.id])
+        #expect(model.sections[0].rows.map(\.name) == ["root-a", "root-b", "wt-a", "wt-b", "archived-new"])
+        #expect(model.quickSwitchOrder == [rootA.id, rootB.id, wtA.id, wtB.id])
+    }
+
     @Test func quickSwitchOrderRespectsTheFilter() {
         let login = Fixtures.session("login", in: Self.alpha, activity: 1)
         let other = Fixtures.session("other", in: Self.beta, activity: 100)

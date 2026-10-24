@@ -77,6 +77,21 @@ import PercolatorProtocol
         #expect(error.code == .notFound)
     }
 
+    @Test func layoutApplyOnAnArchivedSessionIsRefusedAndLeavesTheLayoutAlone() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
+              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))),
+              case let .session(archived) = await h.handle(.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))) else {
+            Issue.record("expected project, session and archive"); return
+        }
+        let response = await h.handle(.layoutApply(LayoutApplyParams(sessionID: session.id, op: .openTab(.diff, in: .main, at: nil))))
+        guard case let .failure(error) = response else { Issue.record("expected failure"); return }
+        #expect(error.code == .invalidRequest)
+        #expect(await f.store.session(session.id)?.layout == archived.layout)
+    }
+
     @Test func routesProjectAndSessionRequests() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

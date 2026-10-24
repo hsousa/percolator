@@ -24,6 +24,19 @@ final class SceneModel {
     var tintProject: ProjectID?
     /// The Add Host sheet is open in this window.
     var showsAddHost = false
+    /// Restored-terminal notices the person dismissed (or that timed out), by the restore they answered: a later
+    /// daemon restart restores the terminal again with a new `restoredAt`, so its notice shows again. Transient.
+    private var dismissedRestoreNotices: [TerminalID: Date] = [:]
+
+    func showsRestoreNotice(for terminal: TerminalInfo) -> Bool {
+        guard let restoredAt = terminal.restoredAt else { return false }
+        return dismissedRestoreNotices[terminal.id] != restoredAt
+    }
+
+    func dismissRestoreNotice(for terminal: TerminalInfo) {
+        guard let restoredAt = terminal.restoredAt else { return }
+        dismissedRestoreNotices[terminal.id] = restoredAt
+    }
     /// An opened invitation link for the Add Host sheet to take (link mode, prefilled); the sheet clears it.
     var addHostInvitation: String?
 

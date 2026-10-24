@@ -18,10 +18,22 @@ struct TerminalTab: View {
     var body: some View {
         // A stable container: the lifecycle modifiers must sit on a view that exists while `session` is still nil.
         VStack(spacing: 0) {
-            if info.restoredAt != nil {
-                Text("Restored after a daemon restart: this is a new shell.")
-                    .font(.caption).foregroundStyle(.secondary).padding(Spacing.s)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if scene.showsRestoreNotice(for: info) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("The daemon restarted. Your scrollback is kept; the shell is new, so running programs and shell state are gone.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("terminal-restored")
+                    Spacer()
+                    Button { scene.dismissRestoreNotice(for: info) } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).help("Dismiss")
+                        .accessibilityLabel("Dismiss").accessibilityIdentifier("terminal-restored-dismiss")
+                }
+                .padding(Spacing.s)
+                // Out of the way once the person has had time to read it.
+                .task(id: info.restoredAt) {
+                    try? await Task.sleep(for: .seconds(20))
+                    if !Task.isCancelled { scene.dismissRestoreNotice(for: info) }
+                }
             }
             if info.state == .exited {
                 HStack {

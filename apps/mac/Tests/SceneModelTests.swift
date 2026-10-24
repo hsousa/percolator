@@ -22,6 +22,22 @@ import Testing
         #expect(!session.canOpenAgentInTerminal)
     }
 
+    @Test func aRestoreNoticeStaysDismissedUntilTheTerminalIsRestoredAgain() {
+        let id = TerminalID(host: Self.host, local: "t")
+        var info = TerminalInfo(id: id, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
+        let model = SceneModel()
+        #expect(!model.showsRestoreNotice(for: info))
+        info.restoredAt = Date(timeIntervalSince1970: 10)
+        #expect(model.showsRestoreNotice(for: info))
+        model.dismissRestoreNotice(for: info)
+        #expect(!model.showsRestoreNotice(for: info))
+        info.restoredAt = Date(timeIntervalSince1970: 20)
+        #expect(model.showsRestoreNotice(for: info))
+        info.restoredAt = nil
+        model.dismissRestoreNotice(for: info)
+        #expect(!model.showsRestoreNotice(for: info))
+    }
+
     @Test func aDraftSurvivesRestoreAndIsDroppedWhenItsAgentIsGone() {
         let agent = AgentID(host: Self.host, local: "a")
         var session = Self.session

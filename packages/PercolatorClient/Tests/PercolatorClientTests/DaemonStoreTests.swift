@@ -336,7 +336,7 @@ extension DaemonStoreTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aConnectThenDropLoopKeepsBackingOffUntilAnEventArrives() async {
+    func aConnectThenDropLoopKeepsBackingOffEvenWhenEventsArrive() async {
         let links = (0 ..< 3).map { _ in ScriptedLink(welcome: Fixtures.welcome()) }
         let connector = ScriptedConnector()
         for link in links { connector.enqueue(link) }
@@ -352,13 +352,67 @@ extension DaemonStoreTests {
         await waitUntil { store.connection == .reconnecting(attempt: 2) }
         gate.release()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        // An event on a link that then drops at once is not stability.
         links[2].emit(1, .projectUpserted(Self.project))
         await waitUntil { store.lastSeq == 1 }
         links[2].drop()
-        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        await waitUntil { store.connection == .reconnecting(attempt: 3) }
         #expect(gate.durations.prefix(2) == [.milliseconds(500), .seconds(1)])
         await store.stop()
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLinkThatStaysUpForTheStableIntervalResetsTheBackoff() async {
+        let links = (0 ..< 3).map { _ in ScriptedLink(welcome: Fixtures.welcome()) }
+        let connector = ScriptedConnector()
+        for link in links { connector.enqueue(link) }
+        let gate = SleepGate()
+        let clock = TestClock()
+        let store = DaemonStore(connector: connector, sleep: gate.sleeper, stableAfter: .seconds(10), now: clock.now)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        links[0].drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        links[1].drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 2) }
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        clock.advance(.seconds(10))
+        links[2].drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        #expect(gate.durations == [.milliseconds(500), .seconds(1), .milliseconds(500)])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLinkJustShortOfTheStableIntervalDoesNotResetTheBackoff() async {
+        let links = (0 ..< 2).map { _ in ScriptedLink(welcome: Fixtures.welcome()) }
+        let connector = ScriptedConnector()
+        for link in links { connector.enqueue(link) }
+        let gate = SleepGate()
+        let clock = TestClock()
+        let store = DaemonStore(connector: connector, sleep: gate.sleeper, stableAfter: .seconds(10), now: clock.now)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        links[0].drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        clock.advance(.seconds(9))
+        links[1].drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 2) }
+        await store.stop()
+    }
+}
+
+/// A manual clock for `DaemonStore(now:)`.
+final class TestClock: Sendable {
+    private let base = ContinuousClock.now
+    private let elapsed = Mutex<Duration>(.zero)
+    var now: @Sendable () -> ContinuousClock.Instant { { [self] in base.advanced(by: elapsed.withLock { $0 }) } }
+    func advance(_ by: Duration) { elapsed.withLock { $0 += by } }
 }
 
 final class CallCounter: Sendable {

@@ -66,6 +66,9 @@ public final class DaemonStore {
     @ObservationIgnored private let connector: any DaemonConnecting
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    /// How long a link must stay up before its end resets the reconnect backoff.
+    @ObservationIgnored private let stableAfter: Duration
+    @ObservationIgnored private let now: @Sendable () -> ContinuousClock.Instant
     @ObservationIgnored private let onVersionMismatch: (@Sendable () async -> Void)?
     /// How long the connect-time `refreshRemote()` may take before it is abandoned (event consumption goes on).
     @ObservationIgnored private let remoteRefreshTimeout: Duration
@@ -85,8 +88,12 @@ public final class DaemonStore {
         backoff: Backoff = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         onVersionMismatch: (@Sendable () async -> Void)? = nil,
-        remoteRefreshTimeout: Duration = .seconds(5)
+        remoteRefreshTimeout: Duration = .seconds(5),
+        stableAfter: Duration = .seconds(10),
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
+        self.stableAfter = stableAfter
+        self.now = now
         self.remoteRefreshTimeout = remoteRefreshTimeout
         self.connector = connector
         self.backoff = backoff
@@ -149,8 +156,9 @@ public final class DaemonStore {
         start()
     }
 
-    /// `attempt` resets only once a link delivered at least one event, so a daemon that accepts connections and then
-    /// drops them keeps backing off instead of retrying at the initial delay forever.
+    /// `attempt` resets only when the link that just ended had stayed up for `stableAfter`, so a daemon that accepts
+    /// connections and then drops them (even after an event or two) keeps backing off instead of retrying at the
+    /// initial delay forever.
     /// State writes after an await check `Task.isCancelled`: a stopped loop may still be winding down beside a new one.
     private func run(loop: Int) async {
         var attempt = 0
@@ -174,21 +182,18 @@ public final class DaemonStore {
                     return
                 }
                 adopt(link)
+                let connectedAt = now()
                 linkOwner = loop
                 // A daemon that answers nothing (or never) here must not break the connection or stall its events.
                 await refreshRemoteBounded()
-                var sawEvent = false
-                for await sequenced in link.events {
-                    sawEvent = true
-                    apply(sequenced)
-                }
+                for await sequenced in link.events { apply(sequenced) }
                 if linkOwner == loop {
                     self.link = nil
                     linkOwner = nil
                 }
                 await link.close()
                 guard !Task.isCancelled else { return }
-                attempt = sawEvent ? 1 : attempt + 1
+                attempt = connectedAt.duration(to: now()) >= stableAfter ? 1 : attempt + 1
                 connection = .reconnecting(attempt: attempt)
             } catch let error as ProtocolError where error.code == .versionMismatch {
                 guard !Task.isCancelled else { return }

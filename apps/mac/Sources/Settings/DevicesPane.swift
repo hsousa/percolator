@@ -109,16 +109,13 @@ struct DevicesPane: View {
     @Environment(AppModel.self) private var app
     @State private var selection: String?
     @State private var flow = DeviceRevokeFlow()
+    @State private var remote = RemoteAccessFlow()
 
     var body: some View {
         let model = DevicesPaneModel(app: app, selection: selection)
         VStack(alignment: .leading, spacing: 0) {
-            Label(model.status, systemImage: "antenna.radiowaves.left.and.right")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding([.horizontal, .top], Spacing.l)
-                .accessibilityIdentifier("devices-remote-status")
-                .accessibilityValue(model.status)
+            RemoteAccessSection(flow: remote)
+            Divider()
             if model.isEmpty {
                 Text(DevicesPaneModel.emptyText)
                     .foregroundStyle(.secondary)
@@ -149,6 +146,10 @@ struct DevicesPane: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("devices-pane")
         .task { try? await app.store.refreshRemote() }
+        // The status is a snapshot (no event updates it): read it again while the pane is visible.
+        .task { await remote.monitor(store: app.store) }
+        .onChange(of: app.store.devices) { refreshStatus() }
+        .onChange(of: app.store.invitationResult) { refreshStatus() }
         .confirmationDialog(
             flow.pending.map(DevicesPaneModel.revokeTitle(for:)) ?? "", isPresented: confirmationBinding,
             presenting: flow.pending
@@ -163,10 +164,18 @@ struct DevicesPane: View {
             Text(DevicesPaneModel.revokeMessage(for: device))
         }
         .alert("Something went wrong", isPresented: errorBinding) {
-            Button("OK") { flow.dismissError() }
+            Button("OK") {
+                flow.dismissError()
+                remote.dismissError()
+            }
         } message: {
-            Text(flow.errorMessage ?? "")
+            Text(flow.errorMessage ?? remote.errorMessage ?? "")
         }
+    }
+
+    private func refreshStatus() {
+        let store = app.store
+        Task { await remote.refresh(store: store) }
     }
 
     private var confirmationBinding: Binding<Bool> {
@@ -174,7 +183,10 @@ struct DevicesPane: View {
     }
 
     private var errorBinding: Binding<Bool> {
-        Binding(get: { flow.errorMessage != nil }, set: { if !$0 { flow.dismissError() } })
+        Binding(
+            get: { flow.errorMessage != nil || remote.errorMessage != nil },
+            set: { if !$0 { flow.dismissError(); remote.dismissError() } }
+        )
     }
 }
 

@@ -35,6 +35,16 @@ public final class DaemonStore {
     /// The remote listener's status as of the last connect, `refreshRemote()` or `configureRemote(...)` answer; `nil` until answered. Its
     /// `pendingPairing` may be stale: read `pendingPairing`.
     public private(set) var remoteStatus: RemoteStatus?
+    /// The open invitation (one at a time): from `createInvitation`, `remote.status` (connect, refresh, configure) or
+    /// nothing; cleared by its `invitation.result`, a cancel, and a reconnect.
+    public private(set) var invitation: Invitation? {
+        didSet { invitationRevision &+= 1 }
+    }
+    /// Counts changes to `invitation`: a status read that started before one must not overwrite it.
+    @ObservationIgnored private var invitationRevision = 0
+    /// How the last invitation ended (only the open one's result is kept); cleared by `createInvitation`,
+    /// `dismissInvitationResult` and a reconnect.
+    public private(set) var invitationResult: InvitationResult?
     public private(set) var sessionsByID: [SessionID: Session] = [:]
     /// Seq of the last event applied (or the Welcome's).
     public private(set) var lastSeq: UInt64 = 0
@@ -286,6 +296,8 @@ public final class DaemonStore {
         pendingPairing = nil
         devices = []
         remoteStatus = nil
+        invitation = nil
+        invitationResult = nil
         sessionsByID = Dictionary(welcome.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
         lastSeq = welcome.seq
         epoch = welcome.epoch
@@ -317,7 +329,11 @@ public final class DaemonStore {
         case .pairingRequested(let info): pendingPairing = info
         case .pairingResult(let result): if result.id == pendingPairing?.id { pendingPairing = nil }
         case .devicesUpdated(let list): devices = list
-        case .invitationResult: break
+        case .invitationResult(let result):
+            // Only the open invitation's end counts: a late result for an older one must not clear a newer one.
+            guard result.id == invitation?.id else { break }
+            invitation = nil
+            invitationResult = result
         }
     }
 
@@ -388,11 +404,14 @@ public final class DaemonStore {
     /// `takingPendingPairing` (the connect-time refresh only): the status's pending pairing replaces `pendingPairing`,
     /// picking up a request made before this connection (or clearing one from the last).
     private func refreshRemote(takingPendingPairing: Bool) async throws {
+        let revision = invitationRevision
         guard case .devices(let list) = try await send(.deviceList) else { throw ClientError.unexpectedResponse }
         guard case .remoteStatus(let status) = try await send(.remoteStatus) else { throw ClientError.unexpectedResponse }
         guard !Task.isCancelled else { return }
         devices = list
         remoteStatus = status
+        // An invitation created, cancelled or ended while this was in flight is newer than the status read.
+        if revision == invitationRevision { invitation = status.invitation }
         if takingPendingPairing { pendingPairing = status.pendingPairing }
     }
 
@@ -417,6 +436,34 @@ public final class DaemonStore {
     public func configureRemote(_ params: RemoteConfigureParams) async throws {
         guard case .remoteStatus(let status) = try await send(.remoteConfigure(params)) else { throw ClientError.unexpectedResponse }
         remoteStatus = status
+        // A configure that moves the listener cancels the open invitation, so the answer is the truth.
+        invitation = status.invitation
+    }
+
+    /// Opens an invitation (`invitation.create`), replacing any open one, and clears the last result. Throws the
+    /// daemon's refusal (`remoteUnavailable` while nothing listens), leaving the state as it was.
+    public func createInvitation() async throws -> Invitation {
+        guard case .invitation(let created) = try await send(.invitationCreate) else { throw ClientError.unexpectedResponse }
+        invitation = created
+        invitationResult = nil
+        return created
+    }
+
+    /// Cancels invitation `id`. The open invitation clears only when its id matches, also when the daemon answers
+    /// `notFound` (it is gone already), which is rethrown.
+    public func cancelInvitation(_ id: String) async throws {
+        do {
+            _ = try await send(.invitationCancel(id: id))
+        } catch let error as ProtocolError where error.code == .notFound {
+            if invitation?.id == id { invitation = nil }
+            throw error
+        }
+        if invitation?.id == id { invitation = nil }
+    }
+
+    /// Forgets how the last invitation ended (the pair sheet calls it once the person has seen the outcome).
+    public func dismissInvitationResult() {
+        invitationResult = nil
     }
 
     /// The addresses this Mac could listen on (`remote.interfaces`), for the bind picker.

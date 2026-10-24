@@ -18,6 +18,6 @@ struct SettingsView: View {
                 DevicesPane()
             }
         }
-        .frame(width: 560, height: 420)
+        .frame(width: 560, height: 620)
     }
 }

@@ -51,7 +51,10 @@ final class TestDaemon: @unchecked Sendable {
 
     /// `hostID` is written to `<home>/host.json` before the first start: two harness daemons on one Mac would otherwise
     /// derive the same `HostID` from the machine name (the app flags that as a host-id conflict).
-    init(remotePort: UInt16? = nil, hostID: String? = nil) throws {
+    ///
+    /// `remoteOffPort` leaves remote access off but names the port (`config.json` has `remote.port` and no bind), so
+    /// the app's Settings > Devices toggle can turn it on, on This Mac only, at a port the harness knows is free.
+    init(remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
         self.remotePort = remotePort
@@ -66,6 +69,10 @@ final class TestDaemon: @unchecked Sendable {
         if let remotePort {
             let config = #"{"remote":{"enabled":true,"bind":["127.0.0.1"],"port":\#(remotePort)}}"#
             try config.write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        }
+        if let remoteOffPort, remotePort == nil {
+            try #"{"remote":{"enabled":false,"port":\#(remoteOffPort)}}"#
+                .write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
         }
         if let hostID {
             try #"{"id":"\#(hostID)"}"#.write(to: home.appending(path: "host.json"), atomically: true, encoding: .utf8)
@@ -196,6 +203,17 @@ final class TestDaemon: @unchecked Sendable {
                 throw ClientError.unexpectedResponse
             }
             return status
+        }
+    }
+
+    /// Waits until `condition` holds for the listener's status, and returns that status.
+    @discardableResult
+    func waitForRemoteStatus(
+        _ what: String, timeout: Duration = .seconds(20), _ condition: @escaping @Sendable (RemoteStatus) -> Bool
+    ) async throws -> RemoteStatus {
+        try await poll(what, timeout: timeout) {
+            let status = try await self.remoteStatus()
+            return condition(status) ? status : nil
         }
     }
 

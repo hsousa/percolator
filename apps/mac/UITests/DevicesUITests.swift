@@ -47,7 +47,7 @@ final class DevicesUITests: PercolatorUITestCase {
         openSettings(tab: "Devices", pane: "devices-pane")
         let listening = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS 'Listening' OR value CONTAINS 'Listening'"),
-            object: element("devices-remote-status")
+            object: element("remote-status")
         )
         XCTAssertEqual(XCTWaiter().wait(for: [listening], timeout: 10), .completed)
         let row = element("device-row-\(Self.deviceName)")

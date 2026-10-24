@@ -357,15 +357,20 @@ public actor DaemonClient {
 
     // MARK: Layout
 
-    /// Applies one layout operation to a session. The daemon validates it, persists the result and publishes the session;
-    /// every client (this one included) sees it as `session.upserted`.
+    /// Applies layout operations to a session as one atomic unit (all or nothing). The daemon validates them, persists the
+    /// result and publishes the session; every client (this one included) sees it as `session.upserted`.
     @discardableResult
-    public func applyLayout(_ op: LayoutOp, to session: SessionID) async throws -> Session {
-        switch try await request(.layoutApply(LayoutApplyParams(sessionID: session, op: op))) {
+    public func applyLayout(_ ops: [LayoutOp], to session: SessionID) async throws -> Session {
+        switch try await request(.layoutApply(LayoutApplyParams(sessionID: session, ops: ops))) {
         case .session(let session): return session
         case .failure(let error): throw error
         default: throw ClientError.unexpectedResponse
         }
+    }
+
+    @discardableResult
+    public func applyLayout(_ op: LayoutOp, to session: SessionID) async throws -> Session {
+        try await applyLayout([op], to: session)
     }
 
     // MARK: Terminals

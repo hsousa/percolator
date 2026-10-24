@@ -74,7 +74,8 @@ struct WorkspaceActions {
 
     func reorder(_ ops: [LayoutOp], in session: Session) async {
         do {
-            for operation in ops { _ = try await store.applyLayout(operation, to: session.id) }
+            guard !ops.isEmpty else { return }
+            _ = try await store.applyLayout(ops, to: session.id)
         } catch {
             scene.errorMessage = UserMessage.text(for: error)
         }

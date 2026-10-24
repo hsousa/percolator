@@ -481,10 +481,16 @@ public final class DaemonStore {
         if pendingPairing?.id == id { pendingPairing = nil }
     }
 
+    /// Applies the ops as one atomic unit on the daemon (all or nothing).
+    @discardableResult
+    public func applyLayout(_ ops: [LayoutOp], to session: SessionID) async throws -> Session {
+        guard case .session(let updated) = try await send(.layoutApply(LayoutApplyParams(sessionID: session, ops: ops))) else { throw ClientError.unexpectedResponse }
+        return updated
+    }
+
     @discardableResult
     public func applyLayout(_ op: LayoutOp, to session: SessionID) async throws -> Session {
-        guard case .session(let updated) = try await send(.layoutApply(LayoutApplyParams(sessionID: session, op: op))) else { throw ClientError.unexpectedResponse }
-        return updated
+        try await applyLayout([op], to: session)
     }
 
     @discardableResult

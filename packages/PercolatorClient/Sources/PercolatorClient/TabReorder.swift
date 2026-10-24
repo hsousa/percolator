@@ -6,7 +6,7 @@ public enum TabReorder {
     public static func ops(moving ids: [String], before beforeID: String?, in region: LayoutRegion, surfaces: [Surface]) -> [LayoutOp] {
         let moving = ids.compactMap { id in surfaces.first { $0.id == id } }
         guard !moving.isEmpty else { return [] }
-        // The daemon applies the ops one at a time, each removing its tab and inserting at the index in what remains,
+        // The daemon applies the ops in order as one batch, each removing its tab and inserting at the index in what remains,
         // so every index is computed against the list as the previous ops left it.
         var current = surfaces
         var ops: [LayoutOp] = []

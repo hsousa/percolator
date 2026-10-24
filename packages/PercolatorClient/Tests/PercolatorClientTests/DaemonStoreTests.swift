@@ -305,6 +305,25 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func applyLayoutBatchSendsOneRequest() async {
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [Self.project], sessions: [Self.main], seq: 1)) { request in
+            if case .layoutApply = request { return .failure(ProtocolError(code: .notFound, message: "nope")) }
+            return .accepted
+        }
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = makeStore(connector)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+
+        let ops: [LayoutOp] = [.openTab(.diff, in: .main, at: nil), .setCollapsed(.side, false)]
+        await #expect(throws: ProtocolError.self) { try await store.applyLayout(ops, to: Self.main.id) }
+        #expect(link.intents.filter { if case .layoutApply = $0 { true } else { false } }.count == 1)
+        #expect(link.intents.last == .layoutApply(LayoutApplyParams(sessionID: Self.main.id, ops: ops)))
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func stoppingClosesTheLinkAndLeavesTheStoreIdle() async {
         let link = ScriptedLink(welcome: Fixtures.welcome())
         let connector = ScriptedConnector()

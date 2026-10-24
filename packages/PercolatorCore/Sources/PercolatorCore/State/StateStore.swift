@@ -227,16 +227,24 @@ public actor StateStore {
         return updated
     }
 
-    /// Applies one layout operation on top of the session's effective layout, then persists and publishes the session.
+    /// Applies layout operations in order on top of the session's effective layout, then persists and publishes the
+    /// session once. All or nothing: an op that fails leaves the stored layout untouched.
     @discardableResult
-    public func applyLayout(_ op: LayoutOp, to id: SessionID) throws -> Session {
+    public func applyLayout(_ ops: [LayoutOp], to id: SessionID) throws -> Session {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
         var updated = current
-        updated.layout = try LayoutEngine.apply(op, to: current.effectiveLayout, in: current)
+        var layout = current.effectiveLayout
+        for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current) }
+        updated.layout = layout
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.sessionUpserted(updated))
         return updated
+    }
+
+    @discardableResult
+    public func applyLayout(_ op: LayoutOp, to id: SessionID) throws -> Session {
+        try applyLayout([op], to: id)
     }
 
     /// Replaces the account list mirrored for clients (`AccountStore` owns it) and publishes it unless nothing changed.

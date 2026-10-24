@@ -68,6 +68,55 @@ import PercolatorProtocol
         #expect(updated.layout?.main.last == .diff)
     }
 
+    @Test func layoutApplyTakesABatch() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
+              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+            Issue.record("expected project and session"); return
+        }
+        let ops: [LayoutOp] = [.openTab(.diff, in: .main, at: nil), .setCollapsed(.side, false)]
+        guard case let .session(updated) = await h.handle(.layoutApply(LayoutApplyParams(sessionID: session.id, ops: ops))) else {
+            Issue.record("expected session"); return
+        }
+        #expect(updated.layout?.main.last == .diff)
+        #expect(updated.layout?.sideCollapsed == false)
+    }
+
+    @Test func layoutApplyWithNoOpsOrTooManyIsInvalid() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
+              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+            Issue.record("expected project and session"); return
+        }
+        for ops in [[], Array(repeating: LayoutOp.setCollapsed(.side, true), count: LayoutApplyParams.maxOps + 1)] {
+            guard case let .failure(error) = await h.handle(.layoutApply(LayoutApplyParams(sessionID: session.id, ops: ops))) else {
+                Issue.record("expected failure"); return
+            }
+            #expect(error.code == .invalidRequest)
+        }
+        #expect(await f.store.session(session.id)?.layout == session.layout)
+    }
+
+    @Test func layoutApplyBatchWithOneBadOpChangesNothing() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
+              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+            Issue.record("expected project and session"); return
+        }
+        let ghost = TerminalID(host: ManagerFixture.host, local: "ghost")
+        let ops: [LayoutOp] = [.openTab(.diff, in: .main, at: nil), .openTab(.terminal(ghost), in: .bottom, at: nil)]
+        guard case .failure = await h.handle(.layoutApply(LayoutApplyParams(sessionID: session.id, ops: ops))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(await f.store.session(session.id)?.layout == session.layout)
+    }
+
     @Test func layoutApplyForAnUnknownSessionIsNotFound() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

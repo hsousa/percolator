@@ -131,6 +131,39 @@ import PercolatorProtocol
         #expect(await store.session(session.id)?.layout == nil)
     }
 
+    @Test func applyLayoutBatchAppliesInOrderAndPublishesOnce() async throws {
+        let (temp, _, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let terminals = ["t1", "t2", "t3"].map { TerminalID(host: Self.host, local: $0) }
+        var session = makeSession("a", project: project.id, at: 1)
+        session.terminals = terminals.map { TerminalInfo(id: $0, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0)) }
+        try await store.insert(session)
+        let seq = hub.lastSeq
+        let updated = try await store.applyLayout([
+            .moveTab(.terminal(terminals[2]), to: .bottom, at: 0), .moveTab(.terminal(terminals[0]), to: .bottom, at: 2),
+        ], to: session.id)
+        #expect(updated.layout?.bottom == [.terminal(terminals[2]), .terminal(terminals[1]), .terminal(terminals[0])])
+        #expect(hub.lastSeq == seq + 1)
+    }
+
+    @Test func applyLayoutBatchIsAllOrNothing() async throws {
+        let (temp, _, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        let seq = hub.lastSeq
+        let ghost = TerminalID(host: Self.host, local: "ghost")
+        await #expect(throws: ProtocolError.self) {
+            try await store.applyLayout([.openTab(.diff, in: .main, at: nil), .openTab(.terminal(ghost), in: .bottom, at: nil)], to: session.id)
+        }
+        #expect(hub.lastSeq == seq)
+        #expect(await store.session(session.id)?.layout == nil)
+    }
+
     @Test func addingAKnownPathReturnsTheExistingProject() async throws {
         let (temp, _, hub, store) = try makeStore()
         defer { temp.remove() }

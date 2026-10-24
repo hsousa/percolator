@@ -230,12 +230,20 @@ public enum LayoutOp: Codable, Hashable, Sendable {
     case setCollapsed(LayoutRegion, Bool)
 }
 
+/// One or more ops for a session. The daemon applies them in order as a unit: if any fails, none is applied.
 public struct LayoutApplyParams: Codable, Hashable, Sendable {
+    /// The most ops one request may carry; the daemon refuses more with `invalidRequest`.
+    public static let maxOps = 64
+
     public var sessionID: SessionID
-    public var op: LayoutOp
+    public var ops: [LayoutOp]
+
+    public init(sessionID: SessionID, ops: [LayoutOp]) {
+        self.sessionID = sessionID
+        self.ops = ops
+    }
 
     public init(sessionID: SessionID, op: LayoutOp) {
-        self.sessionID = sessionID
-        self.op = op
+        self.init(sessionID: sessionID, ops: [op])
     }
 }

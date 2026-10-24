@@ -347,7 +347,10 @@ public actor SessionManager {
         guard current.status != .archived else {
             throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
         }
-        return try await store.applyLayout(params.op, to: params.sessionID)
+        guard !params.ops.isEmpty, params.ops.count <= LayoutApplyParams.maxOps else {
+            throw ProtocolError(code: .invalidRequest, message: "layout.apply takes 1 to \(LayoutApplyParams.maxOps) ops")
+        }
+        return try await store.applyLayout(params.ops, to: params.sessionID)
     }
 
     /// A client is showing the session: clears its unread flag. Idempotent (no change publishes nothing). An archived

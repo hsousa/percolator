@@ -170,6 +170,16 @@ import Testing
         #expect(Request.layoutApply(params).method == "layout.apply")
     }
 
+    @Test func layoutApplyBatchEncodesAsOps() throws {
+        let ops: [LayoutOp] = [.closeTab(.diff), .setCollapsed(.side, true)]
+        let params = LayoutApplyParams(sessionID: Self.session().id, ops: ops)
+        let object = try #require(try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(params)) as? [String: Any])
+        #expect((object["ops"] as? [Any])?.count == 2)
+        #expect(object["op"] == nil)
+        #expect(try PercolatorJSON.decoder().decode(LayoutApplyParams.self, from: JSONSerialization.data(withJSONObject: object)) == params)
+        #expect(LayoutApplyParams(sessionID: params.sessionID, op: .closeTab(.diff)).ops == [.closeTab(.diff)])
+    }
+
     @Test func aSessionWithoutALayoutDecodesAndGetsTheDefault() throws {
         let session = Self.session(terminals: [Self.terminalA])
         let object = try #require(try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(session)) as? [String: Any])

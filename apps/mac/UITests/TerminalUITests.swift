@@ -36,6 +36,24 @@ final class TerminalUITests: PercolatorUITestCase {
         XCTAssertTrue(seen.contains("ping"))
     }
 
+    func testTheAddMenuOffersATerminalAndTheDiff() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-diff").waitForExistence(timeout: 5))
+        element("add-diff").click()
+        XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
+
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-terminal").waitForExistence(timeout: 5))
+        element("add-terminal").click()
+        XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
+    }
+
     func testAnExitedShellOffersRestart() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let (client, _) = try await daemon.connect()

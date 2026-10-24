@@ -60,11 +60,20 @@ struct SessionWorkspaceView: View {
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("New Terminal", systemImage: "plus.rectangle.on.rectangle") {
-                    Task { await actions.openTerminal(in: session) }
+                Menu("Add", systemImage: "plus") {
+                    Button("New Terminal Tab", systemImage: "terminal") {
+                        Task { await actions.openTerminal(in: session) }
+                    }
+                    .accessibilityIdentifier("add-terminal")
+                    Button("Diff", systemImage: "plusminus") {
+                        Task { await actions.openDiff(in: session) }
+                    }
+                    .accessibilityIdentifier("add-diff")
                 }
-                .help("New terminal (⌘T)")
+                .help("Add a tab (⌘T for a terminal, ⌘D for the diff)")
+                .accessibilityIdentifier("toolbar-add")
             }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
                 Button("Toggle Bottom Panel", systemImage: "rectangle.bottomhalf.inset.filled") {
                     Task { await actions.setCollapsed(.bottom, !layout.bottomCollapsed, in: session) }

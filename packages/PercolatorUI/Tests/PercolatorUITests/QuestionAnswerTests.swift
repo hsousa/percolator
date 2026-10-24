@@ -5,16 +5,127 @@ import Testing
 @Suite struct QuestionAnswerTests {
     static let questions = [
         UserQuestion(question: "Which db?", header: nil, options: [QuestionOption(label: "SQLite", description: nil), QuestionOption(label: "Postgres", description: nil)], multiSelect: false),
-        UserQuestion(question: "Which features?", header: nil, options: [QuestionOption(label: "A", description: nil), QuestionOption(label: "B", description: nil), QuestionOption(label: "C", description: nil)], multiSelect: true),
+        UserQuestion(
+            question: "Which features?", header: nil,
+            options: ["A", "B", "C"].map { QuestionOption(label: $0, description: nil) }, multiSelect: true
+        ),
     ]
 
-    @Test func incompleteSelectionsGiveNoDecision() {
-        #expect(QuestionAnswers.decision(questions: Self.questions, selections: [0: [1]]) == nil)
-        #expect(!QuestionAnswers.isComplete(questions: Self.questions, selections: [0: [1]]))
+    @Test func incompleteDraftGivesNoDecision() {
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.toggle(option: 1, question: 0)
+        #expect(draft.decision() == nil)
+        #expect(!draft.isComplete)
     }
 
     @Test func multiSelectJoinsLabelsInOptionOrder() {
-        let decision = QuestionAnswers.decision(questions: Self.questions, selections: [0: [1], 1: [2, 0]])
-        #expect(decision == .answer(["Which db?": "Postgres", "Which features?": "A, C"]))
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.toggle(option: 1, question: 0)
+        draft.toggle(option: 2, question: 1)
+        draft.toggle(option: 0, question: 1)
+        #expect(draft.decision() == .answer(["Which db?": "Postgres", "Which features?": "A, C"]))
+    }
+
+    @Test func singleSelectReplacesAndToggleOffClears() {
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.toggle(option: 0, question: 0)
+        draft.toggle(option: 1, question: 0)
+        #expect(!draft.isSelected(option: 0, question: 0))
+        #expect(draft.isSelected(option: 1, question: 0))
+        draft.toggle(option: 1, question: 0)
+        #expect(!draft.isAnswered(question: 0))
+    }
+
+    @Test func pagingIsBoundedAndKeepsAnswers() {
+        var draft = QuestionDraft(questions: Self.questions)
+        #expect(draft.isFirst && !draft.isLast)
+        #expect(draft.progress == "1 of 2")
+        draft.previous()
+        #expect(draft.page == 0)
+        draft.toggle(option: 1, question: 0)
+        draft.next()
+        #expect(draft.page == 1 && draft.isLast)
+        draft.next()
+        #expect(draft.page == 1)
+        draft.previous()
+        #expect(draft.isSelected(option: 1, question: 0))
+    }
+
+    @Test func singleQuestionHasNoProgress() {
+        let draft = QuestionDraft(questions: [Self.questions[0]])
+        #expect(draft.progress == nil)
+        #expect(draft.isFirst && draft.isLast)
+    }
+
+    @Test func currentAnsweredGatesNext() {
+        var draft = QuestionDraft(questions: Self.questions)
+        #expect(!draft.currentAnswered)
+        draft.toggle(option: 0, question: 0)
+        #expect(draft.currentAnswered)
+    }
+
+    @Test func otherTextAnswersSingleSelectAndReplacesOption() {
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.toggle(option: 0, question: 0)
+        draft.setOther("MySQL", question: 0)
+        #expect(!draft.isSelected(option: 0, question: 0))
+        draft.toggle(option: 1, question: 0)
+        #expect(draft.other[0] == nil || draft.other[0] == "")
+        draft.setOther("  MySQL \n", question: 0)
+        draft.toggle(option: 0, question: 1)
+        #expect(draft.decision() == .answer(["Which db?": "MySQL", "Which features?": "A"]))
+    }
+
+    @Test func otherTextAddsToMultiSelect() {
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.toggle(option: 0, question: 0)
+        draft.toggle(option: 2, question: 1)
+        draft.setOther("D", question: 1)
+        #expect(draft.isSelected(option: 2, question: 1))
+        #expect(draft.decision() == .answer(["Which db?": "SQLite", "Which features?": "C, D"]))
+    }
+
+    @Test func blankOtherIsNotAnAnswer() {
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.setOther("  \n ", question: 0)
+        #expect(!draft.isAnswered(question: 0))
+        draft.toggle(option: 0, question: 0)
+        draft.setOther("   ", question: 0)
+        #expect(draft.isSelected(option: 0, question: 0))
+    }
+
+    @Test func outOfRangeInputIsIgnored() {
+        var draft = QuestionDraft(questions: Self.questions)
+        draft.toggle(option: 9, question: 0)
+        draft.toggle(option: 0, question: 7)
+        draft.setOther("x", question: 7)
+        #expect(!draft.isAnswered(question: 0))
+        #expect(!draft.isSelected(option: 0, question: 7))
+        #expect(!draft.isAnswered(question: 7))
+    }
+
+    @Test func emptyQuestionListIsNeverComplete() {
+        let draft = QuestionDraft(questions: [])
+        #expect(draft.decision() == nil)
+        #expect(!draft.isComplete)
+    }
+
+    @Test func skipIsADenyWithAMessage() {
+        #expect(QuestionDraft.skipDecision == .deny(message: "The user skipped this question"))
+    }
+
+    @Test func recommendedIsMarkedByLabelSuffix() {
+        #expect(QuestionDraft.isRecommended("SQLite (Recommended)"))
+        #expect(!QuestionDraft.isRecommended("SQLite"))
+        #expect(!QuestionDraft.isRecommended("(Recommended) first"))
+        #expect(QuestionDraft.displayLabel("SQLite (Recommended)") == "SQLite")
+        #expect(QuestionDraft.displayLabel("SQLite") == "SQLite")
+    }
+
+    @Test func answerKeepsTheRecommendedSuffix() {
+        let questions = [UserQuestion(question: "Q", header: nil, options: [QuestionOption(label: "X (Recommended)", description: nil)], multiSelect: false)]
+        var draft = QuestionDraft(questions: questions)
+        draft.toggle(option: 0, question: 0)
+        #expect(draft.decision() == .answer(["Q": "X (Recommended)"]))
     }
 }

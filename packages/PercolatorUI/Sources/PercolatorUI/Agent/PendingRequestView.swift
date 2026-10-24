@@ -12,7 +12,7 @@ struct PendingRequestView: View {
 
     var body: some View {
         if request.questions?.isEmpty == false {
-            QuestionBlock(request: request, isResponding: isResponding, respond: respond)
+            QuestionBlock(request: request, isResponding: isResponding, bindsShortcuts: bindsShortcuts, respond: respond)
         } else {
             ApprovalBlock(request: request, isResponding: isResponding, bindsShortcuts: bindsShortcuts, respond: respond)
         }

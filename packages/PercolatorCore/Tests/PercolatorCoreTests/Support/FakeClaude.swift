@@ -180,6 +180,19 @@ enum FakeLine {
         #"{"type":"result","subtype":"success","is_error":true,"result":"\#(text)","duration_ms":5,"total_cost_usd":0}"#
     }
 
+    /// A `rate_limit_event` in the shape Claude prints (`resetsAt` in epoch seconds); `status` "allowed" is the usual one.
+    static func rateLimit(status: String, type: String, resetsAt: Int) -> String {
+        #"{"type":"rate_limit_event","rate_limit_info":{"status":"\#(status)","resetsAt":\#(resetsAt),"rateLimitType":"\#(type)","overageStatus":"rejected","isUsingOverage":false},"session_id":"@SESSION@"}"#
+    }
+
+    /// A turn that failed on a usage limit: `text` as its result and, when given, `status` as its `api_error_status`.
+    /// `text` is JSON-escaped.
+    static func limitResult(text: String, status: Int?) -> String {
+        let encoded = String(decoding: (try? JSONEncoder().encode(text)) ?? Data(#""""#.utf8), as: UTF8.self)
+        let apiStatus = status.map { #","api_error_status":\#($0)"# } ?? ""
+        return #"{"type":"result","subtype":"success","is_error":true,"result":\#(encoded)\#(apiStatus),"duration_ms":5,"total_cost_usd":0}"#
+    }
+
     static let interrupted = #"{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":5,"total_cost_usd":0}"#
 
     /// One complete text turn answering one prompt.

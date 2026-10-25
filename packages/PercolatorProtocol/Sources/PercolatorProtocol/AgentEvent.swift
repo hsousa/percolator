@@ -36,6 +36,42 @@ public enum AgentEvent: Hashable, Sendable {
     /// The daemon ended this agent's stream on this connection (the client fell behind, or the agent was removed); the
     /// connection stays up. `DaemonClient` ends the agent's stream instead of yielding it; resubscribe for a fresh snapshot.
     case streamDropped(StreamDrop)
+    /// The agent's account hit a usage limit. The state lives on `Agent.limit`; the transcript keeps its `turnResult`. Added in 23.
+    /// Clients read `Agent.limit`, never this payload: one refused turn may stream a second, less specific event (a 429
+    /// result after the rate limit event that said which limit and when it resets), which the daemon merges.
+    case limitReached(AgentLimit)
+}
+
+/// A usage limit an agent's account has reached. Added in 23. The daemon clears it at `resetsAt`; one without a reset
+/// lasts until the agent's next prompt, 5 hours, or a daemon restart, whichever comes first.
+public struct AgentLimit: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Hashable, Sendable {
+        case session, weekly
+        /// A kind from a newer peer, or one this build can't classify.
+        case other
+
+        public init(from decoder: any Decoder) throws {
+            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+        }
+    }
+
+    public var kind: Kind
+    public var resetsAt: Date?
+    public var overageAvailable: Bool?
+    public var accountID: AccountID?
+
+    public init(kind: Kind, resetsAt: Date? = nil, overageAvailable: Bool? = nil, accountID: AccountID? = nil) {
+        self.kind = kind
+        self.resetsAt = resetsAt
+        self.overageAvailable = overageAvailable
+        self.accountID = accountID
+    }
+
+    /// True while the reset is still ahead (or unknown); exactly at `resetsAt` counts as over.
+    public func isActive(at date: Date) -> Bool {
+        guard let resetsAt else { return true }
+        return date < resetsAt
+    }
 }
 
 public struct AgentSessionInfo: Codable, Hashable, Sendable {
@@ -306,6 +342,7 @@ extension AgentEvent {
         case .unrecognized: "unrecognized"
         case .truncated: "truncated"
         case .streamDropped: "streamDropped"
+        case .limitReached: "limitReached"
         }
     }
 }
@@ -354,6 +391,7 @@ extension AgentEvent: Codable {
         case "processExited": .processExited(try container.decode(ProcessExit.self, forKey: .value))
         case "truncated": .truncated(try container.decode(TruncatedEvent.self, forKey: .value))
         case "streamDropped": .streamDropped(try container.decode(StreamDrop.self, forKey: .value))
+        case "limitReached": .limitReached(try container.decode(AgentLimit.self, forKey: .value))
         case "unrecognized": .unrecognized(try container.decode(JSONValue.self, forKey: .value))
         default: throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown agent event \(type)")
         }
@@ -377,6 +415,7 @@ extension AgentEvent: Codable {
         case .unrecognized(let value): try container.encode(value, forKey: .value)
         case .truncated(let value): try container.encode(value, forKey: .value)
         case .streamDropped(let value): try container.encode(value, forKey: .value)
+        case .limitReached(let value): try container.encode(value, forKey: .value)
         }
     }
 }

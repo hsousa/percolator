@@ -41,6 +41,39 @@ import PercolatorProtocol
         #expect(model.sections[0].rows[0].badge == .unread)
     }
 
+    @Test func anActiveLimitBadgesAnIdleSessionBelowLiveStatusesAndAboveUnread() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let active = AgentLimit(kind: .session, resetsAt: now.addingTimeInterval(60))
+        #expect(SidebarModel.badge(for: .idle, unread: true, limit: active, now: now) == .limited)
+        #expect(SidebarModel.badge(for: .idle, limit: active, now: now) == .limited)
+        #expect(SidebarModel.badge(for: .running, unread: true, limit: active, now: now) == .running)
+        #expect(SidebarModel.badge(for: .waiting, limit: active, now: now) == .waiting)
+        #expect(SidebarModel.badge(for: .stopped, limit: active, now: now) == .stopped)
+        #expect(SidebarModel.badge(for: .missing, limit: active, now: now) == .missing)
+        #expect(SidebarModel.badge(for: .archived, limit: active, now: now) == SidebarModel.Badge.none)
+    }
+
+    @Test func aPastResetLimitShowsTheNormalBadgeAndAnUnknownResetIsActive() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let past = AgentLimit(kind: .weekly, resetsAt: now.addingTimeInterval(-1))
+        #expect(SidebarModel.badge(for: .idle, unread: true, limit: past, now: now) == .unread)
+        #expect(SidebarModel.badge(for: .idle, limit: past, now: now) == SidebarModel.Badge.none)
+        #expect(SidebarModel.badge(for: .idle, limit: AgentLimit(kind: .other), now: now) == .limited)
+    }
+
+    @Test func aSessionRowIsLimitedWhenAnyOfItsAgentsHasAnActiveLimit() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        var session = Fixtures.session("l", in: Self.alpha)
+        var limited = session.agents[0]
+        limited.id = AgentID(host: limited.id.host, local: "second")
+        limited.limit = AgentLimit(kind: .session, resetsAt: now.addingTimeInterval(60))
+        session.agents.append(limited)
+        let model = SidebarModel(projects: [Self.alpha], sessions: [session], now: now)
+        #expect(model.sections[0].rows[0].badge == .limited)
+        let later = SidebarModel(projects: [Self.alpha], sessions: [session], now: now.addingTimeInterval(61))
+        #expect(later.sections[0].rows[0].badge == SidebarModel.Badge.none)
+    }
+
     @Test func archivedSessionsAreHiddenUnlessTheProjectAsksForThem() {
         let live = Fixtures.session("live", in: Self.alpha)
         let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)

@@ -175,6 +175,52 @@ import PercolatorProtocol
         #expect(conversation.toolResults["toolu_01HH3xAmd55WXe7B56iWZuiV"]?.isError == true)
     }
 
+    @Test func aRejectedRateLimitEventIsALimit() {
+        var adapter = ClaudeAdapter()
+        let outputs = adapter.decode(Data(FakeLine.rateLimit(status: "rejected", type: "five_hour", resetsAt: 1_792_191_600).utf8))
+        #expect(outputs == [.event(.limitReached(AgentLimit(
+            kind: .session, resetsAt: Date(timeIntervalSince1970: 1_792_191_600), overageAvailable: false
+        )))])
+    }
+
+    @Test(arguments: [
+        FakeLine.rateLimit(status: "allowed", type: "five_hour", resetsAt: 1_792_191_600),
+        #"{"type":"rate_limit_event"}"#,
+        #"{"type":"rate_limit_event","rate_limit_info":"rejected"}"#,
+        #"{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour"}}"#,
+    ])
+    func anAllowedOrMalformedRateLimitEventIsIgnored(_ line: String) {
+        var adapter = ClaudeAdapter()
+        #expect(adapter.decode(Data(line.utf8)).isEmpty)
+    }
+
+    @Test func a429ResultIsALimitThenTheTurnEnd() throws {
+        var adapter = ClaudeAdapter()
+        let outputs = adapter.decode(Data(FakeLine.limitResult(text: "", status: 429).utf8))
+        try #require(outputs.count == 2)
+        #expect(outputs[0] == .event(.limitReached(AgentLimit(kind: .other))))
+        guard case let .event(.turnCompleted(result)) = outputs[1] else { Issue.record("no turn end: \(outputs)"); return }
+        #expect(result.isError)
+        #expect(result.text == "")
+    }
+
+    @Test func aLimitTextResultIsALimitWithItsReset() {
+        var adapter = ClaudeAdapter()
+        let outputs = adapter.decode(Data(FakeLine.limitResult(text: "Usage limit reached, resets 1792191600", status: nil).utf8))
+        #expect(outputs.first == .event(.limitReached(AgentLimit(kind: .other, resetsAt: Date(timeIntervalSince1970: 1_792_191_600)))))
+        #expect(outputs.count == 2)
+    }
+
+    @Test func ordinaryAndSuccessfulResultsAreOnlyTheTurnEnd() {
+        var adapter = ClaudeAdapter()
+        #expect(adapter.decode(Data(FakeLine.errorResult("Tool failed").utf8)).count == 1)
+        #expect(adapter.decode(Data(FakeLine.limitResult(text: "boom", status: 500).utf8)).count == 1)
+        // A successful turn that talks about limits isn't one.
+        #expect(adapter.decode(Data(FakeLine.result("You've hit your limit").utf8)).count == 1)
+        let hostile = String(repeating: "usage limit \u{202E}\u{0000}", count: 200)
+        #expect(adapter.decode(Data(FakeLine.limitResult(text: hostile, status: nil).utf8)).count == 1)
+    }
+
     @Test func transcriptSkipsSidechainAndMetaLines() {
         var adapter = ClaudeAdapter(mode: .transcript)
         #expect(adapter.decode(Data(#"{"type":"user","isSidechain":true,"message":{"role":"user","content":"sub"}}"#.utf8)).isEmpty)

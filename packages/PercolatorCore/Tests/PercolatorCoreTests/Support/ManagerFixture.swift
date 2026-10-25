@@ -26,6 +26,7 @@ struct ManagerFixture {
     static func make(
         recordTurns: Bool = false,
         agentNow: (@Sendable () -> Date)? = nil,
+        agentClock: any Clock<Duration> = ContinuousClock(),
         environment: (@Sendable () async -> [String: String])? = nil,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         flushInterval: Duration = TerminalSupervisor.flushInterval,
@@ -53,6 +54,7 @@ struct ManagerFixture {
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: environment ?? { ["PATH": "/usr/bin:/bin", "HOME": home] },
             now: agentNow ?? { now },
+            clock: agentClock,
             conversationIdleTimeout: conversationIdleTimeout,
             transcriptPollInterval: transcriptPollInterval,
             hub: ConversationHub(cut: conversationCut, pageCut: pageCut),

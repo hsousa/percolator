@@ -16,6 +16,8 @@ actor AgentSupervisor {
     private let configs: ProjectConfigs
     private let environment: EnvironmentProvider
     private let now: @Sendable () -> Date
+    /// What usage limit timers sleep on (`now` says when a limit resets, this how long that is).
+    private let clock: any Clock<Duration>
     private let registry: ProcessGroupRegistry
     /// Where per-project turn logs live; nil records no turn results.
     private let paths: PercolatorPaths?
@@ -28,12 +30,15 @@ actor AgentSupervisor {
     /// call that suspended meanwhile installs nothing.
     private var mirrorRequests: [AgentID: UUID] = [:]
     private var shuttingDown = false
+    /// Per agent: the timer that clears its stored usage limit once the limit resets, with the token that identifies it.
+    private var limitTimers: [AgentID: (token: UUID, task: Task<Void, Never>)] = [:]
     /// Test seam: runs before a runner's update is recorded (a runner's `startTurn` waits for `.turnStarted` to be).
     private var beforeRecord: (@Sendable (AgentRunnerUpdate) async -> Void)?
 
     init(
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider,
-        now: @escaping @Sendable () -> Date = { Date() }, registry: ProcessGroupRegistry = .shared,
+        now: @escaping @Sendable () -> Date = { Date() }, clock: any Clock<Duration> = ContinuousClock(),
+        registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
         hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil
     ) {
@@ -47,6 +52,7 @@ actor AgentSupervisor {
         self.configs = configs
         self.environment = environment
         self.now = now
+        self.clock = clock
     }
 
     /// Sends `text` to `agentID`, launching Claude if needed. Returns once the prompt is written.
@@ -196,6 +202,9 @@ actor AgentSupervisor {
     /// next start's reconcile marks them interrupted, exactly as after a crash.
     func shutdown() async {
         shuttingDown = true
+        // Limits stay stored: the next start clears the ones that reset meanwhile (`restoreLimits`).
+        for timer in limitTimers.values { timer.task.cancel() }
+        limitTimers.removeAll()
         let all = Array(runners.values)
         let mirrors = Array(tails.values)
         tails.removeAll()
@@ -259,6 +268,7 @@ actor AgentSupervisor {
     /// `AgentSession` resubscribes after `streamDropped`.
     func forget(_ agentIDs: [AgentID]) async {
         for id in agentIDs {
+            limitTimers.removeValue(forKey: id)?.task.cancel()
             mirrorRequests[id] = nil
             await tails.removeValue(forKey: id)?.stop()
             await runners[id]?.stop()
@@ -379,6 +389,10 @@ actor AgentSupervisor {
             await flagNeedsReauth(pinnedBy: sessionID)
             return
         }
+        if case let .limitReached(limit) = update {
+            await recordLimit(limit, agent: agentID, session: sessionID)
+            return
+        }
         let timestamp = now()
         do {
             try await store.updateSession(sessionID) { session in
@@ -387,6 +401,7 @@ actor AgentSupervisor {
                 case .turnStarted:
                     session.agents[index].turn = .running
                     session.agents[index].lastExit = nil
+                    session.agents[index].limit = nil
                     session.status = Self.status(of: session.agents)
                     session.lastActivityAt = timestamp
                     session.unread = false
@@ -415,12 +430,132 @@ actor AgentSupervisor {
                     guard session.agents[index].turn != nil else { return }
                     session.agents[index].turn = nil
                     session.status = Self.status(of: session.agents)
-                case .authFailed:
+                case .authFailed, .limitReached:
                     break
                 }
             }
+            // A new turn means the limit is gone (Claude would report it again), and so is its timer.
+            if update == .turnStarted { limitTimers.removeValue(forKey: agentID)?.task.cancel() }
         } catch {
             Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: Usage limits
+
+    /// Keeps the limit on the agent (naming the session's pinned account; nil for the default account) and arms its
+    /// reset timer. A limit never changes the session's status or `lastExit`: it is a wait, not a failure. An archived
+    /// session gets none.
+    private func recordLimit(_ limit: AgentLimit, agent agentID: AgentID, session sessionID: SessionID) async {
+        let timestamp = now()
+        let stored: Session
+        do {
+            stored = try await store.updateSession(sessionID) { session in
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                let pin = session.accountID == Account.defaultID ? nil : session.accountID
+                session.agents[index].limit = Self.merged(limit, over: session.agents[index].limit, at: timestamp, accountID: pin)
+            }
+        } catch {
+            Self.logger.error("Couldn't record a usage limit for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        guard stored.status != .archived else { return }
+        armLimitTimer(agent: agentID, session: sessionID, limit: stored.agents.first { $0.id == agentID }?.limit)
+    }
+
+    /// What `new` leaves stored over `stored`. One that has already reset clears only a limit of its own kind: an active
+    /// stored limit of another kind stays. One without a reset (a 429 result after the rate limit event that said when)
+    /// keeps an active stored limit's reset and kind unless it names another kind.
+    static func merged(_ new: AgentLimit, over stored: AgentLimit?, at date: Date, accountID: AccountID?) -> AgentLimit? {
+        var limit = new
+        limit.accountID = accountID
+        if new.resetsAt != nil {
+            if new.isActive(at: date) { return limit }
+            guard let stored, stored.isActive(at: date), stored.kind != new.kind else { return nil }
+            return stored
+        }
+        guard let stored, stored.isActive(at: date), new.kind == .other || new.kind == stored.kind else { return limit }
+        limit.kind = stored.kind
+        limit.resetsAt = stored.resetsAt
+        limit.overageAvailable = new.overageAvailable ?? stored.overageAvailable
+        return limit
+    }
+
+    /// How long a limit Claude gave no reset time for stays stored (unless the next turn or a restart clears it first).
+    static let noResetLifetime: Duration = .seconds(5 * 60 * 60)
+    /// How soon a reset timer whose store update failed tries again.
+    static let expiryRetryDelay: Duration = .seconds(30)
+
+    /// Replaces the agent's reset timer with one for `limit` (none when it is nil): at its `resetsAt`, or
+    /// `noResetLifetime` from now for one without (no `resetsAt` is invented for the wire). `fixed` overrides the delay.
+    private func armLimitTimer(agent agentID: AgentID, session sessionID: SessionID, limit: AgentLimit?, after fixed: Duration? = nil) {
+        limitTimers.removeValue(forKey: agentID)?.task.cancel()
+        guard !shuttingDown, let limit else { return }
+        let delay: Duration = fixed ?? limit.resetsAt.map { .seconds(max(0, $0.timeIntervalSince(now()))) } ?? Self.noResetLifetime
+        let token = UUID()
+        let clock = clock
+        let task = Task { [weak self] in
+            if delay > .zero {
+                do { try await clock.sleep(for: delay) } catch { return }
+            }
+            await self?.limitTimerFired(token, limit: limit, agent: agentID, session: sessionID)
+        }
+        limitTimers[agentID] = (token, task)
+    }
+
+    private func limitTimerFired(_ token: UUID, limit: AgentLimit, agent agentID: AgentID, session sessionID: SessionID) async {
+        guard limitTimers[agentID]?.token == token else { return }
+        limitTimers[agentID] = nil
+        // A failed update tries again shortly, unless a newer timer was armed meanwhile.
+        let cleared = await expireLimit(limit, agent: agentID, session: sessionID)
+        if !cleared, limitTimers[agentID] == nil {
+            armLimitTimer(agent: agentID, session: sessionID, limit: limit, after: Self.expiryRetryDelay)
+        }
+    }
+
+    /// Clears the agent's stored limit if it is still `limit` (a newer one stays) and its session isn't archived. False
+    /// only when the store update failed for a session that exists (the caller may try again).
+    @discardableResult
+    func expireLimit(_ limit: AgentLimit, agent agentID: AgentID, session sessionID: SessionID) async -> Bool {
+        guard !shuttingDown else { return true }
+        do {
+            try await store.updateSession(sessionID) { session in
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
+                      session.agents[index].limit == limit else { return }
+                session.agents[index].limit = nil
+            }
+            return true
+        } catch StateError.unknownSession {
+            return true
+        } catch {
+            Self.logger.error("Couldn't clear a usage limit for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// Cancels the reset timers of these agents of `sessionID` whose stored limit is gone (`SessionManager.setSessionAccount`
+    /// cleared it with the pin); a limit stored meanwhile keeps its timer.
+    func dropLimitTimers(of agentIDs: [AgentID], in sessionID: SessionID) async {
+        let session = await store.session(sessionID)
+        for id in agentIDs where session?.agents.first(where: { $0.id == id })?.limit == nil {
+            limitTimers.removeValue(forKey: id)?.task.cancel()
+        }
+    }
+
+    /// At startup: clears stored limits that reset while the daemon was down, and those without a reset time (their age
+    /// is unknown), and arms timers for the rest. Archived sessions are left as they are: nothing runs there, and nothing
+    /// may change them.
+    func restoreLimits() async {
+        let timestamp = now()
+        for session in await store.snapshot.sessions where session.status != .archived {
+            for agent in session.agents {
+                guard let limit = agent.limit else { continue }
+                if limit.resetsAt != nil, limit.isActive(at: timestamp) {
+                    armLimitTimer(agent: agent.id, session: session.id, limit: limit)
+                } else {
+                    await expireLimit(limit, agent: agent.id, session: session.id)
+                }
+            }
         }
     }
 
@@ -556,4 +691,9 @@ extension AgentSupervisor: ConversationSubscribing {}
 
 extension AgentSupervisor {
     func setBeforeRecordForTesting(_ hook: (@Sendable (AgentRunnerUpdate) async -> Void)?) { beforeRecord = hook }
+    func recordForTesting(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
+        await record(update, agent: agentID, session: sessionID)
+    }
+    /// Usage limit timers armed (for tests).
+    var limitTimerCount: Int { limitTimers.count }
 }

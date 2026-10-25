@@ -32,7 +32,7 @@ struct TodoStrip: View {
                 Text("\(done) of \(items.count) tasks done", bundle: .module).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     .accessibilityIdentifier("todo-strip")
             }
-            .padding(.horizontal, Spacing.xxl)
+            .padding(.horizontal, AgentSurfaceRules.blockInset)
         }
     }
 

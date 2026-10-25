@@ -2,7 +2,10 @@ import PercolatorProtocol
 import SwiftUI
 
 enum TurnFooterText {
-    static func text(for result: TurnResult) -> String {
+    /// `limit` is set only for the turn that hit the usage limit still in force (`TranscriptBuilder`): a wait, said
+    /// plainly instead of Claude's raw error text.
+    static func text(for result: TurnResult, limit: AgentLimit? = nil) -> String {
+        if limit != nil { return String(localized: "Limit reached", bundle: #bundle) }
         if result.isError {
             // Claude reports a user interrupt as an execution error.
             return result.subtype == "error_during_execution"
@@ -20,17 +23,26 @@ enum TurnFooterText {
 /// The quiet line that ends a turn.
 struct TurnFooter: View {
     let result: TurnResult
+    var limit: AgentLimit?
 
     var body: some View {
         HStack(spacing: Spacing.s) {
-            if result.isError {
+            if limit != nil {
+                // A wait, not a failure: the status language's clock in the waiting tone.
+                Image(systemName: "clock.fill").foregroundStyle(.statusWaiting).accessibilityHidden(true)
+            } else if result.isError {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
             }
-            Text(verbatim: TurnFooterText.text(for: result))
-                .monospacedDigit().foregroundStyle(result.isError ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+            Text(verbatim: TurnFooterText.text(for: result, limit: limit))
+                .monospacedDigit().foregroundStyle(style)
         }
         .font(.caption)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var style: AnyShapeStyle {
+        if limit != nil { return AnyShapeStyle(.secondary) }
+        return result.isError ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary)
     }
 }
 

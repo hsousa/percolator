@@ -22,6 +22,10 @@ public struct StatusPresentation: Equatable, Sendable {
             symbol = "exclamationmark.circle.fill"
             tone = .waiting
             label = LocalizedStringResource("Waiting for you", bundle: #bundle)
+        case .limited:
+            symbol = "clock.fill"
+            tone = .waiting
+            label = LocalizedStringResource("Limit reached", bundle: #bundle)
         case .stopped:
             symbol = "exclamationmark.triangle.fill"
             tone = .error

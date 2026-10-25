@@ -12,15 +12,29 @@ public struct AgentSurfaceView: View {
     let onFocusGained: (() -> Void)?
     let draft: String
     let onDraftChange: (String) -> Void
+    let limitAccountName: String?
+    let accountChoices: [AccountPickerEntry]
+    let onSwitchAccount: ((AccountID?) -> Void)?
+    let onOpenURL: (URL) -> Void
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
 
+    /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
+    /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
+    /// (`LimitBannerModel.switchChoices`; empty hides Switch account, as does a nil `onSwitchAccount`), and
+    /// `onOpenURL` opens Get more usage's page (the app decides whether it really opens).
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
-        draft: String = "", onDraftChange: @escaping (String) -> Void = { _ in }
+        draft: String = "", onDraftChange: @escaping (String) -> Void = { _ in },
+        limitAccountName: String? = nil, accountChoices: [AccountPickerEntry] = [],
+        onSwitchAccount: ((AccountID?) -> Void)? = nil, onOpenURL: @escaping (URL) -> Void = { _ in }
     ) {
+        self.limitAccountName = limitAccountName
+        self.accountChoices = accountChoices
+        self.onSwitchAccount = onSwitchAccount
+        self.onOpenURL = onOpenURL
         self.draft = draft
         self.onDraftChange = onDraftChange
         self.session = session
@@ -60,7 +74,13 @@ public struct AgentSurfaceView: View {
                 ) { decision in
                     Task { await session.respond(to: request.id, decision: decision) }
                 }
-                .padding(.horizontal, Spacing.xxl)
+                .padding(.horizontal, AgentSurfaceRules.blockInset)
+            }
+            if let limit = LimitBannerModel.bannerLimit(for: activity) {
+                LimitBanner(
+                    limit: limit, accountName: limitAccountName, accountChoices: accountChoices,
+                    onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL
+                )
             }
             Composer(
                 session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal,
@@ -105,6 +125,10 @@ public struct AgentSurfaceView: View {
 }
 
 enum AgentSurfaceRules {
+    /// The horizontal inset of the blocks between the transcript and the composer (todo strip, pending requests, limit
+    /// banner), so their content lines up.
+    static let blockInset = Spacing.xxl
+
     /// A live agent that has never said or been told anything: invite the first prompt instead of a blank transcript.
     static func showsEmptyState(phase: AgentSession.Phase, hasItems: Bool, isTurnActive: Bool, mode: AgentMode) -> Bool {
         phase == .live && !hasItems && !isTurnActive && mode != .terminal

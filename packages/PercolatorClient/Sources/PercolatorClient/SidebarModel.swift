@@ -4,7 +4,7 @@ import PercolatorProtocol
 /// What the sidebar shows, derived from the store: projects with their sessions, ordered and badged. Pure, so the
 /// ordering, filtering and badge rules are tested without a UI. The host level is omitted while there is one host.
 public struct SidebarModel: Equatable, Sendable {
-    public enum Badge: Equatable, Sendable { case none, running, waiting, stopped, missing, unread }
+    public enum Badge: Equatable, Sendable { case none, running, waiting, limited, stopped, missing, unread }
     public enum Kind: Equatable, Sendable { case root, worktree }
 
     public struct Row: Identifiable, Equatable, Sendable {
@@ -44,14 +44,14 @@ public struct SidebarModel: Equatable, Sendable {
     public let quickSwitch: [QuickSwitchItem]
     public var quickSwitchOrder: [SessionID] { quickSwitch.map(\.id) }
 
-    public init(projects: [Project], sessions: [Session], filter: String = "", showArchived: Set<ProjectID> = []) {
+    public init(projects: [Project], sessions: [Session], filter: String = "", showArchived: Set<ProjectID> = [], now: Date = Date()) {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         var sections: [ProjectSection] = []
         for project in projects {
             let all = sessions.filter { $0.projectID == project.id }
             let live = all.filter { $0.status != .archived }
             let shown = showArchived.contains(project.id) ? all : live
-            var rows = shown.map { Row(session: $0, shared: Self.isShared($0, among: live)) }
+            var rows = shown.map { Row(session: $0, shared: Self.isShared($0, among: live), now: now) }
             if !query.isEmpty {
                 let projectMatches = project.name.localizedStandardContains(query)
                 rows = rows.filter { projectMatches || $0.name.localizedStandardContains(query) }
@@ -67,13 +67,14 @@ public struct SidebarModel: Equatable, Sendable {
         quickSwitch = sections.flatMap(\.rows).filter { !$0.isArchived }.prefix(9).map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }
 
-    public static func badge(for status: SessionStatus, unread: Bool = false) -> Badge {
+    /// An idle session whose limit is in force at `now` is `.limited` (a wait, shown above unread); every other status wins over it.
+    public static func badge(for status: SessionStatus, unread: Bool = false, limit: AgentLimit? = nil, now: Date = Date()) -> Badge {
         switch status {
         case .running, .creating: .running
         case .waiting: .waiting
         case .stopped: .stopped
         case .missing: .missing
-        case .idle: unread ? .unread : .none
+        case .idle: limit?.isActive(at: now) == true ? .limited : unread ? .unread : .none
         case .archived: .none
         }
     }
@@ -99,10 +100,10 @@ public struct SidebarModel: Equatable, Sendable {
 }
 
 extension SidebarModel.Row {
-    fileprivate init(session: Session, shared: Bool) {
+    fileprivate init(session: Session, shared: Bool, now: Date) {
         id = session.id
         name = session.name
-        badge = SidebarModel.badge(for: session.status, unread: session.unread)
+        badge = SidebarModel.badge(for: session.status, unread: session.unread, limit: session.activeLimit(at: now), now: now)
         isArchived = session.status == .archived
         sharedWorkspace = shared
         lastActivityAt = session.lastActivityAt

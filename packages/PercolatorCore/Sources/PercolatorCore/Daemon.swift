@@ -257,6 +257,8 @@ public final class Daemon: Sendable {
         startConversationSweep()
         do {
             try await manager.reconcile()
+            // Usage limits that reset while the daemon was down go; the rest get their reset timers again.
+            await agents.restoreLimits()
             // Hand-offs: mirrors first (a relaunched TUI may write at once), then the TUIs, then whatever didn't come back ends.
             await manager.prepareHandoffs()
             await terminals.restoreAll()

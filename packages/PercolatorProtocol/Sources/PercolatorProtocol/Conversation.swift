@@ -94,6 +94,9 @@ public struct Conversation: Codable, Hashable, Sendable {
         case .streamDropped:
             // A stream notice, not conversation content.
             break
+        case .limitReached:
+            // State lives on `Agent.limit`; the transcript keeps the turn's result.
+            break
         }
     }
 

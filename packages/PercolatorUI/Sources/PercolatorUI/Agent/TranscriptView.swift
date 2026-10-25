@@ -129,7 +129,7 @@ struct TranscriptRowView: View {
         case .thinking(_, let text, let streaming): ThinkingLine(text: text, isStreaming: streaming)
         case .tool(let tool):
             if tool.name == "Task" || tool.name == "Agent" { SubagentBlock(tool: tool) } else { ToolLine(tool: tool) }
-        case .turn(_, let result): TurnFooter(result: result)
+        case .turn(_, let result, let limit): TurnFooter(result: result, limit: limit)
         case .exit(_, let exit): ExitRow(exit: exit, retry: retry)
         case .agentExit(let exit): ExitRow(exit: exit, retry: retry)
         case .notice(_, let value):

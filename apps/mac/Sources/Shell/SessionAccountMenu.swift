@@ -37,13 +37,17 @@ struct SessionAccountMenu: View {
         let sessionID = session.id
         return Binding(
             get: { AccountPickerModel.tag(for: session.accountID) },
-            set: { id in
-                Task {
-                    do { try await store.setSessionAccount(sessionID, accountID: id) } catch {
-                        scene.errorMessage = UserMessage.text(for: error)
-                    }
-                }
-            }
+            set: { [scene] id in Self.setAccount(id, for: sessionID, store: store, scene: scene) }
         )
+    }
+
+    /// Pins the session to `id` (nil = Default); a refusal (`accountLocked`, say) shows in the window's alert. Also
+    /// the limit banner's Switch account.
+    static func setAccount(_ id: AccountID?, for sessionID: SessionID, store: DaemonStore, scene: SceneModel) {
+        Task {
+            do { try await store.setSessionAccount(sessionID, accountID: id) } catch {
+                scene.errorMessage = UserMessage.text(for: error)
+            }
+        }
     }
 }

@@ -6,7 +6,11 @@ public enum TranscriptBuilder {
     /// `activity` comes from the daemon: only a running turn streams, and an abnormal end the transcript doesn't show
     /// (launch failure, daemon restart) gets an exit row with Retry.
     /// Item rows are keyed by absolute index (`Conversation.baseIndex` + offset), so prepending an older page keeps every row's id.
-    public static func rows(from conversation: Conversation, activity: AgentActivity = AgentActivity()) -> [TranscriptRow] {
+    /// An idle agent's usage limit still in force at `now` labels the latest turn's error result (the turn that hit it;
+    /// the daemon clears the limit when the next turn starts), never an older one.
+    public static func rows(
+        from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now
+    ) -> [TranscriptRow] {
         var toolIDs = Set<String>()
         for case let .assistant(message) in conversation.items {
             for case let .toolUse(use) in message.blocks { toolIDs.insert(use.id) }
@@ -23,7 +27,11 @@ public enum TranscriptBuilder {
         let last = conversation.lastRecognizedItem
         var streamingOffset: Int?
         if activity.isTurnActive, let last, case .assistant = last.item { streamingOffset = last.offset }
-        let context = Context(results: conversation.toolResults, children: children, streamingOffset: streamingOffset, base: conversation.baseIndex)
+        let limitTurn = Self.limitTurn(in: top, activity: activity, now: now)
+        let context = Context(
+            results: conversation.toolResults, children: children, streamingOffset: streamingOffset, base: conversation.baseIndex,
+            limitTurn: limitTurn
+        )
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
         if !activity.isTurnActive, let exit = activity.lastExit {
@@ -38,6 +46,22 @@ public enum TranscriptBuilder {
         let children: [String: [(offset: Int, item: ConversationItem)]]
         let streamingOffset: Int?
         let base: Int
+        let limitTurn: (offset: Int, limit: AgentLimit)?
+    }
+
+    /// The turn result the usage limit labels: the latest turn's own error result (after the latest top-level prompt),
+    /// so a successful turn (overage) or a previous turn's ordinary error keeps its footer. It relies on the daemon
+    /// clearing an expired limit (and `isActive(at:)` for one not cleared yet); nothing here ages it.
+    private static func limitTurn(
+        in top: [(offset: Int, item: ConversationItem)], activity: AgentActivity, now: Date
+    ) -> (offset: Int, limit: AgentLimit)? {
+        guard !activity.isTurnActive, let limit = activity.limit, limit.isActive(at: now) else { return nil }
+        let lastPrompt = top.last { if case .user(let message) = $0.item { message.parentToolUseID == nil } else { false } }?.offset
+        guard let last = top.last(where: { if case .turnResult = $0.item { true } else { false } }),
+              case .turnResult(let result) = last.item, result.isError,
+              lastPrompt.map({ last.offset > $0 }) ?? true
+        else { return nil }
+        return (last.offset, limit)
     }
 
     private static func parentToolUseID(of item: ConversationItem) -> String? {
@@ -72,7 +96,9 @@ public enum TranscriptBuilder {
                     case .other(let name): rows.append(.notice(id: id, .string(String(localized: "Unsupported content: \(name)", bundle: #bundle))))
                     }
                 }
-            case .turnResult(let result): rows.append(.turn(id: "item-\(context.base + offset)", result))
+            case .turnResult(let result):
+                let limit = context.limitTurn.flatMap { $0.offset == offset ? $0.limit : nil }
+                rows.append(.turn(id: "item-\(context.base + offset)", result, limit: limit))
             case .processExit(let exit): rows.append(.exit(id: "item-\(context.base + offset)", exit))
             case .unrecognized(let value): rows.append(.notice(id: "item-\(context.base + offset)", value))
             }

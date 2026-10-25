@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 
 /// A session on one host. Session ids are qualified by the daemon's `HostID`, which isn't unique across Macs, so
 /// anything that names a session across hosts (a window's viewing report, a notification click) carries the host too.
@@ -42,6 +43,22 @@ struct NotificationContent: Equatable, Sendable {
         [NotificationClick.hostKey: host.rawValue, NotificationClick.sessionKey: sessionID.description]
     }
 
+    /// "Weekly limit reached. Resets at Wed 3:00 PM.": the reset time as the banner gives it (the weekday when it
+    /// isn't today), two sentences localised separately.
+    static func limitBody(
+        kind: AgentLimit.Kind?, resetsAt: Date?, now: Date = .now,
+        locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        let reached = switch kind {
+        case .session: String(localized: "Session limit reached.")
+        case .weekly: String(localized: "Weekly limit reached.")
+        case .other, nil: String(localized: "Usage limit reached.")
+        }
+        guard let resetsAt else { return reached }
+        let time = LimitBannerModel.absolute(resetsAt, now: now, locale: locale, timeZone: timeZone)
+        return reached + " " + String(localized: "Resets at \(time).")
+    }
+
     static func make(from notification: SessionNotification, host: HostRef, hostName: String?) -> NotificationContent {
         var title = notification.projectName.isEmpty
             ? notification.sessionName : "\(notification.projectName) · \(notification.sessionName)"
@@ -51,6 +68,8 @@ struct NotificationContent: Equatable, Sendable {
         case .waiting: body = String(localized: "Waiting for you.")
         case .finished: body = String(localized: "Finished.")
         case .stopped: body = notification.detail ?? String(localized: "Stopped.")
+        case .limitReached: body = limitBody(kind: notification.limitKind, resetsAt: notification.resetsAt)
+        case .limitReset: body = String(localized: "Limit reset. You can continue.")
         }
         return NotificationContent(
             host: host, hostName: hostName, sessionID: notification.sessionID, title: title, body: body
@@ -165,6 +184,8 @@ final class NotificationController {
     private let viewing: @MainActor () -> Set<SessionID>
     private let markSeen: @MainActor (SessionID) async -> Void
     private var previous: [SessionID: Session]?
+    /// When `previous` was taken (this Mac's clock), so a limit reset is only news if that limit was in force then.
+    private var previousAt: Date?
     private var task: Task<Void, Never>?
 
     init(
@@ -225,8 +246,11 @@ final class NotificationController {
     /// Applies one new snapshot of the sessions: posts what is news, then reads what is being looked at.
     func sync(_ current: [SessionID: Session]) async {
         let shown = viewing()
-        let news = NotificationPolicy.notifications(from: previous, to: current, projects: projects(), viewing: shown)
+        let now = Date()
+        let news = NotificationPolicy.notifications(
+            from: previous, at: previousAt, to: current, projects: projects(), viewing: shown, now: now)
         previous = current
+        previousAt = now
         let name = news.isEmpty ? nil : hostName()
         for notification in news {
             await center.post(NotificationContent.make(from: notification, host: host, hostName: name))

@@ -131,13 +131,14 @@ enum HostFixtures {
         Project(id: ProjectID(host: HostID(rawValue: host), local: "p"), name: "demo-\(host)", path: "/tmp/\(host)", isGitRepository: true)
     }
 
-    static func session(_ name: String, host: String, status: SessionStatus = .idle, unread: Bool = false) -> Session {
+    static func session(_ name: String, host: String, status: SessionStatus = .idle, unread: Bool = false, limit: AgentLimit? = nil) -> Session {
         let hostID = HostID(rawValue: host)
         var session = Session(
             id: SessionID(host: hostID, local: "s-\(name)"), projectID: project(host: host).id, name: name, workspace: .root, status: status,
             agents: [Agent(id: AgentID(host: hostID, local: "a-\(name)"), claudeSessionID: nil, previousClaudeSessionIDs: [])],
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
+        session.agents[0].limit = limit
         session.unread = unread
         return session
     }

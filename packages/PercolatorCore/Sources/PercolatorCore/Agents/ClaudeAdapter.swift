@@ -33,8 +33,8 @@ struct ClaudeAdapter {
         "task_started", "task_progress", "task_updated", "task_notification",
     ]
 
-    /// Top-level types that carry nothing a conversation renders.
-    static let ignoredTypes: Set<String> = ["control_response", "rate_limit_event", "keep_alive"]
+    /// Top-level types that carry nothing a conversation renders (`rate_limit_event` has its own branch in `decode`).
+    static let ignoredTypes: Set<String> = ["control_response", "keep_alive"]
 
     private let mode: Mode
     /// Messages whose final-block counts are kept. Claude sends a message's final blocks before moving far on, so only
@@ -143,13 +143,18 @@ struct ClaudeAdapter {
         case "user":
             return user(json, parent: parent).map { .event($0) }
         case "result":
-            return [.event(.turnCompleted(TurnResult(
+            let result = TurnResult(
                 isError: json["is_error"]?.boolValue ?? false,
                 subtype: json["subtype"]?.stringValue ?? "unknown",
                 text: json["result"]?.stringValue,
                 durationMs: json["duration_ms"]?.intValue,
                 costUSD: json["total_cost_usd"]?.doubleValue
-            )))]
+            )
+            // A turn refused by a usage limit: the limit first, so it is recorded before the turn ends.
+            if result.isError, let limit = LimitDetector.limit(fromResultText: result.text, apiErrorStatus: json["api_error_status"]?.intValue) {
+                return [.event(.limitReached(limit)), .event(.turnCompleted(result))]
+            }
+            return [.event(.turnCompleted(result))]
         case "control_request":
             // Without an id there is nothing to answer, so surface it as unrecognized instead of a request nobody can resolve.
             guard json["request_id"]?.stringValue != nil else { return [.event(.unrecognized(Self.capped(json)))] }
@@ -158,6 +163,10 @@ struct ClaudeAdapter {
             guard let id = json["request_id"]?.stringValue else { return [] }
             return [.controlCancelled(requestID: id)]
         default:
+            // Claude reports its rate limit windows as it goes; only one that refuses (not "allowed") means anything.
+            if type == "rate_limit_event" {
+                return LimitDetector.limit(fromInfo: json["rate_limit_info"] ?? .null).map { [.event(.limitReached($0))] } ?? []
+            }
             return Self.ignoredTypes.contains(type) ? [] : [.event(.unrecognized(Self.capped(json)))]
         }
     }

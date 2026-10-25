@@ -24,4 +24,9 @@ import Testing
     func aSessionThatIsNotLiveShowsNoEmptyState(phase: AgentSession.Phase) {
         #expect(!AgentSurfaceRules.showsEmptyState(phase: phase, hasItems: false, isTurnActive: false, mode: .rendered))
     }
+
+    @Test func theLimitBannerLinesUpWithThePendingRequestsAndTodoStrip() {
+        #expect(LimitBanner.horizontalPadding == AgentSurfaceRules.blockInset)
+        #expect(AgentSurfaceRules.blockInset == Spacing.xxl)
+    }
 }

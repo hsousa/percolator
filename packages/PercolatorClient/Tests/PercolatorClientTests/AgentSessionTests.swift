@@ -190,6 +190,12 @@ import Testing
         #expect(AgentActivity(agent: Self.agent, in: session(.idle)) == AgentActivity(isTurnActive: false, lastExit: exit))
         #expect(AgentActivity(agent: Self.agent, in: session(.stopped)).lastExit == exit)
         #expect(AgentActivity(agent: AgentID(host: HostID(rawValue: "t"), local: "other"), in: session(.running)) == AgentActivity())
+        #expect(AgentActivity(agent: Self.agent, in: session(.idle)).limit == nil)
+        var limited = session(.idle)
+        let limit = AgentLimit(kind: .weekly, resetsAt: Date(timeIntervalSince1970: 5))
+        limited.agents[0].limit = limit
+        #expect(AgentActivity(agent: Self.agent, in: limited).limit == limit)
+        #expect(AgentActivity(agent: Self.agent, in: limited).isTurnActive == false)
         #expect(AgentActivity(agent: Self.agent, in: nil) == AgentActivity())
     }
 

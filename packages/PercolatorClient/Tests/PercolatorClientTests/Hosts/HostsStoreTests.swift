@@ -254,6 +254,23 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aLimitedIdleSessionIsNotCountedAsUnread() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let active = AgentLimit(kind: .session, resetsAt: Date().addingTimeInterval(3_600))
+        let past = AgentLimit(kind: .session, resetsAt: Date().addingTimeInterval(-60))
+        harness.local.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "local", sessions: [
+            HostFixtures.session("l", host: "local", unread: true, limit: active),
+            HostFixtures.session("p", host: "local", unread: true, limit: past),
+        ])))
+        let hosts = harness.makeStore()
+        hosts.startAll()
+        await waitUntil { isConnected(hosts.local.store) }
+        #expect(hosts.local.activity == HostActivity(waiting: 0, unread: 1))
+        await hosts.stopAll()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func activityCountsWaitingAndUnreadOnConnectedHostsOtherThanTheGivenOne() async throws {
         let harness = Harness()
         defer { harness.cleanUp() }

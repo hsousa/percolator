@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Synchronization
 import Testing
 @testable import Percolator_Dev
@@ -130,6 +131,38 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     static func notification(_ kind: SessionNotification.Kind) -> SessionNotification {
         SessionNotification(sessionID: id, kind: kind, sessionName: "main", projectName: "demo", detail: nil)
+    }
+
+    @Test func aLimitNotificationNamesTheKindAndTheResetTime() {
+        let reset = Date(timeIntervalSince1970: 1_000_000)
+        let time = LimitBannerModel.absolute(reset, now: .now, locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent)
+        func body(_ kind: AgentLimit.Kind?, _ resetsAt: Date?) -> String {
+            let note = SessionNotification(
+                sessionID: Self.id, kind: .limitReached, sessionName: "main", projectName: "demo", detail: nil,
+                resetsAt: resetsAt, limitKind: kind)
+            return NotificationContent.make(from: note, host: .local, hostName: nil).body
+        }
+        #expect(body(.session, reset) == "Session limit reached. Resets at \(time).")
+        #expect(body(.weekly, reset) == "Weekly limit reached. Resets at \(time).")
+        #expect(body(.session, nil) == "Session limit reached.")
+        #expect(body(.weekly, nil) == "Weekly limit reached.")
+        // The banner's wording for a limit of no known kind.
+        #expect(body(.other, nil) == "Usage limit reached.")
+        #expect(body(nil, nil) == "Usage limit reached.")
+        let resetNote = NotificationContent.make(from: Self.notification(.limitReset), host: .local, hostName: nil)
+        #expect(resetNote.body == "Limit reset. You can continue.")
+    }
+
+    @Test func aResetOnAnotherDayNamesTheWeekday() {
+        // Sunday 2026-10-25 12:50 UTC.
+        let now = Date(timeIntervalSince1970: 1_792_932_600)
+        func body(_ resetsAt: Date) -> String {
+            NotificationContent.limitBody(
+                kind: .weekly, resetsAt: resetsAt, now: now, locale: Locale(identifier: "en_US"), timeZone: TimeZone(identifier: "UTC")!
+            ).replacing("\u{202F}", with: " ")
+        }
+        #expect(body(now.addingTimeInterval(2 * 3600 + 10 * 60)) == "Weekly limit reached. Resets at 3:00 PM.")
+        #expect(body(now.addingTimeInterval(3 * 86400 + 2 * 3600 + 10 * 60)) == "Weekly limit reached. Resets at Wed 3:00 PM.")
     }
 
     @Test func aRemoteHostsNotificationNamesTheHostAndThisMacsDoesNot() {

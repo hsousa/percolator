@@ -6,7 +6,8 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     case text(id: String, text: String, isStreaming: Bool)
     case thinking(id: String, text: String, isStreaming: Bool)
     case tool(ToolRow)
-    case turn(id: String, TurnResult)
+    /// A turn's end; `limit` is set on the last turn while the agent waits on the usage limit it hit.
+    case turn(id: String, TurnResult, limit: AgentLimit?)
     case exit(id: String, ProcessExit)
     /// The daemon's record of an abnormal end (`Agent.lastExit`), shown after the transcript when it has no exit row.
     case agentExit(AgentExit)
@@ -16,7 +17,7 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     public var id: String {
         switch self {
         case .prompt(let message): message.id
-        case .text(let id, _, _), .thinking(let id, _, _), .turn(let id, _), .exit(let id, _), .notice(let id, _): id
+        case .text(let id, _, _), .thinking(let id, _, _), .turn(let id, _, _), .exit(let id, _), .notice(let id, _): id
         case .tool(let tool): tool.id
         case .agentExit: "agent-exit"
         }

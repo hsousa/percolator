@@ -178,11 +178,18 @@ public actor SessionManager {
         guard !current.agents.contains(where: { $0.claudeSessionID != nil }) else {
             throw ProtocolError(code: .accountLocked, message: "\(current.name) already has a conversation; its account can't change.")
         }
+        let updated: Session
         do {
-            return try await store.updateSession(current.id) { $0.accountID = account }
+            // A limit is the old account's: the new pin starts with none (and no reset timer, below).
+            updated = try await store.updateSession(current.id) { session in
+                session.accountID = account
+                for index in session.agents.indices { session.agents[index].limit = nil }
+            }
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the session's account: \(error.localizedDescription)")
         }
+        await agents.dropLimitTimers(of: updated.agents.map(\.id), in: updated.id)
+        return updated
     }
 
     // MARK: Sessions

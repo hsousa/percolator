@@ -1,3 +1,4 @@
+import Foundation
 import PercolatorProtocol
 
 /// What the daemon says an agent is doing, from `Session.status` and `Agent.lastExit` as `DaemonStore` mirrors them.
@@ -12,10 +13,16 @@ public struct AgentActivity: Equatable, Sendable {
     /// Where the conversation runs: rendered here, or handed off to a terminal (this view then follows it read-only).
     public var mode: AgentMode
 
-    public init(isTurnActive: Bool = false, lastExit: AgentExit? = nil, mode: AgentMode = .rendered) {
+    /// The usage limit the agent's account has reached, if any. A wait, not a failure: the turn is not active. It may be
+    /// past its reset until the daemon's timer clears it; `AgentLimit.isActive(at:)` tells. Anything derived
+    /// from it (badges, notifications) is computed when built or synced, so it can lag the reset until the next snapshot.
+    public var limit: AgentLimit?
+
+    public init(isTurnActive: Bool = false, lastExit: AgentExit? = nil, mode: AgentMode = .rendered, limit: AgentLimit? = nil) {
         self.isTurnActive = isTurnActive
         self.lastExit = lastExit
         self.mode = mode
+        self.limit = limit
     }
 
     /// The activity of `agent` in `session` (one agent per session in v1, so the session's status is the agent's).
@@ -24,7 +31,15 @@ public struct AgentActivity: Equatable, Sendable {
             self.init()
             return
         }
-        self.init(isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit, mode: agent.mode)
+        self.init(isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit, mode: agent.mode, limit: agent.limit)
+    }
+}
+
+extension Session {
+    /// The first of this session's agents' limits that is still in force at `date`, if any. A stored limit may be past
+    /// its reset until the daemon clears it, so this filters; badges built from it are as of `date` (build time).
+    public func activeLimit(at date: Date) -> AgentLimit? {
+        agents.lazy.compactMap(\.limit).first { $0.isActive(at: date) }
     }
 }
 

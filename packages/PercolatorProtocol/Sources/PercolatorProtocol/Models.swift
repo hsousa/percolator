@@ -140,17 +140,23 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var mode: AgentMode
     /// Set while a turn is in flight (running, or waiting on the person); the session's status follows its agents'.
     public var turn: AgentTurnState?
+    /// The usage limit this agent's account last hit; nil when none. Added in 23.
+    public var limit: AgentLimit?
 
-    public init(id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered, turn: AgentTurnState? = nil) {
+    public init(
+        id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered,
+        turn: AgentTurnState? = nil, limit: AgentLimit? = nil
+    ) {
         self.id = id
         self.claudeSessionID = claudeSessionID
         self.previousClaudeSessionIDs = previousClaudeSessionIDs
         self.lastExit = lastExit
         self.mode = mode
         self.turn = turn
+        self.limit = limit
     }
 
-    private enum CodingKeys: String, CodingKey { case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode, turn }
+    private enum CodingKeys: String, CodingKey { case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode, turn, limit }
 
     /// Tolerant: state files and peers that predate `mode` decode it as `.rendered`, and ones that predate `turn` as between turns.
     public init(from decoder: any Decoder) throws {
@@ -162,6 +168,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         mode = try container.decodeIfPresent(AgentMode.self, forKey: .mode) ?? .rendered
         // A state a newer peer added reads as between turns rather than failing the whole snapshot.
         turn = (try? container.decodeIfPresent(AgentTurnState.self, forKey: .turn)) ?? nil
+        limit = (try? container.decodeIfPresent(AgentLimit.self, forKey: .limit)) ?? nil
     }
 }
 

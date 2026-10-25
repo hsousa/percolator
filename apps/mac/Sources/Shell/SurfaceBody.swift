@@ -52,6 +52,7 @@ private struct AgentTab: View {
     let session: Session
     let scene: SceneModel
     let host: HostScope
+    @Environment(AppModel.self) private var app
     @State private var lease: SessionLease<AgentSession>?
     /// Decided once, when the tab appears: a later focus change must not re-trigger the restore.
     @State private var wantsFocus: Bool?
@@ -66,7 +67,20 @@ private struct AgentTab: View {
                     wantsFocus: wantsFocus ?? false,
                     onFocusGained: { [scene, session] in scene.setFocus(.agent(agentID), in: session) },
                     draft: scene.state.draft(for: agentID),
-                    onDraftChange: { [scene] in scene.setDraft($0, for: agentID) }
+                    onDraftChange: { [scene] in scene.setDraft($0, for: agentID) },
+                    limitAccountName: LimitBannerModel.accountName(for: activity.limit, in: host.store.accounts),
+                    // Switching is offered only while the daemon would allow it (no agent has a Claude conversation).
+                    accountChoices: LimitBannerModel.switchChoices(
+                        accounts: host.store.accounts, current: session.accountID,
+                        isLocked: AccountDisplay.isLocked(session)),
+                    onSwitchAccount: { [scene, store = host.store, sessionID = session.id] id in
+                        SessionAccountMenu.setAccount(id, for: sessionID, store: store, scene: scene)
+                    },
+                    onOpenURL: { [isUITesting = app.options.isUITesting] url in
+                        // Under UI tests the page belongs to the test: never open a real browser.
+                        guard AccountLoginFlow.opensInBrowser(url, isUITesting: isUITesting) else { return }
+                        NSWorkspace.shared.open(url)
+                    }
                 )
                 .id(agentID)
             }

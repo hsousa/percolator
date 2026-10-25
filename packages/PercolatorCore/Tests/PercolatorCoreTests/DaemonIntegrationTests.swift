@@ -106,6 +106,41 @@ import PercolatorClient
         #expect(welcome.snapshot.projects.map(\.name) == ["notes"])
     }
 
+    /// `start` restores usage limits (#138): one that reset while the daemon was down is gone at the next start.
+    @Test(.timeLimit(.minutes(1)))
+    func startClearsALimitThatResetWhileTheDaemonWasDown() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let folder = temp.url.appending(path: "notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+
+        let first = try await Daemon(paths: paths, version: "test")
+        try await first.start()
+        let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: folder.path))),
+              case let .session(session) = try await client.request(
+                .sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+            Issue.record("setup failed"); await client.close(); await first.stop(); return
+        }
+        await client.close()
+        await first.stop()
+
+        let state = StateStore(paths: paths, hub: EventHub())
+        _ = try await state.load()
+        let passed = AgentLimit(kind: .session, resetsAt: Date(timeIntervalSince1970: 1_000_000))
+        try await state.updateSession(session.id) { $0.agents[0].limit = passed }
+        #expect(await state.session(session.id)?.agents[0].limit == passed)
+
+        let second = try await Daemon(paths: paths, version: "test")
+        try await second.start()
+        defer { await second.stop() }
+        let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await again.close() } }
+        let restored = try #require(welcome.snapshot.sessions.first { $0.id == session.id })
+        #expect(restored.agents[0].limit == nil)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func secondDaemonIsRejectedBeforeTouchingStateAndFirstKeepsServing() async throws {
         let temp = try TempDir()

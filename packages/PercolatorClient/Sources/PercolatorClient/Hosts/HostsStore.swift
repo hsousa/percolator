@@ -168,8 +168,10 @@ public final class HostConnection {
     public var activity: HostActivity {
         guard case .connected = store.connection else { return HostActivity() }
         var result = HostActivity()
+        let now = Date()
         for session in store.sessions where session.status != .archived {
-            switch SidebarModel.badge(for: session.status, unread: session.unread) {
+            // The same badge the sidebar shows: a limited idle session is a wait, not unread.
+            switch SidebarModel.badge(for: session.status, unread: session.unread, limit: session.activeLimit(at: now), now: now) {
             case .waiting: result.waiting += 1
             case .unread: result.unread += 1
             default: break

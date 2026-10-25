@@ -17,6 +17,8 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case exited(AgentExit?)
     /// A turn failed, or the process died, because Claude's login is no longer valid (`AuthFailureDetector`).
     case authFailed
+    /// Claude reported a usage limit for the agent's account (`LimitDetector`).
+    case limitReached(AgentLimit)
 }
 
 /// Updates (and barriers) waiting for the pump, in order. Bounded by coalescing instead of by dropping: an update identical
@@ -364,6 +366,8 @@ actor AgentRunner {
             switch event {
             case .sessionStarted(let info) where ClaudeLaunch.isValidSessionID(info.claudeSessionID):
                 enqueue(.sessionIdentified(info.claudeSessionID))
+            case .limitReached(let limit):
+                enqueue(.limitReached(limit))
             case .turnCompleted(let result):
                 record(result)
                 if result.isError, let text = result.text, AuthFailureDetector.isAuthFailure(text) { enqueue(.authFailed) }

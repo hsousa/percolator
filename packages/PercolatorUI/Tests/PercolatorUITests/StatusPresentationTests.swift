@@ -27,4 +27,11 @@ import PercolatorClient
         #expect(unread.symbol == "circle.fill")
         #expect(unread.tone == .tint)
     }
+
+    @Test func limitedIsAClockInTheWarningTone() throws {
+        let limited = try #require(StatusPresentation(.limited))
+        #expect(limited.symbol == "clock.fill")
+        #expect(limited.tone == .waiting)
+        #expect(String(localized: limited.label) == "Limit reached")
+    }
 }

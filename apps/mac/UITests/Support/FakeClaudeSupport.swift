@@ -94,6 +94,47 @@ extension PercolatorUITestCase {
         try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
+    /// A fake `claude` that records every launch's arguments, one line each, in `<home>/launches.log` and answers its prompt
+    /// with `First turn.` when started with `--session-id` and with `Resumed turn.` when started with `--resume`.
+    /// `claude.binaryPath` is global-only, so it goes in `config.json`.
+    func installResumeFakeClaude() throws {
+        for (name, text) in [("first", "First turn."), ("resumed", "Resumed turn.")] {
+            try """
+            {"type":"system","subtype":"init","cwd":"/work/project","session_id":"@ID@","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
+            {"type":"assistant","message":{"id":"msg_\(name)","role":"assistant","content":[{"type":"text","text":"\(text)"}]},"parent_tool_use_id":null}
+            {"type":"result","subtype":"success","is_error":false,"result":"\(text)","duration_ms":1,"total_cost_usd":0}
+
+            """.write(to: daemon.home.appending(path: "\(name)-turn.jsonl"), atomically: true, encoding: .utf8)
+        }
+        let script = daemon.home.appending(path: "fake-claude-resume")
+        try """
+        #!/bin/zsh -f
+        print -r -- "$*" >> \(daemon.home.appending(path: "launches.log").path)
+        IFS= read -r input || exit 0
+        args=("$@")
+        for i in {1..$#args}; do
+          if [[ $args[i] == --session-id || $args[i] == --resume ]]; then id=$args[i+1]; fi
+        done
+        turn=\(daemon.home.appending(path: "first-turn.jsonl").path)
+        if [[ " $* " == *" --resume "* ]]; then turn=\(daemon.home.appending(path: "resumed-turn.jsonl").path); fi
+        # Like the real CLI: the conversation is recorded in <config dir>/projects/<working directory, non-alphanumerics as ->/<id>.jsonl.
+        cwd=${PWD:A}
+        folder=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/${cwd//[^A-Za-z0-9]/-}
+        mkdir -p $folder
+        sed "s/@ID@/$id/" $turn | tee -a $folder/$id.jsonl
+        while IFS= read -r input; do :; done
+
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+    }
+
+    /// The arguments of each launch of the resume fake `claude`, oldest first.
+    func resumeFakeClaudeLaunches() -> [String] {
+        ((try? String(contentsOf: daemon.home.appending(path: "launches.log"), encoding: .utf8)) ?? "")
+            .split(separator: "\n").map(String.init)
+    }
+
     /// A fake `claude` whose first turn writes a todo list and a long answer ending in `THE-END-MARKER`, so the transcript
     /// overflows its pane and the todo strip sits under it.
     func installTodoFakeClaude() throws {

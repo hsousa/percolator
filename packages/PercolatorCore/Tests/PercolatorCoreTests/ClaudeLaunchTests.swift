@@ -20,7 +20,7 @@ import Testing
         )
         #expect(launch.executable.path == "/bin/claude")
         #expect(launch.arguments == ClaudeLaunch.baseArguments + ["--session-id", "00000000-0000-4000-8000-000000000001"])
-        #expect(launch.environment == ["PATH": "/bin"])
+        #expect(launch.environment == ["PATH": "/bin", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"])
         #expect(launch.currentDirectory.path == "/code/app")
     }
 
@@ -58,7 +58,20 @@ import Testing
             projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
             baseEnvironment: ["A": "shell", "PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"]
         )
-        #expect(launch.environment == ["A": "config", "B": "agent", "PATH": "/bin"])
+        #expect(launch.environment == ["A": "config", "B": "agent", "PATH": "/bin", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"])
+    }
+
+    @Test func taskToolsAreOnByDefaultAndEveryLayerCanTurnThemOff() throws {
+        let key = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
+        func resolved(_ json: String) throws -> ResolvedConfig {
+            ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data(json.utf8)))
+        }
+        let empty = try resolved("{}")
+        #expect(ClaudeLaunch.environment(base: [:], config: empty)[key] == "1")
+        #expect(ClaudeLaunch.environment(base: [key: "0"], config: empty)[key] == "0")
+        #expect(ClaudeLaunch.environment(base: [:], config: empty, accountOverlay: [key: "0"])[key] == "0")
+        #expect(ClaudeLaunch.environment(base: [:], config: try resolved(#"{"env": {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"}}"#))[key] == "0")
+        #expect(ClaudeLaunch.environment(base: [:], config: try resolved(#"{"agent": {"env": {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"}}}"#))[key] == "0")
     }
 
     @Test func binaryComesFromConfigElseThePath() throws {

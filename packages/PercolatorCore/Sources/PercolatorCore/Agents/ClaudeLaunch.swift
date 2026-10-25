@@ -66,10 +66,15 @@ enum ClaudeLaunch {
         "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// The agent's environment: the shell's, minus nesting markers, with the account overlay, config `env` then `agent.env`
+    /// Set unless something above them says otherwise. Headless `claude -p` only offers TaskCreate/TaskUpdate/TaskList
+    /// (what the task strip reads) with `CLAUDE_CODE_ENABLE_TODO_TOOLS` on; the interactive CLI always has them.
+    static let defaultVariables = ["CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"]
+
+    /// The agent's environment: the defaults, then the shell's, minus nesting markers, with the account overlay, config `env` then `agent.env`
     /// on top (so config can still override what the account sets).
     static func environment(base: [String: String], config: ResolvedConfig, accountOverlay: [String: String] = [:]) -> [String: String] {
-        var environment = base.filter { !strippedVariables.contains($0.key) }
+        var environment = defaultVariables
+        environment.merge(base.filter { !strippedVariables.contains($0.key) }) { _, new in new }
         environment.merge(accountOverlay) { _, new in new }
         environment.merge(config.env) { _, new in new }
         environment.merge(config.agentEnv) { _, new in new }

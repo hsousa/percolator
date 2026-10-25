@@ -13,15 +13,21 @@ struct InspectorHost: ViewModifier {
     let scene: SceneModel
     let host: HostScope
     @State private var shown = false
-    /// Measured widths: the content beside the inspector and the inspector itself; their sum is the window's.
+    /// Measured widths: the content beside the inspector and the inspector itself.
     @State private var contentWidth: CGFloat = 0
     @State private var panelWidth: CGFloat = 0
-
-    private var windowWidth: CGFloat { contentWidth + (shown ? panelWidth : 0) }
+    /// The width the inspector's fraction is of: the content's while the inspector is hidden (it spans the whole
+    /// area), else seeded once from content + panel. It must not follow the panel while it shows: the ideal width
+    /// is computed from it, so a live total makes the ideal chase the panel's own width and the layout never
+    /// settles (the app hung when the inspector opened, #185).
+    @State private var totalWidth: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                contentWidth = $0
+                if !shown { totalWidth = $0 }
+            }
             .inspector(isPresented: $shown) {
                 VStack(spacing: 0) {
                     EditorTabStrip(
@@ -43,7 +49,7 @@ struct InspectorHost: ViewModifier {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
                 .inspectorColumnWidth(
                     min: InspectorWidth.minimum,
-                    ideal: InspectorWidth.ideal(fraction: sideFraction, total: windowWidth),
+                    ideal: InspectorWidth.ideal(fraction: sideFraction, total: totalWidth),
                     max: InspectorWidth.maximum
                 )
             }
@@ -59,11 +65,14 @@ struct InspectorHost: ViewModifier {
             .task(id: panelWidth) {
                 guard shown else { return }
                 try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled, shown,
-                      let fraction = InspectorWidth.resizedFraction(
-                          measured: panelWidth, daemonFraction: sideFraction, total: windowWidth
-                      )
-                else { return }
+                guard !Task.isCancelled, shown else { return }
+                if totalWidth <= 0 { // shown from the start: no hidden measurement; the panel has settled by now
+                    totalWidth = contentWidth + panelWidth
+                    return
+                }
+                guard let fraction = InspectorWidth.resizedFraction(
+                    measured: panelWidth, daemonFraction: sideFraction, total: totalWidth
+                ) else { return }
                 let actions = WorkspaceActions(store: host.store, scene: scene)
                 _ = await actions.setFraction(.side, fraction, in: session)
             }

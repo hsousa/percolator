@@ -121,6 +121,18 @@ final class InvitationUITests: PercolatorUITestCase {
         XCTAssertFalse(element("host-button").exists, "one host: no host button")
     }
 
+    /// Hands `url` to the running app the way Launch Services does for a link the person clicks. Not XCUI's
+    /// `app.open(_:)`: it launches a second instance of the app (XCUI then talks to that one, an empty window that is
+    /// never active, while the URL goes to the first), which failed these tests in the VM lane (#185).
+    private func openLink(_ url: URL) async throws {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.butitworks.percolator.debug")
+        let bundleURL = try XCTUnwrap(running.first?.bundleURL, "the app isn't running")
+        XCTAssertEqual(running.count, 1, "one instance of the app")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        try await NSWorkspace.shared.open([url], withApplicationAt: bundleURL, configuration: configuration)
+    }
+
     // MARK: Tests
 
     func testValidLinkPreviewsThenPairsWithoutACode() async throws {
@@ -203,7 +215,7 @@ final class InvitationUITests: PercolatorUITestCase {
         let invitation = try await remote.createInvitation()
         launchShowingThisMac()
         let url = try XCTUnwrap(URL(string: invitation.link))
-        app.open(url)
+        try await openLink(url)
 
         let field = element("add-host-link")
         XCTAssertTrue(field.waitForExistence(timeout: 15), "opening the link didn't show Add Host")
@@ -223,7 +235,7 @@ final class InvitationUITests: PercolatorUITestCase {
 
     func testOpenedMalformedLinkShowsWhy() async throws {
         launchShowingThisMac()
-        app.open(try XCTUnwrap(URL(string: "percolator-dev://pair?v=9")))
+        try await openLink(try XCTUnwrap(URL(string: "percolator-dev://pair?v=9")))
         let error = element("add-host-link-error")
         XCTAssertTrue(error.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["add-host-connect"].isEnabled)

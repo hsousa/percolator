@@ -29,6 +29,8 @@ struct PercolatorApp: App {
                 }
         }
         .defaultSize(width: 1100, height: 720)
+        // An opened link is the delegate's (`AppDelegate`); without this SwiftUI opens another main window for it.
+        .handlesExternalEvents(matching: [])
         .commands { SessionCommands(app: model) }
 
         Settings {

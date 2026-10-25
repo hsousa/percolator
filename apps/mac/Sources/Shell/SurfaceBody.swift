@@ -26,6 +26,8 @@ struct SurfaceBody: View {
             DiffTab(session: session, scene: scene, host: host).id(session.id)
         case .terminal(let id)?:
             terminal(id)
+        case .tasks(let id)?:
+            TasksTab(agentID: id, scene: scene, host: host).id(id)
         case .unknown(let kind, _, _)?:
             ContentUnavailableView(
                 "Unsupported Tab", systemImage: "questionmark.square.dashed",
@@ -80,6 +82,13 @@ private struct AgentTab: View {
                         // Under UI tests the page belongs to the test: never open a real browser.
                         guard AccountLoginFlow.opensInBrowser(url, isUITesting: isUITesting) else { return }
                         NSWorkspace.shared.open(url)
+                    },
+                    onOpenTasks: { [scene, store = host.store, sessionID = session.id] key in
+                        // The session as it is when clicked, not as it was when this body ran.
+                        Task {
+                            guard let current = store.session(sessionID) else { return }
+                            await WorkspaceActions(store: store, scene: scene).openTasks(agent: agentID, selecting: key, in: current)
+                        }
                     }
                 )
                 .id(agentID)

@@ -14,6 +14,83 @@ import Testing
         createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
     )
 
+    @Test func aWindowKeepsOneTasksModelPerAgent() {
+        let model = SceneModel()
+        let first = AgentID(host: Self.host, local: "a1"), second = AgentID(host: Self.host, local: "a2")
+        #expect(model.tasksModel(for: first) === model.tasksModel(for: first))
+        #expect(model.tasksModel(for: first) !== model.tasksModel(for: second))
+    }
+
+    @Test func tasksModelsAreNotSharedBetweenWindows() {
+        let agent = AgentID(host: Self.host, local: "a1")
+        #expect(SceneModel().tasksModel(for: agent) !== SceneModel().tasksModel(for: agent))
+    }
+
+    @Test func openingTasksFocusesAnOpenTabWithoutAskingTheDaemon() async {
+        let agent = AgentID(host: Self.host, local: "a1")
+        var session = Self.session
+        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.layout = SessionLayout(main: [.agent(agent), .tasks(agent)])
+        let model = SceneModel()
+        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
+        await actions.openTasks(agent: agent, selecting: "t1#r", in: session)
+        #expect(model.state.selection(in: session).main == .tasks(agent))
+        #expect(model.tasksModel(for: agent).selectedKey == "t1#r")
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func openingTasksAgainWithoutAKeyKeepsTheSelectedTask() async {
+        let agent = AgentID(host: Self.host, local: "a1")
+        var session = Self.session
+        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.layout = SessionLayout(main: [.agent(agent), .tasks(agent)])
+        let model = SceneModel()
+        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
+        await actions.openTasks(agent: agent, selecting: "t1#r", in: session)
+        await actions.openTasks(agent: agent, in: session)
+        #expect(model.tasksModel(for: agent).selectedKey == "t1#r")
+    }
+
+    @Test func openingTasksThatAreNotOpenAsksTheDaemonToOpenTheTab() async {
+        let agent = AgentID(host: Self.host, local: "a1")
+        var session = Self.session
+        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        let model = SceneModel()
+        // The store never connects, so the layout request fails: the error shows that it was sent (`TasksOpening` pins
+        // that it is an `openTab(.tasks, in: .main)`; the store cannot record requests).
+        #expect(TasksOpening.ops(for: .tasks(agent), in: session.effectiveLayout) == [.openTab(.tasks(agent), in: .main, at: nil)])
+        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
+        await actions.openTasks(agent: agent, selecting: "t1#r", in: session)
+        #expect(model.errorMessage != nil)
+        // The refused request opened nothing, so nothing is selected.
+        #expect(model.tasksModel(for: agent).selectedKey == nil)
+        #expect(model.state.selection(in: session).main != .tasks(agent))
+    }
+
+    @Test func aCollapsedRegionHoldingTheTabIsRevealedBeforeAnythingIsSelected() async {
+        let agent = AgentID(host: Self.host, local: "a1")
+        var session = Self.session
+        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.layout = SessionLayout(main: [.agent(agent)], bottom: [.tasks(agent)], bottomCollapsed: true)
+        let model = SceneModel()
+        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
+        await actions.openTasks(agent: agent, selecting: "t1#r", in: session)
+        // The reveal was asked for (and refused here): no selection happens before the daemon accepted it.
+        #expect(model.errorMessage != nil)
+        #expect(model.tasksModel(for: agent).selectedKey == nil)
+    }
+
+    @Test func aTasksTabOfAnotherAgentDoesNotCountAsOpen() async {
+        let first = AgentID(host: Self.host, local: "a1"), second = AgentID(host: Self.host, local: "a2")
+        var session = Self.session
+        session.agents = [first, second].map { Agent(id: $0, claudeSessionID: nil, previousClaudeSessionIDs: []) }
+        session.layout = SessionLayout(main: [.agent(first), .agent(second), .tasks(first)])
+        let model = SceneModel()
+        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
+        await actions.openTasks(agent: second, in: session)
+        #expect(model.errorMessage != nil)
+    }
+
     @Test func quickSwitchChangesOnlyWhenTheItemsDo() {
         let model = SceneModel()
         let item = SidebarModel.QuickSwitchItem(id: Self.session.id, name: "main")

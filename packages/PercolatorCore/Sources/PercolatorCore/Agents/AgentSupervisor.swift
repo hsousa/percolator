@@ -21,6 +21,7 @@ actor AgentSupervisor {
     private let registry: ProcessGroupRegistry
     /// Where per-project turn logs live; nil records no turn results.
     private let paths: PercolatorPaths?
+    private var books: [AgentID: TaskBook] = [:]
     private let conversationIdleTimeout: Duration
     private let transcriptPollInterval: Duration
     private var runners: [AgentID: AgentRunner] = [:]
@@ -244,7 +245,7 @@ actor AgentSupervisor {
     }
 
     /// Drops the conversations nobody follows: no subscriber, no running process, unused for `conversationIdleTimeout`.
-    /// Their next subscribe or history call rebuilds them from the transcript. Returns the agents evicted.
+    /// Their next subscribe or history call rebuilds them from the transcript. A process-less agent's runner and task book go too. Returns the agents evicted.
     @discardableResult
     func evictIdleConversations() async -> [AgentID] {
         var evicted: [AgentID] = []
@@ -255,7 +256,13 @@ actor AgentSupervisor {
             // Mirroring may have started during the await above.
             if tails[agent] != nil { continue }
             // Re-checked under the hub lock: a subscribe or turn during the await above keeps the channel.
-            if hub.evict(agent, idleFor: conversationIdleTimeout) { evicted.append(agent) }
+            if hub.evict(agent, idleFor: conversationIdleTimeout) {
+                evicted.append(agent)
+                // No process, so the runner and its task book are idle too; both are rebuilt on next use (the book from `TaskLog`).
+                // Dropped together so a later runner never holds a different book than the supervisor. No suspension here.
+                runners[agent] = nil
+                books[agent] = nil
+            }
         }
         return evicted
     }
@@ -273,6 +280,7 @@ actor AgentSupervisor {
             await tails.removeValue(forKey: id)?.stop()
             await runners[id]?.stop()
             runners[id] = nil
+            books[id] = nil
             hub.remove(id)
         }
     }
@@ -354,6 +362,44 @@ actor AgentSupervisor {
         await runners[agentID]?.isProcessRunning ?? false
     }
 
+    // MARK: Background tasks
+
+    /// The task's own record: unknown agent or task is `notFound`.
+    private func taskEntry(_ agentID: AgentID, _ taskID: String) async throws -> TaskBook.Entry {
+        guard let session = await store.session(containingAgent: agentID) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
+        }
+        guard let entry = book(for: agentID, in: session).entry(taskID: taskID) else {
+            throw ProtocolError(code: .notFound, message: "No such task \(taskID)")
+        }
+        return entry
+    }
+
+    /// A command's output (`task.output`). A subagent has none: its output is its conversation.
+    func taskOutput(_ agentID: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput {
+        let entry = try await taskEntry(agentID, taskID)
+        guard entry.task.kind == .command else {
+            throw ProtocolError(code: .invalidRequest, message: "Task \(taskID) is a subagent: its output is its conversation")
+        }
+        return await Self.readOutput(path: entry.outputFile, taskID: entry.task.id, offset: offset, running: entry.task.isRunning)
+    }
+
+    @concurrent
+    private static func readOutput(path: String?, taskID: String, offset: Int?, running: Bool) async -> TaskOutput {
+        TaskOutputReader.read(path: path, taskID: taskID, offset: offset, running: running)
+    }
+
+    /// Asks Claude to stop the task (`task.stop`). A task that already finished is a no-op; the task becomes `stopped` only
+    /// when Claude reports it (`task_updated`).
+    func stopTask(_ agentID: AgentID, taskID: String) async throws {
+        let entry = try await taskEntry(agentID, taskID)
+        guard entry.task.isRunning else { return }
+        guard let runner = runners[agentID], await runner.isProcessRunning else {
+            throw ProtocolError(code: .invalidRequest, message: "The agent isn't running, so task \(taskID) can't be stopped")
+        }
+        try await runner.stopTask(entry.task.id)
+    }
+
     // MARK: Internals
 
     /// Finds the agent and makes sure the hub holds its conversation.
@@ -372,10 +418,22 @@ actor AgentSupervisor {
         paths.map { TurnLog(directory: $0.projectDirectory(session.projectID).appending(path: "turns", directoryHint: .isDirectory)) }
     }
 
+    private func taskLog(for session: Session) -> TaskLog? {
+        paths.map { TaskLog(directory: $0.projectDirectory(session.projectID).appending(path: "tasks", directoryHint: .isDirectory)) }
+    }
+
+    /// The agent's task book, loaded from its log on first use (tasks left running by a previous daemon become stopped).
+    func book(for agentID: AgentID, in session: Session) -> TaskBook {
+        if let book = books[agentID] { return book }
+        let book = TaskBook(agent: agentID, log: taskLog(for: session), now: now())
+        books[agentID] = book
+        return book
+    }
+
     private func runner(for agentID: AgentID, in session: Session) -> AgentRunner {
         if let runner = runners[agentID] { return runner }
         let sessionID = session.id
-        let runner = AgentRunner(agentID: agentID, hub: hub, now: now, registry: registry, turnLog: turnLog(for: session)) { [weak self] update in
+        let runner = AgentRunner(agentID: agentID, hub: hub, now: now, registry: registry, turnLog: turnLog(for: session), tasks: book(for: agentID, in: session)) { [weak self] update in
             await self?.record(update, agent: agentID, session: sessionID)
         }
         runners[agentID] = runner
@@ -591,9 +649,10 @@ actor AgentSupervisor {
             hub.touch(agent.id)
             return
         }
-        let conversation = await Self.rebuildConversation(
+        var conversation = await Self.rebuildConversation(
             agent: agent.id, claudeSessionID: agent.claudeSessionID, workspace: workspace, environment: environment, turnLog: turnLog(for: session)
         )
+        conversation.tasks = book(for: agent.id, in: session).tasks
         hub.seed(agent.id, with: conversation)
     }
 
@@ -690,6 +749,9 @@ actor AgentSupervisor {
 extension AgentSupervisor: ConversationSubscribing {}
 
 extension AgentSupervisor {
+    var bookCountForTesting: Int { books.count }
+    var runnerCountForTesting: Int { runners.count }
+    func taskBookForTesting(_ agentID: AgentID, in session: Session) -> TaskBook { book(for: agentID, in: session) }
     func setBeforeRecordForTesting(_ hook: (@Sendable (AgentRunnerUpdate) async -> Void)?) { beforeRecord = hook }
     func recordForTesting(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
         await record(update, agent: agentID, session: sessionID)

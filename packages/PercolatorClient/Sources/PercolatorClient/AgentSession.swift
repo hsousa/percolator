@@ -10,6 +10,8 @@ public protocol AgentConversationSource: Sendable {
     func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws
     func unsubscribe(agent: AgentID) async throws
     func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage
+    func stopTask(agent: AgentID, taskID: String) async throws
+    func taskOutput(agent: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput
 }
 
 extension DaemonClient: AgentConversationSource {
@@ -40,6 +42,11 @@ public final class AgentSession {
     public private(set) var failure: String?
     /// Requests with a `respond` in flight: the UI disables their buttons, and a second respond is dropped.
     public private(set) var respondingTo: Set<String> = []
+    /// Subagents and background commands, from the daemon's stream.
+    public var tasks: [AgentTask] { conversation.tasks }
+    /// Task keys whose stop was asked for and not yet reported: the UI disables their Stop button. A mark expires after
+    /// `stopTimeout`, so Stop comes back if Claude never reports the stop (it drops a refused `stop_task` silently).
+    public private(set) var stoppingTasks: Set<String> = []
     /// The daemon holds items older than the conversation's first one; `loadOlder()` fetches them.
     public private(set) var hasMore = false
     /// A `loadOlder()` is in flight.
@@ -49,6 +56,8 @@ public final class AgentSession {
     @ObservationIgnored private let flushInterval: Duration
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private let stopTimeout: Duration
+    @ObservationIgnored private var stopExpiries: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
     @ObservationIgnored private var working = Conversation()
@@ -59,8 +68,10 @@ public final class AgentSession {
         source: @escaping @MainActor () -> (any AgentConversationSource)?,
         flushInterval: Duration = .milliseconds(33),
         backoff: Backoff = .standard,
+        stopTimeout: Duration = .seconds(10),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
+        self.stopTimeout = stopTimeout
         agentID = agent
         provider = source
         self.flushInterval = flushInterval
@@ -83,6 +94,8 @@ public final class AgentSession {
         let running = task
         running?.cancel()
         flushTask?.cancel()
+        for expiry in stopExpiries.values { expiry.cancel() }
+        stopExpiries = [:]
         await running?.value
         task = nil
         flushTask = nil
@@ -109,6 +122,31 @@ public final class AgentSession {
         guard respondingTo.insert(requestID).inserted else { return false }
         defer { respondingTo.remove(requestID) }
         return await perform(ignoring: .notFound) { try await $0.respond(to: requestID, decision: decision, agent: self.agentID) }
+    }
+
+    /// Asks the daemon to stop the running task with this key. One request per task until Claude reports it (a second call is
+    /// dropped); `notFound` (it went away meanwhile) is not a failure.
+    @discardableResult
+    public func stopTask(_ key: String) async -> Bool {
+        guard let task = conversation.tasks.first(where: { $0.key == key }), task.isRunning, stoppingTasks.insert(key).inserted else { return false }
+        let accepted = await perform(ignoring: .notFound) { try await $0.stopTask(agent: self.agentID, taskID: task.id) }
+        if accepted { expireStopMark(key) } else { stoppingTasks.remove(key) }
+        return accepted
+    }
+
+    private func expireStopMark(_ key: String) {
+        stopExpiries[key]?.cancel()
+        stopExpiries[key] = Task { [sleep, stopTimeout] in
+            guard (try? await sleep(stopTimeout)) != nil, !Task.isCancelled else { return }
+            stoppingTasks.remove(key)
+            stopExpiries[key] = nil
+        }
+    }
+
+    /// A command's output (`TaskOutput`); throws without a connection.
+    public func taskOutput(_ taskID: String, offset: Int?) async throws -> TaskOutput {
+        guard let source = provider() else { throw ClientError.connectionClosed }
+        return try await source.taskOutput(agent: agentID, taskID: taskID, offset: offset)
     }
 
     /// Fetches the page just before the oldest item held and prepends it. Does nothing while a page is loading, when the
@@ -210,5 +248,6 @@ public final class AgentSession {
         flushTask?.cancel()
         flushTask = nil
         conversation = working
+        if !stoppingTasks.isEmpty { stoppingTasks = stoppingTasks.filter { key in working.tasks.contains { $0.key == key && $0.isRunning } } }
     }
 }

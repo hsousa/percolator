@@ -11,6 +11,10 @@ enum ClaudeOutput: Equatable, Sendable {
     case unsupportedControlRequest(id: String, subtype: String)
     /// Claude withdrew a pending permission request (e.g. after an interrupt).
     case controlCancelled(requestID: String)
+    /// A subagent or background command event; `TaskBook` merges it.
+    case task(TaskSignal)
+    /// The full list of live background tasks, to reconcile against.
+    case liveTasks([LiveTask])
 }
 
 /// Translates Claude Code's stream-json output (and its transcript JSONL) into `AgentEvent`s, and builds
@@ -23,14 +27,13 @@ struct ClaudeAdapter {
         case transcript
     }
 
-    /// System subtypes that carry nothing a conversation renders.
+    /// System subtypes that carry nothing a conversation renders (the `task_*` lines and `background_tasks_changed` are
+    /// parsed by `taskOutput`).
     static let ignoredSystemSubtypes: Set<String> = [
         "status", "thinking_tokens", "hook_started", "hook_progress", "hook_response", "commands_changed",
         "dev_intent", "ui_invalidate",
         // A slash command's output, which Claude Code shows locally; it isn't part of the conversation.
         "local_command",
-        // A background task's (subagent or command) lifecycle; shown once the tasks view exists (#136, #137).
-        "task_started", "task_progress", "task_updated", "task_notification",
     ]
 
     /// Top-level types that carry nothing a conversation renders (`rate_limit_event` has its own branch in `decode`).
@@ -135,13 +138,14 @@ struct ClaudeAdapter {
         case "system":
             let subtype = json["subtype"]?.stringValue ?? ""
             if subtype == "init" { return [.event(.sessionStarted(sessionInfo(json)))] }
+            if let output = Self.taskOutput(subtype: subtype, json) { return [output] }
             return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(Self.capped(json)))]
         case "stream_event":
             return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
         case "assistant":
             return assistant(json["message"] ?? .null, parent: parent).map { .event($0) }
         case "user":
-            return user(json, parent: parent).map { .event($0) }
+            return (mode == .stream ? Self.backgroundOutput(json) : []) + user(json, parent: parent).map { .event($0) }
         case "result":
             let result = TurnResult(
                 isError: json["is_error"]?.boolValue ?? false,
@@ -344,6 +348,48 @@ struct ClaudeAdapter {
         }
     }
 
+    /// The `task_* lines and the live-task list; nil for any other subtype.
+    private static func taskOutput(subtype: String, _ json: JSONValue) -> ClaudeOutput? {
+        let kind: TaskSignal.Kind
+        switch subtype {
+        case "task_started": kind = .started
+        case "task_progress": kind = .progress
+        case "task_updated": kind = .updated
+        case "task_notification": kind = .notification
+        case "background_tasks_changed":
+            return .liveTasks((json["tasks"]?.arrayValue ?? []).compactMap { entry in
+                entry["task_id"]?.stringValue.map { LiveTask(taskID: $0, runID: entry["run_id"]?.stringValue) }
+            })
+        default: return nil
+        }
+        guard let taskID = json["task_id"]?.stringValue, !taskID.isEmpty else { return .event(.unrecognized(capped(json))) }
+        let usage = json["usage"]
+        return .task(TaskSignal(
+            kind: kind, taskID: taskID, runID: json["run_id"]?.stringValue, toolUseID: json["tool_use_id"]?.stringValue,
+            title: json["description"]?.stringValue, taskType: json["task_type"]?.stringValue,
+            isBackgrounded: json["is_backgrounded"]?.boolValue, subagentType: json["subagent_type"]?.stringValue,
+            prompt: json["prompt"]?.stringValue,
+            status: json["patch"]?["status"]?.stringValue ?? json["status"]?.stringValue,
+            endedAt: json["patch"]?["end_time"]?.doubleValue.map { Date(timeIntervalSince1970: $0 / 1000) },
+            tokens: usage?["total_tokens"]?.intValue, toolUses: usage?["tool_uses"]?.intValue, durationMs: usage?["duration_ms"]?.intValue,
+            lastTool: json["last_tool_name"]?.stringValue, summary: json["summary"]?.stringValue,
+            outputFile: json["output_file"]?.stringValue
+        ))
+    }
+
+    /// A Bash call started in the background answers with where its output goes ("Output is being written to: <path>. You will
+    /// be notified…") and names its task in `tool_use_result.backgroundTaskId`; the command's `task_started` has no path.
+    private static func backgroundOutput(_ json: JSONValue) -> [ClaudeOutput] {
+        guard let taskID = json["tool_use_result"]?["backgroundTaskId"]?.stringValue else { return [] }
+        for block in json["message"]?["content"]?.arrayValue ?? [] where block["type"]?.stringValue == "tool_result" {
+            let text = Self.text(of: block["content"] ?? .null)
+            if let match = text.firstMatch(of: /Output is being written to: (\S+?)\.(?:\s|$)/) {
+                return [.task(TaskSignal(kind: .output, taskID: taskID, toolUseID: block["tool_use_id"]?.stringValue, outputFile: String(match.1)))]
+            }
+        }
+        return []
+    }
+
     /// Tool result content is a string or a list of blocks; only text is kept.
     static func text(of content: JSONValue) -> String {
         switch content {
@@ -418,6 +464,15 @@ struct ClaudeAdapter {
 
     static func controlError(requestID: String, message: String) -> Data {
         controlResponse(requestID: requestID, body: ["subtype": .string("error"), "error": .string(message)])
+    }
+
+    /// Claude's `stop_task` control request (recorded in `background-tasks-stop`): it answers a success `control_response` and
+    /// the task then reports `killed` in a `task_updated`. The one place that knows how a task is stopped.
+    static func stopTask(requestID: String, taskID: String) -> Data {
+        line(.object([
+            "type": .string("control_request"), "request_id": .string(requestID),
+            "request": .object(["subtype": .string("stop_task"), "task_id": .string(taskID)]),
+        ]))
     }
 
     static func interrupt(requestID: String) -> Data {

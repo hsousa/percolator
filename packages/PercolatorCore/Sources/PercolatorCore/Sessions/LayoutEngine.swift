@@ -32,7 +32,7 @@ enum LayoutEngine {
 
     private static func requireExists(_ surface: Surface, in session: Session) throws {
         switch surface {
-        case .agent(let id):
+        case .agent(let id), .tasks(let id):
             guard session.agents.contains(where: { $0.id == id }) else {
                 throw ProtocolError(code: .notFound, message: "No such agent \(id) in this session")
             }

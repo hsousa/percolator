@@ -55,6 +55,66 @@ extension PercolatorUITestCase {
         try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
+    /// A fake `claude` for the Tasks tab: the first prompt starts a subagent (finished) and a background command (running, with an
+    /// output file); a `stop_task` request on stdin kills the command. `claude.binaryPath` is global-only, so it goes in `config.json`.
+    func installTasksFakeClaude() throws {
+        let tasks = daemon.home.appending(path: "tasks", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tasks, withIntermediateDirectories: true)
+        let output = tasks.appending(path: "cmd1.output")
+        try "building...\nstep two done\n".write(to: output, atomically: true, encoding: .utf8)
+        let end = Int(Date().timeIntervalSince1970 * 1000)
+        let turn = daemon.home.appending(path: "tasks-turn.jsonl")
+        try #"""
+        {"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
+        {"type":"assistant","message":{"id":"msg_main","role":"assistant","content":[{"type":"tool_use","id":"toolu_sub","name":"Agent","input":{"description":"Review the diff","subagent_type":"code-reviewer"}}]},"parent_tool_use_id":null}
+        {"type":"system","subtype":"task_started","task_id":"sub1","run_id":"r-sub","tool_use_id":"toolu_sub","description":"Review the diff","is_backgrounded":false,"task_type":"local_agent","subagent_type":"code-reviewer","prompt":"Review the staged diff and report problems."}
+        {"type":"assistant","message":{"id":"msg_sub","role":"assistant","content":[{"type":"text","text":"Looking at the diff now."}]},"parent_tool_use_id":"toolu_sub"}
+        {"type":"system","subtype":"task_progress","task_id":"sub1","run_id":"r-sub","tool_use_id":"toolu_sub","usage":{"total_tokens":2100,"tool_uses":2,"duration_ms":900},"last_tool_name":"Read"}
+        {"type":"system","subtype":"task_updated","task_id":"sub1","run_id":"r-sub","patch":{"status":"completed","end_time":\#(end)}}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_sub","content":"No problems found.","is_error":false}]},"parent_tool_use_id":null}
+        {"type":"system","subtype":"task_started","task_id":"cmd1","run_id":"r-cmd","tool_use_id":"toolu_cmd","description":"Run the build","is_backgrounded":true,"task_type":"local_bash"}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_cmd","content":"Command running in background with ID: cmd1. Output is being written to: \#(output.path). You will be notified when it completes.","is_error":false}]},"parent_tool_use_id":null,"tool_use_result":{"backgroundTaskId":"cmd1"}}
+        {"type":"result","subtype":"success","is_error":false,"result":"Started the build.","duration_ms":1,"total_cost_usd":0}
+
+        """#.write(to: turn, atomically: true, encoding: .utf8)
+        let script = daemon.home.appending(path: "fake-claude-tasks")
+        try #"""
+        #!/bin/zsh -f
+        IFS= read -r input || exit 0
+        cat \#(turn.path)
+        while IFS= read -r line; do
+          if [[ $line == *'"stop_task"'* ]]; then
+            print -r -- '{"type":"system","subtype":"task_updated","task_id":"cmd1","run_id":"r-cmd","patch":{"status":"killed","end_time":'$(( $(date +%s) * 1000 ))'}}'
+            print -r -- '{"type":"system","subtype":"task_notification","task_id":"cmd1","run_id":"r-cmd","tool_use_id":"toolu_cmd","status":"stopped","summary":"Run the build"}'
+          fi
+        done
+
+        """#.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+    }
+
+    /// A fake `claude` whose first turn writes a todo list and a long answer ending in `THE-END-MARKER`, so the transcript
+    /// overflows its pane and the todo strip sits under it.
+    func installTodoFakeClaude() throws {
+        let filler = (1...40).map { "Paragraph \($0) of the answer." }.joined(separator: "\\n\\n")
+        let turn = daemon.home.appending(path: "todo-turn.jsonl")
+        try #"""
+        {"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
+        {"type":"assistant","message":{"id":"msg_todo","role":"assistant","content":[{"type":"tool_use","id":"toolu_todo","name":"TodoWrite","input":{"todos":[{"content":"First step","status":"completed","activeForm":"Doing the first step"},{"content":"Second step","status":"completed","activeForm":"Doing the second step"},{"content":"Third step","status":"completed","activeForm":"Doing the third step"}]}}]},"parent_tool_use_id":null}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_todo","content":"ok","is_error":false}]},"parent_tool_use_id":null}
+        {"type":"assistant","message":{"id":"msg_long","role":"assistant","content":[{"type":"text","text":"\#(filler)"}]},"parent_tool_use_id":null}
+        {"type":"assistant","message":{"id":"msg_end","role":"assistant","content":[{"type":"text","text":"THE-END-MARKER"}]},"parent_tool_use_id":null}
+        {"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":1,"total_cost_usd":0}
+
+        """#.write(to: turn, atomically: true, encoding: .utf8)
+        let script = daemon.home.appending(path: "fake-claude-todo")
+        try "#!/bin/zsh -f\nIFS= read -r input || exit 0\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+    }
+
     /// The browser finishes the sign-in: the fake `claude auth login` exits 0.
     func finishBrowserLogin() throws {
         try Data().write(to: daemon.home.appending(path: "login-callback"))

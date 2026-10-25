@@ -20,6 +20,7 @@
 /// 21: `LayoutApplyParams.ops` (an atomic batch) replaces `op` (#80)
 /// 22: `session.previewWorkspace`, the `workspacePreview` result; `SessionPreviewParams`, `WorkspacePreview` (#116)
 /// 23: agent event `limitReached`, `AgentLimit`, `Agent.limit` (#138)
+/// 24: agent event `taskUpdated`, `AgentTask`, `Conversation.tasks`; `task.output`/`task.stop`, the `taskOutput` result, `Surface.tasks` (#136)
 public enum ProtocolVersion {
-    public static let current = 23
+    public static let current = 24
 }

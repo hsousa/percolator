@@ -8,21 +8,40 @@ import PercolatorProtocol
 enum ConversationWindow {
     /// Bytes of items (and their tool results) in one snapshot or page: well under `FrameCodec.maxFrameLength`.
     static let byteBudget = 4 * 1024 * 1024
+    /// Bytes of tasks in a snapshot, on top of `byteBudget`: 200 maximal tasks could otherwise fill a frame by themselves.
+    static let taskByteBudget = 1024 * 1024
     static let defaultPageLimit = 200
     static let maxPageLimit = 1000
 
     /// The newest items of `conversation` within `budget`, with their tool results, the session info and the pending
     /// requests. `hasMore` says older items were left out.
-    static func latest(of conversation: Conversation, budget: Int = byteBudget) -> (conversation: Conversation, hasMore: Bool) {
+    static func latest(
+        of conversation: Conversation, budget: Int = byteBudget, taskBudget: Int = taskByteBudget
+    ) -> (conversation: Conversation, hasMore: Bool) {
         let cut = cut(conversation, end: conversation.items.count, limit: .max, budget: budget)
         let window = Conversation(
             info: conversation.info,
             items: Array(conversation.items[cut.start...]),
             toolResults: cut.toolResults,
             pendingRequests: conversation.pendingRequests,
+            tasks: newestTasks(conversation.tasks, budget: taskBudget),
             baseIndex: conversation.baseIndex + cut.start
         )
         return (window, cut.start > 0)
+    }
+
+    /// The newest tasks (the list is oldest first) that fit `budget`, in order; the newest is always kept.
+    private static func newestTasks(_ tasks: [AgentTask], budget: Int) -> [AgentTask] {
+        let encoder = PercolatorJSON.encoder()
+        var used = 0
+        var start = tasks.count
+        while start > 0 {
+            let size = encodedSize(tasks[start - 1], encoder)
+            if start < tasks.count, used + size > budget { break }
+            used += size
+            start -= 1
+        }
+        return Array(tasks[start...])
     }
 
     /// Up to `limit` items (default `defaultPageLimit`, at most `maxPageLimit`) and `budget` bytes, ending just before

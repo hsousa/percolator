@@ -116,4 +116,19 @@ import Testing
         registry.release(Self.agent)
         #expect(registry.useCount(of: Self.agent) == 0)
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func existingFindsAHeldOrWarmSessionWithoutTakingAUse() async {
+        let source = FakeAgentSource()
+        let (stream, _) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(AgentSessionTests.snapshot(seq: 1), stream))
+        let registry = makeRegistry(source)
+        #expect(registry.existing(Self.agent) == nil)
+        let held = registry.acquire(Self.agent)
+        #expect(registry.existing(Self.agent) === held)
+        #expect(registry.useCount(of: Self.agent) == 1)
+        registry.release(Self.agent)
+        await registry.settle()
+        #expect(registry.existing(Self.agent) == nil)
+    }
 }

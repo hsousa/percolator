@@ -121,4 +121,29 @@ import PercolatorProtocol
         #expect(high.items == conversation.items)
         #expect(high.firstIndex == -5)
     }
+
+    @Test func theWindowKeepsTheTasks() {
+        var full = Self.conversation(4)
+        full.tasks = [AgentTask(id: "t", kind: .command, title: "x", startedAt: Date(timeIntervalSince1970: 1))]
+        #expect(ConversationWindow.latest(of: full, budget: 1).conversation.tasks == full.tasks)
+    }
+
+    @Test func maximalTasksAreCutToTheirBudgetNewestFirstAndTheSnapshotFitsAFrame() throws {
+        var full = Self.conversation(4)
+        full.tasks = (0 ..< Conversation.maxTasks).map {
+            AgentTask(
+                id: "t\($0)", kind: .command, title: String(repeating: "\u{1}", count: 500), startedAt: Date(timeIntervalSince1970: TimeInterval($0)),
+                prompt: String(repeating: "\u{1}", count: AgentTask.maxPromptLength), summary: String(repeating: "\u{1}", count: AgentTask.maxSummaryLength)
+            ).capped()
+        }
+        let window = ConversationWindow.latest(of: full).conversation
+        #expect(!window.tasks.isEmpty)
+        #expect(window.tasks.count < full.tasks.count)
+        #expect(window.tasks.last?.id == "t\(Conversation.maxTasks - 1)")
+        #expect(window.tasks == Array(full.tasks.suffix(window.tasks.count)))
+        let encoded = try PercolatorJSON.encoder().encode(window)
+        #expect(FrameCodec.maxFrameLength > encoded.count + ConversationWindow.byteBudget)
+        // One task bigger than the budget is still sent.
+        #expect(ConversationWindow.latest(of: full, taskBudget: 1).conversation.tasks.count == 1)
+    }
 }

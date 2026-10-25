@@ -29,6 +29,10 @@ import Testing
         #expect(terminal.title == "build")
         #expect(terminal.symbol == "apple.terminal")
         #expect(!terminal.isExited)
+        let tasks = TabPresentation(surface: .tasks(session.agents[0].id), session: session)
+        #expect(tasks.title == "Tasks")
+        #expect(tasks.symbol == "list.bullet.rectangle")
+        #expect(!tasks.isExited)
     }
 
     @Test func anExitedTerminalIsFlagged() {

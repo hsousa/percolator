@@ -120,6 +120,7 @@ actor AgentRunner {
     private let now: @Sendable () -> Date
     private let registry: ProcessGroupRegistry
     private let turnLog: TurnLog?
+    private let tasks: TaskBook
     private let deliveries = DeliveryQueue()
     private var process: ManagedProcess?
     private var reader: Task<Void, Never>?
@@ -147,7 +148,7 @@ actor AgentRunner {
 
     init(
         agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
-        registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, retirementGrace: Duration = .seconds(3),
+        registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, tasks: TaskBook? = nil, retirementGrace: Duration = .seconds(3),
         report: @escaping Reporter
     ) {
         self.retirementGrace = retirementGrace
@@ -156,6 +157,7 @@ actor AgentRunner {
         self.now = now
         self.registry = registry
         self.turnLog = turnLog
+        self.tasks = tasks ?? TaskBook(agent: agentID, log: nil, now: now())
         let queue = deliveries
         Task {
             while let delivery = await queue.next() {
@@ -373,6 +375,7 @@ actor AgentRunner {
                 if result.isError, let text = result.text, AuthFailureDetector.isAuthFailure(text) { enqueue(.authFailed) }
                 // The conversation drops pending requests at the end of a turn; so does the runner.
                 pending.removeAll()
+                publishTasks(tasks.endTurn(at: now()))
                 guard inTurn else { return }
                 inTurn = false
                 enqueue(.turnEnded)
@@ -393,6 +396,27 @@ actor AgentRunner {
             guard pending.removeValue(forKey: requestID) != nil else { return }
             hub.publish(.permissionResolved(PermissionResolution(requestID: requestID, outcome: .cancelled)), for: agentID)
             if pending.isEmpty, inTurn { enqueue(.resumed) }
+        case let .task(signal):
+            publishTasks(tasks.apply(signal, at: now()))
+        case let .liveTasks(live):
+            publishTasks(tasks.reconcile(live: live, at: now()))
+        }
+    }
+
+    /// Every task the book says changed goes to the conversation's followers.
+    private func publishTasks(_ changed: [AgentTask]) {
+        for task in changed { hub.publish(.taskUpdated(task), for: agentID) }
+    }
+
+    /// Asks Claude to stop a task (`ClaudeAdapter.stopTask`). The task is `stopped` only when Claude's `task_updated` says so.
+    func stopTask(_ taskID: String) throws {
+        guard let process else {
+            throw ProtocolError(code: .invalidRequest, message: "The agent isn't running, so task \(taskID) can't be stopped")
+        }
+        do {
+            try process.write(ClaudeAdapter.stopTask(requestID: "percolator-\(UUID().uuidString.lowercased())", taskID: taskID))
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't send the stop request to Claude: \(error)")
         }
     }
 
@@ -414,6 +438,7 @@ actor AgentRunner {
         process = nil
         reader = nil
         cancelIdleTimer()
+        publishTasks(tasks.endProcess(at: now()))
         let wasInTurn = inTurn
         inTurn = false
         let hadPending = !pending.isEmpty
@@ -475,6 +500,11 @@ actor AgentRunner {
     /// Ends an idle process; the next prompt launches a new one that resumes the session.
     private func retireIfIdle(generation: Int) {
         guard !Task.isCancelled, generation == timerGeneration, !inTurn, !starting, retiring == nil, let process else { return }
+        // A running task is work the person asked for: the process stays until it ends.
+        if tasks.hasRunning {
+            scheduleIdleTimer()
+            return
+        }
         idleTimer = nil
         self.process = nil
         reader = nil

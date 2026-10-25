@@ -60,6 +60,24 @@ struct WorkspaceActions {
         await apply(.setFraction(region, fraction), to: session, selecting: nil)
     }
 
+    /// Opens the agent's Tasks tab, or focuses it when it is open already, optionally with one task selected.
+    func openTasks(agent: AgentID, selecting key: String? = nil, in session: Session) async {
+        let surface = Surface.tasks(agent)
+        var target = session
+        let ops = TasksOpening.ops(for: surface, in: session.effectiveLayout)
+        if !ops.isEmpty {
+            do {
+                target = try await store.applyLayout(ops, to: session.id)
+            } catch {
+                // Nothing was opened, so the task is not selected either.
+                scene.errorMessage = UserMessage.text(for: error)
+                return
+            }
+        }
+        if let key { scene.tasksModel(for: agent).select(key) }
+        scene.select(surface, in: target)
+    }
+
     func close(_ surface: Surface, in session: Session) async {
         do {
             if case .terminal(let id) = surface {

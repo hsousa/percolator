@@ -32,7 +32,7 @@ public struct TabCloseConfirmation: Equatable, Sendable, Identifiable {
             guard let agent = session.terminals.first(where: { $0.id == terminal })?.agentID,
                   session.agents.first(where: { $0.id == agent })?.mode == .terminal else { return nil }
             kind = .handoffTerminal
-        case .diff, .unknown:
+        case .diff, .tasks, .unknown:
             return nil
         }
         self.surface = surface

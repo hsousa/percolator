@@ -17,6 +17,8 @@ public enum Surface: Hashable, Sendable {
     case agent(AgentID)
     case diff
     case terminal(TerminalID)
+    /// An agent's background tasks. Added in 24.
+    case tasks(AgentID)
     /// `kind` is empty when the peer sent none; `extra` holds every other field it sent, so they survive a round trip.
     case unknown(kind: String, id: String?, extra: [String: JSONValue] = [:])
 }
@@ -27,6 +29,7 @@ extension Surface: Identifiable {
         case .agent(let id): "agent:\(id)"
         case .diff: "diff"
         case .terminal(let id): "terminal:\(id)"
+        case .tasks(let id): "tasks:\(id)"
         case .unknown(let kind, let id, _): "unknown:\(kind):\(id ?? "")"
         }
     }
@@ -57,6 +60,8 @@ extension Surface: Codable {
             self = .diff
         case "terminal":
             if let rawID, let id = TerminalID(string: rawID) { self = .terminal(id) } else { self = try Self.unknown(kind, rawID, container) }
+        case "tasks":
+            if let rawID, let id = AgentID(string: rawID) { self = .tasks(id) } else { self = try Self.unknown(kind, rawID, container) }
         default:
             self = try Self.unknown(kind, rawID, container)
         }
@@ -80,6 +85,9 @@ extension Surface: Codable {
             try container.encode("diff", forKey: Self.kindKey)
         case .terminal(let id):
             try container.encode("terminal", forKey: Self.kindKey)
+            try container.encode(id, forKey: Self.idKey)
+        case .tasks(let id):
+            try container.encode("tasks", forKey: Self.kindKey)
             try container.encode(id, forKey: Self.idKey)
         case .unknown(let kind, let id, let extra):
             for (key, value) in extra { try container.encode(value, forKey: AnyKey(key)) }
@@ -200,7 +208,7 @@ public struct SessionLayout: Codable, Hashable, Sendable {
         for region in LayoutRegion.allCases {
             result.setSurfaces(result.surfaces(in: region).filter { surface in
                 switch surface {
-                case .agent(let id): liveAgents.contains(id)
+                case .agent(let id), .tasks(let id): liveAgents.contains(id)
                 case .terminal(let id): liveTerminals.contains(id)
                 case .diff, .unknown: true
                 }

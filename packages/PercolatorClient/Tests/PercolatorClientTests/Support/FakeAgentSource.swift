@@ -16,6 +16,8 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         /// `follow` and `unsubscribe` calls in order.
         var calls: [String] = []
         var historyBefores: [Int] = []
+        var stops: [String] = []
+        var outputOffsets: [Int?] = []
     }
     private let steps = Mutex<[Step]>([])
     private let state = Mutex(Recorded())
@@ -25,6 +27,9 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     private let holdResponds = Mutex(false)
     private let pages = Mutex<[Result<AgentHistoryPage, any Error>]>([])
     private let holdHistory = Mutex(false)
+    private let outputs = Mutex<[Result<TaskOutput, any Error>]>([])
+    private let stopError = Mutex<(any Error)?>(nil)
+    private let holdStops = Mutex(false)
 
     var recorded: Recorded { state.withLock { $0 } }
     var follows: Int { followCount.withLock { $0 } }
@@ -38,6 +43,11 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     func enqueuePage(failure error: any Error) { pages.withLock { $0.append(.failure(error)) } }
     /// While true, `history` doesn't return (to test a page load in flight); cancelling the caller throws `CancellationError`.
     func holdHistory(_ hold: Bool) { holdHistory.withLock { $0 = hold } }
+
+    func enqueueOutput(_ output: TaskOutput) { outputs.withLock { $0.append(.success(output)) } }
+    func failStops(with error: (any Error)?) { stopError.withLock { $0 = error } }
+    /// While true, `stopTask` doesn't return (to test a stop in flight).
+    func holdStops(_ hold: Bool) { holdStops.withLock { $0 = hold } }
 
     /// A stream the test feeds by hand.
     static func makeStream() -> (AsyncStream<AgentStreamEvent>, AsyncStream<AgentStreamEvent>.Continuation) {
@@ -82,5 +92,17 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
 
     func unsubscribe(agent: AgentID) async throws {
         state.withLock { $0.calls.append("unsubscribe") }
+    }
+
+    func stopTask(agent: AgentID, taskID: String) async throws {
+        state.withLock { $0.stops.append(taskID) }
+        while holdStops.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
+        if let error = stopError.withLock({ $0 }) { throw error }
+    }
+
+    func taskOutput(agent: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput {
+        state.withLock { $0.outputOffsets.append(offset) }
+        guard let next = outputs.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw ClientError.unexpectedResponse }
+        return try next.get()
     }
 }

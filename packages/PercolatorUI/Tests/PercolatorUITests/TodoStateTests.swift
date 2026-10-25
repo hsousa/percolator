@@ -146,28 +146,8 @@ import Testing
         #expect(todos.map(\.status) == [.pending])
     }
 
-    @Test func runningSubagentsCountOnTheLastInProgressItem() {
-        let items = [
-            Self.todoWrite("w", [("a", "in_progress"), ("b", "in_progress"), ("c", "pending")]),
-            Self.use("t1", "Agent", ["description": .string("one")]), Self.use("t2", "Task", ["description": .string("two")]),
-            Self.use("t3", "Agent", ["description": .string("done")]), Self.use("n1", "Agent", parent: "t1", ["description": .string("nested")]),
-        ]
-        let running = TodoState.current(in: Conversation(items: items, toolResults: Self.results([("t3", "finished")])))
-        #expect(running.map(\.runningWork) == [0, 2, 0])
-        let finished = TodoState.current(in: Conversation(items: items, toolResults: Self.results([("t1", "x"), ("t2", "y"), ("t3", "z")])))
-        #expect(finished.map(\.runningWork) == [0, 0, 0])
-        // An idle or interrupted turn leaves subagents without results, but nothing is running.
-        let idle = TodoState.current(in: Conversation(items: items), isTurnActive: false)
-        #expect(idle.map(\.runningWork) == [0, 0, 0])
-    }
-
-    @Test func runningSubagentsWithoutAnInProgressItemShowNowhere() {
-        let items = [Self.todoWrite("w", [("a", "pending"), ("b", "completed")]), Self.use("t1", "Agent", ["description": .string("one")])]
-        #expect(TodoState.current(in: Conversation(items: items)).map(\.runningWork) == [0, 0])
-    }
-
-    @Test func theRunningCaptionIsPluralised() {
-        #expect(TodoStrip.runningCaption(1) == "1 running task")
-        #expect(TodoStrip.runningCaption(3) == "3 running tasks")
+    @Test func subagentToolCallsNoLongerMarkTodoItems() {
+        let items = [Self.todoWrite("w", [("a", "in_progress")]), Self.use("t1", "Agent", ["description": .string("one")])]
+        #expect(TodoState.current(in: Conversation(items: items)).map(\.content) == ["a"])
     }
 }

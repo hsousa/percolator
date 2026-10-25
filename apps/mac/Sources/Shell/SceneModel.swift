@@ -28,6 +28,16 @@ final class SceneModel {
     /// daemon restart restores the terminal again with a new `restoredAt`, so its notice shows again. Transient.
     private var dismissedRestoreNotices: [TerminalID: Date] = [:]
 
+    @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
+
+    /// This window's Tasks tab state for `agent` (selection, cleared rows, polled output); transient, never persisted.
+    func tasksModel(for agent: AgentID) -> TasksModel {
+        if let model = tasksModels[agent] { return model }
+        let model = TasksModel()
+        tasksModels[agent] = model
+        return model
+    }
+
     func showsRestoreNotice(for terminal: TerminalInfo) -> Bool {
         guard let restoredAt = terminal.restoredAt else { return false }
         return dismissedRestoreNotices[terminal.id] != restoredAt
@@ -149,6 +159,7 @@ final class SceneModel {
     /// Drops the transient state that names the previous host's ids (its trust review, New Session and tint
     /// projects, hand-off, return and close confirmations): never leave it up over another host.
     private func clearHostState() {
+        tasksModels.removeAll()
         trustReview = nil
         newSessionProject = nil
         tintProject = nil

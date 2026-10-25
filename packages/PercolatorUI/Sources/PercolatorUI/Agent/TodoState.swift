@@ -9,17 +9,13 @@ public struct TodoItem: Equatable, Sendable {
     public var status: Status
     /// The task's id for a `TaskCreate` task; nil for a `TodoWrite` item.
     public var id: String?
-    /// Subagents running while this item is in progress (see `TodoState.current(in:)`).
-    public var runningWork = 0
 }
 
 /// The main agent's task list, folded in order from `TodoWrite` (replaces the whole list) and
 /// `TaskCreate`/`TaskUpdate` (Claude Code 2.1+: append one task, patch or delete one), so whichever wrote last wins.
 public enum TodoState {
-    /// `isTurnActive` false (idle, interrupted, exited) means no subagent is running, whatever the missing results say.
-    public static func current(in conversation: Conversation, isTurnActive: Bool = true) -> [TodoItem] {
+    public static func current(in conversation: Conversation) -> [TodoItem] {
         var todos: [TodoItem] = []
-        var runningSubagents = 0
         for item in conversation.items {
             // A subagent's own calls (they have a parent tool call) are not the main agent's list.
             guard case let .assistant(message) = item, message.parentToolUseID == nil else { continue }
@@ -31,17 +27,10 @@ public enum TodoState {
                     if let task = created(use, result: conversation.toolResults[use.id]) { todos.append(task) }
                 case "TaskUpdate":
                     apply(use.input, to: &todos)
-                case "Task", "Agent":
-                    if conversation.toolResults[use.id] == nil { runningSubagents += 1 }
                 default:
                     break
                 }
             }
-        }
-        // The wire doesn't link a subagent to a task, so running subagents show under the last item in progress,
-        // the closest guess at what they work on.
-        if isTurnActive, runningSubagents > 0, let index = todos.lastIndex(where: { $0.status == .inProgress }) {
-            todos[index].runningWork = runningSubagents
         }
         return todos
     }

@@ -1,0 +1,100 @@
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// One task: a back button and facts, then a subagent's live transcript or a command's output tail.
+struct TaskDetailView: View {
+    let task: AgentTask
+    let session: AgentSession
+    let model: TasksModel
+    /// Bumped by Retry: a finished task's output is read once, so a failed read restarts the poll only on request.
+    @State private var retries = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            if task.kind == .subagent { subagentBody } else { commandBody }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("task-detail")
+    }
+
+    private var header: some View {
+        HStack(spacing: Spacing.m) {
+            Button { model.select(nil) } label: { Label { Text("Tasks", bundle: .module) } icon: { Image(systemName: "chevron.left") } }
+                .accessibilityIdentifier("task-back")
+            TimelineView(.periodic(from: .now, by: task.isRunning ? 1 : 3600)) { context in
+                let row = TaskRowPresentation(task: task, now: context.date)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: row.title).font(.headline).lineLimit(1)
+                    Text(verbatim: "\(row.status) · \(row.duration)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            Spacer()
+            if task.isRunning { StopTaskButton(task: task, session: session) }
+        }
+        .padding(Spacing.l)
+    }
+
+    @ViewBuilder private var subagentBody: some View {
+        let row = TaskRowPresentation(task: task, now: .now)
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            if let detail = row.detail { Text(verbatim: detail).font(.callout) }
+            if let usage = row.usage { Text(verbatim: usage).font(.caption).foregroundStyle(.secondary) }
+            if let prompt = task.prompt {
+                DisclosureGroup {
+                    ScrollView {
+                        Text(verbatim: prompt).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 160)
+                } label: { Text("Prompt", bundle: .module).font(.caption) }
+            }
+        }
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.m)
+        if let toolUseID = task.toolUseID {
+            TranscriptView(
+                rows: TranscriptBuilder.subagentRows(from: session.conversation, toolUseID: toolUseID),
+                isTurnActive: task.isRunning, retry: nil, hasMore: session.hasMore, isLoadingOlder: session.isLoadingOlder,
+                loadOlder: { [session] in await session.loadOlder() }, followRequest: 0
+            )
+        } else {
+            ContentUnavailableView { Text("No transcript", bundle: .module) }
+        }
+    }
+
+    @ViewBuilder private var commandBody: some View {
+        let output = model.output
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            if output.headOmitted {
+                Text("Earlier output is not shown.", bundle: .module).font(.caption).foregroundStyle(.secondary)
+            }
+            if let error = output.error {
+                HStack(spacing: Spacing.m) {
+                    Text(verbatim: error).font(.caption).foregroundStyle(.red).lineLimit(3)
+                    // A finished task's output is not polled again, so a failed read needs the person's nudge.
+                    if TaskOutputPresentation.showsRetry(error: output.error, isRunning: task.isRunning) {
+                        Button { retries += 1 } label: { Text("Retry", bundle: .module) }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                            .accessibilityIdentifier("task-output-retry")
+                    }
+                }
+            }
+            ScrollView {
+                Text(verbatim: output.isLoaded && output.text.isEmpty ? " " : output.text)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottom)
+            .accessibilityIdentifier("task-output")
+        }
+        .padding(Spacing.l)
+        // Polls while the command runs and once more after it ended; restarts when the task or its running state changes.
+        .task(id: "\(task.key)|\(task.isRunning)|\(retries)") {
+            await model.pollOutput(of: task.key, tasks: { session.tasks }, fetch: { id, offset in try await session.taskOutput(id, offset: offset) })
+        }
+    }
+}

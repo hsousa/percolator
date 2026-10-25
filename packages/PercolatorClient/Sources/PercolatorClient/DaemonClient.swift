@@ -447,6 +447,20 @@ public actor DaemonClient {
         }
     }
 
+    /// Asks Claude to stop a background task. Accepted does not mean stopped: the task reports `stopped` itself.
+    public func stopTask(agent: AgentID, taskID: String) async throws {
+        try await expectAccepted(.taskStop(TaskStopParams(agentID: agent, taskID: taskID)))
+    }
+
+    /// A background command's output: the tail without an `offset`, else the bytes from there (see `TaskOutput`).
+    public func taskOutput(agent: AgentID, taskID: String, offset: Int? = nil) async throws -> TaskOutput {
+        switch try await request(.taskOutput(TaskOutputParams(agentID: agent, taskID: taskID, offset: offset))) {
+        case .taskOutput(let output): return output
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     // MARK: Diffs
 
     /// Follows `session`'s diff: its current summary, then a new one each time its content changes. The stream keeps only

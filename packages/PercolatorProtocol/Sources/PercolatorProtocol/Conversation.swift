@@ -12,20 +12,24 @@ public struct Conversation: Codable, Hashable, Sendable {
     /// window) has a positive base, and prepending an older page lowers it. Not encoded: the wire carries it as
     /// `ConversationSnapshot.firstIndex` and `AgentHistoryPage.firstIndex`.
     public var baseIndex: Int
+    /// Subagents and background commands, ordered by start. Added in 24.
+    public var tasks: [AgentTask]
+    public static let maxTasks = 200
 
     public init(
         info: AgentSessionInfo? = nil, items: [ConversationItem] = [], toolResults: [String: ToolResult] = [:],
-        pendingRequests: [PermissionRequest] = [], baseIndex: Int = 0
+        pendingRequests: [PermissionRequest] = [], tasks: [AgentTask] = [], baseIndex: Int = 0
     ) {
         self.info = info
         self.items = items
         self.toolResults = toolResults
         self.pendingRequests = pendingRequests
+        self.tasks = tasks
         self.baseIndex = baseIndex
     }
 
     private enum CodingKeys: String, CodingKey {
-        case info, items, toolResults, pendingRequests
+        case info, items, toolResults, pendingRequests, tasks
     }
 
     /// Tolerant: an older peer's snapshot may lack the maps and lists added since.
@@ -35,6 +39,7 @@ public struct Conversation: Codable, Hashable, Sendable {
         items = try container.decodeIfPresent([ConversationItem].self, forKey: .items) ?? []
         toolResults = try container.decodeIfPresent([String: ToolResult].self, forKey: .toolResults) ?? [:]
         pendingRequests = try container.decodeIfPresent([PermissionRequest].self, forKey: .pendingRequests) ?? []
+        tasks = (try? container.decodeIfPresent([LossyTask].self, forKey: .tasks))?.compactMap(\.task) ?? []
         baseIndex = 0
     }
 
@@ -97,7 +102,18 @@ public struct Conversation: Codable, Hashable, Sendable {
         case .limitReached:
             // State lives on `Agent.limit`; the transcript keeps the turn's result.
             break
+        case .taskUpdated(let task):
+            upsert(task)
         }
+    }
+
+    private mutating func upsert(_ task: AgentTask) {
+        if let index = tasks.firstIndex(where: { $0.key == task.key }) {
+            tasks[index] = task
+            return
+        }
+        tasks.insert(task, at: tasks.lastIndex { $0.startedAt <= task.startedAt }.map { $0 + 1 } ?? 0)
+        if tasks.count > Self.maxTasks { tasks.remove(at: tasks.firstIndex { !$0.isRunning } ?? 0) }
     }
 
     /// Index of the assistant message `id`, appending an empty one if it isn't there yet.
@@ -161,6 +177,15 @@ public struct Conversation: Codable, Hashable, Sendable {
         items[index] = .unrecognized(.null)
         body(&message)
         items[index] = .assistant(message)
+    }
+}
+
+/// Decodes one task of a snapshot's list, or none, so a malformed entry doesn't drop the others.
+private struct LossyTask: Decodable {
+    let task: AgentTask?
+
+    init(from decoder: any Decoder) {
+        task = try? AgentTask(from: decoder)
     }
 }
 

@@ -52,6 +52,9 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
         return session
     }
 
+    /// The running (held or warm) session for the key, without taking a use.
+    public func existing(_ key: Key) -> Session? { entries[key]?.session }
+
     /// Drops one use; the last one stops the session.
     public func release(_ key: Key) {
         guard var entry = entries[key], entry.count > 0 else { return }

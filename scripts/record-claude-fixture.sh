@@ -8,22 +8,26 @@
 #   --mode MODE          --permission-mode passed to claude (e.g. manual to force permission prompts)
 #   --deny               answer every tool permission request with deny (default: allow)
 #   --interrupt          send an interrupt at the first streamed delta
+#   --stop-task          after the first background command starts (system/task_started, local_bash), send a stop_task control request for it
 #   --then PROMPT        after the first result, send PROMPT as a second turn
 #   --model MODEL        default: haiku
 #
 # AskUserQuestion requests are answered with each question's first option.
 # Output: packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/NAME.jsonl, scrubbed of
-# hook output, plugin/skill/MCP inventories, thinking signatures and the recording directory.
+# hook output, plugin/skill/MCP inventories, thinking signatures, the recording directory, Claude's per-user temp roots
+# (/private/tmp/claude-<uid>/<slug>/ becomes /tmp/claude/work-project/, so /tasks/<id>.output keeps its shape) and the
+# user's home directory and login name.
 set -euo pipefail
 root=${0:A:h:h}
 name=$1 prompt=$2
 shift 2
-mode="" deny=0 interrupt=0 followup="" model=haiku extra=()
+mode="" deny=0 interrupt=0 stoptask=0 stopped=0 followup="" model=haiku extra=()
 while (( $# )); do
   case $1 in
     --mode) mode=$2; shift 2 ;;
     --deny) deny=1; shift ;;
     --interrupt) interrupt=1; shift ;;
+    --stop-task) stoptask=1; shift ;;
     --then) followup=$2; shift 2 ;;
     --model) model=$2; shift 2 ;;
     --) shift; extra=("$@"); break ;;
@@ -65,6 +69,12 @@ while IFS= read -r line <&p; do
               {behavior:"allow",updatedInput:($r.input + {answers:($r.input.questions | map({key:.question,value:.options[0].label}) | from_entries)})}
             elif $deny == 1 then {behavior:"deny",message:"User denied"}
             else {behavior:"allow",updatedInput:$r.input} end)}}' >&p ;;
+    system/task_started)
+      if (( stoptask && !stopped )) && [[ $(print -r -- "$line" | jq -r '.task_type') == local_bash ]]; then
+        stopped=1
+        jq -cn --arg id "$(print -r -- "$line" | jq -r '.task_id')" \
+          '{type:"control_request",request_id:"recorder-stop-task",request:{subtype:"stop_task",task_id:$id}}' >&p
+      fi ;;
     result/*)
       results=$((results + 1))
       if (( results == 1 )) && [[ -n $followup ]]; then
@@ -77,7 +87,15 @@ done
 
 out="$root/packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/$name.jsonl"
 mkdir -p "${out:h}"
-jq -c '
+# Streamed tool input arrives in fragments that split paths mid-word ("mp/claude-5", "01/"): consecutive input_json_delta
+# events of one block are merged first, so the path scrub below sees whole paths.
+jq -cs '
+  reduce .[] as $e ([];
+    if length > 0 and $e.type == "stream_event" and $e.event.delta.type? == "input_json_delta"
+       and .[-1].type == "stream_event" and .[-1].event.delta.type? == "input_json_delta" and .[-1].event.index == $e.event.index
+    then .[-1].event.delta.partial_json += $e.event.delta.partial_json
+    else . + [$e] end) | .[]
+' "$raw" | jq -c '
   select(.type != "system" or ((.subtype // "") | IN("hook_started", "hook_response", "commands_changed") | not))
   | if .type == "system" and .subtype == "init" then
       .slash_commands = ["compact", "context", "review"]
@@ -87,5 +105,8 @@ jq -c '
       | del(.memory_paths, .messaging_socket_path)
     else . end
   | walk(if type == "object" and has("signature") then .signature = "sig" else . end)
-' "$raw" | sed "s#$cwd#/work/project#g; s#/private/work/project#/work/project#g" > "$out"
+' | sed "s#$cwd#/work/project#g; s#/private/work/project#/work/project#g" \
+  | sed -E 's#/(private/)?tmp/claude-[0-9]+/[^/" \]+/#/tmp/claude/work-project/#g' \
+  | sed "s#$HOME#/home/user#g" \
+  | sed "s#[[:<:]]$(id -un)[[:>:]]#user#g" > "$out"
 print "wrote $out ($(wc -l < "$out" | tr -d ' ') lines)"

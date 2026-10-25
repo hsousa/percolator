@@ -16,6 +16,8 @@ enum SubagentSummary {
 struct SubagentBlock: View {
     let tool: ToolRow
     @State private var expanded = false
+    @Environment(\.openTask) private var openTask
+    @Environment(\.taskKeysByToolUse) private var taskKeys
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
@@ -40,6 +42,12 @@ struct SubagentBlock: View {
             .accessibilityIdentifier("tool-line-\(tool.id)")
             if expanded {
                 VStack(alignment: .leading, spacing: Spacing.m) {
+                    if let openTask, let key = taskKeys[tool.id] {
+                        Button { openTask(key) } label: { Text("Open in Tasks", bundle: .module) }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                            .accessibilityIdentifier("open-in-tasks")
+                    }
                     ForEach(tool.children) { child in TranscriptRowView(row: child, retry: nil) }
                 }
                 .padding(.leading, Spacing.xl)

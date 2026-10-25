@@ -41,6 +41,18 @@ public enum TranscriptBuilder {
         return rows
     }
 
+    /// The rows nested under a subagent's tool call (its own transcript); empty when the call isn't in the conversation.
+    public static func subagentRows(from conversation: Conversation, toolUseID: String) -> [TranscriptRow] {
+        func find(in rows: [TranscriptRow]) -> [TranscriptRow]? {
+            for case let .tool(tool) in rows {
+                if tool.id == toolUseID { return tool.children }
+                if let found = find(in: tool.children) { return found }
+            }
+            return nil
+        }
+        return find(in: rows(from: conversation)) ?? []
+    }
+
     private struct Context {
         let results: [String: ToolResult]
         let children: [String: [(offset: Int, item: ConversationItem)]]

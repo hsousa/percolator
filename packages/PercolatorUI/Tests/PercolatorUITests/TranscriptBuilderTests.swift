@@ -102,4 +102,42 @@ import Testing
         conversation.prepend([Self.user("u0", "a"), Self.done], toolResults: [:])
         #expect(TranscriptBuilder.rows(from: conversation).map(\.id) == ["u0", "item-1", "item-2"])
     }
+
+    @Test func aSubagentsNestedRowsAreFoundByItsToolCall() {
+        let task = ToolUse(id: "toolu_sub", name: "Agent", input: .object(["description": .string("Review")]))
+        let conversation = Conversation(items: [
+            .assistant(AssistantMessage(id: "m1", parentToolUseID: nil, blocks: [.toolUse(task)])),
+            .assistant(AssistantMessage(id: "m2", parentToolUseID: "toolu_sub", blocks: [.text("Looking at the diff.")])),
+            .assistant(AssistantMessage(id: "m3", parentToolUseID: nil, blocks: [.text("Done.")])),
+        ])
+        let rows = TranscriptBuilder.subagentRows(from: conversation, toolUseID: "toolu_sub")
+        #expect(rows.count == 1)
+        guard case let .text(_, text, _)? = rows.first else { Issue.record("expected the subagent's text"); return }
+        #expect(text == "Looking at the diff.")
+        #expect(TranscriptBuilder.subagentRows(from: conversation, toolUseID: "toolu_unknown").isEmpty)
+    }
+
+    @Test func nestedSubagentsAreFoundAndAnOrphanedChildIsTopLevel() {
+        func agent(_ id: String) -> ContentBlock { .toolUse(ToolUse(id: id, name: "Agent", input: .object([:]))) }
+        let conversation = Conversation(items: [
+            Self.assistant("m1", [agent("outer")]),
+            Self.assistant("m2", parent: "outer", [agent("inner")]),
+            Self.assistant("m3", parent: "inner", [.text("deep")]),
+            Self.assistant("m4", parent: "gone", [agent("orphan")]),
+            Self.assistant("m5", parent: "orphan", [.text("orphan child")]),
+        ])
+        #expect(TranscriptBuilder.subagentRows(from: conversation, toolUseID: "inner").map(\.id) == ["m3#0"])
+        #expect(TranscriptBuilder.subagentRows(from: conversation, toolUseID: "outer").map(\.id) == ["inner"])
+        #expect(TranscriptBuilder.subagentRows(from: conversation, toolUseID: "orphan").map(\.id) == ["m5#0"])
+    }
+
+    @Test func aParentCycleDoesNotHangSubagentRows() {
+        func agent(_ id: String) -> ContentBlock { .toolUse(ToolUse(id: id, name: "Agent", input: .object([:]))) }
+        let conversation = Conversation(items: [
+            Self.assistant("m1", parent: "b", [agent("a")]),
+            Self.assistant("m2", parent: "a", [agent("b")]),
+        ])
+        _ = TranscriptBuilder.subagentRows(from: conversation, toolUseID: "a")
+        _ = TranscriptBuilder.subagentRows(from: conversation, toolUseID: "missing")
+    }
 }

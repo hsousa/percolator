@@ -19,6 +19,8 @@ public enum Request: Sendable, Equatable {
     case agentHistory(AgentHistoryParams)
     case agentOpenInTerminal(OpenInTerminalParams)
     case agentReturnToRendered(AgentTarget)
+    case taskOutput(TaskOutputParams)
+    case taskStop(TaskStopParams)
     case terminalOpen(TerminalOpenParams)
     case terminalClose(TerminalTarget)
     case terminalRestart(TerminalRestartParams)
@@ -70,6 +72,8 @@ public enum Request: Sendable, Equatable {
         case .agentHistory: "agent.history"
         case .agentOpenInTerminal: "agent.openInTerminal"
         case .agentReturnToRendered: "agent.returnToRendered"
+        case .taskOutput: "task.output"
+        case .taskStop: "task.stop"
         case .terminalOpen: "terminal.open"
         case .terminalClose: "terminal.close"
         case .terminalRestart: "terminal.restart"
@@ -123,6 +127,8 @@ public enum Request: Sendable, Equatable {
         case .agentHistory(let params): try container.encode(params, forKey: key)
         case .agentOpenInTerminal(let params): try container.encode(params, forKey: key)
         case .agentReturnToRendered(let params): try container.encode(params, forKey: key)
+        case .taskOutput(let params): try container.encode(params, forKey: key)
+        case .taskStop(let params): try container.encode(params, forKey: key)
         case .terminalOpen(let params): try container.encode(params, forKey: key)
         case .terminalClose(let params): try container.encode(params, forKey: key)
         case .terminalRestart(let params): try container.encode(params, forKey: key)
@@ -169,6 +175,8 @@ public enum Request: Sendable, Equatable {
         case "agent.history": .agentHistory(try container.decode(AgentHistoryParams.self, forKey: key))
         case "agent.openInTerminal": .agentOpenInTerminal(try container.decode(OpenInTerminalParams.self, forKey: key))
         case "agent.returnToRendered": .agentReturnToRendered(try container.decode(AgentTarget.self, forKey: key))
+        case "task.output": .taskOutput(try container.decode(TaskOutputParams.self, forKey: key))
+        case "task.stop": .taskStop(try container.decode(TaskStopParams.self, forKey: key))
         case "terminal.open": .terminalOpen(try container.decode(TerminalOpenParams.self, forKey: key))
         case "terminal.close": .terminalClose(try container.decode(TerminalTarget.self, forKey: key))
         case "terminal.restart": .terminalRestart(try container.decode(TerminalRestartParams.self, forKey: key))
@@ -214,6 +222,7 @@ public enum Response: Sendable, Equatable {
     case accepted
     case conversation(ConversationSnapshot)
     case history(AgentHistoryPage)
+    case taskOutput(TaskOutput)
     case terminal(TerminalInfo)
     case terminalStream(TerminalSubscription)
     case diffSummary(DiffSummary)
@@ -255,6 +264,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .history(let value):
             try container.encode("history", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .taskOutput(let value):
+            try container.encode("taskOutput", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .terminal(let value):
             try container.encode("terminal", forKey: kindKey)
@@ -307,6 +319,7 @@ public enum Response: Sendable, Equatable {
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
+        case "taskOutput": .taskOutput(try container.decode(TaskOutput.self, forKey: key))
         case "terminal": .terminal(try container.decode(TerminalInfo.self, forKey: key))
         case "terminalStream": .terminalStream(try container.decode(TerminalSubscription.self, forKey: key))
         case "diffSummary": .diffSummary(try container.decode(DiffSummary.self, forKey: key))

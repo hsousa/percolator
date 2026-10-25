@@ -20,7 +20,7 @@ import PercolatorProtocol
         return conversation
     }
 
-    @Test(arguments: ["text-turn", "tool-approval", "ask-question", "interrupt-then-deny", "thinking-and-tool"])
+    @Test(arguments: ["text-turn", "tool-approval", "ask-question", "interrupt-then-deny", "thinking-and-tool", "background-tasks", "background-tasks-stop"])
     func recordedOutputIsFullyUnderstood(_ fixture: String) throws {
         let outputs = try ClaudeFixtures.decode(fixture)
         let unrecognized = events(outputs).filter { if case .unrecognized = $0 { true } else { false } }
@@ -64,6 +64,27 @@ import PercolatorProtocol
             options: [QuestionOption(label: "Tea", description: "Pick tea"), QuestionOption(label: "Coffee", description: "Pick coffee")],
             multiSelect: false
         )])
+    }
+
+    /// Claude's `stop_task` control request, recorded in `background-tasks-stop` (`--stop-task`): the CLI answers our request id
+    /// with a success `control_response`, and the task then reports `killed`.
+    @Test func recordedStopTaskRequestIsAnsweredAndKillsTheTask() throws {
+        let lines = try ClaudeFixtures.lines("background-tasks-stop").compactMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        let reply = lines.first { $0["type"]?.stringValue == "control_response" && $0["response"]?["request_id"]?.stringValue == "recorder-stop-task" }
+        #expect(reply?["response"]?["subtype"]?.stringValue == "success")
+        let killed = lines.first { $0["subtype"]?.stringValue == "task_updated" && $0["patch"]?["status"]?.stringValue == "killed" }
+        #expect(killed?["task_id"]?.stringValue != nil)
+    }
+
+    /// The adapter turns the recorded `killed` update into a task signal and ignores the empty success `control_response`.
+    @Test func recordedStopTaskUpdateIsATaskSignalAndItsEmptyReplyIsIgnored() throws {
+        let outputs = try ClaudeFixtures.decode("background-tasks-stop")
+        let killed = outputs.compactMap { if case let .task(signal) = $0, signal.kind == .updated, signal.status == "killed" { signal } else { nil } }
+        #expect(killed.count == 1)
+        #expect(killed.first?.taskID == "bebou3ooz")
+        var adapter = ClaudeAdapter()
+        let reply = Data(#"{"type":"control_response","response":{"subtype":"success","request_id":"recorder-stop-task","response":{}}}"#.utf8)
+        #expect(adapter.decode(reply).isEmpty)
     }
 
     @Test func interruptedTurnThenDeniedTool() throws {
@@ -316,11 +337,137 @@ import PercolatorProtocol
         let compact: JSONValue = .object(["type": .string("system"), "subtype": .string("compact_boundary")])
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"compact_boundary"}"#.utf8)) == [.event(.unrecognized(compact))])
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"status","status":"requesting"}"#.utf8)).isEmpty)
-        for subtype in ["task_started", "task_progress", "task_updated", "task_notification"] {
-            #expect(adapter.decode(Data(#"{"type":"system","subtype":"\#(subtype)","task_id":"a1","tool_use_id":"toolu_1"}"#.utf8)).isEmpty)
-        }
+        #expect(adapter.decode(Data(#"{"type":"system","subtype":"task_started","tool_use_id":"toolu_1"}"#.utf8))
+            == [.event(.unrecognized(.object(["type": .string("system"), "subtype": .string("task_started"), "tool_use_id": .string("toolu_1")])))])
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"dev_intent","kind":"ios_app","trigger":"project_scan"}"#.utf8)).isEmpty)
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"ui_invalidate","event":"ui.render"}"#.utf8)).isEmpty)
+    }
+
+    func signals(_ outputs: [ClaudeOutput]) -> [TaskSignal] {
+        outputs.compactMap { if case let .task(signal) = $0 { signal } else { nil } }
+    }
+
+    @Test func everyTaskEventOfTheRecordingBecomesASignal() throws {
+        let outputs = try ClaudeFixtures.decode("background-tasks")
+        let all = signals(outputs)
+        #expect(all.map(\.kind) == [.started, .progress, .progress, .updated, .notification, .started, .output, .started, .output, .updated, .notification, .started, .updated, .notification, .notification])
+        #expect(all.map(\.taskID) == [
+            "a7d717aa447d6a18b", "a7d717aa447d6a18b", "a7d717aa447d6a18b", "a7d717aa447d6a18b", "a7d717aa447d6a18b",
+            "by3trpjd1", "by3trpjd1", "bdntr7z3a", "bdntr7z3a", "bdntr7z3a", "bdntr7z3a",
+            "b0wtu1uem", "by3trpjd1", "by3trpjd1", "b0wtu1uem",
+        ])
+        let live = outputs.compactMap { if case let .liveTasks(list) = $0 { list.map(\.taskID) } else { nil } }
+        #expect(live == [["by3trpjd1"], ["by3trpjd1", "bdntr7z3a"], ["by3trpjd1"], []])
+    }
+
+    @Test func aSubagentStartCarriesItsTypePromptAndToolCall() throws {
+        let started = try #require(signals(try ClaudeFixtures.decode("background-tasks")).first)
+        #expect(started.runID == "0mvnwq1zb-5e26906d")
+        #expect(started.toolUseID == "toolu_01CfrREK9kTRjnfwg27Rs7Kq")
+        #expect(started.title == "List current directory files")
+        #expect(started.taskType == "local_agent")
+        #expect(started.isBackgrounded == false)
+        #expect(started.subagentType == "general-purpose")
+        #expect(started.prompt == "List the files in the current working directory (use ls -la) and report them briefly.")
+    }
+
+    @Test func progressUpdateAndNotificationCarryTheirFields() throws {
+        let all = signals(try ClaudeFixtures.decode("background-tasks"))
+        #expect(all[2].tokens == 21263 && all[2].toolUses == 2 && all[2].durationMs == 4754 && all[2].lastTool == "SubagentHandback")
+        #expect(all[3].status == "completed")
+        #expect(all[3].endedAt == Date(timeIntervalSince1970: 1_792_937_553.348))
+        #expect(all[4].status == "completed")
+        #expect(all[4].outputFile?.hasSuffix("/tasks/a7d717aa447d6a18b.output") == true)
+        #expect(all[10].status == "stopped")
+        #expect(all[9].status == "killed")
+        // A foreground command gets a notification too (no update), with an empty output file.
+        #expect(all[11].isBackgrounded == false)
+        #expect(all[14].status == "completed")
+    }
+
+    @Test func aBackgroundCommandsToolResultNamesItsOutputFile() throws {
+        let outputs = signals(try ClaudeFixtures.decode("background-tasks")).filter { $0.kind == .output }
+        #expect(outputs.map(\.taskID) == ["by3trpjd1", "bdntr7z3a"])
+        #expect(outputs[0].toolUseID == "toolu_01W92NEq2n76Uq4Emwsk1qCW")
+        #expect(outputs[0].outputFile?.hasSuffix("/tasks/by3trpjd1.output") == true)
+        #expect(outputs[1].outputFile?.hasSuffix("/tasks/bdntr7z3a.output") == true)
+    }
+
+    @Test func taskLinesMissingFieldsStillDecodeAndTheRestIsNil() {
+        var adapter = ClaudeAdapter()
+        let started = adapter.decode(Data(#"{"type":"system","subtype":"task_started","task_id":"a1"}"#.utf8))
+        #expect(started == [.task(TaskSignal(kind: .started, taskID: "a1"))])
+        let updated = adapter.decode(Data(#"{"type":"system","subtype":"task_updated","task_id":"a1","run_id":"r"}"#.utf8))
+        #expect(updated == [.task(TaskSignal(kind: .updated, taskID: "a1", runID: "r"))])
+        // An unknown task type passes through raw; `TaskBook` decides what it means.
+        let odd = adapter.decode(Data(#"{"type":"system","subtype":"task_started","task_id":"a2","task_type":"remote_thing","description":"x"}"#.utf8))
+        #expect(odd == [.task(TaskSignal(kind: .started, taskID: "a2", title: "x", taskType: "remote_thing"))])
+        #expect(adapter.decode(Data(#"{"type":"system","subtype":"background_tasks_changed"}"#.utf8)) == [.liveTasks([])])
+        #expect(adapter.decode(Data(#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"run_id":"r"},{"task_id":"a1"}]}"#.utf8))
+            == [.liveTasks([LiveTask(taskID: "a1", runID: nil)])])
+    }
+
+    @Test func aTaskLineWithoutAUsableIDIsUnrecognized() {
+        var adapter = ClaudeAdapter()
+        for line in [
+            #"{"type":"system","subtype":"task_progress"}"#,
+            #"{"type":"system","subtype":"task_updated","task_id":""}"#,
+            #"{"type":"system","subtype":"task_notification","task_id":7}"#,
+        ] {
+            let out = adapter.decode(Data(line.utf8))
+            #expect(out.count == 1)
+            #expect(signals(out).isEmpty)
+            if case .event(.unrecognized) = out.first {} else { Issue.record("expected unrecognized for \(line)") }
+        }
+        // Malformed field types are dropped, not fatal.
+        let odd = adapter.decode(Data(#"{"type":"system","subtype":"task_progress","task_id":"a","usage":{"total_tokens":"many","tool_uses":1.5},"patch":{"end_time":"soon","status":3}}"#.utf8))
+        #expect(odd == [.task(TaskSignal(kind: .progress, taskID: "a"))])
+    }
+
+    @Test func anUnknownStatusPassesThroughRaw() {
+        var adapter = ClaudeAdapter()
+        let out = adapter.decode(Data(#"{"type":"system","subtype":"task_notification","task_id":"a","status":"exploded"}"#.utf8))
+        #expect(out == [.task(TaskSignal(kind: .notification, taskID: "a", status: "exploded"))])
+    }
+
+    @Test func hostileAndHugeStringsDecodeWithoutTrouble() {
+        var adapter = ClaudeAdapter()
+        let huge = String(repeating: "x\\u202E", count: 200_000)
+        let line = #"{"type":"system","subtype":"task_started","task_id":"a","description":""# + huge + #"","prompt":""# + huge + #""}"#
+        let out = signals(adapter.decode(Data(line.utf8)))
+        #expect(out.count == 1)
+        #expect(out.first?.title?.count == 400_000)
+    }
+
+    @Test func parallelSubagentsKeepTheirOwnSignals() {
+        var adapter = ClaudeAdapter()
+        let lines = [
+            #"{"type":"system","subtype":"task_started","task_id":"a","description":"A","task_type":"local_agent"}"#,
+            #"{"type":"system","subtype":"task_started","task_id":"b","description":"B","task_type":"local_agent"}"#,
+            #"{"type":"system","subtype":"task_progress","task_id":"b","usage":{"total_tokens":5}}"#,
+            #"{"type":"system","subtype":"task_progress","task_id":"a","usage":{"total_tokens":9}}"#,
+        ]
+        let all = lines.flatMap { signals(adapter.decode(Data($0.utf8))) }
+        #expect(all.map(\.taskID) == ["a", "b", "b", "a"])
+        #expect(all.map(\.tokens) == [nil, nil, 5, 9])
+        #expect(all.map(\.title) == ["A", "B", nil, nil])
+    }
+
+    @Test func aBashResultWithoutAPathOrInTranscriptModeMakesNoSignal() {
+        let line = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Command running in background with ID: b1. Output is being written to: /tmp/x/tasks/b1.output. You will be notified.","is_error":false}]},"tool_use_result":{"backgroundTaskId":"b1"}}"#
+        var stream = ClaudeAdapter()
+        #expect(signals(stream.decode(Data(line.utf8))).map(\.outputFile) == ["/tmp/x/tasks/b1.output"])
+        var transcript = ClaudeAdapter(mode: .transcript)
+        #expect(signals(transcript.decode(Data(line.utf8))).isEmpty)
+        let noPath = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"started","is_error":false}]},"tool_use_result":{"backgroundTaskId":"b1"}}"#
+        #expect(signals(stream.decode(Data(noPath.utf8))).isEmpty)
+        let noTask = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Output is being written to: /tmp/x/tasks/b1.output. ok","is_error":false}]}}"#
+        #expect(signals(stream.decode(Data(noTask.utf8))).isEmpty)
+    }
+
+    @Test func theStopRequestIsAControlRequestForTheTask() {
+        let line = String(decoding: ClaudeAdapter.stopTask(requestID: "r1", taskID: "b1"), as: UTF8.self)
+        #expect(line == #"{"request":{"subtype":"stop_task","task_id":"b1"},"request_id":"r1","type":"control_request"}"# + "\n")
     }
 
     @Test func controlRequestsOtherThanPermissionsAreFlagged() {

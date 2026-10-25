@@ -40,6 +40,8 @@ public enum AgentEvent: Hashable, Sendable {
     /// Clients read `Agent.limit`, never this payload: one refused turn may stream a second, less specific event (a 429
     /// result after the rate limit event that said which limit and when it resets), which the daemon merges.
     case limitReached(AgentLimit)
+    /// A subagent or background command changed: a merged snapshot of that task, folded into `Conversation.tasks`. Added in 24.
+    case taskUpdated(AgentTask)
 }
 
 /// A usage limit an agent's account has reached. Added in 23. The daemon clears it at `resetsAt`; one without a reset
@@ -343,6 +345,7 @@ extension AgentEvent {
         case .truncated: "truncated"
         case .streamDropped: "streamDropped"
         case .limitReached: "limitReached"
+        case .taskUpdated: "taskUpdated"
         }
     }
 }
@@ -392,6 +395,7 @@ extension AgentEvent: Codable {
         case "truncated": .truncated(try container.decode(TruncatedEvent.self, forKey: .value))
         case "streamDropped": .streamDropped(try container.decode(StreamDrop.self, forKey: .value))
         case "limitReached": .limitReached(try container.decode(AgentLimit.self, forKey: .value))
+        case "taskUpdated": .taskUpdated(try container.decode(AgentTask.self, forKey: .value))
         case "unrecognized": .unrecognized(try container.decode(JSONValue.self, forKey: .value))
         default: throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown agent event \(type)")
         }
@@ -416,6 +420,7 @@ extension AgentEvent: Codable {
         case .truncated(let value): try container.encode(value, forKey: .value)
         case .streamDropped(let value): try container.encode(value, forKey: .value)
         case .limitReached(let value): try container.encode(value, forKey: .value)
+        case .taskUpdated(let value): try container.encode(value, forKey: .value)
         }
     }
 }

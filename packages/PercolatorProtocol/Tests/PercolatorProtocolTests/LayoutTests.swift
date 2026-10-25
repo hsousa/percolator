@@ -195,4 +195,35 @@ import Testing
         #expect(session.effectiveLayout == stored)
         #expect(try roundTrip(session) == session)
     }
+
+    @Test func aTasksSurfaceRoundTripsWithItsKindAndID() throws {
+        let data = try PercolatorJSON.encoder().encode(Surface.tasks(Self.agent))
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: String])
+        #expect(object == ["kind": "tasks", "id": "h:a"])
+        #expect(try PercolatorJSON.decoder().decode(Surface.self, from: data) == .tasks(Self.agent))
+        #expect(Surface.tasks(Self.agent).id == "tasks:h:a")
+    }
+
+    /// How a peer that doesn't know a surface kind reads it: kept, with its fields, so a round trip loses nothing. A
+    /// `tasks` surface whose id is not an agent id takes the same path.
+    @Test func aTasksSurfaceWithAMalformedIDIsKeptAsUnknown() throws {
+        let json = Data(#"{"kind":"tasks","id":"nonsense"}"#.utf8)
+        let surface = try PercolatorJSON.decoder().decode(Surface.self, from: json)
+        #expect(surface == .unknown(kind: "tasks", id: "nonsense", extra: [:]))
+        #expect(try PercolatorJSON.decoder().decode(Surface.self, from: PercolatorJSON.encoder().encode(surface)) == surface)
+    }
+
+    @Test func reconcilingDropsTheTasksTabOfARemovedAgent() {
+        let keep = AgentID(host: Self.host, local: "keep"), gone = AgentID(host: Self.host, local: "gone")
+        func session(_ agents: [AgentID]) -> Session {
+            Session(
+                id: SessionID(host: Self.host, local: "s"), projectID: ProjectID(host: Self.host, local: "p"), name: "n", workspace: .root,
+                status: .idle, agents: agents.map { Agent(id: $0, claudeSessionID: nil, previousClaudeSessionIDs: []) },
+                createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+            )
+        }
+        let layout = SessionLayout(main: [.agent(keep), .tasks(keep), .agent(gone), .tasks(gone)])
+        let reconciled = layout.reconciled(from: session([keep, gone]), to: session([keep]))
+        #expect(reconciled.main == [.agent(keep), .tasks(keep)])
+    }
 }

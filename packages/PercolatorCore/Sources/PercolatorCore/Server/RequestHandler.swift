@@ -128,6 +128,11 @@ public struct RequestHandler: RequestHandling {
                 return .terminal(try await manager.openAgentInTerminal(params))
             case .agentReturnToRendered(let target):
                 return .session(try await manager.returnAgentToRendered(target))
+            case .taskOutput(let params):
+                return .taskOutput(try await agents.taskOutput(params.agentID, taskID: params.taskID, offset: params.offset))
+            case .taskStop(let params):
+                try await agents.stopTask(params.agentID, taskID: params.taskID)
+                return .accepted
             case .projectSetTint(let params):
                 return .project(try await manager.setProjectTint(params))
             case .sessionSetAccount(let params):

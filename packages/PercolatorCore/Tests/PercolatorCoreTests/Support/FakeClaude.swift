@@ -146,6 +146,41 @@ struct FakeClaude {
 
 /// Minimal Claude stream-json lines for fake scenarios.
 enum FakeLine {
+    /// `task_started` as Claude prints it; a background command by default (`type: "local_agent"` for a subagent).
+    static func taskStarted(
+        id: String, runID: String = "run-1", toolUseID: String, title: String, type: String = "local_bash",
+        subagentType: String? = nil, prompt: String? = nil
+    ) -> String {
+        let background = type == "local_bash" ? "true" : "false"
+        let subagent = subagentType.map { #","subagent_type":"\#($0)""# } ?? ""
+        let promptField = prompt.map { #","prompt":"\#($0)""# } ?? ""
+        return #"{"type":"system","subtype":"task_started","task_id":"\#(id)","run_id":"\#(runID)","tool_use_id":"\#(toolUseID)","description":"\#(title)","is_backgrounded":\#(background),"task_type":"\#(type)"\#(subagent)\#(promptField),"session_id":"@SESSION@"}"#
+    }
+
+    static func taskProgress(id: String, runID: String = "run-1", toolUseID: String, tokens: Int, toolUses: Int, lastTool: String) -> String {
+        #"{"type":"system","subtype":"task_progress","task_id":"\#(id)","run_id":"\#(runID)","tool_use_id":"\#(toolUseID)","usage":{"total_tokens":\#(tokens),"tool_uses":\#(toolUses),"duration_ms":1000},"last_tool_name":"\#(lastTool)","session_id":"@SESSION@"}"#
+    }
+
+    /// `task_updated`; `endMs` is milliseconds since the epoch, `status` Claude's word (`completed`, `killed`, ...).
+    static func taskUpdated(id: String, runID: String = "run-1", status: String, endMs: Int) -> String {
+        #"{"type":"system","subtype":"task_updated","task_id":"\#(id)","run_id":"\#(runID)","patch":{"status":"\#(status)","end_time":\#(endMs)},"session_id":"@SESSION@"}"#
+    }
+
+    static func taskNotification(id: String, runID: String = "run-1", toolUseID: String, status: String, outputFile: String?) -> String {
+        let file = outputFile.map { #","output_file":"\#($0)""# } ?? ""
+        return #"{"type":"system","subtype":"task_notification","task_id":"\#(id)","run_id":"\#(runID)","tool_use_id":"\#(toolUseID)","status":"\#(status)"\#(file),"summary":"done","session_id":"@SESSION@"}"#
+    }
+
+    static func liveTasks(_ tasks: [(id: String, runID: String)]) -> String {
+        let list = tasks.map { #"{"task_id":"\#($0.id)","run_id":"\#($0.runID)","task_type":"local_bash","description":"x"}"# }.joined(separator: ",")
+        return #"{"type":"system","subtype":"background_tasks_changed","tasks":[\#(list)],"session_id":"@SESSION@"}"#
+    }
+
+    /// The Bash tool result of a command started in the background: where its output goes, and its task id.
+    static func backgroundBash(toolUseID: String, taskID: String, outputFile: String) -> String {
+        #"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"\#(toolUseID)","type":"tool_result","content":"Command running in background with ID: \#(taskID). Output is being written to: \#(outputFile). You will be notified when it completes.","is_error":false}]},"parent_tool_use_id":null,"tool_use_result":{"backgroundTaskId":"\#(taskID)"}}"#
+    }
+
     /// The sign-in link `claude auth login` prints.
     static let loginURL = "https://claude.ai/oauth/authorize?code=true&client_id=fake&state=s1"
     /// What `claude auth login --claudeai` prints before it waits for the browser.

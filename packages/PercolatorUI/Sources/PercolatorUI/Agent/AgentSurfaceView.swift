@@ -16,6 +16,7 @@ public struct AgentSurfaceView: View {
     let accountChoices: [AccountPickerEntry]
     let onSwitchAccount: ((AccountID?) -> Void)?
     let onOpenURL: (URL) -> Void
+    let onOpenTasks: ((String?) -> Void)?
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
@@ -23,14 +24,17 @@ public struct AgentSurfaceView: View {
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
     /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
     /// (`LimitBannerModel.switchChoices`; empty hides Switch account, as does a nil `onSwitchAccount`), and
-    /// `onOpenURL` opens Get more usage's page (the app decides whether it really opens).
+    /// `onOpenURL` opens Get more usage's page (the app decides whether it really opens). `onOpenTasks` opens the Tasks
+    /// tab, with a task selected when given a key (nil hides the tasks chip and "Open in Tasks").
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
         draft: String = "", onDraftChange: @escaping (String) -> Void = { _ in },
         limitAccountName: String? = nil, accountChoices: [AccountPickerEntry] = [],
-        onSwitchAccount: ((AccountID?) -> Void)? = nil, onOpenURL: @escaping (URL) -> Void = { _ in }
+        onSwitchAccount: ((AccountID?) -> Void)? = nil, onOpenURL: @escaping (URL) -> Void = { _ in },
+        onOpenTasks: ((String?) -> Void)? = nil
     ) {
+        self.onOpenTasks = onOpenTasks
         self.limitAccountName = limitAccountName
         self.accountChoices = accountChoices
         self.onSwitchAccount = onSwitchAccount
@@ -64,7 +68,9 @@ public struct AgentSurfaceView: View {
                     followRequest: followRequest
                 )
             }
-            TodoStrip(items: TodoState.current(in: conversation, isTurnActive: activity.isTurnActive))
+            TodoStrip(
+                items: TodoState.current(in: conversation), chip: TasksChipModel(tasks: conversation.tasks),
+                onOpenTasks: onOpenTasks.map { open in { open(nil) } })
             ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in
                 PendingRequestView(
                     request: request,
@@ -111,6 +117,10 @@ public struct AgentSurfaceView: View {
         .overlay {
             if session.phase == .loading && conversation.items.isEmpty { DelayedProgressView() }
         }
+        .environment(\.openTask, onOpenTasks.map { open in { key in open(key) } })
+        .environment(\.taskKeysByToolUse, Dictionary(
+            conversation.tasks.compactMap { task in task.toolUseID.map { ($0, task.key) } }, uniquingKeysWith: { _, newer in newer }
+        ))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-surface")
     }

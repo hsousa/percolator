@@ -1,0 +1,92 @@
+import XCTest
+
+final class TasksUITests: PercolatorUITestCase {
+    /// Opens the seeded session and sends a first prompt, so the fake `claude` starts its tasks.
+    private func startTasks() async throws -> String {
+        try installTasksFakeClaude()
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("build it")
+        element("composer-send").click()
+        return seed.sessions[0].agents[0].id.description
+    }
+
+    func testTheChipOpensTheTabAndBothKindsDrillDown() async throws {
+        _ = try await startTasks()
+        let chip = element("tasks-chip")
+        XCTAssertTrue(chip.waitForExistence(timeout: 20))
+        XCTAssertTrue(chip.label.contains("1 running"), "the chip counts the running command, got \(chip.label)")
+        chip.click()
+
+        XCTAssertTrue(element("tasks-list").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("task-row-cmd1").exists)
+        XCTAssertTrue(element("task-row-sub1").exists)
+        XCTAssertTrue(element("task-stop-cmd1").exists, "a running command can be stopped")
+        XCTAssertFalse(element("task-stop-sub1").exists, "a finished subagent can't")
+
+        // A subagent: its type, usage and its own transcript.
+        element("task-row-sub1").click()
+        XCTAssertTrue(element("task-detail").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Looking at the diff now."].waitForExistence(timeout: 10))
+        element("task-back").click()
+        XCTAssertTrue(element("tasks-list").waitForExistence(timeout: 10))
+
+        // A command: the tail of its output file.
+        element("task-row-cmd1").click()
+        XCTAssertTrue(element("task-detail").waitForExistence(timeout: 10))
+        let tail = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "step two done")).firstMatch
+        XCTAssertTrue(tail.waitForExistence(timeout: 10))
+    }
+
+    func testStoppingTheCommandMovesItToFinishedAndTheChipOffersTheList() async throws {
+        let agent = try await startTasks()
+        XCTAssertTrue(element("tasks-chip").waitForExistence(timeout: 20))
+        element("tasks-chip").click()
+        XCTAssertTrue(element("task-stop-cmd1").waitForExistence(timeout: 10))
+        element("task-stop-cmd1").click()
+        waitUntilGone("task-stop-cmd1", timeout: 20)
+        // Back to the agent: nothing runs, but tasks exist.
+        selectTab("tab-agent:\(agent)")
+        let chip = element("tasks-chip")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        XCTAssertTrue(chip.label.contains("View tasks"), "got \(chip.label)")
+    }
+
+    func testOpenInTasksFromTheSubagentBlockSelectsThatTask() async throws {
+        _ = try await startTasks()
+        XCTAssertTrue(element("tool-line-toolu_sub").waitForExistence(timeout: 20))
+        element("tool-line-toolu_sub").click()
+        XCTAssertTrue(element("open-in-tasks").waitForExistence(timeout: 10))
+        element("open-in-tasks").click()
+        XCTAssertTrue(element("task-detail").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("task-back").exists)
+    }
+
+    func testTheAddMenuOpensTheTabAndItComesBackAfterARelaunch() async throws {
+        try installRecordedFakeClaude()
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let tab = "tab-tasks:\(seed.sessions[0].agents[0].id)"
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-tasks").waitForExistence(timeout: 5))
+        element("add-tasks").click()
+        XCTAssertTrue(element(tab).waitForExistence(timeout: 10))
+        XCTAssertTrue(element("tasks-empty").waitForExistence(timeout: 10), "an agent that never ran a task shows the empty state")
+
+        // The daemon keeps the layout: a fresh app window finds the tab again.
+        app.terminate()
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element(tab).waitForExistence(timeout: 10))
+    }
+}

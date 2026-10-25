@@ -25,6 +25,15 @@ import PercolatorProtocol
         do { _ = try LayoutEngine.apply(op, to: layout, in: Self.session()); return nil } catch let error as ProtocolError { return error.code } catch { return .internalError }
     }
 
+    @Test func aTasksTabOpensForAnExistingAgentOnly() throws {
+        let session = Self.session()
+        let layout = try LayoutEngine.apply(.openTab(.tasks(Self.agent), in: .main, at: nil), to: SessionLayout(), in: session)
+        #expect(layout.main == [.tasks(Self.agent)])
+        let missing = AgentID(host: Self.host, local: "nope")
+        #expect(throws: ProtocolError.self) { try LayoutEngine.apply(.openTab(.tasks(missing), in: .main, at: nil), to: SessionLayout(), in: session) }
+        #expect(try LayoutEngine.apply(.closeTab(.tasks(Self.agent)), to: layout, in: session).main.isEmpty)
+    }
+
     @Test func opensADiffTabAtTheEndOfMain() throws {
         let result = try LayoutEngine.apply(.openTab(.diff, in: .main, at: nil), to: Self.layout(), in: Self.session())
         #expect(result.main == [.agent(Self.agent), .diff])

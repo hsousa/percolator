@@ -67,6 +67,12 @@ struct SessionWorkspaceView: View {
                         Task { await actions.openDiff(in: session) }
                     }
                     .accessibilityIdentifier("add-diff")
+                    Button(tasksTitle, systemImage: "list.bullet.rectangle") {
+                        guard let agent = tasksAgent else { return }
+                        Task { await actions.openTasks(agent: agent, in: session) }
+                    }
+                    .disabled(tasksAgent == nil)
+                    .accessibilityIdentifier("add-tasks")
                 }
                 .help("Add a tab (⌘T for a terminal, ⌘D for the diff)")
                 .accessibilityIdentifier("toolbar-add")
@@ -85,6 +91,13 @@ struct SessionWorkspaceView: View {
                 .help("Show or hide the inspector (⌥⌘S)")
             }
         }
+    }
+
+    private var tasksAgent: AgentID? { session.tasksAgent(selection: scene.state.selection(in: session)) }
+
+    private var tasksTitle: String {
+        let running = tasksAgent.flatMap { host.agentSessions.existing($0) }?.tasks.filter(\.isRunning).count ?? 0
+        return TasksOpening.menuTitle(running: running)
     }
 
     private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }

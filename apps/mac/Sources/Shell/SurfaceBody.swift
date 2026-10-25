@@ -89,6 +89,10 @@ private struct AgentTab: View {
                             guard let current = store.session(sessionID) else { return }
                             await WorkspaceActions(store: store, scene: scene).openTasks(agent: agentID, selecting: key, in: current)
                         }
+                    },
+                    statusBar: statusBarInput,
+                    onPick: { [scene, store = host.store, agentID] settings in
+                        await StatusBarPicks.apply(settings, agentID: agentID, store: store, scene: scene)
                     }
                 )
                 .id(agentID)
@@ -103,6 +107,34 @@ private struct AgentTab: View {
             guard let held = lease else { return }
             lease = nil
             held.release()
+        }
+    }
+
+    /// The status bar's input from the host's store: the agent, its project's defaults, the catalog and the session's
+    /// account's usage. Nil while the agent isn't in the session (it is being removed).
+    private var statusBarInput: StatusBarModel.Input? {
+        guard let agent = session.agents.first(where: { $0.id == agentID }) else { return nil }
+        let store = host.store
+        return StatusBarModel.Input(
+            agent: agent,
+            projectDefaults: store.projects.first { $0.id == session.projectID }?.agentDefaults,
+            catalog: store.modelCatalog,
+            usage: store.usage[session.accountID ?? Account.defaultID],
+            accountName: AccountDisplay.label(for: session.accountID, in: store.accounts),
+            limitActive: agent.limit?.isActive(at: .now) ?? false)
+    }
+}
+
+/// Sends a status bar pick to the host; a refusal shows in the window's alert.
+@MainActor
+enum StatusBarPicks {
+    static func apply(
+        _ settings: AgentSettings, agentID: AgentID, store: DaemonStore, scene: SceneModel
+    ) async {
+        do {
+            try await store.setAgentSettings(agentID, settings)
+        } catch {
+            scene.errorMessage = UserMessage.text(for: error)
         }
     }
 }

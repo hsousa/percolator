@@ -1,7 +1,12 @@
 import XCTest
 
 extension PercolatorUITestCase {
-    /// The recorded text turn (`Hello from Claude.`) replayed by a fake `claude` (reads one stdin line, prints the turn, idles).
+    /// zsh that reads stdin up to the first line that isn't a control request (the daemon asks a new process for its
+    /// catalog and settings before the prompt; a scripted `claude` leaves them unanswered), exiting at EOF.
+    static let awaitPrompt = #"while IFS= read -r input || exit 0; [[ $input == *'"type":"control_request"'* ]]; do :; done"#
+
+    /// The recorded text turn (`Hello from Claude.`) replayed by a fake `claude` (reads the prompt, past the daemon's
+    /// unanswered control requests, prints the turn, idles).
     /// `claude.binaryPath` is global-only, so it goes in the daemon home's `config.json`.
     func installRecordedFakeClaude() throws {
         let fixture = URL(fileURLWithPath: #filePath)
@@ -10,8 +15,85 @@ extension PercolatorUITestCase {
         let turn = daemon.home.appending(path: "turn.jsonl")
         try FileManager.default.copyItem(at: fixture, to: turn)
         let script = daemon.home.appending(path: "fake-claude")
-        try "#!/bin/zsh -f\nIFS= read -r input || exit 0\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
+        try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+    }
+
+    /// A fake `claude` that answers the daemon's control requests, for the status bar. One process serves every turn: it
+    /// reads each stdin line, answers a `control_request` by its `request_id` (`initialize`: a two-model catalog;
+    /// `get_settings`: the model and effort last set, from argv at first; `set_permission_mode`: the mode), and replays
+    /// the recorded text turn on any other line. The turn reports model `claude-sonnet-5-5` (the catalog's Sonnet), a
+    /// five-hour window at 21% and a seven-day one at 71% (reset times in the future) and a 1M context window; its
+    /// assistant message holds 30,202 context tokens.
+    func installControlFakeClaude() throws {
+        let fixture = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/text-turn.jsonl")
+        var lines = try String(contentsOf: fixture, encoding: .utf8)
+            .replacingOccurrences(of: "claude-haiku-5-5", with: "claude-sonnet-5-5")
+            .split(separator: "\n").map(String.init)
+            .filter { !$0.contains(#""type":"rate_limit_event""#) }
+        let now = Int(Date().timeIntervalSince1970)
+        let windows = #"{"five_hour":{"utilization":0.21,"resetsAt":\#(now + 7200)},"seven_day":{"utilization":0.71,"resetsAt":\#(now + 3 * 86400)}}"#
+        let limit = #"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","isUsingOverage":false,"unifiedWindows":\#(windows)},"session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be"}"#
+        lines.insert(limit, at: max(lines.count - 1, 0))
+        let turn = daemon.home.appending(path: "control-turn.jsonl")
+        try (lines.joined(separator: "\n") + "\n").write(to: turn, atomically: true, encoding: .utf8)
+        let catalog = #"{"models":[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5","description":"Everyday coding","supportedEffortLevels":["low","medium","high","xhigh","max"]},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"Hardest problems","supportedEffortLevels":["low","medium","high","xhigh","max"]}],"current_permission_mode":"MODE"}"#
+        let script = daemon.home.appending(path: "fake-claude-control")
+        try #"""
+        #!/bin/zsh -f
+        model=""
+        effort=""
+        mode="default"
+        while (( $# )); do
+          case "$1" in
+            --model=*) model="${1#--model=}" ;;
+            --effort) effort="$2"; shift ;;
+            --permission-mode) mode="$2"; shift ;;
+          esac
+          shift
+        done
+        resolve() {
+          case "$1" in
+            opus) print -r -- "claude-opus-5-5" ;;
+            *) print -r -- "claude-sonnet-5-5" ;;
+          esac
+        }
+        # The value after `key` in the line, up to the next quote (keys in variables, so quotes stay literal).
+        field() { local key="\"$1\":\""; local rest=${input#*$key}; print -r -- ${rest%%\"*} }
+        while IFS= read -r input; do
+          if [[ "$input" == *'"type":"control_request"'* ]]; then
+            rid=$(field request_id)
+            body="{}"
+            case "$input" in
+              *'"subtype":"initialize"'*)
+                body='\#(catalog)'
+                body="${body/MODE/$mode}"
+                ;;
+              *'"subtype":"get_settings"'*)
+                body="{\"applied\":{\"model\":\"$(resolve "$model")\",\"effort\":\"${effort:-high}\"}}"
+                ;;
+              *'"subtype":"set_model"'*)
+                model=$(field model)
+                ;;
+              *'"subtype":"set_permission_mode"'*)
+                mode=$(field mode)
+                body="{\"mode\":\"$mode\"}"
+                ;;
+              *'"subtype":"apply_flag_settings"'*)
+                effort=$(field effortLevel)
+                ;;
+            esac
+            print -r -- "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":$body}}"
+          else
+            cat "\#(turn.path)"
+          fi
+        done
+
+        """#.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }

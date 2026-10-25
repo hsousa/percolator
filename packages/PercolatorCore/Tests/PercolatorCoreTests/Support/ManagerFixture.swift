@@ -33,7 +33,8 @@ struct ManagerFixture {
         conversationIdleTimeout: Duration = .seconds(600),
         transcriptPollInterval: Duration = .milliseconds(20),
         conversationCut: @escaping ConversationHub.WindowCut = { ConversationWindow.latest(of: $0) },
-        pageCut: @escaping ConversationHub.PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3) }
+        pageCut: @escaping ConversationHub.PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3) },
+        hostCache: any HostCaching = NoHostCache()
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -58,7 +59,8 @@ struct ManagerFixture {
             conversationIdleTimeout: conversationIdleTimeout,
             transcriptPollInterval: transcriptPollInterval,
             hub: ConversationHub(cut: conversationCut, pageCut: pageCut),
-            paths: recordTurns ? paths : nil
+            paths: recordTurns ? paths : nil,
+            hostCache: hostCache
         )
         let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)

@@ -1,0 +1,153 @@
+import PercolatorProtocol
+import SwiftUI
+
+/// The usage gauge's popover, after Anthropic's: the session's context, a divider, then the plan's limits under a
+/// "Plan usage limits · Pro" header with the account at its right. Each item is a line (the label; the detail and the
+/// percent at the right) over a full-width bar; a limit's bar carries a tick where now sits in its window. A window past
+/// its reset shows a dash and a tertiary bar with no tick. The footer says when the figures were recorded.
+struct UsagePopover: View {
+    static let width: CGFloat = 340
+    static let verticalPadding: CGFloat = 16
+    static let horizontalPadding: CGFloat = 18
+    /// Between items in one section, and around the divider.
+    static let itemSpacing: CGFloat = 14
+    /// The percent column's minimum width, so the details line up.
+    static let percentWidth: CGFloat = 34
+
+    let model: StatusBarModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            context
+            Divider().padding(.vertical, Self.itemSpacing)
+            HStack(spacing: Spacing.m) {
+                Text(verbatim: model.limitsHeader)
+                Spacer(minLength: Spacing.m)
+                Text(verbatim: model.accountName).lineLimit(1)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.bottom, Spacing.l)
+            if model.hasWindows {
+                VStack(alignment: .leading, spacing: Self.itemSpacing) {
+                    if let row = model.fiveHour { windowItem(row, id: "usage-5h") }
+                    if let row = model.sevenDay { windowItem(row, id: "usage-7d") }
+                }
+            } else {
+                Text("Usage appears after the first reply", bundle: .module).foregroundStyle(.secondary)
+            }
+            if let footer = model.footer {
+                Text(verbatim: footer).font(.caption).foregroundStyle(.secondary).padding(.top, Spacing.l)
+            }
+        }
+        .font(.body)
+        .padding(.vertical, Self.verticalPadding)
+        .padding(.horizontal, Self.horizontalPadding)
+        .frame(width: Self.width)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("usage-popover")
+    }
+
+    private var context: some View {
+        item(
+            title: StatusBarModel.contextTitle, detail: model.contextDetail, percent: model.gaugeText,
+            percentStyle: model.contextLevel.percentStyle,
+            meter: UsageMeter(fraction: model.contextFraction ?? 0, elapsed: nil, fill: model.contextLevel.fillStyle)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: model.contextAccessibilityLabel))
+        .accessibilityValue(Text(verbatim: model.contextSpoken))
+        .accessibilityIdentifier("usage-context")
+    }
+
+    private func windowItem(_ row: StatusBarModel.WindowRow, id: String) -> some View {
+        item(
+            title: row.title, detail: row.resetText, percent: row.percentText,
+            percentStyle: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.percentStyle,
+            meter: UsageMeter(
+                fraction: row.barFraction, elapsed: row.isPastReset ? nil : row.elapsed,
+                fill: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.fillStyle)
+        )
+        // A group exposes no AX value to every reader, so the label carries the figures too ("5-hour limit, 21%, …").
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
+        .accessibilityValue(Text(verbatim: row.spoken))
+        .accessibilityIdentifier(id)
+    }
+
+    private func item(title: String, detail: String, percent: String, percentStyle: AnyShapeStyle, meter: UsageMeter) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
+                Text(verbatim: title).fontWeight(.medium).foregroundStyle(.primary).layoutPriority(1)
+                Spacer(minLength: 0)
+                Text(verbatim: detail).foregroundStyle(.secondary).lineLimit(1)
+                Text(verbatim: percent)
+                    .monospacedDigit()
+                    .foregroundStyle(percentStyle)
+                    .frame(minWidth: Self.percentWidth, alignment: .trailing)
+            }
+            meter
+        }
+    }
+}
+
+/// A usage bar: the fill up to `fraction` and, when known, a 2 pt tick at `elapsed` (how much of the window has passed).
+struct UsageMeter: View {
+    static let height: CGFloat = 6
+    static let cornerRadius: CGFloat = 3
+    static let tickWidth: CGFloat = 2
+    /// How far the tick reaches past the bar, above and below.
+    static let tickOverhang: CGFloat = 3
+    static let tickOpacity: Double = 0.75
+
+    let fraction: Double
+    let elapsed: Double?
+    let fill: AnyShapeStyle
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Self.cornerRadius)
+            .fill(.quaternary)
+            .frame(height: Self.height)
+            .overlay(alignment: .leading) {
+                GeometryReader { proxy in
+                    RoundedRectangle(cornerRadius: Self.cornerRadius).fill(fill).frame(width: proxy.size.width * min(1, max(0, fraction)))
+                    if let elapsed {
+                        RoundedRectangle(cornerRadius: Self.tickWidth / 2)
+                            .fill(.primary.opacity(Self.tickOpacity))
+                            .frame(width: Self.tickWidth, height: proxy.size.height + 2 * Self.tickOverhang)
+                            .offset(x: proxy.size.width * elapsed - Self.tickWidth / 2, y: -Self.tickOverhang)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
+    }
+}
+
+extension StatusBarModel.Level {
+    /// The design system's status colour at warning and critical; nil when normal.
+    var color: Color? {
+        switch self {
+        case .normal: nil
+        case .warning: .statusWaiting
+        case .critical: .statusError
+        }
+    }
+
+    /// The level's colour for text: `statusWaitingText` at warning (readable in light mode), `statusError` at critical.
+    var textColor: Color? {
+        switch self {
+        case .normal: nil
+        case .warning: .statusWaitingText
+        case .critical: .statusError
+        }
+    }
+
+    /// The level's colour, neutral (secondary) when normal: the gauge's ring and figure.
+    var style: AnyShapeStyle { color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary) }
+
+    /// A popover percent: primary when normal, else the level's text colour.
+    var percentStyle: AnyShapeStyle { textColor.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary) }
+
+    /// A popover bar's fill: the accent colour when normal, else the level's colour.
+    var fillStyle: AnyShapeStyle { AnyShapeStyle(color ?? .accentColor) }
+}

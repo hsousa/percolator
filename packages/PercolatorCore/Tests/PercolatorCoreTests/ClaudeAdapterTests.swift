@@ -76,7 +76,8 @@ import PercolatorProtocol
         #expect(killed?["task_id"]?.stringValue != nil)
     }
 
-    /// The adapter turns the recorded `killed` update into a task signal and ignores the empty success `control_response`.
+    /// The adapter turns the recorded `killed` update into a task signal; the empty success `control_response` is only a
+    /// control answer (no conversation event), which `ControlChannel` ignores for an id it never opened.
     @Test func recordedStopTaskUpdateIsATaskSignalAndItsEmptyReplyIsIgnored() throws {
         let outputs = try ClaudeFixtures.decode("background-tasks-stop")
         let killed = outputs.compactMap { if case let .task(signal) = $0, signal.kind == .updated, signal.status == "killed" { signal } else { nil } }
@@ -84,7 +85,7 @@ import PercolatorProtocol
         #expect(killed.first?.taskID == "bebou3ooz")
         var adapter = ClaudeAdapter()
         let reply = Data(#"{"type":"control_response","response":{"subtype":"success","request_id":"recorder-stop-task","response":{}}}"#.utf8)
-        #expect(adapter.decode(reply).isEmpty)
+        #expect(adapter.decode(reply) == [.controlResponse(requestID: "recorder-stop-task", result: .success(.object([:])))])
     }
 
     @Test func interruptedTurnThenDeniedTool() throws {

@@ -5,16 +5,22 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Collects a runner's updates so a test can wait for a particular one.
+/// Status updates (usage, context, catalog, effective settings) are left out unless `includeStatus`, so lifecycle tests
+/// see only the turn's lifecycle.
 final class UpdateLog: Sendable {
     let stream: AsyncStream<AgentRunnerUpdate>
     private let continuation: AsyncStream<AgentRunnerUpdate>.Continuation
+    private let includeStatus: Bool
 
-    init() {
+    init(includeStatus: Bool = false) {
+        self.includeStatus = includeStatus
         (stream, continuation) = AsyncStream.makeStream(of: AgentRunnerUpdate.self)
     }
 
     var reporter: AgentRunner.Reporter {
-        { [continuation] update in continuation.yield(update) }
+        { [continuation, includeStatus] update in
+            if includeStatus || !update.isStatus { continuation.yield(update) }
+        }
     }
 }
 
@@ -74,7 +80,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         #expect(prompt.text == "hi")
         #expect(conversation.items[1] == .assistant(AssistantMessage(id: "msg_1", parentToolUseID: nil, blocks: [.text("Hello")])))
         #expect(conversation.info?.claudeSessionID == "00000000-0000-4000-8000-000000000001")
-        #expect(f.fake.stdinLines() == [#"{"message":{"content":"hi","role":"user"},"type":"user"}"#])
+        #expect(f.fake.userLines() == [#"{"message":{"content":"hi","role":"user"},"type":"user"}"#])
         #expect(await f.runner.isProcessRunning)
         await f.runner.stop()
     }
@@ -118,8 +124,9 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         await #expect(throws: ProtocolError.self) { try await f.start("another") }
 
         await f.runner.interrupt()
-        let lines = try await f.fake.waitForStdin(count: 2)
-        #expect(lines.count == 2)
+        // initialize, get_settings, the prompt, the interrupt.
+        let lines = try await f.fake.waitForStdin(count: 4)
+        #expect(lines.count == 4)
         #expect(lines.last?.contains(#""subtype":"interrupt""#) == true)
         await f.runner.stop()
     }
@@ -290,7 +297,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         let shown = f.hub.conversation(Self.agent).pendingRequests.first?.input["command"]?.stringValue ?? ""
         #expect(shown.count < 40_000)
         try await f.runner.respond(to: "r1", with: .allow)
-        let lines = try await f.fake.waitForStdin(count: 2)
+        let lines = try await f.fake.waitForStdin(count: 4)
         #expect(lines.last?.contains(command) == true)
         await f.runner.stop()
     }
@@ -324,8 +331,10 @@ final class OrderedLog: Sendable {
 
     var updates: [AgentRunnerUpdate] { seen.withLock { $0 } }
 
+    /// Status updates are not recorded: these tests pin the lifecycle's order.
     var reporter: AgentRunner.Reporter {
         { [self] update in
+            if update.isStatus { return }
             if slowOn(update) { try? await Task.sleep(for: .milliseconds(150)) }
             seen.withLock { $0.append(update) }
         }
@@ -366,7 +375,7 @@ final class OrderedLog: Sendable {
             if case .failure(let error) = result { error as? ProtocolError } else { nil }
         }
         #expect(failures.map(\.code) == [.sessionBusy])
-        _ = try await fake.waitForStdin(count: 1)
+        _ = try await fake.waitForStdin(count: 3)
         #expect(fake.launches().count == 1)
         await runner.stop()
     }
@@ -587,7 +596,7 @@ final class ReportGate: Sendable {
         let error = await #expect(throws: ProtocolError.self) { try await start.value }
         #expect(error == ProtocolError(code: .launchFailed, message: "Claude exited before the prompt was sent"))
         #expect(log.updates == [.turnStarted, .exited(nil)])
-        #expect(fake.stdinLines().isEmpty)
+        #expect(fake.userLines().isEmpty)
         #expect(hub.conversation(Self.agent).items.last
             == .turnResult(TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)))
         #expect(await !runner.isInTurn)

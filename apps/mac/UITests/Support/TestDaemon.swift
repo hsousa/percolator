@@ -110,6 +110,8 @@ final class TestDaemon: @unchecked Sendable {
         process.environment = [
             "PERCOLATOR_HOME": home.path,
             "PERCOLATOR_TERMINAL_SHELL": shell.path,
+            // No startup `initialize` probe: a scripted claude's scenarios are for the test's own turns.
+            "PERCOLATOR_CATALOG_PROBE": "0",
             // The throwaway home too: the first terminal's login-shell capture then reads no dotfiles of the real user.
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",

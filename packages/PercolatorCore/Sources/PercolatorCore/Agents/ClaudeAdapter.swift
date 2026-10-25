@@ -15,6 +15,19 @@ enum ClaudeOutput: Equatable, Sendable {
     case task(TaskSignal)
     /// The full list of live background tasks, to reconcile against.
     case liveTasks([LiveTask])
+    /// Tokens the context held after a top-level assistant message: input + cache reads + cache writes + output.
+    case contextUsage(usedTokens: Int)
+    /// The context window of the model that ran the turn (from the result's `modelUsage`).
+    case contextWindow(Int, model: String?)
+    /// The subscription windows a `rate_limit_event` reports (allowed events too); utilization is clamped to 0...1.
+    case usageWindows(fiveHour: UsageWindow?, sevenDay: UsageWindow?)
+    /// Claude's answer to a control request the daemon sent.
+    case controlResponse(requestID: String, result: Result<JSONValue, ControlFailure>)
+}
+
+/// A control request Claude answered with an error.
+struct ControlFailure: Error, Equatable, Sendable {
+    var message: String
 }
 
 /// Translates Claude Code's stream-json output (and its transcript JSONL) into `AgentEvent`s, and builds
@@ -37,7 +50,7 @@ struct ClaudeAdapter {
     ]
 
     /// Top-level types that carry nothing a conversation renders (`rate_limit_event` has its own branch in `decode`).
-    static let ignoredTypes: Set<String> = ["control_response", "keep_alive"]
+    static let ignoredTypes: Set<String> = ["keep_alive"]
 
     private let mode: Mode
     /// Messages whose final-block counts are kept. Claude sends a message's final blocks before moving far on, so only
@@ -64,6 +77,20 @@ struct ClaudeAdapter {
         var permissionMode: String?
         var cwd: String?
         var version: String?
+        var contextUsage: Int?
+    }
+
+    /// The model of the last top-level assistant message (stream mode), which picks the result's `modelUsage` entry.
+    private var lastAssistantModel: String?
+
+    /// Tokens the context held after the last top-level assistant line of the thread (transcript mode).
+    var transcriptContextUsage: Int? { mode == .transcript ? seen.contextUsage : nil }
+
+    /// Input + cache reads + cache writes + output of an assistant message's `usage`; nil when it counts none of them.
+    static func usedTokens(_ usage: JSONValue?) -> Int? {
+        guard let usage, usage.objectValue != nil else { return nil }
+        let counts = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"].compactMap { usage[$0]?.intValue }
+        return counts.isEmpty ? nil : counts.reduce(0, +)
     }
 
     /// The session info a rebuilt conversation shows, from the thread lines decoded so far (transcript mode): the last
@@ -86,6 +113,9 @@ struct ClaudeAdapter {
             // Claude Code's own stand-in replies (an API error, an interrupt) are "<synthetic>", not a model.
             if let model = json["message"]?["model"]?.stringValue, model != "<synthetic>" { seen.model = model }
             if let effort = json["effort"]?.stringValue { seen.effort = effort }
+            if json["message"]?["model"]?.stringValue != "<synthetic>", let used = Self.usedTokens(json["message"]?["usage"]) {
+                seen.contextUsage = used
+            }
         } else if let mode = json["permissionMode"]?.stringValue {
             seen.permissionMode = mode
         }
@@ -143,7 +173,13 @@ struct ClaudeAdapter {
         case "stream_event":
             return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
         case "assistant":
-            return assistant(json["message"] ?? .null, parent: parent).map { .event($0) }
+            var outputs: [ClaudeOutput] = assistant(json["message"] ?? .null, parent: parent).map { .event($0) }
+            // Only the main thread's last message says how full the context is; a subagent has a context of its own.
+            if mode == .stream, parent == nil {
+                if let model = json["message"]?["model"]?.stringValue, model != "<synthetic>" { lastAssistantModel = model }
+                if let used = Self.usedTokens(json["message"]?["usage"]) { outputs.append(.contextUsage(usedTokens: used)) }
+            }
+            return outputs
         case "user":
             return (mode == .stream ? Self.backgroundOutput(json) : []) + user(json, parent: parent).map { .event($0) }
         case "result":
@@ -154,11 +190,14 @@ struct ClaudeAdapter {
                 durationMs: json["duration_ms"]?.intValue,
                 costUSD: json["total_cost_usd"]?.doubleValue
             )
+            let window = contextWindow(json["modelUsage"]).map { [ClaudeOutput.contextWindow($0.window, model: $0.model)] } ?? []
             // A turn refused by a usage limit: the limit first, so it is recorded before the turn ends.
             if result.isError, let limit = LimitDetector.limit(fromResultText: result.text, apiErrorStatus: json["api_error_status"]?.intValue) {
-                return [.event(.limitReached(limit)), .event(.turnCompleted(result))]
+                return window + [.event(.limitReached(limit)), .event(.turnCompleted(result))]
             }
-            return [.event(.turnCompleted(result))]
+            return window + [.event(.turnCompleted(result))]
+        case "control_response":
+            return controlResponse(json["response"] ?? .null).map { [$0] } ?? []
         case "control_request":
             // Without an id there is nothing to answer, so surface it as unrecognized instead of a request nobody can resolve.
             guard json["request_id"]?.stringValue != nil else { return [.event(.unrecognized(Self.capped(json)))] }
@@ -169,9 +208,43 @@ struct ClaudeAdapter {
         default:
             // Claude reports its rate limit windows as it goes; only one that refuses (not "allowed") means anything.
             if type == "rate_limit_event" {
-                return LimitDetector.limit(fromInfo: json["rate_limit_info"] ?? .null).map { [.event(.limitReached($0))] } ?? []
+                let info = json["rate_limit_info"] ?? .null
+                var outputs: [ClaudeOutput] = []
+                let windows = info["unifiedWindows"]
+                let fiveHour = Self.usageWindow(windows?["five_hour"]), sevenDay = Self.usageWindow(windows?["seven_day"])
+                if fiveHour != nil || sevenDay != nil { outputs.append(.usageWindows(fiveHour: fiveHour, sevenDay: sevenDay)) }
+                if let limit = LimitDetector.limit(fromInfo: info) { outputs.append(.event(.limitReached(limit))) }
+                return outputs
             }
             return Self.ignoredTypes.contains(type) ? [] : [.event(.unrecognized(Self.capped(json)))]
+        }
+    }
+
+    /// A subscription window, utilization clamped to 0...1; nil without a numeric utilization.
+    static func usageWindow(_ window: JSONValue?) -> UsageWindow? {
+        guard let utilization = window?["utilization"]?.doubleValue else { return nil }
+        return UsageWindow(
+            utilization: min(max(utilization, 0), 1),
+            resetsAt: window?["resetsAt"]?.doubleValue.map { Date(timeIntervalSince1970: $0) }
+        )
+    }
+
+    /// The context window in a result's `modelUsage`: the entry of the main thread's last assistant model, else the largest.
+    /// `model` is the key it matched (nil when it fell back to the largest without a match).
+    private func contextWindow(_ modelUsage: JSONValue?) -> (window: Int, model: String?)? {
+        guard let entries = modelUsage?.objectValue else { return nil }
+        let windows = entries.compactMapValues { $0["contextWindow"]?.intValue.flatMap { $0 > 0 ? $0 : nil } }
+        if let lastAssistantModel, let window = windows[lastAssistantModel] { return (window, lastAssistantModel) }
+        return windows.values.max().map { ($0, nil) }
+    }
+
+    /// A `control_response` line's `response`; nil without a request id or a known subtype.
+    private func controlResponse(_ response: JSONValue) -> ClaudeOutput? {
+        guard let id = response["request_id"]?.stringValue else { return nil }
+        switch response["subtype"]?.stringValue {
+        case "success": return .controlResponse(requestID: id, result: .success(response["response"] ?? .null))
+        case "error": return .controlResponse(requestID: id, result: .failure(ControlFailure(message: response["error"]?.stringValue ?? "")))
+        default: return nil
         }
     }
 
@@ -477,6 +550,67 @@ struct ClaudeAdapter {
 
     static func interrupt(requestID: String) -> Data {
         line(.object(["type": .string("control_request"), "request_id": .string(requestID), "request": .object(["subtype": .string("interrupt")])]))
+    }
+
+    private static func controlRequest(_ requestID: String, _ request: [String: JSONValue]) -> Data {
+        line(.object(["type": .string("control_request"), "request_id": .string(requestID), "request": .object(request)]))
+    }
+
+    static func initialize(requestID: String) -> Data {
+        controlRequest(requestID, ["subtype": .string("initialize")])
+    }
+
+    static func getSettings(requestID: String) -> Data {
+        controlRequest(requestID, ["subtype": .string("get_settings")])
+    }
+
+    static func setModel(_ model: String, requestID: String) -> Data {
+        controlRequest(requestID, ["subtype": .string("set_model"), "model": .string(model)])
+    }
+
+    static func setPermissionMode(_ mode: String, requestID: String) -> Data {
+        controlRequest(requestID, ["subtype": .string("set_permission_mode"), "mode": .string(mode)])
+    }
+
+    /// Claude has no `set_effort` request; the effort is a flag setting.
+    static func setEffort(_ effort: String, requestID: String) -> Data {
+        controlRequest(requestID, ["subtype": .string("apply_flag_settings"), "settings": .object(["effortLevel": .string(effort)])])
+    }
+
+    // MARK: Control response payloads
+
+    /// The models an `initialize` answer offers; entries without a `value` are skipped, a missing name shows the value.
+    static func catalog(fromInitialize payload: JSONValue) -> [ClaudeModel] {
+        (payload["models"]?.arrayValue ?? []).compactMap { entry in
+            guard let value = entry["value"]?.stringValue else { return nil }
+            return ClaudeModel(
+                value: value,
+                resolvedModel: entry["resolvedModel"]?.stringValue,
+                displayName: entry["displayName"]?.stringValue ?? value,
+                description: entry["description"]?.stringValue,
+                effortLevels: entry["supportedEffortLevels"]?.arrayValue?.compactMap(\.stringValue)
+            )
+        }
+    }
+
+    /// The account's plan an `initialize` answer reports (`account.subscriptionType`, kept raw, e.g. `"Claude Pro"`,
+    /// after `AccountUsage.sanitizedPlan`); nil when it is missing, not a string, or nothing usable is left.
+    static func plan(fromInitialize payload: JSONValue) -> String? {
+        guard let raw = payload["account"]?["subscriptionType"]?.stringValue else { return nil }
+        return AccountUsage.sanitizedPlan(raw)
+    }
+
+    /// The model and effort a `get_settings` answer says are applied.
+    static func applied(fromGetSettings payload: JSONValue) -> (model: String?, effort: String?) {
+        (payload["applied"]?["model"]?.stringValue, payload["applied"]?["effort"]?.stringValue)
+    }
+
+    static func mode(fromInitialize payload: JSONValue) -> String? {
+        payload["current_permission_mode"]?.stringValue
+    }
+
+    static func mode(fromSetPermissionMode payload: JSONValue) -> String? {
+        payload["mode"]?.stringValue
     }
 
     private static func controlResponse(requestID: String, body: [String: JSONValue]) -> Data {

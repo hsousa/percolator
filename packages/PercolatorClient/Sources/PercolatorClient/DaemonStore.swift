@@ -24,6 +24,10 @@ public final class DaemonStore {
     public private(set) var hostID: HostID?
     public private(set) var projects: [Project] = []
     public private(set) var accounts: [Account] = []
+    /// Claude usage windows per account (empty until the daemon reports them, or for an older daemon).
+    public private(set) var usage: [AccountID: AccountUsage] = [:]
+    /// The models this host's Claude offers (empty until known, or for an older daemon).
+    public private(set) var modelCatalog: [ClaudeModel] = []
     /// Browser sign-ins by account, from `startAccountLogin`'s answer and the `account.loginNeedsCode`/`account.loginResult`
     /// events. Cleared on every (re)connect: a sign-in doesn't survive the daemon, and its events may have been missed.
     public private(set) var accountLogins: [AccountID: AccountLoginState] = [:]
@@ -358,6 +362,8 @@ public final class DaemonStore {
         hostID = welcome.hostID
         projects = welcome.snapshot.projects
         accounts = welcome.snapshot.accounts
+        usage = welcome.snapshot.usage
+        modelCatalog = welcome.snapshot.modelCatalog
         accountLogins = [:]
         pendingPairing = nil
         devices = []
@@ -379,6 +385,8 @@ public final class DaemonStore {
         switch sequenced.event {
         case .projectUpserted(let project): upsert(project)
         case .sessionUpserted(let session): setSession(session)
+        case .usageUpdated(let usage): self.usage = usage
+        case .modelCatalogUpdated(let models): modelCatalog = models
         case .accountsUpdated(let accounts):
             self.accounts = accounts
             // A finished sign-in of an account the daemon removed (a new account whose sign-in failed) has nothing to show.
@@ -679,6 +687,27 @@ public final class DaemonStore {
 
     public func setProjectDefaultAccount(_ projectID: ProjectID, accountID: AccountID?) async throws {
         guard case .project(let project) = try await send(.projectSetDefaultAccount(SetProjectAccountParams(projectID: projectID, accountID: accountID))) else { throw ClientError.unexpectedResponse }
+        if projects.contains(where: { $0.id == project.id }) { upsert(project) }
+    }
+
+    // MARK: Agent settings (model, effort, permission mode)
+
+    /// Sets the agent's own overrides (all-nil clears them). The answer is the updated agent, upserted into its session
+    /// like `setSessionAccount`'s; the daemon's `sessionUpserted` event carries the same value.
+    public func setAgentSettings(_ agentID: AgentID, _ settings: AgentSettings) async throws {
+        guard case .agent(let agent) = try await send(.agentSetSettings(SetAgentSettingsParams(agentID: agentID, settings: settings))) else { throw ClientError.unexpectedResponse }
+        for var session in sessionStore.values {
+            guard let index = session.agents.firstIndex(where: { $0.id == agent.id }) else { continue }
+            session.agents[index] = agent
+            setSession(session)
+            break
+        }
+    }
+
+    /// Sets the project's default settings for new agents (all-nil clears them).
+    public func setProjectAgentDefaults(_ projectID: ProjectID, _ settings: AgentSettings) async throws {
+        let params = SetProjectAgentDefaultsParams(projectID: projectID, settings: settings)
+        guard case .project(let project) = try await send(.projectSetAgentDefaults(params)) else { throw ClientError.unexpectedResponse }
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
     }
 }

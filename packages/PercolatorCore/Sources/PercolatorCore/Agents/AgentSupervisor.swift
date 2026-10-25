@@ -35,14 +35,27 @@ actor AgentSupervisor {
     private var limitTimers: [AgentID: (token: UUID, task: Task<Void, Never>)] = [:]
     /// Test seam: runs before a runner's update is recorded (a runner's `startTurn` waits for `.turnStarted` to be).
     private var beforeRecord: (@Sendable (AgentRunnerUpdate) async -> Void)?
+    /// Test seam: runs in a structured launch after its settings are resolved, before Claude is spawned.
+    private var beforeLaunch: (@Sendable () async -> Void)?
+    private func runBeforeLaunch() async { await beforeLaunch?() }
+    /// Where the usage windows and model catalog Claude reports go (they belong to the host, not to one agent).
+    private let hostCache: any HostCaching
+    /// Per agent: the last settings change queued (`scheduleSettings`). Each waits for the one before, so two picks never
+    /// interleave their control requests and the last one queued is the last one Claude hears.
+    private var settingsQueue: [AgentID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// Per agent: a context window Claude reported before any usage, kept for the first usage report.
+    private var pendingWindows: [AgentID: Int] = [:]
+    /// Per agent: the resolved settings its last reconcile applied, for when its runner (if any) has no record of its own.
+    private var settingsBaselines: [AgentID: AgentSettings] = [:]
 
     init(
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider,
         now: @escaping @Sendable () -> Date = { Date() }, clock: any Clock<Duration> = ContinuousClock(),
         registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
-        hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil
+        hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache()
     ) {
+        self.hostCache = hostCache
         self.paths = paths
         self.hub = hub
         self.registry = registry
@@ -94,7 +107,9 @@ actor AgentSupervisor {
             // Shutdown may have run during the awaits above; it only stops runners that exist by now, so no
             // runner may be created after this check (nothing suspends between it and `runner(for:in:)`).
             try ensureRunning()
-            let launch: AgentRunner.Launcher = {
+            let fallback = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
+            let sessionID = session.id
+            let launch: AgentRunner.SettingsLauncher = {
                 guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
                     throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
                 }
@@ -102,13 +117,18 @@ actor AgentSupervisor {
                 let resume = ClaudeTranscripts.find(
                     sessionID: claudeSessionID, workspace: workspace, environment: agentEnvironment, searchAllFolders: storedID != nil
                 ) != nil
-                return ClaudeLaunch.configuration(
-                    binary: binary, claudeSessionID: claudeSessionID, resume: resume, config: config,
+                // Read now, at the spawn: a pick or default stored after this is reconciled live once Claude runs
+                // (`AgentRunner.reconcile` waits for this launch), and one stored before is in the flags.
+                let settings = await self.storedSettings(agent: agentID, session: sessionID, config: config) ?? fallback
+                await self.runBeforeLaunch()
+                let configuration = ClaudeLaunch.configuration(
+                    binary: binary, claudeSessionID: claudeSessionID, resume: resume, config: config, settings: settings,
                     projectPath: project.path, workspace: workspace, baseEnvironment: shell, accountOverlay: accountOverlay
                 )
+                return (configuration, settings)
             }
             // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
-            try await runner(for: agentID, in: session).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launch: launch)
+            try await runner(for: agentID, in: session).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launchWithSettings: launch)
         } catch {
             if storedID == nil {
                 await forgetUnusedSessionID(claudeSessionID, agent: agentID, in: session.id, workspace: workspace, environment: agentEnvironment)
@@ -168,7 +188,8 @@ actor AgentSupervisor {
         guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
             throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
         }
-        let arguments = ClaudeLaunch.terminalArguments(claudeSessionID: claudeID, config: config, projectPath: project.path)
+        let settings = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
+        let arguments = ClaudeLaunch.terminalArguments(claudeSessionID: claudeID, config: config, settings: settings, projectPath: project.path)
         return TerminalProgram(executable: binary, arguments: arguments, accountOverlay: accountOverlay)
     }
 
@@ -278,6 +299,10 @@ actor AgentSupervisor {
             limitTimers.removeValue(forKey: id)?.task.cancel()
             mirrorRequests[id] = nil
             await tails.removeValue(forKey: id)?.stop()
+            // A change in flight ends with the stop below (its control requests fail at once) and finds no runner after it.
+            settingsQueue[id] = nil
+            pendingWindows[id] = nil
+            settingsBaselines[id] = nil
             await runners[id]?.stop()
             runners[id] = nil
             books[id] = nil
@@ -443,6 +468,12 @@ actor AgentSupervisor {
     private func record(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
         await beforeRecord?(update)
         guard !shuttingDown else { return }
+        if update.isStatus {
+            await recordStatus(update, agent: agentID, session: sessionID)
+            return
+        }
+        // A window waiting for its first usage belonged to the process that reported it.
+        if case .exited = update { pendingWindows[agentID] = nil }
         if update == .authFailed {
             await flagNeedsReauth(pinnedBy: sessionID)
             return
@@ -488,7 +519,7 @@ actor AgentSupervisor {
                     guard session.agents[index].turn != nil else { return }
                     session.agents[index].turn = nil
                     session.status = Self.status(of: session.agents)
-                case .authFailed, .limitReached:
+                case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .plan, .effective:
                     break
                 }
             }
@@ -498,6 +529,154 @@ actor AgentSupervisor {
             Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
+
+    // MARK: Status line
+
+    /// Context and effective settings go on the agent (published by the store only when they changed, so at most once per
+    /// message); usage windows and the catalog go to the host cache. None touches the session's lifecycle fields.
+    private func recordStatus(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
+        switch update {
+        case .catalog(let models):
+            await hostCache.recordCatalog(models)
+        case let .usageWindows(fiveHour, sevenDay):
+            let account = await store.session(sessionID)?.accountID ?? Account.defaultID
+            await hostCache.recordUsage(fiveHour, sevenDay, account: account, at: now())
+        case .plan(let plan):
+            let account = await store.session(sessionID)?.accountID ?? Account.defaultID
+            await hostCache.recordPlan(plan, account: account, at: now())
+        case .contextUsage, .contextWindow, .effective:
+            if case let .contextWindow(window, model) = update {
+                // Under what was launched (the agent's effective model, e.g. with a `[1m]` suffix), else the assistant's model.
+                let launched = await store.session(sessionID)?.agents.first { $0.id == agentID }?.effective?.model
+                if let key = launched ?? model { await hostCache.recordContextWindow(window, model: key) }
+            }
+            let cached = await cachedWindow(for: update, agent: agentID, session: sessionID)
+            // Read after the awaits above, so a window set meanwhile is not replaced by the cached one.
+            let pendingWindow = pendingWindows[agentID] ?? cached
+            do {
+                let stored = try await store.updateSession(sessionID) { session in
+                    guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                    let context = session.agents[index].context
+                    switch update {
+                    case .contextUsage(let used):
+                        session.agents[index].context = ContextUsage(usedTokens: used, windowTokens: context?.windowTokens ?? pendingWindow)
+                    case let .contextWindow(window, _):
+                        // No usage yet: the gauge shows nothing rather than 0%, and the next usage report takes the window.
+                        guard let context else { return }
+                        session.agents[index].context = ContextUsage(usedTokens: context.usedTokens, windowTokens: window)
+                    case .effective(let reported): session.agents[index].effective = reported.over(session.agents[index].effective)
+                    default: break
+                    }
+                }
+                if case let .contextWindow(window, _) = update {
+                    let hasContext = stored.agents.first { $0.id == agentID }?.context != nil
+                    pendingWindows[agentID] = hasContext || stored.status == .archived ? nil : window
+                } else if case .contextUsage = update {
+                    pendingWindows[agentID] = nil
+                }
+            } catch {
+                Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        default:
+            break
+        }
+    }
+
+    /// The window remembered for the agent's effective model (exact match), for a usage report whose agent has none stored.
+    private func cachedWindow(for update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async -> Int? {
+        guard case .contextUsage = update else { return nil }
+        let agent = await store.session(sessionID)?.agents.first { $0.id == agentID }
+        guard agent?.context?.windowTokens == nil, let model = agent?.effective?.model else { return nil }
+        return await hostCache.contextWindow(for: model)
+    }
+
+    /// Queues "bring this agent in line with its stored settings" behind any reconcile still in flight for it, and
+    /// returns the task that runs it. Queued synchronously, and each reads the agent, its project and config when it runs
+    /// (not when it was scheduled), so whatever was stored last is what the last one applies, however the requests that
+    /// stored them interleaved.
+    /// `previous`: the agent's resolved settings before the write that scheduled this, which says which fields changed
+    /// when neither a runner nor an earlier reconcile knows (after a restart), so Claude's reports for the others are kept.
+    func scheduleReconcile(agent agentID: AgentID, session sessionID: SessionID, previous: AgentSettings? = nil) -> Task<Void, Never> {
+        let before = settingsQueue[agentID]?.task
+        let token = UUID()
+        let task = Task {
+            await before?.value
+            await self.reconcile(agent: agentID, session: sessionID, previous: previous)
+            if self.settingsQueue[agentID]?.token == token { self.settingsQueue[agentID] = nil }
+        }
+        settingsQueue[agentID] = (token, task)
+        return task
+    }
+
+    /// The agent's resolved settings as stored now; nil for an agent that is gone, archived or not rendered.
+    private func storedSettings(agent agentID: AgentID, session sessionID: SessionID, config: ResolvedConfig? = nil) async -> AgentSettings? {
+        guard let session = await store.session(sessionID), session.status != .archived,
+              let agent = session.agents.first(where: { $0.id == agentID }), agent.mode == .rendered,
+              let project = await store.project(session.projectID) else { return nil }
+        let resolvedConfig: ResolvedConfig
+        if let config { resolvedConfig = config } else { resolvedConfig = await configs.config(for: project) }
+        return AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: resolvedConfig)
+    }
+
+    /// A running Claude is moved to the stored settings by its runner (control requests for what changed since its launch
+    /// or last reconcile, a retirement once idle for a field back to the CLI default). `effective` then follows: with
+    /// nothing running it is the resolved settings (keeping what Claude reported for a field that didn't change); while
+    /// running, a cleared field is dropped until the relaunch reports it again.
+    private func reconcile(agent agentID: AgentID, session sessionID: SessionID, previous fallback: AgentSettings?) async {
+        guard !shuttingDown else { return }
+        // The target and what `effective` was, read together (once any launch in flight has settled, so a value replaced
+        // meanwhile is never sent).
+        let resolve: @Sendable () async -> (target: AgentSettings, context: AgentSettings?)? = {
+            guard let target = await self.storedSettings(agent: agentID, session: sessionID) else { return nil }
+            return (target, await self.store.session(sessionID)?.agents.first { $0.id == agentID }?.effective)
+        }
+        var reconciled: AgentRunner.Reconciled
+        let target: AgentSettings
+        let before: AgentSettings?
+        if let runner = runners[agentID] {
+            guard let result = await runner.reconcile(resolve: resolve) else { return }
+            (reconciled, target, before) = result
+        } else {
+            guard let resolved = await resolve() else { return }
+            (reconciled, target, before) = (AgentRunner.Reconciled(running: false, previous: nil), resolved.target, resolved.context)
+        }
+        // Without a runner's record: the last reconcile's target, else the caller's pre-write resolution.
+        if reconciled.previous == nil { reconciled.previous = settingsBaselines[agentID] ?? fallback }
+        settingsBaselines[agentID] = target
+        let outcome = reconciled
+        do {
+            try await store.updateSession(sessionID) { session in
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
+                      session.agents[index].mode == .rendered else { return }
+                let effective = Self.effective(after: target, outcome: outcome, before: before, current: session.agents[index].effective)
+                session.agents[index].effective = effective.isEmpty ? nil : effective
+            }
+        } catch {
+            Self.logger.error("Couldn't record the settings of \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// `effective` after a reconcile to `target` (`before` and `current`: what it was before and after the runner's part).
+    /// A field that didn't change keeps what Claude reported (else `target`'s); one that went to nil is nil; one changed on
+    /// a running Claude is what its answer reported, or `target`'s when it reported nothing new; but when Claude refused
+    /// or never answered a change, it keeps what was reported (else the old value) until the relaunch reports the new
+    /// one. With nothing known about before (no runner yet), every field is `target`'s.
+    static func effective(after target: AgentSettings, outcome: AgentRunner.Reconciled, before: AgentSettings?, current: AgentSettings?) -> AgentSettings {
+        func field(_ path: WritableKeyPath<AgentSettings, String?>) -> String? {
+            let new = target[keyPath: path]
+            let reported = current?[keyPath: path]
+            guard let previous = outcome.previous else { return new }
+            if previous[keyPath: path] == new { return reported ?? new }
+            guard new != nil else { return nil }
+            if outcome.running, !outcome.applied { return reported ?? previous[keyPath: path] }
+            guard outcome.running, reported != before?[keyPath: path] else { return new }
+            return reported
+        }
+        return AgentSettings(model: field(\.model), effort: field(\.effort), permissionMode: field(\.permissionMode))
+    }
+
+    /// Settings changes queued or in flight (for tests).
+    var pendingSettingsCount: Int { settingsQueue.count }
 
     // MARK: Usage limits
 
@@ -643,35 +822,108 @@ actor AgentSupervisor {
     /// Seeds the hub with the agent's conversation from Claude's transcript, once until evicted (`evictIdleConversations`).
     /// Rebuilds the conversation from Claude's transcript off the actor (the read and decode can be large), then seeds the hub.
     /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other.
-    private func loadConversation(of agent: Agent, in session: Session, workspace: URL, environment: [String: String]) async {
+    private func loadConversation(
+        of agent: Agent, in session: Session, workspace: URL, environment: [String: String], replacingEffective: Bool = false
+    ) async {
         guard !hub.isLoaded(agent.id) else {
             // A turn or subscribe is about to use it: keep eviction away until then.
             hub.touch(agent.id)
             return
         }
-        var conversation = await Self.rebuildConversation(
+        var rebuilt = await Self.rebuildConversation(
             agent: agent.id, claudeSessionID: agent.claudeSessionID, workspace: workspace, environment: environment, turnLog: turnLog(for: session)
         )
-        conversation.tasks = book(for: agent.id, in: session).tasks
-        hub.seed(agent.id, with: conversation)
+        rebuilt.conversation.tasks = book(for: agent.id, in: session).tasks
+        hub.seed(agent.id, with: rebuilt.conversation)
+        await seedStatus(from: rebuilt, agent: agent.id, session: session.id, replacingEffective: replacingEffective)
+    }
+
+    /// After a hand-off adopted a transcript the TUI started: rebuilds the agent's conversation from it, and what it says
+    /// the TUI last ran with (model, effort, mode) replaces those fields of `effective` (the reconcile that follows keeps
+    /// them for any field no pick changed). Call after `discardConversation`, with the agent rendered and pointing at it.
+    func seedFromAdoptedTranscript(_ agentID: AgentID, in sessionID: SessionID) async {
+        guard !shuttingDown, let session = await store.session(sessionID), let project = await store.project(session.projectID),
+              let agent = session.agents.first(where: { $0.id == agentID }) else { return }
+        let config = await configs.config(for: project)
+        let agentEnvironment = await readingEnvironment(for: session.id, config: config)
+        await loadConversation(
+            of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment, replacingEffective: true
+        )
+    }
+
+    /// Records the agent's resolved settings before a pick made while nothing reconciles it (a hand-off), unless an
+    /// earlier reconcile already left one: the reconcile at the hand-off's end then knows which fields the picks changed.
+    func noteSettingsBaseline(_ agentID: AgentID, _ previous: AgentSettings?) {
+        guard settingsBaselines[agentID] == nil, let previous else { return }
+        settingsBaselines[agentID] = previous
+    }
+
+    /// What the transcript says about a rebuilt agent: its last reply's context replaces the stored used tokens (turns run
+    /// in a hand-off TUI never reach `record`), keeping the stored window; its settings fill in an `effective` the agent
+    /// doesn't have yet (a restart from state older than the status line, or before its first report), or with
+    /// `replacingEffective` take precedence over it field-wise.
+    private func seedStatus(
+        from rebuilt: RebuiltConversation, agent agentID: AgentID, session sessionID: SessionID, replacingEffective: Bool = false
+    ) async {
+        let info = rebuilt.conversation.info
+        let settings = AgentSettings(model: info?.model, effort: info?.effort, permissionMode: info?.permissionMode)
+        let used = rebuilt.contextUsage
+        guard used != nil || !settings.isEmpty else { return }
+        var remembered: Int?
+        if used != nil {
+            let stored = await store.session(sessionID)?.agents.first { $0.id == agentID }
+            if stored?.context?.windowTokens == nil {
+                // The model that was launched first, then the transcript's; exact matches only.
+                for model in [stored?.effective?.model, info?.model].compactMap({ $0 }) {
+                    remembered = await hostCache.contextWindow(for: model)
+                    if remembered != nil { break }
+                }
+            }
+        }
+        let knownWindow = remembered
+        do {
+            try await store.updateSession(sessionID) { session in
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                if let used {
+                    session.agents[index].context = ContextUsage(usedTokens: used, windowTokens: session.agents[index].context?.windowTokens ?? knownWindow)
+                }
+                if replacingEffective, !settings.isEmpty {
+                    session.agents[index].effective = settings.over(session.agents[index].effective)
+                } else if session.agents[index].effective == nil, !settings.isEmpty {
+                    session.agents[index].effective = settings
+                }
+            }
+        } catch {
+            Self.logger.error("Couldn't seed the status of \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// A conversation rebuilt from Claude's transcript, with the context its last top-level reply held.
+    struct RebuiltConversation {
+        var conversation: Conversation
+        var contextUsage: Int?
     }
 
     /// Claude never writes its `result` line to the transcript, so the turn results come from the agent's `TurnLog`.
     @concurrent
     private static func rebuildConversation(
         agent: AgentID, claudeSessionID: String?, workspace: URL, environment: [String: String], turnLog: TurnLog?
-    ) async -> Conversation {
+    ) async -> RebuiltConversation {
         guard let id = claudeSessionID, let url = ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment) else {
-            return Conversation()
+            return RebuiltConversation(conversation: Conversation())
         }
-        return rebuildConversation(transcript: readTail(of: url), turns: turnLog?.read(agent) ?? [])
+        return rebuild(transcript: readTail(of: url), turns: turnLog?.read(agent) ?? [])
+    }
+
+    static func rebuildConversation(transcript: Data, turns: [TurnLog.Entry]) -> Conversation {
+        rebuild(transcript: transcript, turns: turns).conversation
     }
 
     /// Folds the transcript lines and puts each recorded turn result (`turns`, oldest first) right after the last item
     /// whose line is no newer than it. A line without a timestamp counts as the previous line's time; results older than
     /// every timed line (a tail-cut transcript, or a conversation before `/clear`) are left out, and results at the same
     /// position keep their order.
-    static func rebuildConversation(transcript: Data, turns: [TurnLog.Entry]) -> Conversation {
+    static func rebuild(transcript: Data, turns: [TurnLog.Entry]) -> RebuiltConversation {
         var conversation = Conversation()
         var adapter = ClaudeAdapter(mode: .transcript)
         // Per timed line: the item count after it, and the earliest timestamp from it to the end (non-decreasing, so a
@@ -694,7 +946,8 @@ actor AgentSupervisor {
         }
         // A transcript has no `system/init`, so the composer's model/mode/effort come from its prompt and reply lines.
         if conversation.info == nil { conversation.info = adapter.transcriptSessionInfo }
-        guard !stamps.isEmpty else { return conversation }
+        let contextUsage = adapter.transcriptContextUsage
+        guard !stamps.isEmpty else { return RebuiltConversation(conversation: conversation, contextUsage: contextUsage) }
         // Assumes Claude never appends a line with an older timestamp after a later prompt: lines copied in on resume or
         // compaction would pull a result forward to before them. The rule follows the plan.
         var earliest = stamps
@@ -716,7 +969,7 @@ actor AgentSupervisor {
         for insertion in insertions.enumerated().sorted(by: { ($0.element.position, $0.offset) > ($1.element.position, $1.offset) }) {
             conversation.items.insert(.turnResult(insertion.element.result), at: insertion.element.position)
         }
-        return conversation
+        return RebuiltConversation(conversation: conversation, contextUsage: contextUsage)
     }
 
     /// Transcripts bigger than this are read from the end; older history is left out of the rebuilt view.
@@ -753,6 +1006,10 @@ extension AgentSupervisor {
     var runnerCountForTesting: Int { runners.count }
     func taskBookForTesting(_ agentID: AgentID, in session: Session) -> TaskBook { book(for: agentID, in: session) }
     func setBeforeRecordForTesting(_ hook: (@Sendable (AgentRunnerUpdate) async -> Void)?) { beforeRecord = hook }
+    /// Runs in a structured launch once its settings are resolved, just before Claude is spawned with them.
+    func setBeforeLaunchForTesting(_ hook: (@Sendable () async -> Void)?) { beforeLaunch = hook }
+    /// Calls waiting on the agent's turn start in flight (a reconcile parks there until the prompt is written).
+    func startSettledWaiterCount(_ agentID: AgentID) async -> Int { await runners[agentID]?.startSettledWaiterCount ?? 0 }
     func recordForTesting(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
         await record(update, agent: agentID, session: sessionID)
     }

@@ -21,10 +21,13 @@ extension ManagerFixture {
 
     /// An `AccountService` over this fixture. `runner` answers `claude auth status`; by default it fails, so a refresh
     /// falls back to the (absent) config file and leaves the account as it is.
-    func accountService(runner: any CommandRunning = StubRunner(status: 1, stdout: ""), logins: AccountLoginService? = nil) -> AccountService {
+    func accountService(
+        runner: any CommandRunning = StubRunner(status: 1, stdout: ""), logins: AccountLoginService? = nil,
+        onSignedIn: (@Sendable (AccountID) async -> Void)? = nil
+    ) -> AccountService {
         AccountService(
             store: accounts, state: store, sessions: manager, logins: logins ?? loginService(), runner: runner,
-            binary: { URL(fileURLWithPath: "/opt/claude") }, environment: { ["PATH": "/usr/bin:/bin"] }
+            binary: { URL(fileURLWithPath: "/opt/claude") }, environment: { ["PATH": "/usr/bin:/bin"] }, onSignedIn: onSignedIn
         )
     }
 }

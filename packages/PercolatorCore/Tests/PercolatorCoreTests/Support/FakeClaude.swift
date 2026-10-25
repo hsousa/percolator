@@ -1,12 +1,13 @@
 import Foundation
+import PercolatorProtocol
 @testable import PercolatorCore
 
 /// A stand-in `claude` executable. Each launch replays the next queued scenario and logs its arguments
 /// (and its account variables, `launchEnvironments()`) and everything written to its stdin, so tests can drive a whole agent turn without spending tokens.
 ///
 /// Scenario steps are printed verbatim (one NDJSON line each), except for directives:
-/// `#await` reads one stdin line; `#hang` reads stdin until it closes, then exits 0;
-/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in); `#signal N` kills the fake with signal N; `#closestdin` closes its stdin (writes to it then fail). Each launch's working directory is logged (`launchDirectories()`). `@SESSION@` in a printed line becomes the session ID the fake was
+/// `#await` reads one stdin line, past (but logging) any `initialize`/`get_settings` request it meets, so a scenario that doesn't answer the runner's startup requests still awaits the prompt; `#control JSON` reads one stdin line (a control request), logs it and answers it with a success `control_response` of the same `request_id` whose payload is JSON; `#control-error MESSAGE` answers with an error one (MESSAGE needs no JSON escaping); `#control-silent` reads one line and answers nothing; `#hang` reads stdin until it closes, then exits 0;
+/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#closestdin` closes its stdin (writes to it then fail). Each launch's working directory is logged (`launchDirectories()`), and so is its pid (`launchPIDs()`). `@SESSION@` in a printed line becomes the session ID the fake was
 /// launched with (`--session-id` or `--resume`). After the last step the fake idles, logging stdin, until stdin closes.
 ///
 /// On a terminal (stdin is a tty) it is the TUI of a hand-off: it prints each argument as `TUI:<arg>`, then `READY`, and answers
@@ -24,6 +25,7 @@ struct FakeClaude {
     { print -r -- '--- launch'; for arg in "$@"; do print -r -- "$arg"; done } >> "$dir/argv.log"
     { print -r -- '--- launch'; for name in CLAUDE_CONFIG_DIR CLAUDE_SECURESTORAGE_CONFIG_DIR; do [[ -n ${(P)name-} ]] && print -r -- "$name=${(P)name}"; done } >> "$dir/env.log"
     print -r -- "$PWD" >> "$dir/cwd.log"
+    print -r -- $$ >> "$dir/pid.log"
     if [[ -t 0 ]]; then
       stty -echo
       for arg in "$@"; do print -r -- "TUI:$arg"; done
@@ -48,7 +50,20 @@ struct FakeClaude {
     exec 3< "$scenario.used"
     while IFS= read -r -u 3 step; do
       case $step in
-        '#await') IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log" ;;
+        '#await')
+          while IFS= read -r input || exit 0; do
+            print -r -- "$input" >> "$dir/stdin.log"
+            [[ $input == *'"subtype":"initialize"'* || $input == *'"subtype":"get_settings"'* ]] || break
+          done ;;
+        '#control '*)
+          IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log"
+          key='"request_id":"'; rid=${input#*$key}; rid=${rid%%\"*}
+          print -r -- "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":${step#'#control '}}}" ;;
+        '#control-error '*)
+          IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log"
+          key='"request_id":"'; rid=${input#*$key}; rid=${rid%%\"*}
+          print -r -- "{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":\"$rid\",\"error\":\"${step#'#control-error '}\"}}" ;;
+        '#control-silent') IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log" ;;
         '#hang') while IFS= read -r input; do print -r -- "$input" >> "$dir/stdin.log"; done; exit 0 ;;
         '#holder '*) perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0]/holder.pid"); print $f $$; close $f; exec "sleep", $ARGV[1]' "$dir" ${step#'#holder '} </dev/null 2>/dev/null & ;;
         '#sleep '*) sleep ${step#'#sleep '} ;;
@@ -57,6 +72,7 @@ struct FakeClaude {
         '#signal '*) kill -${step#'#signal '} $$ ;;
         '#closestdin') exec 0<&- ;;
         '#trapterm') trap 'print -r -- term >> "$dir/term.log"; exit 0' TERM ;;
+        '#ignoreterm') trap '' TERM ;;
         '#stderr '*) print -r -u2 -- "${step#'#stderr '}" ;;
         '#exit '*) exit ${step#'#exit '} ;;
         *) print -r -- "${step//@SESSION@/$session}" ;;
@@ -106,6 +122,12 @@ struct FakeClaude {
         return log.split(separator: "\n").map(String.init)
     }
 
+    /// The pid of each launch so far (empty: the fake never started).
+    func launchPIDs() -> [pid_t] {
+        guard let log = try? String(contentsOf: directory.appending(path: "pid.log"), encoding: .utf8) else { return [] }
+        return log.split(separator: "\n").compactMap { pid_t($0) }
+    }
+
     /// Whether a `#trapterm` step's SIGTERM handler ran (the process got its grace before any SIGKILL).
     var termHandled: Bool { FileManager.default.fileExists(atPath: directory.appending(path: "term.log").path) }
 
@@ -120,6 +142,11 @@ struct FakeClaude {
         return log.split(separator: "\n").map(String.init)
     }
 
+    /// The stdin lines that aren't control requests (prompts and answers), across launches.
+    func userLines() -> [String] {
+        stdinLines().filter { !$0.contains(#""type":"control_request""#) }
+    }
+
     /// Polls until at least `count` stdin lines were logged.
     func waitForStdin(count: Int) async throws -> [String] {
         for _ in 0 ..< 250 {
@@ -128,6 +155,15 @@ struct FakeClaude {
             try await Task.sleep(for: .milliseconds(20))
         }
         return stdinLines()
+    }
+
+    /// Polls until a stdin line contains `text` (the daemon's own startup control requests come first), and returns it.
+    func waitForStdinLine(containing text: String) async throws -> String? {
+        for _ in 0 ..< 250 {
+            if let line = stdinLines().last(where: { $0.contains(text) }) { return line }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return stdinLines().last { $0.contains(text) }
     }
 
     /// The pid of the stdout holder left by `#holder`, once it has started.
@@ -226,6 +262,61 @@ enum FakeLine {
         let encoded = String(decoding: (try? JSONEncoder().encode(text)) ?? Data(#""""#.utf8), as: UTF8.self)
         let apiStatus = status.map { #","api_error_status":\#($0)"# } ?? ""
         return #"{"type":"result","subtype":"success","is_error":true,"result":\#(encoded)\#(apiStatus),"duration_ms":5,"total_cost_usd":0}"#
+    }
+
+    /// A `rate_limit_event` carrying the `unifiedWindows` Claude prints on every event (allowed ones included).
+    /// A window is `(utilization, resetsAt epoch seconds)`; nil leaves it out (both nil leaves `unifiedWindows` out).
+    static func rateLimit(
+        status: String, type: String, resetsAt: Int, fiveHour: (Double, Int)?, sevenDay: (Double, Int)?
+    ) -> String {
+        var windows: [String] = []
+        if let fiveHour { windows.append(#""five_hour":{"utilization":\#(fiveHour.0),"resetsAt":\#(fiveHour.1)}"#) }
+        if let sevenDay { windows.append(#""seven_day":{"utilization":\#(sevenDay.0),"resetsAt":\#(sevenDay.1)}"#) }
+        let unified = windows.isEmpty ? "" : #","unifiedWindows":{\#(windows.joined(separator: ","))}"#
+        return #"{"type":"rate_limit_event","rate_limit_info":{"status":"\#(status)","resetsAt":\#(resetsAt),"rateLimitType":"\#(type)","isUsingOverage":false\#(unified)},"session_id":"@SESSION@"}"#
+    }
+
+    /// An assistant text message with token usage (`parent` makes it a subagent's).
+    static func assistantUsage(
+        input: Int, cacheRead: Int, cacheCreation: Int, output: Int, parent: String? = nil,
+        model: String = "claude-test", messageID: String = "msg_1"
+    ) -> String {
+        let parentJSON = parent.map { #""\#($0)""# } ?? "null"
+        return #"{"type":"assistant","message":{"id":"\#(messageID)","model":"\#(model)","role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":\#(input),"cache_creation_input_tokens":\#(cacheCreation),"cache_read_input_tokens":\#(cacheRead),"output_tokens":\#(output)}},"parent_tool_use_id":\#(parentJSON)}"#
+    }
+
+    /// A successful turn result whose `modelUsage` names `model` with `contextWindow`.
+    static func result(contextWindow: Int, model: String = "claude-test") -> String {
+        #"{"type":"result","subtype":"success","is_error":false,"result":"ok","duration_ms":5,"total_cost_usd":0,"modelUsage":{"\#(model)":{"inputTokens":1,"contextWindow":\#(contextWindow)}}}"#
+    }
+
+    /// The payload of an `initialize` answer (give it to `#control`): the model catalog, the current permission mode and,
+    /// with `plan`, the account's `subscriptionType`.
+    static func initializeResponse(models: [ClaudeModel], mode: String, plan: String? = nil) -> String {
+        let list: [JSONValue] = models.map { model in
+            var object: [String: JSONValue] = ["value": .string(model.value), "displayName": .string(model.displayName)]
+            if let resolved = model.resolvedModel { object["resolvedModel"] = .string(resolved) }
+            if let description = model.description { object["description"] = .string(description) }
+            if let levels = model.effortLevels { object["supportedEffortLevels"] = .array(levels.map(JSONValue.string)) }
+            return .object(object)
+        }
+        var payload: [String: JSONValue] = ["models": .array(list), "current_permission_mode": .string(mode)]
+        if let plan { payload["account"] = .object(["email": .string("a@example.com"), "subscriptionType": .string(plan)]) }
+        return json(.object(payload))
+    }
+
+    /// The payload of a `get_settings` answer (give it to `#control`).
+    static func settingsResponse(model: String?, effort: String?) -> String {
+        var applied: [String: JSONValue] = [:]
+        if let model { applied["model"] = .string(model) }
+        if let effort { applied["effort"] = .string(effort) }
+        return json(.object(["applied": .object(applied), "effective": .object([:]), "sources": .object([:])]))
+    }
+
+    private static func json(_ value: JSONValue) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: (try? encoder.encode(value)) ?? Data(), as: UTF8.self)
     }
 
     static let interrupted = #"{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":5,"total_cost_usd":0}"#

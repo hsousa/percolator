@@ -13,10 +13,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var tint: String?
     /// The account new sessions in this project start with; nil means the default account.
     public var defaultAccountID: AccountID?
+    /// Default model/effort/mode for new agents in this project; nil when none. Added in 24.
+    public var agentDefaults: AgentSettings?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
-        defaultAccountID: AccountID? = nil
+        defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil
     ) {
         self.id = id
         self.name = name
@@ -25,6 +27,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.trustedConfigHash = trustedConfigHash
         self.tint = tint
         self.defaultAccountID = defaultAccountID
+        self.agentDefaults = agentDefaults
     }
 }
 
@@ -142,10 +145,17 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var turn: AgentTurnState?
     /// The usage limit this agent's account last hit; nil when none. Added in 23.
     public var limit: AgentLimit?
+    /// The agent's own model/effort/mode overrides; nil when none. Added in 24.
+    public var settings: AgentSettings?
+    /// What the agent actually runs with (own over project defaults over the host's), reported by the daemon. Added in 24.
+    public var effective: AgentSettings?
+    /// How full the agent's context window is, from its last turn. Added in 24.
+    public var context: ContextUsage?
 
     public init(
         id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered,
-        turn: AgentTurnState? = nil, limit: AgentLimit? = nil
+        turn: AgentTurnState? = nil, limit: AgentLimit? = nil,
+        settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil
     ) {
         self.id = id
         self.claudeSessionID = claudeSessionID
@@ -154,9 +164,14 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         self.mode = mode
         self.turn = turn
         self.limit = limit
+        self.settings = settings
+        self.effective = effective
+        self.context = context
     }
 
-    private enum CodingKeys: String, CodingKey { case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode, turn, limit }
+    private enum CodingKeys: String, CodingKey {
+        case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode, turn, limit, settings, effective, context
+    }
 
     /// Tolerant: state files and peers that predate `mode` decode it as `.rendered`, and ones that predate `turn` as between turns.
     public init(from decoder: any Decoder) throws {
@@ -169,6 +184,10 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         // A state a newer peer added reads as between turns rather than failing the whole snapshot.
         turn = (try? container.decodeIfPresent(AgentTurnState.self, forKey: .turn)) ?? nil
         limit = (try? container.decodeIfPresent(AgentLimit.self, forKey: .limit)) ?? nil
+        // A malformed status-line field reads as unset rather than failing the whole state file or snapshot.
+        settings = (try? container.decodeIfPresent(AgentSettings.self, forKey: .settings)) ?? nil
+        effective = (try? container.decodeIfPresent(AgentSettings.self, forKey: .effective)) ?? nil
+        context = (try? container.decodeIfPresent(ContextUsage.self, forKey: .context)) ?? nil
     }
 }
 

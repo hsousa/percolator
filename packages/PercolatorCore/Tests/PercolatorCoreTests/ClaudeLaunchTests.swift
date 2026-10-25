@@ -15,7 +15,7 @@ import Testing
         let (config, temp) = try config("{}")
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/code/app"), baseEnvironment: ["PATH": "/bin"]
         )
         #expect(launch.executable.path == "/bin/claude")
@@ -31,7 +31,7 @@ import Testing
         """#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: true, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: true, config: config, settings: nil,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app/fix"), baseEnvironment: [:]
         )
         #expect(launch.arguments == ClaudeLaunch.baseArguments + [
@@ -44,7 +44,7 @@ import Testing
         let (config, temp) = try config(#"{"claude": {"settings": {"/code": "/settings/personal.json"}}}"#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
             projectPath: "/elsewhere/app", workspace: URL(fileURLWithPath: "/code/worktree"), baseEnvironment: [:]
         )
         #expect(!launch.arguments.contains("--settings"))
@@ -54,7 +54,7 @@ import Testing
         let (config, temp) = try config(#"{"env": {"A": "config", "B": "config"}, "agent": {"env": {"B": "agent"}}}"#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
             projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
             baseEnvironment: ["A": "shell", "PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"]
         )
@@ -93,7 +93,7 @@ import Testing
         let (config, temp) = try config(#"{"agent": {"model": "--dangerously-skip-permissions"}}"#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/w"), baseEnvironment: [:]
         )
         #expect(launch.arguments.suffix(3) == ["--session-id", "00000000-0000-4000-8000-000000000001", "--model=--dangerously-skip-permissions"])
@@ -120,7 +120,7 @@ import Testing
         let (config, temp) = try config("{}")
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "--evil", resume: true, config: config,
+            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "--evil", resume: true, config: config, settings: nil,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/w"), baseEnvironment: [:]
         )
         let tail = Array(launch.arguments.suffix(2))

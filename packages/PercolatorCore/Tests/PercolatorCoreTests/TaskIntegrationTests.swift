@@ -41,15 +41,15 @@ import PercolatorClient
         #expect(answer == TaskOutput(text: "line one\nline two\n", nextOffset: 18, running: true, truncated: false))
 
         try await client.stopTask(agent: agent, taskID: "b1")
-        let lines = try await setup.fake.waitForStdin(count: 2)
-        #expect(lines.last?.contains(#""subtype":"stop_task""#) == true)
+        #expect(try await setup.fake.waitForStdinLine(containing: #""subtype":"stop_task""#) != nil)
+        let written = setup.fake.stdinLines().count
         let stopped = await events.collect { if case let .taskUpdated(task) = $0 { task.status == .stopped } else { false } }
         guard case let .taskUpdated(done)? = stopped.last else { Issue.record("never stopped"); return }
         #expect(done.status == .stopped)
 
         // Stopping what already finished is accepted and writes nothing; an unknown task is notFound.
         try await client.stopTask(agent: agent, taskID: "b1")
-        #expect(setup.fake.stdinLines().count == 2)
+        #expect(setup.fake.stdinLines().count == written)
         await #expect(throws: ProtocolError.self) { try await client.stopTask(agent: agent, taskID: "nope") }
     }
 }

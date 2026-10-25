@@ -211,7 +211,8 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         #expect(try await client.request(.agentPrompt(AgentPromptParams(agentID: agent, text: "long task"))) == .accepted)
         _ = await events.statuses(of: session.id, from: .idle, until: .running)
         // `running` is published before the process spawns; wait until the fake has read the prompt so the turn is truly in flight.
-        #expect(try await setup.fake.waitForStdin(count: 1).count == 1)
+        // initialize, get_settings, then the prompt.
+        #expect(try await setup.fake.waitForStdin(count: 3).count == 3)
         await client.close()
         await first.stop()
 

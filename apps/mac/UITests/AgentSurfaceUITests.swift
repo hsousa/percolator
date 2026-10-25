@@ -8,7 +8,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/text-turn.jsonl")
 
-    /// Writes the fake `claude` (reads one stdin line, prints `turn` — the recorded text turn by default — then idles until
+    /// Writes the fake `claude` (reads the prompt, past the daemon's control requests, prints `turn` — the recorded text turn by default — then idles until
     /// stdin closes) into the daemon's home and points the global config at it. `claude` is global-only: a repo's
     /// `.percolator.json` can't set it.
     private func installFakeClaude(turn: String? = nil) throws {
@@ -19,7 +19,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
             try FileManager.default.copyItem(at: Self.fixture, to: file)
         }
         let script = daemon.home.appending(path: "fake-claude")
-        try "#!/bin/zsh -f\nIFS= read -r input || exit 0\ncat \(file.path)\nwhile IFS= read -r input; do :; done\n"
+        try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(file.path)\nwhile IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let config = #"{"claude":{"binaryPath":"\#(script.path)"}}"#

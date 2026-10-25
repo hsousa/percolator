@@ -196,7 +196,22 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
         #expect(returned.agents[0].claudeSessionID == newID)
         #expect(returned.agents[0].previousClaudeSessionIDs == [idle.claudeID])
-        #expect(await f.agents.conversation(of: idle.agent).items.isEmpty) // dropped: the next subscribe rebuilds it
+        #expect(await f.agents.conversation(of: idle.agent).items.isEmpty) // rebuilt from the new, empty transcript
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anAdoptedTranscriptSeedsWhatTheTuiRanWith() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        _ = try await handOff(f, idle.agent)
+        let newID = UUID().uuidString.lowercased()
+        try AgentSettingsManagerTests.transcriptLines().write(to: f.transcriptURL(for: newID))
+
+        let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
+        #expect(returned.agents[0].claudeSessionID == newID)
+        #expect(returned.agents[0].effective == AgentSettings(model: "claude-opus-5", effort: "high", permissionMode: "plan"))
+        #expect(await f.agents.conversation(of: idle.agent).items.count == 2)
     }
 
     @Test(.timeLimit(.minutes(1)))

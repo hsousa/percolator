@@ -1,0 +1,353 @@
+import Foundation
+import PercolatorProtocol
+
+/// What the status bar under the composer shows and sends: the model, effort and mode labels and menus, the usage gauge
+/// and its popover rows, and the merged settings a pick sends. Pure, so the wording and the merges are tested; `now`,
+/// `locale` and `timeZone` are injected for that.
+public struct StatusBarModel: Equatable, Sendable {
+    public struct Input: Equatable, Sendable {
+        public var agent: Agent
+        /// The agent's project's `agentDefaults`.
+        public var projectDefaults: AgentSettings?
+        /// The host's model catalog (`DaemonStore.modelCatalog`); empty falls back to the built-in aliases.
+        public var catalog: [ClaudeModel]
+        /// The session's account's usage windows.
+        public var usage: AccountUsage?
+        public var accountName: String
+        /// The agent's usage limit is in force.
+        public var limitActive: Bool
+
+        public init(
+            agent: Agent, projectDefaults: AgentSettings?, catalog: [ClaudeModel], usage: AccountUsage?, accountName: String,
+            limitActive: Bool
+        ) {
+            self.agent = agent
+            self.projectDefaults = projectDefaults
+            self.catalog = catalog
+            self.usage = usage
+            self.accountName = accountName
+            self.limitActive = limitActive
+        }
+    }
+
+    /// The gauge's colour: warning at 80 %, critical at 95 % or while a limit is in force.
+    public enum Level: Equatable, Sendable { case normal, warning, critical }
+
+    /// One usage window row of the popover.
+    public struct WindowRow: Equatable, Sendable {
+        /// "5-hour limit", "Weekly limit".
+        public var title: String
+        /// Utilization, 0...1.
+        public var fraction: Double
+        /// How much of the window has passed (0...1); nil without a reset time.
+        public var elapsed: Double?
+        /// "21%", or a dash past the reset (no invented 0 %).
+        public var percentText: String
+        /// "Resets in 3 hr 38 min", "Resets Sat 5:00 AM", "Reset at 4:10 PM" past the reset, empty without a reset time.
+        public var resetText: String
+        public var isPastReset: Bool
+        /// The percent's and the fill's colour level; normal past the reset.
+        public var level: Level
+
+        /// What the bar fills: the utilization, or nothing past the reset (the figure is stale).
+        public var barFraction: Double { isPastReset ? 0 : fraction }
+
+        /// The row's accessibility value: "21%, Resets in 2 hr"; past the reset only "Reset at 4:10 PM" (no dash);
+        /// without a reset time only the percent.
+        public var spoken: String {
+            (isPastReset ? [resetText] : [percentText, resetText]).filter { !$0.isEmpty }.joined(separator: ", ")
+        }
+
+        /// The row's accessibility label, carrying the figures too (a group exposes no value to every reader):
+        /// "5-hour limit, 21%, Resets in 2 hr".
+        public var accessibilityLabel: String { StatusBarModel.spokenLabel(title, spoken) }
+    }
+
+    /// The modes the mode menu offers (Claude's `default` is `manual`; `dontAsk` isn't offered).
+    public static let modes = ["manual", "acceptEdits", "plan", "auto", "bypassPermissions"]
+    /// The aliases offered while the host's catalog is unknown.
+    public static let builtInModels = [
+        ClaudeModel(value: defaultModelValue, displayName: "Default"),
+        ClaudeModel(value: "opus", displayName: "Opus"),
+        ClaudeModel(value: "sonnet", displayName: "Sonnet"),
+        ClaudeModel(value: "haiku", displayName: "Haiku"),
+        ClaudeModel(value: "fable", displayName: "Fable"),
+    ]
+    /// The catalog's "use Claude's default" entry. Picking it sends the alias itself (never a cleared pick, which would
+    /// fall back to a project or config model), so it always means Claude's default.
+    public static let defaultModelValue = "default"
+    static let fiveHourWindow: TimeInterval = 5 * 3600
+    static let sevenDayWindow: TimeInterval = 7 * 86400
+    static let dash = "—"
+
+    public let modelLabel: String
+    public let effortLabel: String
+    public let modeLabel: String
+    public let models: [ClaudeModel]
+    public let primaryModels: [ClaudeModel]
+    public let otherModels: [ClaudeModel]
+    public let effortLevels: [String]
+    /// The model menu's checked value: the pick, else what runs (Default when nothing is picked or known to run); nil
+    /// when the catalog can't name it.
+    public let checkedModel: String?
+    public let checkedEffort: String?
+    public let checkedMode: String?
+    public let gaugeText: String
+    /// Context used over the window (0...1); nil when either is unknown.
+    public let contextFraction: Double?
+    public let level: Level
+    /// The popover's context detail: "86k of 1M", "86k" when the window is unknown, "No reply yet" before any.
+    public let contextDetail: String
+    /// The context percent's and bar's colour level (normal while the window is unknown).
+    public let contextLevel: Level
+    /// The context item's accessibility value: "86k of 1M, 9%"; just the detail without a percent ("86k", "No reply yet").
+    public let contextSpoken: String
+    /// The context item's accessibility label: "Context, 86k of 1M, 9%".
+    public let contextAccessibilityLabel: String
+    public let fiveHour: WindowRow?
+    public let sevenDay: WindowRow?
+    /// "Plan usage limits · Pro" (the plan without its leading "Claude "), or just "Plan usage limits".
+    public let limitsHeader: String
+    /// The session's account, shown at the right of the limits header.
+    public let accountName: String
+    /// "Updated just now", "Updated 4 min ago"; nil without a usage window.
+    public let footer: String?
+    /// The account has a 5-hour or weekly window; else the popover says usage appears after the first reply.
+    public let hasWindows: Bool
+
+    private let agentSettings: AgentSettings
+
+    public init(_ input: Input, now: Date, locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent) {
+        let effective = input.agent.effective ?? AgentSettings()
+        let resolved = (input.agent.settings ?? AgentSettings()).over(input.projectDefaults)
+        agentSettings = input.agent.settings ?? AgentSettings()
+
+        let models = input.catalog.isEmpty ? Self.builtInModels : input.catalog
+        self.models = models
+        primaryModels = models.filter { !Self.isFullName($0.value) }
+        otherModels = models.filter { Self.isFullName($0.value) }
+
+        let checked = Self.checkedModel(pick: resolved.model, running: effective.model, in: models)
+        checkedModel = checked
+        modelLabel = Self.modelLabel(running: effective.model, pick: resolved.model, in: models)
+        let entry = checked.flatMap { value in models.first { $0.value == value } }
+        effortLevels = entry?.effortLevels.flatMap { $0.isEmpty ? nil : $0 } ?? AgentSettings.effortLevels
+        let effort = effective.effort ?? resolved.effort
+        checkedEffort = effort
+        effortLabel = effort.map { Self.effortLabel($0) } ?? Self.dash
+        let mode = (effective.permissionMode ?? resolved.permissionMode).map { Self.normalizedMode($0) }
+        checkedMode = mode
+        modeLabel = mode.map { Self.modeLabel($0) } ?? Self.dash
+
+        let context = input.agent.context
+        contextFraction = context.flatMap { usage in
+            usage.windowTokens.flatMap { $0 > 0 ? min(1, max(0, Double(usage.usedTokens) / Double($0))) : nil }
+        }
+        gaugeText = contextFraction.map(Self.percent) ?? Self.dash
+        contextLevel = contextFraction.map { Self.level(for: $0) } ?? .normal
+        contextDetail = context.map { usage in
+            let used = Self.tokens(usage.usedTokens)
+            return usage.windowTokens.map { String(localized: "\(used) of \(Self.tokens($0))", bundle: #bundle) } ?? used
+        } ?? String(localized: "No reply yet", bundle: #bundle)
+        contextSpoken = contextFraction == nil ? contextDetail : "\(contextDetail), \(gaugeText)"
+        contextAccessibilityLabel = Self.spokenLabel(Self.contextTitle, contextSpoken)
+
+        let usage = input.usage
+        fiveHour = usage?.fiveHour.map {
+            Self.row($0, title: Self.fiveHourTitle, window: Self.fiveHourWindow, now: now, locale: locale, timeZone: timeZone)
+        }
+        sevenDay = usage?.sevenDay.map {
+            Self.row($0, title: Self.sevenDayTitle, window: Self.sevenDayWindow, now: now, locale: locale, timeZone: timeZone)
+        }
+        hasWindows = fiveHour != nil || sevenDay != nil
+        limitsHeader = Self.limitsHeader(plan: usage?.plan)
+        accountName = input.accountName
+
+        // A window past its reset no longer says anything about usage.
+        let fractions = [contextFraction] + [fiveHour, sevenDay].map { row in row.flatMap { $0.isPastReset ? nil : $0.fraction } }
+        let highest = fractions.compactMap(\.self).max() ?? 0
+        // `limitActive` was decided when the input was built; the agent's limit is re-checked at `now` so a reset that
+        // passes while the bar is on screen turns it back.
+        let limitInForce = input.limitActive && (input.agent.limit?.isActive(at: now) ?? true)
+        level = limitInForce ? .critical : Self.level(for: highest)
+
+        // An entry with only a plan has no figures to date.
+        footer = hasWindows ? usage.map { Self.updatedText($0.updatedAt, now: now, locale: locale) } : nil
+    }
+
+    // MARK: Picks
+
+    /// What a menu item sends: the full value to store, already merged with what is there.
+    /// The agent's settings with `value` as its model (Default included: it is sent as `default`).
+    public func pickModel(_ value: String) -> AgentSettings {
+        var settings = agentSettings
+        settings.model = value
+        return settings
+    }
+
+    public func pickEffort(_ level: String) -> AgentSettings {
+        var settings = agentSettings
+        settings.effort = level
+        return settings
+    }
+
+    public func pickMode(_ mode: String) -> AgentSettings {
+        var settings = agentSettings
+        settings.permissionMode = mode
+        return settings
+    }
+
+    // MARK: Wording
+
+    public static func effortLabel(_ level: String) -> String {
+        switch level {
+        case "low": String(localized: "Low", bundle: #bundle)
+        case "medium": String(localized: "Medium", bundle: #bundle)
+        case "high": String(localized: "High", bundle: #bundle)
+        case "xhigh": String(localized: "Extra high", bundle: #bundle)
+        case "max": String(localized: "Max", bundle: #bundle)
+        default: level
+        }
+    }
+
+    public static func modeLabel(_ mode: String) -> String {
+        switch normalizedMode(mode) {
+        case "manual": String(localized: "Manual", bundle: #bundle)
+        case "acceptEdits": String(localized: "Accept edits", bundle: #bundle)
+        case "plan": String(localized: "Plan", bundle: #bundle)
+        case "auto": String(localized: "Auto", bundle: #bundle)
+        case "bypassPermissions": String(localized: "Bypass permissions", bundle: #bundle)
+        case "dontAsk": String(localized: "Don't ask", bundle: #bundle)
+        default: mode
+        }
+    }
+
+    /// The colour level of one fraction (0...1).
+    public static func level(for fraction: Double) -> Level {
+        if fraction >= 0.95 { return .critical }
+        if fraction >= 0.80 { return .warning }
+        return .normal
+    }
+
+    /// "950", "1.5k", "119k", "1M", "1.5M".
+    static func tokens(_ count: Int) -> String {
+        func compact(_ value: Double, _ suffix: String) -> String {
+            let rounded = value < 10 ? (value * 10).rounded() / 10 : value.rounded()
+            let text = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
+            return text + suffix
+        }
+        if count >= 1_000_000 { return compact(Double(count) / 1_000_000, "M") }
+        if count >= 1000 { return compact(Double(count) / 1000, "k") }
+        return String(count)
+    }
+
+    /// "Resets in 3 hr 38 min" (minutes rounded up) under a day away, else "Resets Sat 5:00 AM"; "Reset at 4:10 PM" once
+    /// it has passed. Durations, weekdays and times follow `locale`.
+    static func resetText(_ resetsAt: Date, now: Date, locale: Locale, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        calendar.timeZone = timeZone
+        let time = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute()
+        let interval = resetsAt.timeIntervalSince(now)
+        guard interval > 0 else { return String(localized: "Reset at \(resetsAt.formatted(time))", bundle: #bundle) }
+        if interval < 86400 {
+            let minutes = max(1, Int((interval / 60).rounded(.up)))
+            let relative = duration(minutes: minutes, units: [.hours, .minutes], locale: locale)
+            return String(localized: "Resets in \(relative)", bundle: #bundle)
+        }
+        return String(localized: "Resets \(resetsAt.formatted(time.weekday(.abbreviated)))", bundle: #bundle)
+    }
+
+    static var contextTitle: String { String(localized: "Context", bundle: #bundle) }
+    static var fiveHourTitle: String { String(localized: "5-hour limit", bundle: #bundle) }
+    static var sevenDayTitle: String { String(localized: "Weekly limit", bundle: #bundle) }
+
+    /// "Title, figures", or the title alone without figures.
+    static func spokenLabel(_ title: String, _ spoken: String) -> String {
+        spoken.isEmpty ? title : "\(title), \(spoken)"
+    }
+
+    /// "Plan usage limits · Pro" from "Claude Pro"; just "Plan usage limits" without a plan.
+    static func limitsHeader(plan: String?) -> String {
+        guard let name = planName(plan) else { return String(localized: "Plan usage limits", bundle: #bundle) }
+        return String(localized: "Plan usage limits · \(name)", bundle: #bundle)
+    }
+
+    /// The plan without a leading "Claude " ("Claude Max (5x)" is "Max (5x)"); nil when nothing is left.
+    static func planName(_ plan: String?) -> String? {
+        guard let plan else { return nil }
+        let prefix = "Claude "
+        let name = (plan.hasPrefix(prefix) ? String(plan.dropFirst(prefix.count)) : plan).trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
+    }
+
+    /// The model menu item's accessibility id, `status-model-<value>`; the Default alias is `status-model-alias-default`.
+    public static func modelItemID(_ value: String) -> String {
+        value == defaultModelValue ? "status-model-alias-default" : "status-model-\(value)"
+    }
+
+    // MARK: Helpers
+
+    /// A full model name ("claude-…") rather than an alias: listed under Other models.
+    private static func isFullName(_ value: String) -> Bool { value.hasPrefix("claude-") }
+
+    private static func normalizedMode(_ mode: String) -> String { mode == "default" ? "manual" : mode }
+
+    private static func percent(_ fraction: Double) -> String { "\(Int((fraction * 100).rounded()))%" }
+
+    /// The pick when there is one (nil when the catalog doesn't list it). Without a pick, what runs: its entry by value,
+    /// else Default when it resolves to it, else another alias that does, else nothing (the catalog can't name it).
+    /// With nothing picked or running, Default.
+    private static func checkedModel(pick: String?, running: String?, in models: [ClaudeModel]) -> String? {
+        if let pick { return models.contains { $0.value == pick } ? pick : nil }
+        let defaultEntry = models.first { $0.value == defaultModelValue }
+        guard let running else { return defaultEntry?.value }
+        if models.contains(where: { $0.value == running }) { return running }
+        if let defaultEntry, defaultEntry.resolvedModel == running { return defaultEntry.value }
+        return models.first { $0.resolvedModel == running }?.value
+    }
+
+    /// The running model's catalog name (by value, else by resolved name, an alias over Default), else its raw name, else
+    /// the pick's, else a dash.
+    private static func modelLabel(running: String?, pick: String?, in models: [ClaudeModel]) -> String {
+        func name(_ value: String) -> String? {
+            if let exact = models.first(where: { $0.value == value }) { return exact.displayName }
+            let resolved = models.filter { $0.resolvedModel == value }
+            return (resolved.first { $0.value != defaultModelValue } ?? resolved.first)?.displayName
+        }
+        if let running { return name(running) ?? running }
+        if let pick { return name(pick) ?? pick }
+        return dash
+    }
+
+    private static func row(
+        _ window: UsageWindow, title: String, window length: TimeInterval, now: Date, locale: Locale, timeZone: TimeZone
+    ) -> WindowRow {
+        let fraction = min(1, max(0, window.utilization))
+        let elapsed = window.resetsAt.map { min(1, max(0, (length - $0.timeIntervalSince(now)) / length)) }
+        let isPastReset = window.resetsAt.map { $0 <= now } ?? false
+        return WindowRow(
+            title: title, fraction: fraction, elapsed: elapsed, percentText: isPastReset ? dash : percent(fraction),
+            resetText: window.resetsAt.map { resetText($0, now: now, locale: locale, timeZone: timeZone) } ?? "",
+            isPastReset: isPastReset, level: isPastReset ? .normal : level(for: fraction))
+    }
+
+    /// "Updated just now" under a minute, else "Updated 4 min ago", "Updated 1 hr ago", "Updated 1 day ago": the largest
+    /// unit only, floored (1 h 59 min is "1 hr", never rounded up to "2 hr").
+    private static func updatedText(_ date: Date, now: Date, locale: Locale) -> String {
+        let minutes = Int(max(0, now.timeIntervalSince(date)) / 60)
+        guard minutes >= 1 else { return String(localized: "Updated just now", bundle: #bundle) }
+        let unit = if minutes >= 1440 { 1440 } else if minutes >= 60 { 60 } else { 1 }
+        let age = duration(minutes: minutes / unit * unit, units: [.days, .hours, .minutes], locale: locale, maximumUnitCount: 1)
+        return String(localized: "Updated \(age) ago", bundle: #bundle)
+    }
+
+    /// Foundation's abbreviated duration ("3 hr 38 min", "52 min") in `locale`.
+    private static func duration(
+        minutes: Int, units: Set<Duration.UnitsFormatStyle.Unit>, locale: Locale, maximumUnitCount: Int? = nil
+    ) -> String {
+        var style = Duration.UnitsFormatStyle(allowedUnits: units, width: .condensedAbbreviated, maximumUnitCount: maximumUnitCount)
+        style.locale = locale
+        return Duration.seconds(minutes * 60).formatted(style)
+    }
+}

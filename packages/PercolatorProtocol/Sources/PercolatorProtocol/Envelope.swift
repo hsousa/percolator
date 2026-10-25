@@ -40,6 +40,8 @@ public enum Request: Sendable, Equatable {
     case accountLoginCancel(AccountTarget)
     case sessionSetAccount(SetAccountParams)
     case projectSetDefaultAccount(SetProjectAccountParams)
+    case agentSetSettings(SetAgentSettingsParams)
+    case projectSetAgentDefaults(SetProjectAgentDefaultsParams)
     case pairingApprove(id: String)
     case pairingDeny(id: String)
     case deviceList
@@ -93,6 +95,8 @@ public enum Request: Sendable, Equatable {
         case .accountLoginCancel: "account.loginCancel"
         case .sessionSetAccount: "session.setAccount"
         case .projectSetDefaultAccount: "project.setDefaultAccount"
+        case .agentSetSettings: "agent.setSettings"
+        case .projectSetAgentDefaults: "project.setAgentDefaults"
         case .pairingApprove: "pairing.approve"
         case .pairingDeny: "pairing.deny"
         case .deviceList: "device.list"
@@ -148,6 +152,8 @@ public enum Request: Sendable, Equatable {
         case .accountLoginCancel(let params): try container.encode(params, forKey: key)
         case .sessionSetAccount(let params): try container.encode(params, forKey: key)
         case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
+        case .agentSetSettings(let params): try container.encode(params, forKey: key)
+        case .projectSetAgentDefaults(let params): try container.encode(params, forKey: key)
         case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id), .invitationCancel(let id): try container.encode(id, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
@@ -196,6 +202,8 @@ public enum Request: Sendable, Equatable {
         case "account.loginCancel": .accountLoginCancel(try container.decode(AccountTarget.self, forKey: key))
         case "session.setAccount": .sessionSetAccount(try container.decode(SetAccountParams.self, forKey: key))
         case "project.setDefaultAccount": .projectSetDefaultAccount(try container.decode(SetProjectAccountParams.self, forKey: key))
+        case "agent.setSettings": .agentSetSettings(try container.decode(SetAgentSettingsParams.self, forKey: key))
+        case "project.setAgentDefaults": .projectSetAgentDefaults(try container.decode(SetProjectAgentDefaultsParams.self, forKey: key))
         case "pairing.approve": .pairingApprove(id: try container.decode(String.self, forKey: key))
         case "pairing.deny": .pairingDeny(id: try container.decode(String.self, forKey: key))
         case "device.list": .deviceList
@@ -217,6 +225,8 @@ public enum Response: Sendable, Equatable {
     case project(Project)
     case projectTrust(ProjectTrustStatus)
     case session(Session)
+    /// `agent.setSettings`'s answer: the agent with its new settings (and what it runs with once they were applied). Added in 24.
+    case agent(Agent)
     case workspacePreview(WorkspacePreview)
     /// The request was accepted; its effects arrive as events.
     case accepted
@@ -253,6 +263,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .session(let value):
             try container.encode("session", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .agent(let value):
+            try container.encode("agent", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .workspacePreview(let value):
             try container.encode("workspacePreview", forKey: kindKey)
@@ -315,6 +328,7 @@ public enum Response: Sendable, Equatable {
         case "project": .project(try container.decode(Project.self, forKey: key))
         case "projectTrust": .projectTrust(try container.decode(ProjectTrustStatus.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
+        case "agent": .agent(try container.decode(Agent.self, forKey: key))
         case "workspacePreview": .workspacePreview(try container.decode(WorkspacePreview.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
@@ -342,6 +356,10 @@ public enum Event: Sendable, Equatable {
     case sessionUpserted(Session)
     /// The full account list, sent whenever any account changes.
     case accountsUpdated([Account])
+    /// Every account's latest usage windows (host-wide, keyed by account id). Carries no state.
+    case usageUpdated([AccountID: AccountUsage])
+    /// The models the host's Claude offers. Carries no state.
+    case modelCatalogUpdated([ClaudeModel])
     /// A browser sign-in asked for the code from the sign-in page to be pasted (`account.loginSubmitCode`). Carries no state.
     case accountLoginNeedsCode(AccountTarget)
     /// A browser sign-in that handed out its link ended (see `AccountLoginResult`). Carries no state.
@@ -360,6 +378,8 @@ public enum Event: Sendable, Equatable {
         case .projectUpserted: "project.upserted"
         case .sessionUpserted: "session.upserted"
         case .accountsUpdated: "accounts"
+        case .usageUpdated: "usage"
+        case .modelCatalogUpdated: "modelCatalog"
         case .accountLoginNeedsCode: "account.loginNeedsCode"
         case .accountLoginResult: "account.loginResult"
         case .pairingRequested: "pairing.requested"
@@ -374,6 +394,8 @@ public enum Event: Sendable, Equatable {
         case .projectUpserted(let project): try container.encode(project, forKey: key)
         case .sessionUpserted(let session): try container.encode(session, forKey: key)
         case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
+        case .usageUpdated(let usage): try container.encode(usage, forKey: key)
+        case .modelCatalogUpdated(let models): try container.encode(models, forKey: key)
         case .accountLoginNeedsCode(let target): try container.encode(target, forKey: key)
         case .accountLoginResult(let result): try container.encode(result, forKey: key)
         case .pairingRequested(let info): try container.encode(info, forKey: key)
@@ -388,6 +410,8 @@ public enum Event: Sendable, Equatable {
         case "project.upserted": .projectUpserted(try container.decode(Project.self, forKey: key))
         case "session.upserted": .sessionUpserted(try container.decode(Session.self, forKey: key))
         case "accounts": .accountsUpdated(try container.decode([Account].self, forKey: key))
+        case "usage": .usageUpdated(try container.decode([AccountID: AccountUsage].self, forKey: key))
+        case "modelCatalog": .modelCatalogUpdated(try container.decode([ClaudeModel].self, forKey: key))
         case "account.loginNeedsCode": .accountLoginNeedsCode(try container.decode(AccountTarget.self, forKey: key))
         case "account.loginResult": .accountLoginResult(try container.decode(AccountLoginResult.self, forKey: key))
         case "pairing.requested": .pairingRequested(try container.decode(PairingInfo.self, forKey: key))

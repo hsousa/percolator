@@ -11,10 +11,10 @@ import PercolatorProtocol
     @Test func theTuiResumesTheConversationWithTheStructuredRunsFlags() throws {
         let id = "11111111-2222-3333-4444-555555555555"
         let plain = try config("{}")
-        #expect(ClaudeLaunch.terminalArguments(claudeSessionID: id, config: plain, projectPath: "/p") == ["--resume", id])
+        #expect(ClaudeLaunch.terminalArguments(claudeSessionID: id, config: plain, settings: nil, projectPath: "/p") == ["--resume", id])
 
         let full = try config(#"{"agent":{"model":"opus","permissionMode":"acceptEdits","appendSystemPrompt":"be brief"}}"#)
-        #expect(ClaudeLaunch.terminalArguments(claudeSessionID: id, config: full, projectPath: "/p")
+        #expect(ClaudeLaunch.terminalArguments(claudeSessionID: id, config: full, settings: nil, projectPath: "/p")
             == ["--resume", id, "--model=opus", "--permission-mode", "acceptEdits", "--append-system-prompt", "be brief"])
     }
 

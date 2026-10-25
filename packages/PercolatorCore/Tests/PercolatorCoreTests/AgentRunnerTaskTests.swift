@@ -156,9 +156,8 @@ import PercolatorProtocol
         try await f.start()
         #expect(await TerminalProbe.eventually { f.tasks.first?.status == .running })
         try await f.runner.stopTask("b1")
-        let lines = try await f.fake.waitForStdin(count: 2)
-        #expect(lines.last?.contains(#""subtype":"stop_task""#) == true)
-        #expect(lines.last?.contains(#""task_id":"b1""#) == true)
+        let stop = try await f.fake.waitForStdinLine(containing: #""subtype":"stop_task""#)
+        #expect(stop?.contains(#""task_id":"b1""#) == true)
         // Not optimistic: still running right after the request.
         #expect(f.tasks.first?.status == .running)
         #expect(await TerminalProbe.eventually { f.tasks.first?.status == .stopped })

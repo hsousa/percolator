@@ -1,0 +1,54 @@
+import Foundation
+import PercolatorProtocol
+
+extension AgentSettings {
+    /// Daemon resolution, per field: the agent's own pick, then the project's defaults, then config (`agent.model`,
+    /// `agent.permissionMode`); a field all of them leave nil is the CLI's own default (no flag).
+    static func resolved(agent: AgentSettings?, project: AgentSettings?, config: ResolvedConfig) -> AgentSettings {
+        (agent ?? AgentSettings()).over(project).over(AgentSettings(model: config.agentModel, permissionMode: config.permissionMode))
+    }
+
+    /// What moving a running Claude from `old` to `new` (both resolved) takes.
+    static func changes(from old: AgentSettings, to new: AgentSettings) -> SettingsChange {
+        func changed(_ path: KeyPath<AgentSettings, String?>) -> String? {
+            new[keyPath: path] != old[keyPath: path] ? new[keyPath: path] : nil
+        }
+        let cleared = [\AgentSettings.model, \.effort, \.permissionMode].contains { old[keyPath: $0] != nil && new[keyPath: $0] == nil }
+        return SettingsChange(send: AgentSettings(model: changed(\.model), effort: changed(\.effort), permissionMode: changed(\.permissionMode)), cleared: cleared)
+    }
+}
+
+/// A change of an agent's resolved settings.
+struct SettingsChange: Equatable, Sendable {
+    /// The fields with a new value, sent to a running Claude as control requests.
+    var send: AgentSettings
+    /// A field went back to the CLI's default, which no control request can say: a running Claude is retired once idle,
+    /// so the next launch goes without the flag.
+    var cleared: Bool
+
+    var isNone: Bool { send.isEmpty && !cleared }
+}
+
+/// The host-level cache of what Claude reports beyond one agent: each account's usage windows and plan, and the model catalog.
+protocol HostCaching: Sendable {
+    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async
+    func recordCatalog(_ models: [ClaudeModel]) async
+    /// Whether a catalog is stored (a stored account's probe records one only then).
+    func hasCatalog() async -> Bool
+    /// Nil: Claude answered `initialize` without a plan, so a stored one is cleared.
+    func recordPlan(_ plan: String?, account: AccountID, at date: Date) async
+    /// Remembers a model's context window (daemon-only), so a reopened session can show a percentage before its first turn.
+    func recordContextWindow(_ window: Int, model: String) async
+    /// The remembered window for `model` (an exact entry, else the name without a trailing `[...]`).
+    func contextWindow(for model: String) async -> Int?
+}
+
+/// Keeps nothing (until the host cache exists, and in tests that don't look).
+struct NoHostCache: HostCaching {
+    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async {}
+    func recordCatalog(_ models: [ClaudeModel]) async {}
+    func hasCatalog() async -> Bool { false }
+    func recordPlan(_ plan: String?, account: AccountID, at date: Date) async {}
+    func recordContextWindow(_ window: Int, model: String) async {}
+    func contextWindow(for model: String) async -> Int? { nil }
+}

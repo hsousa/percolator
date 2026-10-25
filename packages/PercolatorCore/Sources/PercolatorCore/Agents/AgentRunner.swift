@@ -19,6 +19,26 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case authFailed
     /// Claude reported a usage limit for the agent's account (`LimitDetector`).
     case limitReached(AgentLimit)
+    /// Tokens the context held after a top-level assistant message.
+    case contextUsage(Int)
+    /// The context window of the model that ran the turn.
+    case contextWindow(Int, model: String?)
+    /// The subscription windows a `rate_limit_event` reported.
+    case usageWindows(fiveHour: UsageWindow?, sevenDay: UsageWindow?)
+    /// The models an `initialize` answer offered.
+    case catalog([ClaudeModel])
+    /// The account's plan a successful `initialize` answer reported (`ClaudeAdapter.plan(fromInitialize:)`); nil: none.
+    case plan(String?)
+    /// What Claude says it runs with. Partial: only the fields Claude reported are set.
+    case effective(AgentSettings)
+
+    /// Whether this reports status (usage, context, catalog, plan, settings) rather than the turn's lifecycle.
+    var isStatus: Bool {
+        switch self {
+        case .contextUsage, .contextWindow, .usageWindows, .catalog, .plan, .effective: true
+        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .sessionIdentified, .exited, .authFailed, .limitReached: false
+        }
+    }
 }
 
 /// Updates (and barriers) waiting for the pump, in order. Bounded by coalescing instead of by dropping: an update identical
@@ -113,6 +133,8 @@ final class DeliveryQueue: Sendable {
 /// state changed, however slow the reporter is and however calls interleave at suspension points.
 actor AgentRunner {
     typealias Launcher = @Sendable () async throws -> ProcessConfiguration
+    /// A launch that also says which resolved settings its flags carry (read at the moment of the spawn).
+    typealias SettingsLauncher = @Sendable () async throws -> (ProcessConfiguration, AgentSettings)
     typealias Reporter = @Sendable (AgentRunnerUpdate) async -> Void
 
     let agentID: AgentID
@@ -145,13 +167,25 @@ actor AgentRunner {
 
     /// How long an idle retirement waits after SIGTERM before SIGKILL (a test lengthens it to tell an expedited retirement from a waited-out one).
     private let retirementGrace: Duration
+    /// How long a control request waits for Claude's answer.
+    private let controlTimeout: Duration
+    /// The running process's control requests; replaced with each spawn.
+    private var control: ControlChannel?
+    /// A settings change failed on the running process: it is retired once idle, so the next prompt relaunches with the
+    /// settings as launch flags.
+    private var retireWhenIdle = false
+    /// The resolved settings the running process has: its launch flags, then each `reconcile` target. nil with no process.
+    private var processSettings: AgentSettings?
+    /// The resolved settings last launched or reconciled, kept across exits (what `effective` was last made from).
+    private var lastSettings: AgentSettings?
 
     init(
         agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
         registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, tasks: TaskBook? = nil, retirementGrace: Duration = .seconds(3),
-        report: @escaping Reporter
+        controlTimeout: Duration = .seconds(10), report: @escaping Reporter
     ) {
         self.retirementGrace = retirementGrace
+        self.controlTimeout = controlTimeout
         self.agentID = agentID
         self.hub = hub
         self.now = now
@@ -172,6 +206,8 @@ actor AgentRunner {
     deinit { deliveries.finish() }
 
     var isProcessRunning: Bool { process != nil }
+    /// Calls waiting for a turn start in flight to settle (for tests).
+    var startSettledWaiterCount: Int { startSettledWaiters.count }
     var isInTurn: Bool { inTurn }
     var isBusy: Bool { inTurn || !pending.isEmpty }
 
@@ -188,6 +224,11 @@ actor AgentRunner {
     /// Returns once the prompt is written; the turn's progress arrives as hub events and updates.
     /// Fails if `stop()` is called while it is launching; a `startTurn` after `stop()` returns starts afresh.
     func startTurn(_ text: String, idleTimeout: Duration, launch: Launcher) async throws {
+        try await startTurn(text, idleTimeout: idleTimeout, launchWithSettings: { (try await launch(), AgentSettings()) })
+    }
+
+    /// `startTurn` for a launch whose flags carry resolved settings, which `reconcile` then diffs against.
+    func startTurn(_ text: String, idleTimeout: Duration, launchWithSettings launch: SettingsLauncher) async throws {
         guard !inTurn else {
             throw ProtocolError(code: .sessionBusy, message: "The agent is still working on the previous prompt")
         }
@@ -266,6 +307,156 @@ actor AgentRunner {
         if pending.isEmpty { enqueue(.resumed) }
     }
 
+    // MARK: Settings
+
+    /// Live-applies the set fields of `changes` to the running process, one control request each (mid-turn too: Claude
+    /// uses them from its next API request), then reads back what Claude runs with and reports it as `.effective`.
+    /// Returns true when every request succeeded, or when nothing is running (nothing is sent). On a refusal, a timeout
+    /// or an exit it returns false and the process is retired once idle (now, or when the turn ends), so the next prompt
+    /// relaunches with the settings as launch flags.
+    func apply(_ changes: AgentSettings) async -> Bool {
+        guard !changes.isEmpty, let process, let control else { return true }
+        if let model = changes.model, case .failure = await send({ ClaudeAdapter.setModel(model, requestID: $0) }, to: process, over: control) {
+            return retireAfterFailedChange(process)
+        }
+        if let effort = changes.effort, case .failure = await send({ ClaudeAdapter.setEffort(effort, requestID: $0) }, to: process, over: control) {
+            return retireAfterFailedChange(process)
+        }
+        var mode: String?
+        if let permissionMode = changes.permissionMode {
+            switch await send({ ClaudeAdapter.setPermissionMode(permissionMode, requestID: $0) }, to: process, over: control) {
+            case .success(let payload): mode = ClaudeAdapter.mode(fromSetPermissionMode: payload)
+            case .failure: return retireAfterFailedChange(process)
+            }
+        }
+        switch await send({ ClaudeAdapter.getSettings(requestID: $0) }, to: process, over: control) {
+        case .success(let payload):
+            guard process === self.process else { return false }
+            let applied = ClaudeAdapter.applied(fromGetSettings: payload)
+            let effective = AgentSettings(model: applied.model, effort: applied.effort, permissionMode: mode)
+            if !effective.isEmpty {
+                enqueue(.effective(effective))
+                // Reported before this returns, so the caller's answer already has what Claude runs with.
+                await flushReports()
+            }
+            return true
+        case .failure:
+            return retireAfterFailedChange(process)
+        }
+    }
+
+    /// What a `reconcile` found: whether a process was running, the resolved settings it (or, with none, the last launch
+    /// or reconcile) had before, and whether Claude took every change sent (false: one was refused or unanswered, so
+    /// the process is retired once idle and only the relaunch has the new values).
+    struct Reconciled: Equatable {
+        var running: Bool
+        var previous: AgentSettings?
+        var applied = true
+    }
+
+    /// Moves the running process to `target` (resolved): control requests for the fields that changed since its launch or
+    /// its last reconcile, and a retirement once idle for a field that went back to the CLI's default. A turn start in
+    /// flight is waited for first (until its prompt is written), so a change stored after its launch flags were read still
+    /// reaches the process it starts, and its requests always follow the prompt.
+    /// `resolve` reads the target (and whatever else the caller needs at that moment) once no start is in flight (nil:
+    /// the agent is gone, nothing is done), so a value stored and then replaced while a launch ran is never sent.
+    func reconcile<Context: Sendable>(
+        resolve: @Sendable () async -> (target: AgentSettings, context: Context)?
+    ) async -> (outcome: Reconciled, target: AgentSettings, context: Context)? {
+        var resolved: (target: AgentSettings, context: Context)?
+        repeat {
+            while starting {
+                await withCheckedContinuation { startSettledWaiters.append($0) }
+            }
+            resolved = await resolve()
+        } while starting
+        guard let resolved else { return nil }
+        return (await reconcile(to: resolved.target), resolved.target, resolved.context)
+    }
+
+    func reconcile(to target: AgentSettings) async -> Reconciled {
+        if starting {
+            await withCheckedContinuation { startSettledWaiters.append($0) }
+        }
+        guard let process, let current = processSettings else {
+            let previous = lastSettings
+            lastSettings = target
+            return Reconciled(running: false, previous: previous)
+        }
+        processSettings = target
+        lastSettings = target
+        let change = AgentSettings.changes(from: current, to: target)
+        let applied = change.send.isEmpty ? true : await apply(change.send)
+        // Only the process the change was for (a newer one launched with the flags).
+        if change.cleared { _ = retireAfterFailedChange(process) }
+        return Reconciled(running: true, previous: current, applied: applied)
+    }
+
+    /// Writes one control request to `target` (on the runner, so requests keep their order) and waits for its answer.
+    private func send(
+        _ request: (String) -> Data, to target: ManagedProcess, over channel: ControlChannel
+    ) async -> Result<JSONValue, ControlFailure> {
+        let id = await channel.newRequestID()
+        guard target === process else { return .failure(ControlFailure(message: "Claude exited")) }
+        do {
+            try target.write(request(id))
+        } catch {
+            return .failure(ControlFailure(message: "Couldn't send the request to Claude: \(error)"))
+        }
+        return await channel.await(id)
+    }
+
+    /// Marks `source` (if it is still the running process) to be retired once idle, retiring it now if it is; returns false.
+    private func retireAfterFailedChange(_ source: ManagedProcess) -> Bool {
+        guard source === process else { return false }
+        retireWhenIdle = true
+        retireNowIfIdle()
+        return false
+    }
+
+    /// Asks a newly spawned process for its model catalog and settings. Neither waits for the answer (the prompt is written
+    /// right after), and a refused or unanswered one changes nothing.
+    private func askForCatalogAndSettings(_ source: ManagedProcess, over channel: ControlChannel) async {
+        let initializeID = await channel.newRequestID()
+        let settingsID = await channel.newRequestID()
+        guard source === process else { return }
+        try? source.write(ClaudeAdapter.initialize(requestID: initializeID))
+        try? source.write(ClaudeAdapter.getSettings(requestID: settingsID))
+        Task { [weak self] in
+            let outcome = await channel.await(initializeID)
+            await self?.received(initialize: outcome, from: source)
+        }
+        Task { [weak self] in
+            let outcome = await channel.await(settingsID)
+            await self?.received(settings: outcome, from: source)
+        }
+    }
+
+    private func received(initialize outcome: Result<JSONValue, ControlFailure>, from source: ManagedProcess) {
+        guard source === process, case .success(let payload) = outcome else { return }
+        let models = ClaudeAdapter.catalog(fromInitialize: payload)
+        if !models.isEmpty { enqueue(.catalog(models)) }
+        // Every successful answer: one without a plan clears the stored one.
+        enqueue(.plan(ClaudeAdapter.plan(fromInitialize: payload)))
+        if let mode = ClaudeAdapter.mode(fromInitialize: payload) { enqueue(.effective(AgentSettings(permissionMode: mode))) }
+    }
+
+    private func received(settings outcome: Result<JSONValue, ControlFailure>, from source: ManagedProcess) {
+        guard source === process, case .success(let payload) = outcome else { return }
+        let applied = ClaudeAdapter.applied(fromGetSettings: payload)
+        let effective = AgentSettings(model: applied.model, effort: applied.effort)
+        if !effective.isEmpty { enqueue(.effective(effective)) }
+    }
+
+    /// The process is gone: its pending control requests fail at once, and a pending retirement is moot.
+    private func detachControl() {
+        retireWhenIdle = false
+        processSettings = nil
+        guard let control else { return }
+        self.control = nil
+        Task { await control.failAll("Claude exited") }
+    }
+
     /// Terminates the process (if any), waits for any launch in flight to fail or finish, and returns once
     /// the exit has been handled and reported.
     /// `recordStop: false` (daemon shutdown) keeps the synthetic "stopped" result out of the turn log: the turn is
@@ -293,7 +484,7 @@ actor AgentRunner {
 
     // MARK: Process lifecycle
 
-    private func spawn(_ launch: Launcher, generation: Int) async throws {
+    private func spawn(_ launch: SettingsLauncher, generation: Int) async throws {
         while let retiring {
             // The process being retired was idle, so it has nothing to finish: after a short courtesy wait, a prompt that
             // needs its session back escalates the retirement to SIGKILL (cancelling `terminate` skips its grace).
@@ -306,7 +497,7 @@ actor AgentRunner {
         }
         let stopped = ProtocolError(code: .launchFailed, message: "The agent was stopped while Claude was starting")
         guard generation == stopGeneration else { throw stopped }
-        let configuration = try await launch()
+        let (configuration, settings) = try await launch()
         // Nothing may suspend between this check and the spawn, or a stop() could miss the new process.
         guard generation == stopGeneration, process == nil else { throw stopped }
         let process: ManagedProcess
@@ -316,8 +507,13 @@ actor AgentRunner {
             throw ProtocolError(code: .launchFailed, message: "Couldn't start \(configuration.executable.path): \(error)")
         }
         self.process = process
+        processSettings = settings
+        lastSettings = settings
         adapter = ClaudeAdapter()
         expectingExit = false
+        let channel = ControlChannel(timeout: controlTimeout)
+        control = channel
+        retireWhenIdle = false
         reader = Task { [weak self] in
             // Race output EOF against the process's exit: a descendant that escaped the group (setsid) can hold
             // stdout open forever. Once the leader is gone, output gets `outputDrainGrace` to finish, then it is dropped.
@@ -339,6 +535,8 @@ actor AgentRunner {
             let termination = await process.waitForExit()
             await self?.ended(process, with: termination)
         }
+        // Before the first prompt, so its answers describe the process the turn runs on.
+        await askForCatalogAndSettings(process, over: channel)
     }
 
     /// How long a prompt waits for an idle process's retirement to finish on its own before forcing it.
@@ -366,8 +564,10 @@ actor AgentRunner {
         case .event(let event):
             hub.publish(event, for: agentID)
             switch event {
-            case .sessionStarted(let info) where ClaudeLaunch.isValidSessionID(info.claudeSessionID):
-                enqueue(.sessionIdentified(info.claudeSessionID))
+            case .sessionStarted(let info):
+                if ClaudeLaunch.isValidSessionID(info.claudeSessionID) { enqueue(.sessionIdentified(info.claudeSessionID)) }
+                let reported = AgentSettings(model: info.model, permissionMode: info.permissionMode)
+                if !reported.isEmpty { enqueue(.effective(reported)) }
             case .limitReached(let limit):
                 enqueue(.limitReached(limit))
             case .turnCompleted(let result):
@@ -380,6 +580,8 @@ actor AgentRunner {
                 inTurn = false
                 enqueue(.turnEnded)
                 scheduleIdleTimer()
+                // A settings change failed during the turn.
+                if retireWhenIdle { retireNowIfIdle() }
             default:
                 break
             }
@@ -400,6 +602,15 @@ actor AgentRunner {
             publishTasks(tasks.apply(signal, at: now()))
         case let .liveTasks(live):
             publishTasks(tasks.reconcile(live: live, at: now()))
+        case .contextUsage(let used):
+            enqueue(.contextUsage(used))
+        case let .contextWindow(window, model):
+            enqueue(.contextWindow(window, model: model))
+        case let .usageWindows(fiveHour, sevenDay):
+            enqueue(.usageWindows(fiveHour: fiveHour, sevenDay: sevenDay))
+        case let .controlResponse(requestID, result):
+            guard let control else { return }
+            Task { await control.resolve(requestID, result) }
         }
     }
 
@@ -437,6 +648,7 @@ actor AgentRunner {
         guard source === process else { return }
         process = nil
         reader = nil
+        detachControl()
         cancelIdleTimer()
         publishTasks(tasks.endProcess(at: now()))
         let wasInTurn = inTurn
@@ -499,16 +711,23 @@ actor AgentRunner {
 
     /// Ends an idle process; the next prompt launches a new one that resumes the session.
     private func retireIfIdle(generation: Int) {
-        guard !Task.isCancelled, generation == timerGeneration, !inTurn, !starting, retiring == nil, let process else { return }
-        // A running task is work the person asked for: the process stays until it ends.
+        guard !Task.isCancelled, generation == timerGeneration else { return }
+        retireNowIfIdle()
+    }
+
+    /// Ends the process now unless a turn is running or starting. A running task is work the person asked for: the
+    /// process stays until it ends (the idle timer tries again).
+    private func retireNowIfIdle() {
+        guard !inTurn, !starting, retiring == nil, let process else { return }
         if tasks.hasRunning {
             scheduleIdleTimer()
             return
         }
-        idleTimer = nil
+        cancelIdleTimer()
         self.process = nil
         reader = nil
         pending.removeAll()
+        detachControl()
         let id = UUID()
         retiringID = id
         let grace = retirementGrace

@@ -139,6 +139,10 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.setSessionAccount(params))
             case .projectSetDefaultAccount(let params):
                 return .project(try await manager.setProjectDefaultAccount(params))
+            case .agentSetSettings(let params):
+                return .agent(try await manager.setAgentSettings(params))
+            case .projectSetAgentDefaults(let params):
+                return .project(try await manager.setProjectAgentDefaults(params))
             case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus, .remoteConfigure, .remoteInterfaces, .invitationCreate, .invitationCancel:
                 if let remote, let response = await remote.handle(request) { return response }
                 if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)) }

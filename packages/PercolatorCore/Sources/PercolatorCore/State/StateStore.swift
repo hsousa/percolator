@@ -43,6 +43,9 @@ public actor StateStore {
     public private(set) var accounts: [Account] = []
     /// The `AccountStore` revision `accounts` came from (`setAccounts`).
     private var accountsRevision: UInt64 = 0
+    /// Mirrors `HostCacheStore` for snapshots; persisted there, not here.
+    public private(set) var usage: [AccountID: AccountUsage] = [:]
+    public private(set) var modelCatalog: [ClaudeModel] = []
     /// The `DeviceStore` revision last published (`setDevices`).
     private var devicesRevision = 0
 
@@ -168,7 +171,7 @@ public actor StateStore {
     }
 
     public var snapshot: Snapshot {
-        Snapshot(projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts)
+        Snapshot(projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts, usage: usage, modelCatalog: modelCatalog)
     }
 
     private func save(_ project: Project) throws {
@@ -256,6 +259,31 @@ public actor StateStore {
         guard accounts != self.accounts else { return }
         self.accounts = accounts
         hub.publish(.accountsUpdated(accounts))
+    }
+
+    /// Seeds the host cache's mirror at startup, without events (`HostCacheStore.load`).
+    func restoreHostCache(usage: [AccountID: AccountUsage], modelCatalog: [ClaudeModel]) {
+        self.usage = usage
+        self.modelCatalog = modelCatalog
+    }
+
+    /// Sets one account's usage and publishes the whole map (`HostCacheStore` owns and persists it).
+    func setUsage(account: AccountID, _ value: AccountUsage) {
+        usage[account] = value
+        hub.publish(.usageUpdated(usage))
+    }
+
+    /// Drops a removed account's usage and publishes the map, unless it had none.
+    func removeUsage(account: AccountID) {
+        guard usage.removeValue(forKey: account) != nil else { return }
+        hub.publish(.usageUpdated(usage))
+    }
+
+    /// Replaces the model catalog and publishes it, only when it changed.
+    func setModelCatalog(_ models: [ClaudeModel]) {
+        guard models != modelCatalog else { return }
+        modelCatalog = models
+        hub.publish(.modelCatalogUpdated(models))
     }
 
     /// Publishes the paired-device list (`DeviceStore` owns it; it is not in snapshots, clients ask with `device.list`).

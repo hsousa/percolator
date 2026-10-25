@@ -192,6 +192,98 @@ public actor SessionManager {
         return updated
     }
 
+    // MARK: Agent settings
+
+    /// Replaces the agent's own model/effort/mode (all nil clears them). Stored and published first, under the session's
+    /// operation guard (waited for, never refused as busy); then, outside it, the agent is reconciled (queued behind any
+    /// reconcile still in flight for it): a running Claude gets the fields whose resolved value changed since its launch.
+    /// In terminal mode nothing is sent: the next TUI launch and the return to the rendered view use the resolved flags.
+    /// Answers the agent once the change has been applied.
+    public func setAgentSettings(_ params: SetAgentSettingsParams) async throws -> Agent {
+        if let reason = params.settings.validationError() {
+            throw ProtocolError(code: .invalidRequest, message: "Invalid agent settings: \(reason)")
+        }
+        guard let session = await store.session(containingAgent: params.agentID) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
+        }
+        let (stored, pending) = try await storeAgentSettings(params, in: session.id)
+        await pending?.value
+        return await store.session(session.id)?.agents.first { $0.id == params.agentID } ?? stored
+    }
+
+    private func storeAgentSettings(_ params: SetAgentSettingsParams, in sessionID: SessionID) async throws -> (Agent, Task<Void, Never>?) {
+        // Waits out a prompt's launch, a terminal open or another pick instead of refusing: the pick then rides the
+        // launch's flags or is applied live once Claude runs.
+        await waitForOperation(on: sessionID)
+        defer { endOperation(on: sessionID) }
+        // Re-read under the guard: an archive may have completed since the lookup.
+        guard let current = await store.session(sessionID), let agent = current.agents.first(where: { $0.id == params.agentID }) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
+        }
+        guard current.status != .archived else {
+            throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
+        }
+        let settings = params.settings.isEmpty ? nil : params.settings
+        // What the agent resolved to before this write (under the guard, so no other pick moves it meanwhile): with no
+        // runner to say (after a restart), it tells the reconcile which fields changed.
+        var previous: AgentSettings?
+        if let project = await store.project(current.projectID) {
+            let config = await configs.config(for: project)
+            previous = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
+        }
+        let updated: Session
+        do {
+            updated = try await store.updateSession(sessionID) { session in
+                guard let index = session.agents.firstIndex(where: { $0.id == params.agentID }) else { return }
+                session.agents[index].settings = settings
+            }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the agent's settings: \(error.localizedDescription)")
+        }
+        let stored = updated.agents.first { $0.id == params.agentID } ?? agent
+        guard stored.mode == .rendered else {
+            // Nothing runs it now; the reconcile at the hand-off's end compares against what it resolved to before.
+            await agents.noteSettingsBaseline(params.agentID, previous)
+            return (stored, nil)
+        }
+        // The reconcile reads what is stored when it runs, so it can't apply a stale diff.
+        return (stored, await agents.scheduleReconcile(agent: params.agentID, session: sessionID, previous: previous))
+    }
+
+    /// Replaces the project's default model/effort/mode (all nil clears them; the person's choice, stored by the daemon and
+    /// not trust-gated). Every non-archived, rendered agent of the project is then reconciled with what is stored (its own
+    /// pick leaves the field to the project), as `setAgentSettings` does; each reconcile reads the agent and the project
+    /// when it runs, so a racing pick, launch or other default change can't make it apply a stale value. Answers the
+    /// project once the changes have been applied.
+    public func setProjectAgentDefaults(_ params: SetProjectAgentDefaultsParams) async throws -> Project {
+        if let reason = params.settings.validationError() {
+            throw ProtocolError(code: .invalidRequest, message: "Invalid agent settings: \(reason)")
+        }
+        guard let before = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        let defaults = params.settings.isEmpty ? nil : params.settings
+        // Read before the write, so each agent's fallback `previous` comes from the same pre-write state as `before`.
+        let sessions = await store.sessions(in: params.projectID)
+        let project: Project
+        do {
+            project = try await store.updateProject(params.projectID) { $0.agentDefaults = defaults }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the project's agent defaults: \(error.localizedDescription)")
+        }
+        let config = await configs.config(for: project)
+        var pending: [Task<Void, Never>] = []
+        for session in sessions where session.status != .archived {
+            for agent in session.agents where agent.mode == .rendered {
+                // Only consulted when nothing records what the agent last resolved to (after a restart).
+                let previous = AgentSettings.resolved(agent: agent.settings, project: before.agentDefaults, config: config)
+                pending.append(await agents.scheduleReconcile(agent: agent.id, session: session.id, previous: previous))
+            }
+        }
+        for task in pending { await task.value }
+        return project
+    }
+
     // MARK: Sessions
 
     /// What `createSession` would make for the same parameters, without making it: no worktree, no state change.
@@ -785,7 +877,15 @@ public actor SessionManager {
             Self.logger.error("Couldn't save the end of \(agentID, privacy: .public)'s hand-off: \(error.localizedDescription, privacy: .public)")
             return
         }
-        if newer != nil { await agents.discardConversation(agentID) }
+        if newer != nil {
+            await agents.discardConversation(agentID)
+            await agents.seedFromAdoptedTranscript(agentID, in: sessionID)
+        }
+        // A pick made during the hand-off was only stored: `effective` now follows what the next launch will use. With
+        // nothing recorded about before, nothing counts as changed, so what Claude (or the transcript) reported is kept.
+        let config = await configs.config(for: project)
+        let resolved = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
+        await agents.scheduleReconcile(agent: agentID, session: sessionID, previous: resolved).value
     }
 
     private func setMode(_ mode: AgentMode, of agentID: AgentID, in sessionID: SessionID) async throws -> Session {

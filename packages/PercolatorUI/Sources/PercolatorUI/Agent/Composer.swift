@@ -11,8 +11,8 @@ enum ComposerState {
     static func showsInterrupt(isTurnActive: Bool, isDisabled: Bool) -> Bool { isTurnActive && !isDisabled }
 }
 
-/// The glass capsule pinned under the transcript: multiline field, model, effort and permission mode as read-only labels,
-/// send (return; shift-return for a newline) or interrupt while a turn runs.
+/// The glass capsule pinned under the transcript: multiline field, send (return; shift-return for a newline) or interrupt
+/// while a turn runs. Model, effort and mode live in the `StatusBar` below it.
 struct Composer: View {
     let session: AgentSession
     /// From the daemon (`AgentActivity`): Interrupt replaces Send while a turn runs.
@@ -83,14 +83,6 @@ struct Composer: View {
                     .disabled(!ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled))
                     .accessibilityIdentifier("composer-send")
                 }
-            }
-            if let info = session.conversation.info {
-                HStack(spacing: Spacing.m) {
-                    if let model = info.model { Label(model, systemImage: "cpu") }
-                    if let mode = info.permissionMode { Label(mode, systemImage: "lock.shield") }
-                    if let effort = info.effort { Label(effort, systemImage: "gauge.with.dots.needle.50percent") }
-                }
-                .font(.caption2).foregroundStyle(.secondary)
             }
         }
         .padding(Spacing.l)

@@ -21,7 +21,7 @@ import PercolatorProtocol
         #expect(stored.agents[0].previousClaudeSessionIDs.isEmpty)
         #expect(stored.agents[0].lastExit == nil)
         #expect(f.fake.launches().first?.suffix(2) == ["--session-id", claudeID])
-        #expect(f.fake.stdinLines() == [#"{"message":{"content":"hello","role":"user"},"type":"user"}"#])
+        #expect(f.fake.userLines() == [#"{"message":{"content":"hello","role":"user"},"type":"user"}"#])
         #expect(await f.agents.conversation(of: agent).items.count == 3)
         await f.agents.stop([agent])
     }

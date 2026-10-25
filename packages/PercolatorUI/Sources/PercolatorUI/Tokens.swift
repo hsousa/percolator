@@ -11,6 +11,9 @@ extension ShapeStyle where Self == Color {
     /// Status that needs the person's attention (waiting on them, an account to sign in again or re-pin). A fixed system
     /// colour, never tinted (design system: status colours).
     public static var statusWaiting: Color { .orange }
-    /// Status that went wrong (a stopped agent, a failed action). A fixed system colour, never tinted.
+    /// `statusWaiting` as text: a darker orange in light mode so small text stays readable (about 4.7:1 on white),
+    /// system orange in dark mode. Fills, rings and badges keep `statusWaiting`.
+    public static var statusWaitingText: Color { Color("StatusWaitingText", bundle: .module) }
+    /// Status that went wrong (a stopped agent, a failed action, critical usage). A fixed system colour, never tinted.
     public static var statusError: Color { .red }
 }

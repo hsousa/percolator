@@ -17,6 +17,8 @@ public struct AgentSurfaceView: View {
     let onSwitchAccount: ((AccountID?) -> Void)?
     let onOpenURL: (URL) -> Void
     let onOpenTasks: ((String?) -> Void)?
+    let statusBar: StatusBarModel.Input?
+    let onPick: ((AgentSettings) async -> Void)?
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
@@ -26,15 +28,20 @@ public struct AgentSurfaceView: View {
     /// (`LimitBannerModel.switchChoices`; empty hides Switch account, as does a nil `onSwitchAccount`), and
     /// `onOpenURL` opens Get more usage's page (the app decides whether it really opens). `onOpenTasks` opens the Tasks
     /// tab, with a task selected when given a key (nil hides the tasks chip and "Open in Tasks").
+    /// The status bar under the composer shows `statusBar` (nil hides it, as does terminal mode) and sends its picks to
+    /// `onPick`, which surfaces a refusal itself (the Mac app puts it in the window's alert).
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
         draft: String = "", onDraftChange: @escaping (String) -> Void = { _ in },
         limitAccountName: String? = nil, accountChoices: [AccountPickerEntry] = [],
         onSwitchAccount: ((AccountID?) -> Void)? = nil, onOpenURL: @escaping (URL) -> Void = { _ in },
-        onOpenTasks: ((String?) -> Void)? = nil
+        onOpenTasks: ((String?) -> Void)? = nil,
+        statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil
     ) {
         self.onOpenTasks = onOpenTasks
+        self.statusBar = statusBar
+        self.onPick = onPick
         self.limitAccountName = limitAccountName
         self.accountChoices = accountChoices
         self.onSwitchAccount = onSwitchAccount
@@ -95,6 +102,9 @@ public struct AgentSurfaceView: View {
             // A click in the composer chooses it even when SwiftUI's focus state never left it (another surface took
             // first responder behind its back, e.g. the terminal opened by ⌘T), so `composerFocused` doesn't change.
             .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
+            if activity.mode != .terminal, let statusBar, let onPick {
+                StatusBar(input: statusBar, onPick: onPick)
+            }
         }
         .onChange(of: composerFocused) { _, focused in
             if focused { onFocusGained?() }

@@ -29,7 +29,7 @@ import Testing
         let config = try config("{}")
         let configuration = ClaudeLaunch.configuration(
             binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false,
-            config: config, projectPath: "/x", workspace: URL(fileURLWithPath: "/x"), baseEnvironment: ["PATH": "/bin"],
+            config: config, settings: nil, projectPath: "/x", workspace: URL(fileURLWithPath: "/x"), baseEnvironment: ["PATH": "/bin"],
             accountOverlay: [AccountEnvironment.configVariable: "/accounts/claude/work/config"]
         )
         #expect(configuration.environment[AccountEnvironment.configVariable] == "/accounts/claude/work/config")

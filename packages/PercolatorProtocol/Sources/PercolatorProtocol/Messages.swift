@@ -27,14 +27,23 @@ public struct Snapshot: Codable, Hashable, Sendable {
     public var projects: [Project]
     public var sessions: [Session]
     public var accounts: [Account]
+    /// Latest usage windows per account id. Added in 24.
+    public var usage: [AccountID: AccountUsage]
+    /// The models the host's Claude offers; empty until the daemon has them. Added in 24.
+    public var modelCatalog: [ClaudeModel]
 
-    public init(projects: [Project], sessions: [Session], accounts: [Account] = []) {
+    public init(
+        projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
+        modelCatalog: [ClaudeModel] = []
+    ) {
         self.projects = projects
         self.sessions = sessions
         self.accounts = accounts
+        self.usage = usage
+        self.modelCatalog = modelCatalog
     }
 
-    private enum CodingKeys: String, CodingKey { case projects, sessions, accounts }
+    private enum CodingKeys: String, CodingKey { case projects, sessions, accounts, usage, modelCatalog }
 
     /// Tolerant: a daemon that predates accounts sends none.
     public init(from decoder: any Decoder) throws {
@@ -42,6 +51,8 @@ public struct Snapshot: Codable, Hashable, Sendable {
         projects = try container.decode([Project].self, forKey: .projects)
         sessions = try container.decode([Session].self, forKey: .sessions)
         accounts = try container.decodeIfPresent([Account].self, forKey: .accounts) ?? []
+        usage = try container.decodeIfPresent([AccountID: AccountUsage].self, forKey: .usage) ?? [:]
+        modelCatalog = try container.decodeIfPresent([ClaudeModel].self, forKey: .modelCatalog) ?? []
     }
 }
 
@@ -446,5 +457,27 @@ public struct SetProjectAccountParams: Codable, Hashable, Sendable {
     public init(projectID: ProjectID, accountID: AccountID?) {
         self.projectID = projectID
         self.accountID = accountID
+    }
+}
+
+/// `agent.setSettings`: the agent's own overrides; an all-nil value clears them. Answers the updated `Agent`.
+public struct SetAgentSettingsParams: Codable, Hashable, Sendable {
+    public var agentID: AgentID
+    public var settings: AgentSettings
+
+    public init(agentID: AgentID, settings: AgentSettings) {
+        self.agentID = agentID
+        self.settings = settings
+    }
+}
+
+/// `project.setAgentDefaults`: the project's default settings for new agents; an all-nil value clears them. Answers the updated `Project`.
+public struct SetProjectAgentDefaultsParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var settings: AgentSettings
+
+    public init(projectID: ProjectID, settings: AgentSettings) {
+        self.projectID = projectID
+        self.settings = settings
     }
 }

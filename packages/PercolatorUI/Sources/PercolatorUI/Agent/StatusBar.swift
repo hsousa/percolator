@@ -1,0 +1,215 @@
+import PercolatorProtocol
+import SwiftUI
+
+/// Under the composer: the permission mode menu on the left; the usage gauge (opening `UsagePopover`), the model menu
+/// and the effort menu on the right. A pick shows a spinner by its menu while
+/// `onPick` runs; `onPick` surfaces a refusal itself (the Mac app puts it in the window's alert). It re-reads the
+/// clock every 30 s, so reset times, elapsed ticks and "updated … ago" stay current.
+struct StatusBar: View {
+    enum Field: Hashable { case model, effort, mode }
+
+    /// The gap between items, wide enough to hold a pick's spinner so it never moves the bar.
+    static let itemSpacing = Spacing.l
+
+    let input: StatusBarModel.Input
+    let onPick: (AgentSettings) async -> Void
+    @State private var pending: Field?
+    @State private var showsUsage = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            content(StatusBarModel(input, now: context.date))
+        }
+    }
+
+    private func content(_ model: StatusBarModel) -> some View {
+        HStack(spacing: Self.itemSpacing) {
+            modeMenu(model).overlay(alignment: .leading) { spinner(.mode) }
+            Spacer(minLength: Spacing.m)
+            usageButton(model)
+            modelMenu(model).overlay(alignment: .leading) { spinner(.model) }
+            effortMenu(model).overlay(alignment: .leading) { spinner(.effort) }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, Spacing.xl)
+        .padding(.bottom, Spacing.s)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("status-bar")
+    }
+
+    /// Overlaid in the gap before its menu (the mode menu's sits in the bar's inset), so it takes no layout space.
+    @ViewBuilder
+    private func spinner(_ field: Field) -> some View {
+        if pending == field {
+            ProgressView().controlSize(.mini)
+                .frame(width: Self.itemSpacing)
+                .offset(x: -Self.itemSpacing)
+        }
+    }
+
+    // MARK: Menus
+
+    private func modeMenu(_ model: StatusBarModel) -> some View {
+        Menu {
+            ForEach(StatusBarModel.modes, id: \.self) { mode in
+                item(isOn: model.checkedMode == mode, id: "status-mode-\(mode)", field: .mode, pick: model.pickMode(mode)) {
+                    Text(verbatim: StatusBarModel.modeLabel(mode))
+                }
+            }
+        } label: {
+            StatusMenuLabel(text: model.modeLabel)
+        }
+        .statusMenu(disabled: pending != nil)
+        .accessibilityIdentifier("status-mode")
+    }
+
+    private func modelMenu(_ model: StatusBarModel) -> some View {
+        Menu {
+            ForEach(model.primaryModels, id: \.value) { modelItem($0, model) }
+            if !model.otherModels.isEmpty {
+                Divider()
+                Menu {
+                    ForEach(model.otherModels, id: \.value) { modelItem($0, model) }
+                } label: {
+                    Text("Other models", bundle: .module)
+                }
+                .accessibilityIdentifier("status-model-other")
+            }
+        } label: {
+            StatusMenuLabel(text: model.modelLabel)
+        }
+        .statusMenu(disabled: pending != nil)
+        .accessibilityIdentifier("status-model")
+    }
+
+    private func modelItem(_ entry: ClaudeModel, _ model: StatusBarModel) -> some View {
+        item(
+            isOn: model.checkedModel == entry.value, id: StatusBarModel.modelItemID(entry.value), field: .model,
+            pick: model.pickModel(entry.value)
+        ) {
+            Text(verbatim: entry.displayName)
+            if let description = entry.description { Text(verbatim: description) }
+        }
+    }
+
+    private func effortMenu(_ model: StatusBarModel) -> some View {
+        Menu {
+            ForEach(model.effortLevels, id: \.self) { level in
+                item(isOn: model.checkedEffort == level, id: "status-effort-\(level)", field: .effort, pick: model.pickEffort(level)) {
+                    Text(verbatim: StatusBarModel.effortLabel(level))
+                }
+            }
+        } label: {
+            StatusMenuLabel(text: model.effortLabel)
+        }
+        .statusMenu(disabled: pending != nil)
+        .accessibilityIdentifier("status-effort")
+    }
+
+    /// A checkable menu item; choosing the checked one picks it again (the daemon treats it as a no-op).
+    private func item(
+        isOn: Bool, id: String, field: Field, pick: AgentSettings, @ViewBuilder label: () -> some View
+    ) -> some View {
+        Toggle(isOn: Binding(get: { isOn }, set: { _ in run(field, pick) }), label: label)
+            .accessibilityIdentifier(id)
+    }
+
+    private func run(_ field: Field, _ pick: AgentSettings) {
+        pending = field
+        Task {
+            await onPick(pick)
+            pending = nil
+        }
+    }
+
+    // MARK: Usage
+
+    private func usageButton(_ model: StatusBarModel) -> some View {
+        Button { showsUsage.toggle() } label: {
+            HStack(spacing: Spacing.xs) {
+                UsageRing(fraction: model.contextFraction ?? 0, level: model.level)
+                Text(verbatim: model.gaugeText).monospacedDigit()
+                    .foregroundStyle(model.level == .normal ? AnyShapeStyle(.secondary) : model.level.style)
+            }
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text("Usage", bundle: .module))
+        .accessibilityValue(Text(verbatim: model.gaugeText))
+        .accessibilityIdentifier("status-usage")
+        .popover(isPresented: $showsUsage, arrowEdge: .top) { UsagePopover(model: model) }
+    }
+}
+
+/// The gauge's ring: context used, in the level's colour (the track takes it too once usage warns).
+struct UsageRing: View {
+    static let size: CGFloat = 12
+    static let lineWidth: CGFloat = 2
+
+    let fraction: Double
+    let level: StatusBarModel.Level
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(level == .normal ? AnyShapeStyle(.quaternary) : AnyShapeStyle(level.style.opacity(0.35)), lineWidth: Self.lineWidth)
+            Circle()
+                .trim(from: 0, to: min(1, max(0, fraction)))
+                .stroke(level.style, style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: Self.size, height: Self.size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A status menu's label: the value in primary text and a secondary chevron. The project tint never colours it. Its
+/// explicit styles would override the control's disabled dimming, so it reads `isEnabled` (a disabled `Menu` passes it
+/// down to its label) and steps both down a level while disabled (a pick in flight).
+struct StatusMenuLabel: View {
+    /// A hierarchical level, so the styles are checkable in tests.
+    enum Emphasis: Equatable { case primary, secondary, tertiary, quaternary }
+
+    let text: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// The text's and the chevron's levels: primary and secondary, or tertiary and quaternary while disabled.
+    nonisolated static func emphasis(enabled: Bool) -> (text: Emphasis, chevron: Emphasis) {
+        enabled ? (.primary, .secondary) : (.tertiary, .quaternary)
+    }
+
+    var body: some View {
+        let emphasis = Self.emphasis(enabled: isEnabled)
+        HStack(spacing: Spacing.xs) {
+            Text(verbatim: text).foregroundStyle(emphasis.text.style)
+            Image(systemName: "chevron.down")
+                .imageScale(.small)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(emphasis.chevron.style)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+extension StatusMenuLabel.Emphasis {
+    var style: HierarchicalShapeStyle {
+        switch self {
+        case .primary: .primary
+        case .secondary: .secondary
+        case .tertiary: .tertiary
+        case .quaternary: .quaternary
+        }
+    }
+}
+
+private extension View {
+    /// A compact, borderless menu that sizes to its label, with its own chevron (`StatusMenuLabel`) rather than the
+    /// system indicator, which takes the tint.
+    func statusMenu(disabled: Bool) -> some View {
+        menuStyle(.button)
+            .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
+            .tint(.primary)
+            .fixedSize()
+            .disabled(disabled)
+    }
+}

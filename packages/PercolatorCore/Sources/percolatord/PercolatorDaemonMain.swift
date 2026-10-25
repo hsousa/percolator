@@ -17,7 +17,10 @@ struct PercolatorDaemonMain {
         let paths = PercolatorPaths.default()
         let daemon: Daemon
         do {
-            daemon = try await Daemon(paths: paths, version: PercolatorCoreVersion.current, ledger: ProcessGroupLedger(url: paths.processGroupsFile), terminalShell: TerminalShellOverride.url())
+            daemon = try await Daemon(
+                paths: paths, version: PercolatorCoreVersion.current, ledger: ProcessGroupLedger(url: paths.processGroupsFile),
+                terminalShell: TerminalShellOverride.url(), catalogProbe: CatalogProbeSwitch.isEnabled()
+            )
         } catch {
             fail(error)
         }

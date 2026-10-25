@@ -161,9 +161,8 @@ import PercolatorProtocol
         let handler = handler(f)
         #expect(await TerminalProbe.eventually { await handler.handle(.taskOutput(TaskOutputParams(agentID: agent, taskID: "b1"))) == expected })
         #expect(await handler.handle(.taskStop(TaskStopParams(agentID: agent, taskID: "b1"))) == .accepted)
-        let lines = try await f.fake.waitForStdin(count: 2)
-        #expect(lines.last?.contains(#""subtype":"stop_task""#) == true)
-        #expect(lines.last?.contains(#""task_id":"b1""#) == true)
+        let stop = try await f.fake.waitForStdinLine(containing: #""subtype":"stop_task""#)
+        #expect(stop?.contains(#""task_id":"b1""#) == true)
         await f.agents.stop([agent])
     }
 }

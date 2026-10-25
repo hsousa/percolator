@@ -26,6 +26,7 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var worktreesRoot: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
     public var accountsRoot: URL { root.appending(path: "accounts", directoryHint: .isDirectory) }
     public var accountsFile: URL { accountsRoot.appending(path: "accounts.json") }
+    public var claudeCacheFile: URL { root.appending(path: "claude-cache.json") }
     public var remoteRoot: URL { root.appending(path: "remote", directoryHint: .isDirectory) }
     public var hostKeyFile: URL { remoteRoot.appending(path: "host.key") }
     public var devicesFile: URL { remoteRoot.appending(path: "devices.json") }

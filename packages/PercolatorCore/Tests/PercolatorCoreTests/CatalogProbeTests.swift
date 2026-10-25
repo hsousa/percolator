@@ -1,0 +1,417 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+
+/// The token-free startup probe of Claude's `initialize`: one process per account, the request alone on its stdin, and
+/// the process always gone afterwards.
+@Suite struct CatalogProbeTests {
+    static let opus = ClaudeModel(value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", effortLevels: ["low", "high"])
+    static let initializeLine = #"{"request":{"subtype":"initialize"},"request_id":"percolator-ctl-1","type":"control_request"}"#
+    // swiftlint:disable:next force_try
+    static let emptyConfig = ResolvedConfig(try! JSONDecoder().decode(PercolatorConfig.self, from: Data("{}".utf8)))
+
+    struct Rig {
+        let temp: TempDir
+        let fake: FakeClaude
+        let registry = ProcessGroupRegistry()
+
+        init() throws {
+            temp = try TempDir()
+            fake = try FakeClaude.make(in: temp.url)
+        }
+
+        func probe(timeout: Duration = .seconds(10)) -> CatalogProbe {
+            CatalogProbe(timeout: timeout, registry: registry)
+        }
+
+        var configuration: ProcessConfiguration {
+            CatalogProbe.configuration(
+                binary: fake.executable, config: CatalogProbeTests.emptyConfig, baseEnvironment: ["PATH": "/usr/bin:/bin", "HOME": temp.url.path].merging(fake.environment) { _, new in new },
+                accountOverlay: [:], home: temp.url
+            )
+        }
+    }
+
+    static func isGone(_ pid: pid_t) -> Bool {
+        kill(pid, 0) == -1 && errno == ESRCH
+    }
+
+    /// The fake's single launch has ended.
+    static func expectLaunchedOnceAndGone(_ fake: FakeClaude) throws {
+        let pids = fake.launchPIDs()
+        #expect(pids.count == 1)
+        let pid = try #require(pids.first)
+        #expect(isGone(pid))
+    }
+
+    // MARK: The adapter
+
+    static func payload(_ json: String) throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+    }
+
+    @Test func thePlanIsTheTrimmedSubscriptionTypeOrNil() throws {
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"account":{"subscriptionType":" Claude Pro\n"}}"#)) == "Claude Pro")
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"models":[]}"#)) == nil)
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"account":{"subscriptionType":"   "}}"#)) == nil)
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"account":{"subscriptionType":5}}"#)) == nil)
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"account":"Claude Pro"}"#)) == nil)
+        let exact = String(repeating: "p", count: AccountUsage.maxPlanLength)
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"account":{"subscriptionType":"\#(exact)"}}"#)) == exact)
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"account":{"subscriptionType":"\#(exact)p"}}"#)) == nil)
+    }
+
+    @Test func thePlanLosesControlAndBidiCharactersBeforeItsLengthCheck() throws {
+        let hostile = #"{"account":{"subscriptionType":"‮Claude\u0007 Pro‏"}}"#
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(hostile)) == "Claude Pro")
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"account":{"subscriptionType":"‮\u0001"}}"#)) == nil)
+        // 64 bytes of text plus marks fits once the marks are gone.
+        let exact = String(repeating: "p", count: AccountUsage.maxPlanLength)
+        #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"account":{"subscriptionType":"⁦\#(exact)⁩"}}"#)) == exact)
+    }
+
+    @Test func theProbeSwitchIsAlwaysOnInReleaseAndOffInDebugOnlyForZero() {
+        #expect(CatalogProbeSwitch.isEnabled(environment: [:], debug: false))
+        #expect(CatalogProbeSwitch.isEnabled(environment: ["PERCOLATOR_CATALOG_PROBE": "0"], debug: false))
+        #expect(CatalogProbeSwitch.isEnabled(environment: [:], debug: true))
+        #expect(!CatalogProbeSwitch.isEnabled(environment: ["PERCOLATOR_CATALOG_PROBE": "0"], debug: true))
+        #expect(CatalogProbeSwitch.isEnabled(environment: ["PERCOLATOR_CATALOG_PROBE": "1"], debug: true))
+        #expect(CatalogProbeSwitch.isEnabled(environment: ["PERCOLATOR_CATALOG_PROBE": ""], debug: true))
+    }
+
+    // MARK: One probe
+
+    @Test(.timeLimit(.minutes(1)))
+    func aProbeReturnsTheModelsAndPlanAndLeavesNoProcess() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        let result = await r.probe().run(r.configuration)
+        #expect(result == CatalogProbeResult(models: [Self.opus], plan: "Claude Pro"))
+        #expect(r.fake.stdinLines() == [Self.initializeLine])
+        #expect(r.fake.launches() == [ClaudeLaunch.streamArguments])
+        #expect(r.fake.launchDirectories() == [r.temp.url.canonicalized.path])
+        try Self.expectLaunchedOnceAndGone(r.fake)
+        #expect(r.registry.live.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSilentClaudeTimesOutAndIsEnded() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue(["#control-silent"])
+        let started = ContinuousClock.now
+        // Long enough for a loaded machine to start the fake (it logs its pid first), short next to the 10 s default.
+        #expect(await r.probe(timeout: .seconds(1)).run(r.configuration) == nil)
+        #expect(ContinuousClock.now - started < .seconds(6))
+        #expect(r.fake.stdinLines() == [Self.initializeLine], "the request reached it and went unanswered")
+        try Self.expectLaunchedOnceAndGone(r.fake)
+        #expect(r.registry.live.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anErrorAnswerIsNil() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue(["#control-error not signed in"])
+        #expect(await r.probe().run(r.configuration) == nil)
+        try Self.expectLaunchedOnceAndGone(r.fake)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aClaudeThatExitsAtOnceIsNil() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue(["#exit 3"])
+        let started = ContinuousClock.now
+        #expect(await r.probe().run(r.configuration) == nil)
+        #expect(ContinuousClock.now - started < .seconds(5), "an exit fails at once, not at the timeout")
+        try Self.expectLaunchedOnceAndGone(r.fake)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aMissingBinaryIsNil() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        var configuration = r.configuration
+        configuration.executable = r.temp.url.appending(path: "no-such-claude")
+        #expect(await r.probe().run(configuration) == nil)
+        #expect(r.fake.launchPIDs().isEmpty)
+    }
+
+    // MARK: The prober
+
+    func prober(_ r: Rig, accounts: AccountStore, cache: any HostCaching, enabled: Bool = true, binaryPath: String? = nil) -> CatalogProber {
+        let fake = r.fake
+        let base = ["PATH": "/usr/bin:/bin", "HOME": r.temp.url.path]
+        return CatalogProber(
+            enabled: enabled, probe: r.probe(), accounts: accounts, hostCache: cache,
+            config: {
+                var config = CatalogProbeTests.emptyConfig
+                config.claudeBinaryPath = binaryPath ?? fake.executable.path
+                config.env = fake.environment
+                return config
+            },
+            environment: { base }, home: r.temp.url, now: { ManagerFixture.now }
+        )
+    }
+
+    func accounts(_ r: Rig) async throws -> AccountStore {
+        let claudeHome = r.temp.url.appending(path: "claude-home", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: claudeHome, withIntermediateDirectories: true)
+        let store = AccountStore(
+            root: r.temp.url.appending(path: "accounts", directoryHint: .isDirectory),
+            sharedClaudeDirectory: claudeHome, sharedClaudeJSON: r.temp.url.appending(path: "claude.json")
+        )
+        try await store.load()
+        return store
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theStartupProbeCoversDefaultThenEachSignedInAccountUnderItsOverlay() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let work = try await accounts.create(label: "Work")
+        let stale = try await accounts.create(label: "Stale")
+        _ = try await accounts.update(stale.id) { $0.needsReauth = true }
+        let cache = RecordingHostCache()
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Max")])
+        await prober(r, accounts: accounts, cache: cache).probeAll()
+
+        #expect(r.fake.launchPIDs().count == 2, "the needsReauth account is skipped")
+        let environments = r.fake.launchEnvironments()
+        #expect(environments.first == [:], "default has no overlay")
+        #expect(environments.last?[AccountEnvironment.configVariable] == (await accounts.configDirectory(work.id)).path)
+        #expect(await cache.catalogs == [[Self.opus]], "a stored account never replaces the default account's catalog")
+        #expect(await cache.plans.map(\.plan) == ["Claude Pro", "Claude Max"])
+        #expect(await cache.plans.map(\.account) == [Account.defaultID, work.id])
+        for pid in r.fake.launchPIDs() { #expect(Self.isGone(pid)) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func atMostSixteenStoredAccountsAreProbed() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        for index in 0..<(CatalogProber.maxStoredAccounts + 2) { _ = try await accounts.create(label: "A\(index)") }
+        // Every launch exits at once: cheap, and still counted.
+        for _ in 0..<(CatalogProber.maxStoredAccounts + 3) { try r.fake.enqueue(["#exit 0"]) }
+        await prober(r, accounts: accounts, cache: RecordingHostCache()).probeAll()
+        #expect(r.fake.launchPIDs().count == 1 + CatalogProber.maxStoredAccounts)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func noClaudeSkipsTheStartupProbe() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let missing = r.temp.url.appending(path: "no-such-claude").path
+        await prober(r, accounts: accounts, cache: RecordingHostCache(), binaryPath: missing).probeAll()
+        #expect(r.fake.launchPIDs().isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDisabledProberNeverStartsAProcess() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
+        let prober = prober(r, accounts: accounts, cache: RecordingHostCache(), enabled: false)
+        await prober.startAtLaunch()
+        await prober.probeAfterSignIn(Account.defaultID)
+        try await Task.sleep(for: .milliseconds(300))
+        await prober.shutdown()
+        #expect(r.fake.launchPIDs().isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aProbeAfterSignInRecordsThatAccountsPlan() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let work = try await accounts.create(label: "Work")
+        let cache = RecordingHostCache()
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Team")])
+        let prober = prober(r, accounts: accounts, cache: cache)
+        await prober.probeAfterSignIn(work.id)
+        #expect(await TerminalProbe.eventually { await cache.plans.count == 1 })
+        #expect(await cache.plans.map(\.account) == [work.id])
+        await prober.shutdown()
+        #expect(r.fake.launchPIDs().count == 1)
+    }
+
+    static let sonnet = ClaudeModel(value: "sonnet", displayName: "Sonnet")
+
+    @Test(.timeLimit(.minutes(1)))
+    func aStoredAccountsCatalogIsRecordedOnlyWhileTheCacheHasNone() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let work = try await accounts.create(label: "Work")
+        // Default gives no answer: the stored account's catalog is the only one, so it is kept.
+        let cache = RecordingHostCache()
+        try r.fake.enqueue(["#exit 1"])
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.sonnet], mode: "default", plan: "Claude Max")])
+        await prober(r, accounts: accounts, cache: cache).probeAll()
+        #expect(await cache.catalogs == [[Self.sonnet]])
+        #expect(await cache.plans.map(\.account) == [work.id])
+
+        // A sign-in probe with a catalog already stored records the plan alone.
+        let stocked = RecordingHostCache()
+        await stocked.setStoredCatalog(true)
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.sonnet], mode: "default", plan: "Claude Pro")])
+        #expect(await prober(r, accounts: accounts, cache: stocked).probe(work.id))
+        #expect(await stocked.catalogs.isEmpty)
+        #expect(await stocked.plans.map(\.plan) == ["Claude Pro"])
+
+        // The default account's catalog always replaces the stored one.
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
+        #expect(await prober(r, accounts: accounts, cache: stocked).probe(Account.defaultID))
+        #expect(await stocked.catalogs == [[Self.opus]])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anAnswerWithoutAPlanClearsTheStoredOne() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let paths = PercolatorPaths(root: r.temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createDirectories()
+        let state = StateStore(paths: paths, hub: EventHub())
+        let cache = HostCacheStore(url: paths.claudeCacheFile, state: state)
+        await cache.load()
+        await cache.recordPlan("Claude Pro", account: Account.defaultID, at: ManagerFixture.now)
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
+        #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
+        #expect(await state.snapshot.usage[Account.defaultID] == nil, "a plan-only entry goes with its plan")
+        #expect(await state.snapshot.modelCatalog == [Self.opus])
+    }
+
+    // MARK: The daemon
+
+    struct DaemonRig {
+        let temp: TempDir
+        let fake: FakeClaude
+        let paths: PercolatorPaths
+        let environment: [String: String]
+
+        init() throws {
+            temp = try TempDir()
+            fake = try FakeClaude.make(in: temp.url)
+            paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+            try paths.createRoot()
+            try Data(#"{"claude": {"binaryPath": "\#(fake.executable.path)"}}"#.utf8).write(to: paths.configFile)
+            environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path]) { _, new in new }
+        }
+
+        func daemon(catalogProbe: Bool) async throws -> Daemon {
+            let environment = environment
+            return try await Daemon(
+                paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
+                catalogProbe: catalogProbe
+            )
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDaemonWithTheProbeOnHasTheCatalogAndDefaultPlanBeforeAnyTurn() async throws {
+        let r = try DaemonRig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        let daemon = try await r.daemon(catalogProbe: true)
+        try await daemon.start()
+        // A fresh client's Welcome, once the probe has recorded both.
+        let socket = r.paths.socket
+        let probed = await TerminalProbe.eventually {
+            guard let (client, welcome) = try? await DaemonClient.connect(socketPath: socket, clientKind: .test) else { return false }
+            await client.close()
+            return welcome.snapshot.modelCatalog == [Self.opus] && welcome.snapshot.usage[Account.defaultID]?.plan == "Claude Pro"
+        }
+        await daemon.stop()
+        #expect(probed)
+        #expect(r.fake.launchPIDs().count == 1 && r.fake.launchPIDs().allSatisfy(Self.isGone))
+        #expect(r.fake.launches() == [ClaudeLaunch.streamArguments])
+        #expect(r.fake.launchDirectories() == [r.paths.root.canonicalized.path])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDaemonWithTheProbeOffStartsNoClaude() async throws {
+        let r = try DaemonRig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        let daemon = try await r.daemon(catalogProbe: false)
+        try await daemon.start()
+        let (client, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        await client.close()
+        try await Task.sleep(for: .milliseconds(500))
+        await daemon.stop()
+        #expect(welcome.snapshot.modelCatalog.isEmpty)
+        #expect(r.fake.launchPIDs().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: r.fake.directory.appending(path: "pid.log").path))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSuccessfulSignInOnADaemonWithTheProbeOnProbesThatAccount() async throws {
+        let r = try DaemonRig()
+        defer { r.temp.remove() }
+        // The account exists before the start but needs a sign-in, so the startup probe skips it.
+        let stored = AccountStore(
+            root: r.paths.accountsRoot, sharedClaudeDirectory: r.temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            sharedClaudeJSON: r.temp.url.appending(path: "claude.json")
+        )
+        try await stored.load()
+        let work = try await stored.create(label: "Work")
+        _ = try await stored.update(work.id) { $0.needsReauth = true }
+        // Launch 1: the startup probe of the default account.
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        let daemon = try await r.daemon(catalogProbe: true)
+        try await daemon.start()
+        #expect(await TerminalProbe.eventually { r.fake.launchPIDs().count == 1 && r.fake.launchPIDs().allSatisfy(Self.isGone) })
+        let (client, _) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        // Launch 2: the sign-in; 3: the refresh's `claude auth status` (fails, so the config file is read); 4: the probe.
+        try r.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
+        try r.fake.enqueue(["#exit 1"])
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Team")])
+        guard case .accountLoginURL = try await client.request(.accountLogin(AccountLoginParams(accountID: work.id, isNewAccount: false))) else {
+            Issue.record("expected a sign-in link"); await client.close(); await daemon.stop(); return
+        }
+        try r.fake.touch("done")
+        let socket = r.paths.socket
+        let probed = await TerminalProbe.eventually {
+            guard let (fresh, welcome) = try? await DaemonClient.connect(socketPath: socket, clientKind: .test) else { return false }
+            await fresh.close()
+            return welcome.snapshot.usage[work.id]?.plan == "Claude Team"
+        }
+        await client.close()
+        await daemon.stop()
+        #expect(probed)
+        let launches = r.fake.launches()
+        #expect(launches.count == 4, "\(launches)")
+        #expect(launches.last == ClaudeLaunch.streamArguments)
+        let config = r.fake.launchEnvironments().last?[AccountEnvironment.configVariable] ?? ""
+        #expect(config.hasSuffix("/claude/\(work.id)/config"), "the probe ran under the account's overlay: \(config)")
+        #expect(r.fake.launchPIDs().allSatisfy(Self.isGone))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingTheDaemonKillsAProbeInFlight() async throws {
+        let r = try DaemonRig()
+        defer { r.temp.remove() }
+        // Silent, deaf to SIGTERM and not ending when its stdin closes (a foreground `sleep` that ignores SIGTERM too):
+        // only the SIGKILL a cancelled probe escalates to ends it.
+        try r.fake.enqueue(["#ignoreterm", "#control-silent", "#sleep 30"])
+        let daemon = try await r.daemon(catalogProbe: true)
+        try await daemon.start()
+        #expect(await TerminalProbe.eventually { r.fake.stdinLines().count == 1 })
+        let pid = try #require(r.fake.launchPIDs().first)
+        #expect(!Self.isGone(pid))
+        let started = ContinuousClock.now
+        await daemon.stop()
+        #expect(ContinuousClock.now - started < .seconds(8))
+        #expect(Self.isGone(pid))
+    }
+}

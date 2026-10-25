@@ -75,6 +75,8 @@ public final class Daemon: Sendable {
     let agents: AgentSupervisor
     private let terminals: TerminalSupervisor
     private let accountService: AccountService
+    /// The background `initialize` probes (startup, and after a sign-in).
+    private let prober: CatalogProber
     /// Internal for tests (watch counts).
     let diffs: DiffService
     /// Internal for tests.
@@ -96,21 +98,28 @@ public final class Daemon: Sendable {
     /// - Parameters:
     ///   - ledger: Persists the live process groups so the next start can reap what a crash left behind.
     ///   - terminalShell: Overrides the shell terminals run (`TerminalShellOverride.url()` in the daemon executable).
+    ///   - catalogProbe: Whether `start` probes Claude's `initialize` in the background (catalog and plans before any
+    ///     turn) and each account once after it signs in. Off unless asked for (the executable passes
+    ///     `CatalogProbeSwitch.isEnabled()`), so a test daemon never starts an extra `claude`.
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
-        ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil
+        ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false
     ) async throws {
-        try await self.init(paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger)
+        try await self.init(
+            paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
+            catalogProbe: catalogProbe
+        )
     }
 
     /// - Parameters:
     ///   - terminalShell: The shell terminals run; the user's login shell when nil (tests inject `FakeShell`).
     ///   - registry: Where agent and terminal process groups register, so a watchdog can kill them and the ledger can
     ///     persist them. Tests pass a private one so parallel daemons never see each other's groups.
+    ///   - catalogProbeTimeout: How long a probe waits for Claude's `initialize` answer.
     init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
-        heartbeatInterval: Duration = .seconds(2)
+        heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProbe.defaultTimeout
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -135,6 +144,10 @@ public final class Daemon: Sendable {
         try await accounts.load()
         let listing = await accounts.listing()
         await store.setAccounts(listing.accounts, revision: listing.revision)
+        let hostCache = HostCacheStore(url: paths.claudeCacheFile, state: store, isKnownAccount: { id in
+            await accounts.account(id) != nil
+        })
+        await hostCache.load()
         let shell = ShellEnvironment()
         let inherited = environment ?? { await shell.environment() }
         let accountsRoot = paths.accountsRoot
@@ -148,7 +161,8 @@ public final class Daemon: Sendable {
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: base,
             registry: registry,
-            paths: paths
+            paths: paths,
+            hostCache: hostCache
         )
         let terminals = TerminalSupervisor(
             store: store,
@@ -169,10 +183,15 @@ public final class Daemon: Sendable {
         let claudeBinary: AccountService.BinaryResolver = {
             ClaudeLaunch.resolveBinary(configured: loader.load(repositoryRoot: nil).config.claudeBinaryPath, environment: await base())
         }
+        let prober = CatalogProber(
+            enabled: catalogProbe, probe: CatalogProbe(timeout: catalogProbeTimeout, registry: registry), accounts: accounts,
+            hostCache: hostCache, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: paths.root
+        )
         let accountService = AccountService(
             store: accounts, state: store, sessions: manager,
             logins: AccountLoginService(store: accounts, binary: claudeBinary, environment: base, registry: registry),
-            binary: claudeBinary, environment: base
+            binary: claudeBinary, environment: base, hostCache: hostCache,
+            onSignedIn: { await prober.probeAfterSignIn($0) }
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
         let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store)
@@ -190,6 +209,7 @@ public final class Daemon: Sendable {
         self.agents = agents
         self.terminals = terminals
         self.accountService = accountService
+        self.prober = prober
         self.diffs = diffs
         self.remote = remote
         let server = DaemonServer(
@@ -266,6 +286,8 @@ public final class Daemon: Sendable {
             try await server.start()
             // After the local socket: a remote address that can't bind is reported, never a failed start.
             await remoteListener.start()
+            // In the background: Welcome never waits for Claude. State, accounts and the host cache loaded in `init`.
+            await prober.startAtLaunch()
         } catch {
             // A failed start must not leave restored shells running (or rerun preset commands on every retry) or the lock held.
             await stop()
@@ -315,7 +337,8 @@ public final class Daemon: Sendable {
         async let diffsDone: Void = diffs.shutdown()
         async let loginsDone: Void = accountService.shutdown()
         async let remoteDone: Void = remote.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone)
+        async let probesDone: Void = prober.shutdown()
+        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone, probesDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }

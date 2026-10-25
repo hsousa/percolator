@@ -1,12 +1,13 @@
 import Foundation
+import PercolatorProtocol
 
 /// How to start Claude Code for one agent: binary, flags, environment and working directory.
 enum ClaudeLaunch {
+    /// NDJSON in and out: what any structured `claude -p` needs (the catalog probe runs with these alone).
+    static let streamArguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+
     /// Structured mode: NDJSON in and out, partial messages, permission prompts answered by the daemon over stdio.
-    static let baseArguments = [
-        "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-        "--include-partial-messages", "--permission-prompt-tool", "stdio",
-    ]
+    static let baseArguments = streamArguments + ["--include-partial-messages", "--permission-prompt-tool", "stdio"]
 
     /// Claude session IDs are UUIDs; anything else is never put in argv or a transcript path.
     static func isValidSessionID(_ id: String) -> Bool {
@@ -20,11 +21,13 @@ enum ClaudeLaunch {
     ///   - resume: true to continue `claudeSessionID` (`--resume`), false to start it (`--session-id`).
     ///   - baseEnvironment: the user's shell environment; the account overlay, config `env` then `agent.env` are layered on top.
     ///   - accountOverlay: the session's account variables (`AccountEnvironment.overlay`), `[:]` for the default account.
+    ///   - settings: the agent's resolved model, effort and permission mode (`AgentSettings.resolved`); nil resolves config's alone.
     static func configuration(
         binary: URL,
         claudeSessionID: String,
         resume: Bool,
         config: ResolvedConfig,
+        settings: AgentSettings?,
         projectPath: String,
         workspace: URL,
         baseEnvironment: [String: String],
@@ -35,7 +38,7 @@ enum ClaudeLaunch {
         let validID = isValidSessionID(claudeSessionID)
         let sessionID = validID ? claudeSessionID : UUID().uuidString.lowercased()
         arguments += resume && validID ? ["--resume", sessionID] : ["--session-id", sessionID]
-        arguments += configuredArguments(config: config, projectPath: projectPath)
+        arguments += configuredArguments(config: config, settings: settings, projectPath: projectPath)
 
         return ProcessConfiguration(
             executable: binary, arguments: arguments,
@@ -45,16 +48,25 @@ enum ClaudeLaunch {
 
     /// Arguments for the Claude TUI in a hand-off terminal: resume the agent's conversation with the model, permission
     /// mode, system prompt and settings its structured runs use.
-    static func terminalArguments(claudeSessionID: String, config: ResolvedConfig, projectPath: String) -> [String] {
-        ["--resume", claudeSessionID] + configuredArguments(config: config, projectPath: projectPath)
+    static func terminalArguments(
+        claudeSessionID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String
+    ) -> [String] {
+        ["--resume", claudeSessionID] + configuredArguments(config: config, settings: settings, projectPath: projectPath)
     }
 
-    /// The flags config adds to every Claude launch, structured or in a terminal.
-    private static func configuredArguments(config: ResolvedConfig, projectPath: String) -> [String] {
+    /// The flags every Claude launch gets, structured or in a terminal: the resolved settings, then config's own.
+    private static func configuredArguments(config: ResolvedConfig, settings: AgentSettings?, projectPath: String) -> [String] {
+        let settings = settings ?? AgentSettings.resolved(agent: nil, project: nil, config: config)
         var arguments: [String] = []
         // One argv element, so a model starting with "-" can't be read as a separate flag.
-        if let model = config.agentModel { arguments += ["--model=\(model)"] }
-        if let mode = config.permissionMode { arguments += ["--permission-mode", mode] }
+        if let model = settings.model { arguments += ["--model=\(model)"] }
+        // A stored effort is one of `AgentSettings.effortLevels` (validated before it is stored).
+        if let effort = settings.effort { arguments += ["--effort", effort] }
+        if let mode = settings.permissionMode {
+            arguments += ["--permission-mode", mode]
+            // Only bypassPermissions needs the CLI's opt-in; no other mode gets it.
+            if mode == "bypassPermissions" { arguments += ["--allow-dangerously-skip-permissions"] }
+        }
         if let prompt = config.appendSystemPrompt { arguments += ["--append-system-prompt", prompt] }
         if let settings = config.claudeSettingsFile(forProjectAt: projectPath) { arguments += ["--settings", settings] }
         return arguments

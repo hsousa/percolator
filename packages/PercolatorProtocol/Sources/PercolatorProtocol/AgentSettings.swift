@@ -1,0 +1,123 @@
+import Foundation
+
+/// An agent's model, reasoning effort and permission mode. Every field is optional: nil means "inherit".
+public struct AgentSettings: Codable, Hashable, Sendable {
+    public var model: String?
+    public var effort: String?
+    public var permissionMode: String?
+
+    public init(model: String? = nil, effort: String? = nil, permissionMode: String? = nil) {
+        self.model = model
+        self.effort = effort
+        self.permissionMode = permissionMode
+    }
+
+    public static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
+    public static let permissionModes = ["manual", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"]
+    /// Longest model string accepted, in UTF-8 bytes.
+    public static let maxModelLength = 128
+
+    /// Field-wise: self's non-nil fields win over `fallback`'s.
+    public func over(_ fallback: AgentSettings?) -> AgentSettings {
+        AgentSettings(
+            model: model ?? fallback?.model,
+            effort: effort ?? fallback?.effort,
+            permissionMode: permissionMode ?? fallback?.permissionMode)
+    }
+
+    public var isEmpty: Bool { model == nil && effort == nil && permissionMode == nil }
+
+    /// nil when valid, else a human-readable reason (used for `invalidRequest`).
+    public func validationError() -> String? {
+        if let model {
+            if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "model is empty" }
+            if model.utf8.count > Self.maxModelLength { return "model is longer than \(Self.maxModelLength) bytes" }
+            if model.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) }) {
+                return "model contains control characters"
+            }
+        }
+        if let effort, !Self.effortLevels.contains(effort) { return "unknown effort \(effort)" }
+        if let permissionMode, permissionMode != "default", !Self.permissionModes.contains(permissionMode) {
+            return "unknown permission mode \(permissionMode)"
+        }
+        return nil
+    }
+}
+
+/// How much of the model's context window an agent's last turn used.
+public struct ContextUsage: Codable, Hashable, Sendable {
+    public var usedTokens: Int
+    public var windowTokens: Int?
+
+    public init(usedTokens: Int, windowTokens: Int? = nil) {
+        self.usedTokens = usedTokens
+        self.windowTokens = windowTokens
+    }
+}
+
+/// One rate-limit window: `utilization` is a fraction (0...1; the daemon clamps it).
+public struct UsageWindow: Codable, Hashable, Sendable {
+    public var utilization: Double
+    public var resetsAt: Date?
+
+    public init(utilization: Double, resetsAt: Date? = nil) {
+        self.utilization = utilization
+        self.resetsAt = resetsAt
+    }
+}
+
+/// An account's subscription usage windows, and its plan as Claude reports it.
+public struct AccountUsage: Codable, Hashable, Sendable {
+    public var fiveHour: UsageWindow?
+    public var sevenDay: UsageWindow?
+    /// When the usage (or, for an entry with no window yet, the plan) was last recorded.
+    public var updatedAt: Date
+    /// Claude's `account.subscriptionType`, raw (`"Claude Pro"`); nil until an `initialize` answer reported one.
+    public var plan: String?
+
+    /// Longest plan accepted, in UTF-8 bytes.
+    public static let maxPlanLength = 64
+
+    /// A plan fit to store and show: control characters and bidi marks removed (`DeviceName`'s rules), then trimmed;
+    /// nil when nothing is left or it is longer than `maxPlanLength` bytes.
+    public static func sanitizedPlan(_ raw: String) -> String? {
+        let plan = DeviceName.stripped(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return plan.isEmpty || plan.utf8.count > maxPlanLength ? nil : plan
+    }
+
+    public init(fiveHour: UsageWindow? = nil, sevenDay: UsageWindow? = nil, updatedAt: Date, plan: String? = nil) {
+        self.fiveHour = fiveHour
+        self.sevenDay = sevenDay
+        self.updatedAt = updatedAt
+        self.plan = plan
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case fiveHour, sevenDay, updatedAt, plan
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        fiveHour = try container.decodeIfPresent(UsageWindow.self, forKey: .fiveHour)
+        sevenDay = try container.decodeIfPresent(UsageWindow.self, forKey: .sevenDay)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        plan = try container.decodeIfPresent(String.self, forKey: .plan)
+    }
+}
+
+/// A model the host's Claude offers.
+public struct ClaudeModel: Codable, Hashable, Sendable {
+    public var value: String
+    public var resolvedModel: String?
+    public var displayName: String
+    public var description: String?
+    public var effortLevels: [String]?
+
+    public init(value: String, resolvedModel: String? = nil, displayName: String, description: String? = nil, effortLevels: [String]? = nil) {
+        self.value = value
+        self.resolvedModel = resolvedModel
+        self.displayName = displayName
+        self.description = description
+        self.effortLevels = effortLevels
+    }
+}

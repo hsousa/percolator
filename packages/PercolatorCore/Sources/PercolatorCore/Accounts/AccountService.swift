@@ -13,6 +13,8 @@ actor AccountService {
 
     private let store: AccountStore
     private let state: StateStore
+    /// Owns the per-account usage a removed account takes with it.
+    private let hostCache: HostCacheStore?
     private let sessions: SessionManager
     private let logins: AccountLoginService
     /// Reads an account's identity (`claude auth status`) on refresh.
@@ -20,12 +22,17 @@ actor AccountService {
     private let binary: BinaryResolver
     /// The shell environment `claude auth status` runs in, under the account's variables.
     private let environment: @Sendable () async -> [String: String]
+    /// Told when an account's sign-in succeeded (after its refresh): the daemon probes it for its catalog and plan.
+    private let onSignedIn: (@Sendable (AccountID) async -> Void)?
 
     init(
         store: AccountStore, state: StateStore, sessions: SessionManager, logins: AccountLoginService,
         runner: any CommandRunning = ProcessRunner(), binary: @escaping BinaryResolver,
-        environment: @escaping @Sendable () async -> [String: String] = { ProcessInfo.processInfo.environment }
+        environment: @escaping @Sendable () async -> [String: String] = { ProcessInfo.processInfo.environment },
+        hostCache: HostCacheStore? = nil, onSignedIn: (@Sendable (AccountID) async -> Void)? = nil
     ) {
+        self.hostCache = hostCache
+        self.onSignedIn = onSignedIn
         self.store = store
         self.state = state
         self.sessions = sessions
@@ -64,6 +71,8 @@ actor AccountService {
         try await store.remove(id)
         await publish()
         await sessions.releaseAccount(id)
+        // After the agents are released and the registry no longer knows the account, so a late report is ignored.
+        if let hostCache { await hostCache.removeUsage(account: id) } else { await state.removeUsage(account: id) }
         await logins.cancel(id, because: .accountRemoved)
     }
 
@@ -190,6 +199,7 @@ actor AccountService {
             _ = try? await refresh(id)
             guard await store.account(id) != nil else { return }
             await notify(.accountLoginResult(AccountLoginResult(accountID: id, ok: true)))
+            await onSignedIn?(id)
         case let .failed(message):
             if removable { await removeAfterLogin(id) }
             await notify(.accountLoginResult(AccountLoginResult(accountID: id, ok: false, error: message)))

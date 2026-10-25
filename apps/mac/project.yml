@@ -24,8 +24,6 @@ settings:
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     GCC_TREAT_WARNINGS_AS_ERRORS: YES
     ENABLE_USER_SCRIPT_SANDBOXING: NO
-    # The app has no App Intents; skipping extraction silences "Metadata extraction skipped" (tool warning).
-    LM_SKIP_METADATA_EXTRACTION: YES
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: THP5S299RN
     MARKETING_VERSION: "0.1"
@@ -71,6 +69,9 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         ENABLE_HARDENED_RUNTIME: NO
+        # The app has no App Intents; skipping extraction silences "Metadata extraction skipped" (tool warning).
+        # Only this target: remove it when App Intents are added.
+        LM_SKIP_METADATA_EXTRACTION: YES
       configs:
         Debug:
           PRODUCT_NAME: Percolator Dev

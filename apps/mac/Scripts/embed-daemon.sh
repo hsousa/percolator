@@ -15,9 +15,8 @@ esac
 package="$SRCROOT/../../packages/PercolatorCore"
 scratch="$DERIVED_FILE_DIR/percolatord-build"
 executables=(percolatord percolator-pty-helper)
-for product in "${executables[@]}"; do
-  swift build -c "$swift_configuration" --product "$product" --package-path "$package" --scratch-path "$scratch"
-done
+# One build: `--product` takes only one value (the last wins), and the package holds just these two executables.
+swift build -c "$swift_configuration" --package-path "$package" --scratch-path "$scratch"
 bin="$(swift build -c "$swift_configuration" --package-path "$package" --scratch-path "$scratch" --show-bin-path)"
 
 contents="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"

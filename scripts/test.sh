@@ -31,6 +31,18 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
       echo "test.sh: no VM lane here (no tart or no '$image' image, or CI): running the UI tests on this Mac; they take over the screen." >&2
     fi
   fi
+  if [[ "$mode" == "--mac" ]]; then
+    # The unit tests are hosted by the Debug app (PercolatorMacTests has TEST_HOST for Debug only), so a Release
+    # test run would fail with an unrelated "bundle loader" error.
+    previous=""
+    for argument in "$@"; do
+      if [[ "$argument" == "-configuration=Release" || ( "$previous" == "-configuration" && "$argument" == "Release" ) ]]; then
+        echo "test.sh: --mac runs only in Debug (the unit tests are hosted by the Debug app); drop '-configuration Release'." >&2
+        exit 2
+      fi
+      previous="$argument"
+    done
+  fi
   (cd "$root/apps/mac" && xcodegen generate --spec project.yml --quiet)
   only=PercolatorMacTests
   [[ "$mode" == "--ui" ]] && only=PercolatorMacUITests

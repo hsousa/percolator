@@ -61,6 +61,7 @@ SwiftLint runs as the `SwiftLintBuildToolPlugin` (SwiftLintPlugins, a build tool
 
 ## Rules
 
+- Bash calls in a worktree session: one plain command per call with literal arguments. The worktree guard refuses `rtk` commands whose arguments are computed at runtime (globs such as `DerivedData/Percolator-*`, `$(…)`, `$VAR`) and long `;`/`|` chains, since it can't show they aren't git. Resolve a path in one call (e.g. `xcodebuild -showBuildSettings`), then use the literal in the next.
 - Swift Testing only (`@Test`, `#expect`); put each test in the lowest package that can host it.
 - Only the daemon touches git, processes, PTYs or the filesystem.
 - IDs are host-qualified (`QualifiedID<Tag>`, wire form `"host:local"`).

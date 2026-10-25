@@ -53,4 +53,19 @@ import Testing
         #expect(summary.title == "Updated todos")
         #expect(summary.trailing == "1/2 done")
     }
+
+    @Test func taskToolsGetOneLineSummaries() {
+        let create = ToolSummary(Self.tool("TaskCreate", ["subject": .string("Write tests"), "description": .string("d")], result: "Task #1 created successfully: Write tests"))
+        #expect(create.symbol == "checklist")
+        #expect(create.title == "Created task: Write tests")
+        let update = ToolSummary(Self.tool("TaskUpdate", ["taskId": .string("3"), "status": .string("in_progress")], result: "Updated task #3 status"))
+        #expect(update.symbol == "checklist")
+        #expect(update.title == "Task #3 → in progress")
+        let snake = ToolSummary(Self.tool("TaskUpdate", ["task_id": .number(4), "status": .string("completed")]))
+        #expect(snake.title == "Task #4 → completed")
+        let deleted = ToolSummary(Self.tool("TaskUpdate", ["taskId": .string("2"), "status": .string("deleted")]))
+        #expect(deleted.title == "Deleted task #2")
+        #expect(ToolSummary(Self.tool("TaskList", [:])).title == "Listed tasks")
+        #expect(ToolSummary(Self.tool("TaskGet", ["taskId": .string("5")])).title == "Read task #5")
+    }
 }

@@ -9,12 +9,19 @@ struct TodoStrip: View {
         if !items.isEmpty {
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                         Label {
-                            Text(verbatim: item.status == .inProgress ? item.activeForm : item.content)
-                                .strikethrough(item.status == .completed).foregroundStyle(item.status == .completed ? .secondary : .primary)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(verbatim: item.status == .inProgress ? item.activeForm : item.content)
+                                    .strikethrough(item.status == .completed).foregroundStyle(item.status == .completed ? .secondary : .primary)
+                                if item.runningWork > 0 {
+                                    Text(verbatim: Self.runningCaption(item.runningWork)).font(.caption).foregroundStyle(.secondary)
+                                        .accessibilityIdentifier("todo-running-\(index)")
+                                }
+                            }
                         } icon: {
-                            Image(systemName: symbol(item.status))
+                            // One box for every state: the spinner is smaller than the symbols and would shift the text.
+                            icon(item.status).frame(width: 16, height: 16)
                         }
                         .font(.callout)
                     }
@@ -29,11 +36,17 @@ struct TodoStrip: View {
         }
     }
 
-    private func symbol(_ status: TodoItem.Status) -> String {
+    /// The sub-line under an item with subagents running.
+    nonisolated static func runningCaption(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 running task", bundle: #bundle) : String(localized: "\(count) running tasks", bundle: #bundle)
+    }
+
+    @ViewBuilder private func icon(_ status: TodoItem.Status) -> some View {
         switch status {
-        case .pending: "circle"
-        case .inProgress: "circle.dotted"
-        case .completed: "checkmark.circle.fill"
+        case .pending: Image(systemName: "circle")
+        // A live spinner, so work in progress reads as running.
+        case .inProgress: ProgressView().controlSize(.mini).accessibilityLabel(Text("In progress", bundle: .module))
+        case .completed: Image(systemName: "checkmark.circle.fill")
         }
     }
 }

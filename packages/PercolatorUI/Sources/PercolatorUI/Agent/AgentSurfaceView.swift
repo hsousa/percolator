@@ -50,7 +50,7 @@ public struct AgentSurfaceView: View {
                     followRequest: followRequest
                 )
             }
-            TodoStrip(items: TodoState.current(in: conversation))
+            TodoStrip(items: TodoState.current(in: conversation, isTurnActive: activity.isTurnActive))
             ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in
                 PendingRequestView(
                     request: request,

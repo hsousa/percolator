@@ -59,6 +59,22 @@ public struct ToolSummary: Equatable, Sendable {
             let todos = TodoState.items(in: input)
             let done = todos.filter { $0.status == .completed }.count
             trailing = String(localized: "\(done)/\(todos.count) done", bundle: #bundle)
+        case "TaskCreate":
+            symbol = "checklist"
+            title = String(localized: "Created task: \(input["subject"]?.stringValue ?? "")", bundle: #bundle)
+        case "TaskUpdate":
+            symbol = "checklist"
+            let id = TodoState.taskID(in: input) ?? "?"
+            let status = input["status"]?.stringValue
+            title = status == "deleted"
+                ? String(localized: "Deleted task #\(id)", bundle: #bundle)
+                : String(localized: "Task #\(id) → \(status?.replacing("_", with: " ") ?? "updated")", bundle: #bundle)
+        case "TaskList":
+            symbol = "checklist"
+            title = String(localized: "Listed tasks", bundle: #bundle)
+        case "TaskGet":
+            symbol = "checklist"
+            title = String(localized: "Read task #\(TodoState.taskID(in: input) ?? "?")", bundle: #bundle)
         case "WebFetch", "WebSearch":
             symbol = "globe"
             title = "\(tool.name) \(input["url"]?.stringValue ?? input["query"]?.stringValue ?? "")"

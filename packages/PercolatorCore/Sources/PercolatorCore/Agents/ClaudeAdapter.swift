@@ -29,6 +29,8 @@ struct ClaudeAdapter {
         "dev_intent", "ui_invalidate",
         // A slash command's output, which Claude Code shows locally; it isn't part of the conversation.
         "local_command",
+        // A background task's (subagent or command) lifecycle; shown once the tasks view exists (#136, #137).
+        "task_started", "task_progress", "task_updated", "task_notification",
     ]
 
     /// Top-level types that carry nothing a conversation renders.

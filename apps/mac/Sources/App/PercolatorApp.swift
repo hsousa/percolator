@@ -21,7 +21,6 @@ struct PercolatorApp: App {
         WindowGroup(id: "main") {
             RootView()
                 .environment(model)
-                .tint(.percolatorCrimson)
                 .task {
                     model.start()
                     // Invitation links (`CFBundleURLTypes`) come through the delegate, never opening a window; the
@@ -35,7 +34,6 @@ struct PercolatorApp: App {
         Settings {
             SettingsView()
                 .environment(model)
-                .tint(.percolatorCrimson)
         }
 
         MenuBarExtra {

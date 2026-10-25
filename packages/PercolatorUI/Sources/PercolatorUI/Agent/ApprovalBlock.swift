@@ -29,7 +29,7 @@ struct ApprovalBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             Divider()
             HStack(alignment: .top, spacing: Spacing.l) {
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).font(.title3)
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.statusWaiting).font(.title3)
                     .symbolEffect(.pulse, isActive: !reduceMotion)
                     .accessibilityLabel(Text("Waiting on you", bundle: .module))
                 VStack(alignment: .leading, spacing: Spacing.s) {

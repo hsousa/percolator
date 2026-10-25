@@ -31,14 +31,14 @@ struct PairDeviceSheet: View {
             switch model.phase(isCreating: flow.isCreating, createError: flow.createError) {
             case .error(let message):
                 Text(message)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.statusError)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("pair-result")
                 buttons(model, closeTitle: "Close")
             case .code:
                 if let message = flow.createError {
                     Text(message)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.statusError)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("pair-error")
                 }
@@ -86,7 +86,7 @@ struct PairDeviceSheet: View {
             }
             Label(InvitationSheetModel.warning, systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(.statusWaiting)
                 .fixedSize(horizontal: false, vertical: true)
             Label(
                 RemoteAccessModel(status: app.store.remoteStatus, hostKey: model.invitation?.hostKey).encryptionText,

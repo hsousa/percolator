@@ -49,7 +49,7 @@ public struct SessionRow: View {
             if let account {
                 HStack(spacing: Spacing.xs) {
                     if account.needsAttention {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusWaiting)
                     }
                     Text(verbatim: account.label).lineLimit(1)
                 }

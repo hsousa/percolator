@@ -13,7 +13,7 @@ struct ConnectionBanner: View {
                 if showsSpinner {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusWaiting)
                 }
                 Text(message)
                 Spacer()

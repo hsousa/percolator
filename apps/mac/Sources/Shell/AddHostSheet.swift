@@ -505,7 +505,7 @@ struct AddHostSheet: View {
                 .accessibilityIdentifier("add-host-e2ee")
             if let message = model.errorMessage {
                 Text(message)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.statusError)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("add-host-error")
@@ -560,7 +560,7 @@ struct AddHostSheet: View {
             case .invalid(let message):
                 Text(message)
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.statusError)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("add-host-link-error")
             case .valid(let preview):
@@ -689,7 +689,7 @@ private struct InvitationPreviewCard: View {
             if preview.looksExpired {
                 Label("This invitation looks expired. Connecting will ask the host.", systemImage: "clock.badge.exclamationmark")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.statusWaiting)
                     .accessibilityIdentifier("add-host-expired")
             }
             if let known {

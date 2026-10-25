@@ -100,7 +100,7 @@ struct AccountLoginSheet: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let nameError {
-                Text(nameError).foregroundStyle(.red)
+                Text(nameError).foregroundStyle(.statusError)
             }
         case .starting:
             HStack(spacing: Spacing.s) {
@@ -111,7 +111,7 @@ struct AccountLoginSheet: View {
             waiting(account, url)
         case let .failed(message):
             Text(message)
-                .foregroundStyle(.red)
+                .foregroundStyle(.statusError)
                 .accessibilityIdentifier("account-login-error")
         }
     }
@@ -297,7 +297,7 @@ private struct LoginCodeSection: View {
 
     @ViewBuilder private var status: some View {
         if let codeError {
-            Text(codeError).foregroundStyle(.red)
+            Text(codeError).foregroundStyle(.statusError)
         } else if state == .checkingCode {
             HStack(spacing: Spacing.s) {
                 ProgressView().controlSize(.small)
@@ -307,7 +307,7 @@ private struct LoginCodeSection: View {
             .accessibilityIdentifier("account-login-code-status")
         } else if state == .codeRejected {
             Text("That code didn't work. Paste the code the browser shows and try again.")
-                .foregroundStyle(.red)
+                .foregroundStyle(.statusError)
                 .accessibilityIdentifier("account-login-code-status")
         }
     }

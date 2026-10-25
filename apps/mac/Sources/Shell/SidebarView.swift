@@ -32,7 +32,7 @@ struct SidebarView: View {
                     if case .hostIDConflict = state {
                         Label(state.detail, systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.statusWaiting)
                             .padding(Spacing.m)
                             .accessibilityIdentifier("host-id-conflict")
                     }
@@ -51,7 +51,6 @@ struct SidebarView: View {
                 Section {
                     header(section)
                         .selectionDisabled()
-                    let project = store.projects.first { $0.id == section.id }
                     ForEach(section.rows) { row in
                         SessionRow(
                             name: row.name, kind: row.kind, badge: row.badge,
@@ -61,7 +60,6 @@ struct SidebarView: View {
                             .accessibilityIdentifier("session-row-\(row.name)")
                             .tag(row.id)
                             .contextMenu { rowMenu(row, store: store) }
-                            .tint(color(of: project))
                     }
                     if showsArchiveToggle(section) {
                         archiveToggle(section)

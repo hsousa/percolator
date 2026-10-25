@@ -185,7 +185,7 @@ struct HostsPane: View {
         VStack(alignment: .leading, spacing: 0) {
             if let problem = model.loadProblem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.statusWaiting)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding([.horizontal, .top], Spacing.l)
@@ -304,7 +304,7 @@ private struct HostsPaneRow: View {
             if let warning = row.conflictWarning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.statusWaiting)
             }
         }
         .padding(.vertical, Spacing.xs)

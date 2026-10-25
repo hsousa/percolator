@@ -29,7 +29,7 @@ struct TrustReviewSheet: View {
             }
             if changedWhileReviewing {
                 Text("The commands changed while you were reviewing them. Review them again.")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.statusWaiting)
                     .accessibilityIdentifier("trust-stale-note")
             }
             List(rows) { row in
@@ -47,7 +47,7 @@ struct TrustReviewSheet: View {
                 Text(verbatim: "Fingerprint \(hash.prefix(12))").font(.caption.monospaced()).foregroundStyle(.tertiary)
             }
             if let failure {
-                Text(verbatim: failure).foregroundStyle(.red).accessibilityIdentifier("trust-error")
+                Text(verbatim: failure).foregroundStyle(.statusError).accessibilityIdentifier("trust-error")
             }
             HStack {
                 Spacer()

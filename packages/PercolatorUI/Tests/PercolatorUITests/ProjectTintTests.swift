@@ -28,6 +28,12 @@ import PercolatorProtocol
         }
     }
 
+    @Test func anUntintedProjectUsesTheSystemAccentColour() {
+        #expect(ProjectTint.color(hex: nil) == .accentColor)
+        #expect(ProjectTint.color(hex: "nope") == .accentColor)
+        #expect(ProjectTint.color(hex: "#B3122E") != .accentColor)
+    }
+
     @Test func invalidOrMissingTintsFallBackToTheDefaultColour() {
         let fallback = ProjectTint.hex(from: ProjectTint.color(hex: nil))
         #expect(fallback != nil)

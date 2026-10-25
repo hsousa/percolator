@@ -31,7 +31,7 @@ struct TurnFooter: View {
                 // A wait, not a failure: the status language's clock in the waiting tone.
                 Image(systemName: "clock.fill").foregroundStyle(.statusWaiting).accessibilityHidden(true)
             } else if result.isError {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusError).accessibilityHidden(true)
             }
             Text(verbatim: TurnFooterText.text(for: result, limit: limit))
                 .monospacedDigit().foregroundStyle(style)
@@ -42,7 +42,7 @@ struct TurnFooter: View {
 
     private var style: AnyShapeStyle {
         if limit != nil { return AnyShapeStyle(.secondary) }
-        return result.isError ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary)
+        return result.isError ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary)
     }
 }
 
@@ -73,7 +73,7 @@ struct ExitRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusError)
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(title).font(.callout)
                 if let message, !message.isEmpty {

@@ -171,7 +171,7 @@ struct HostStateView: View {
                 ForEach(model.actions, id: \.self) { button($0) }
             }
             if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red).font(.callout)
+                Text(errorMessage).foregroundStyle(.statusError).font(.callout)
             }
         }
         .padding(Spacing.xl)
@@ -208,7 +208,7 @@ struct HostStateView: View {
         if model.showsProgress {
             ProgressView()
         } else {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusWaiting)
         }
     }
 

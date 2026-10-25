@@ -53,7 +53,7 @@ struct NewSessionSheet: View {
                     .accessibilityIdentifier("account-picker")
             }
             if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red)
+                Text(errorMessage).foregroundStyle(.statusError)
             }
         }
         .formStyle(.grouped)

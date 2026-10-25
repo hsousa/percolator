@@ -24,7 +24,7 @@ struct QuestionBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             Divider()
             HStack(alignment: .top, spacing: Spacing.l) {
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).font(.title3)
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.statusWaiting).font(.title3)
                     .accessibilityLabel(Text("Needs your input", bundle: .module))
                 VStack(alignment: .leading, spacing: Spacing.m) {
                     header

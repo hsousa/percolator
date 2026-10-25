@@ -12,7 +12,7 @@ struct TrustBanner: View {
     var body: some View {
         if host.trust.needsReview(projectID), let status = host.trust.status(for: projectID) {
             HStack(spacing: Spacing.m) {
-                Image(systemName: "lock.shield").foregroundStyle(.orange)
+                Image(systemName: "lock.shield").foregroundStyle(.statusWaiting)
                 Text(message(status))
                 Spacer()
                 Button("Review…") { scene.trustReview = SceneModel.TrustReview(status: status) }

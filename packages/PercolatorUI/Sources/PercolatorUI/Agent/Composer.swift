@@ -50,7 +50,7 @@ struct Composer: View {
                     .background(.regularMaterial, in: .rect(cornerRadius: 10))
             }
             if let failure = session.failure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
+                Label(failure, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)
             }
             HStack(alignment: .bottom, spacing: Spacing.m) {
                 TextField(text: $text, axis: .vertical) {

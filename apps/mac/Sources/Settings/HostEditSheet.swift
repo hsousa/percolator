@@ -101,7 +101,7 @@ struct HostEditSheet: View {
             .disabled(model.isSaving)
             if let message = model.errorMessage {
                 Text(message)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.statusError)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("hosts-edit-error")
@@ -124,7 +124,7 @@ struct HostEditSheet: View {
     @ViewBuilder
     private var headerRows: some View {
         if let note = model.headersNote {
-            Text(note).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            Text(note).font(.caption).foregroundStyle(.statusWaiting).fixedSize(horizontal: false, vertical: true)
         }
         ForEach(Array($model.headers.enumerated()), id: \.element.id) { index, $header in
             HStack {

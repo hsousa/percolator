@@ -67,7 +67,7 @@ struct RemoteAccessSection: View {
                             Color.clear.frame(width: 0, height: 0)
                             Label(warning, systemImage: "exclamationmark.triangle.fill")
                                 .font(.caption)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(.statusWaiting)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -82,7 +82,7 @@ struct RemoteAccessSection: View {
                             .onSubmit { commitPort(model) }
                             .accessibilityIdentifier("remote-port")
                         if let portProblem {
-                            Text(portProblem).font(.caption).foregroundStyle(.red)
+                            Text(portProblem).font(.caption).foregroundStyle(.statusError)
                                 .accessibilityIdentifier("remote-port-error")
                         }
                     }
@@ -155,7 +155,7 @@ struct RemoteAccessSection: View {
             ForEach(model.failureLines, id: \.self) { line in
                 Label(line, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.statusError)
             }
         }
     }

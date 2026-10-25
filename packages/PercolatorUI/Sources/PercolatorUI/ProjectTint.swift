@@ -33,9 +33,9 @@ public enum ProjectTint {
         return (lighten(red), lighten(green), lighten(blue))
     }
 
-    /// The tint for `hex`: crimson for nil or anything that isn't `#RRGGBB`.
+    /// The colour of a project's sidebar icon for `hex`: the system accent colour for nil or anything that isn't `#RRGGBB`.
     public static func color(hex: String?) -> Color {
-        guard let hex, let light = TintHex.components(hex) else { return .percolatorCrimson }
+        guard let hex, let light = TintHex.components(hex) else { return .accentColor }
         let dark = darkVariant(red: light.red, green: light.green, blue: light.blue)
         return adaptive(light: light, dark: dark)
     }

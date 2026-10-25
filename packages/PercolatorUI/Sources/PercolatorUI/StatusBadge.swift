@@ -28,7 +28,7 @@ public struct StatusBadge: View {
         switch presentation.tone {
         case .tint: AnyShapeStyle(.tint)
         case .waiting: AnyShapeStyle(Color.statusWaiting)
-        case .error: AnyShapeStyle(Color.red)
+        case .error: AnyShapeStyle(Color.statusError)
         case .secondary: AnyShapeStyle(.secondary)
         }
     }

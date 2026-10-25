@@ -55,8 +55,6 @@ struct SessionWorkspaceView: View {
         )
         .navigationTitle(session.name)
         .navigationSubtitle(subtitle)
-        .tint(projectColor)
-        .environment(\.projectTint, projectColor)
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -90,10 +88,6 @@ struct SessionWorkspaceView: View {
     }
 
     private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }
-
-    private var projectColor: Color {
-        ProjectTint.color(hex: host.store.projects.first { $0.id == session.projectID }?.tint)
-    }
 
     private var subtitle: String {
         let project = host.store.projects.first { $0.id == session.projectID }?.name ?? ""

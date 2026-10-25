@@ -28,7 +28,7 @@ struct SubagentBlock: View {
                     if tool.result == nil {
                         ProgressView().controlSize(.small)
                     } else if tool.result?.isError == true {
-                        Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
+                        Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)
                             .accessibilityLabel(Text("failed", bundle: .module))
                     }
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0))

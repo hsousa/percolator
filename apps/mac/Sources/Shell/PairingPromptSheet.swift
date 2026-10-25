@@ -207,7 +207,7 @@ struct PairingPromptSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let message = model.errorMessage {
                     Text(verbatim: message)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.statusError)
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("pairing-prompt-error")

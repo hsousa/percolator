@@ -40,7 +40,7 @@ public struct ToolLine: View {
             ProgressView().controlSize(.small)
         case .failure:
             Label(summary.trailing ?? String(localized: "failed", bundle: #bundle), systemImage: "exclamationmark.triangle.fill")
-                .font(.caption).foregroundStyle(.red)
+                .font(.caption).foregroundStyle(.statusError)
         case .success:
             if let text = summary.trailing { Text(verbatim: text).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
         }

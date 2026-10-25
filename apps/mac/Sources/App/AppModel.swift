@@ -369,6 +369,9 @@ final class AppModel {
     /// Everything the menu bar extra and the Dock badge summarise (This Mac).
     var summary: SidebarModel { SidebarModel(projects: store.projects, sessions: store.sessions) }
 
+    /// The running and waiting counts alone (menu bar label, Dock badge): they change far less often than `summary`.
+    var attention: AttentionCounts { store.attention }
+
     func requestSelection(host: HostRef, session: SessionID) {
         pendingSelection = HostSession(host: host, session: session)
     }
@@ -394,7 +397,7 @@ final class AppModel {
     }
 
     func updateDockBadge() {
-        let waiting = summary.waitingCount
+        let waiting = attention.waiting
         NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
     }
 }

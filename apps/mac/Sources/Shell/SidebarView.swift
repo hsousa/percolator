@@ -4,6 +4,32 @@ import PercolatorUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// A row in its own view: its account badge reads the session, so only this row follows that session's changes and
+/// the list (built from `sidebarSessions`) isn't re-run by them.
+private struct SidebarSessionRow: View {
+    let row: SidebarModel.Row
+    let store: DaemonStore
+
+    var body: some View {
+        SessionRow(
+            name: row.name, kind: row.kind, badge: row.badge,
+            sharedWorkspace: row.sharedWorkspace, isArchived: row.isArchived,
+            account: accountBadge(for: store.session(row.id))
+        )
+    }
+
+    private func accountBadge(for session: Session?) -> SessionRow.AccountBadge? {
+        guard let session else { return nil }
+        let projectDefault = store.projects.first { $0.id == session.projectID }?.defaultAccountID
+        guard AccountDisplay.showsBadge(for: session.accountID, projectDefault: projectDefault, in: store.accounts)
+        else { return nil }
+        return SessionRow.AccountBadge(
+            label: AccountDisplay.label(for: session.accountID, in: store.accounts),
+            needsAttention: AccountDisplay.status(for: session.accountID, in: store.accounts) != .ok
+        )
+    }
+}
+
 struct SidebarView: View {
     private struct PendingArchive {
         let session: Session
@@ -43,7 +69,7 @@ struct SidebarView: View {
     private var sessionList: some View {
         let store = host.store
         let model = SidebarModel(
-            projects: store.projects, sessions: store.sessions,
+            projects: store.projects, sessions: store.sidebarSessions,
             filter: scene.state.sidebarFilter, showArchived: scene.state.showArchived
         )
         return List(selection: $scene.selectedSessionID) {
@@ -52,11 +78,7 @@ struct SidebarView: View {
                     header(section)
                         .selectionDisabled()
                     ForEach(section.rows) { row in
-                        SessionRow(
-                            name: row.name, kind: row.kind, badge: row.badge,
-                            sharedWorkspace: row.sharedWorkspace, isArchived: row.isArchived,
-                            account: accountBadge(for: store.session(row.id), store: store)
-                        )
+                        SidebarSessionRow(row: row, store: store)
                             .accessibilityIdentifier("session-row-\(row.name)")
                             .tag(row.id)
                             .contextMenu { rowMenu(row, store: store) }
@@ -213,17 +235,6 @@ struct SidebarView: View {
     }
 
     /// The session's account, shown only when it isn't the project's default (or needs attention).
-    private func accountBadge(for session: Session?, store: DaemonStore) -> SessionRow.AccountBadge? {
-        guard let session else { return nil }
-        let projectDefault = store.projects.first { $0.id == session.projectID }?.defaultAccountID
-        guard AccountDisplay.showsBadge(for: session.accountID, projectDefault: projectDefault, in: store.accounts)
-        else { return nil }
-        return SessionRow.AccountBadge(
-            label: AccountDisplay.label(for: session.accountID, in: store.accounts),
-            needsAttention: AccountDisplay.status(for: session.accountID, in: store.accounts) != .ok
-        )
-    }
-
     @ViewBuilder
     private func rowMenu(_ row: SidebarModel.Row, store: DaemonStore) -> some View {
         if let session = store.session(row.id), !row.isArchived {

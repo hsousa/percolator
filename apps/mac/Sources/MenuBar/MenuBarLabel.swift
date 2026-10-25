@@ -7,9 +7,9 @@ struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        let summary = app.summary
-        let waiting = summary.waitingCount
-        let count = waiting > 0 ? waiting : summary.runningCount
+        let attention = app.attention
+        let waiting = attention.waiting
+        let count = waiting > 0 ? waiting : attention.running
         HStack(spacing: 2) {
             Image(systemName: waiting > 0 ? "exclamationmark.circle.fill" : "cup.and.saucer")
             if count > 0 {

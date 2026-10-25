@@ -45,7 +45,18 @@ public final class DaemonStore {
     /// How the last invitation ended (only the open one's result is kept); cleared by `createInvitation`,
     /// `dismissInvitationResult` and a reconnect.
     public private(set) var invitationResult: InvitationResult?
-    public private(set) var sessionsByID: [SessionID: Session] = [:]
+    /// Sessions are not one tracked property: a change to any of them would wake every reader. They live in ignored
+    /// storage written only by `setSessions`, which tells the registrar by hand which reads a change touches: the
+    /// session's own (`session(_:)`), the whole dictionary (`sessionsByID`, `sessions`: every change), the sidebar's rows
+    /// (`sidebarSessions`: only what `SidebarModel` shows, or its order, changed) and `attention` (the counts changed).
+    @ObservationIgnored private var sessionStore: [SessionID: Session] = [:]
+    /// Every session; a reader of this follows every change to any session.
+    public var sessionsByID: [SessionID: Session] {
+        _$observationRegistrar.access(self, keyPath: \.sessionsByID)
+        return sessionStore
+    }
+    /// Running and waiting counts; changes only when a count does.
+    public private(set) var attention = AttentionCounts()
     /// Seq of the last event applied (or the Welcome's).
     public private(set) var lastSeq: UInt64 = 0
     /// The daemon run `lastSeq` belongs to (`Welcome.epoch`); a different epoch after a reconnect means the daemon
@@ -102,11 +113,61 @@ public final class DaemonStore {
     }
 
     /// Sessions by creation time (the daemon's order).
-    public var sessions: [Session] { sessionsByID.values.sorted {
-            $0.createdAt == $1.createdAt ? $0.id.description < $1.id.description : $0.createdAt < $1.createdAt
-        } }
+    public var sessions: [Session] { Self.byCreation(sessionsByID.values) }
 
-    public func session(_ id: SessionID) -> Session? { sessionsByID[id] }
+    /// The sessions for building a `SidebarModel`: the same list as `sessions`, but a reader is woken only by a change
+    /// that alters that model (a row shown, its order or a displayed field), not by every session update.
+    public var sidebarSessions: [Session] {
+        _$observationRegistrar.access(self, keyPath: \.sidebarSessions)
+        return Self.byCreation(sessionStore.values)
+    }
+
+    /// One session; a reader is woken only when this session (added, removed or changed) is.
+    public func session(_ id: SessionID) -> Session? {
+        _$observationRegistrar.access(self, keyPath: \.[observedSession: id])
+        return sessionStore[id]
+    }
+
+    /// A key per session id for the registrar; never read directly.
+    private subscript(observedSession id: SessionID) -> Session? { sessionStore[id] }
+
+    private static func byCreation(_ sessions: Dictionary<SessionID, Session>.Values) -> [Session] {
+        sessions.sorted { $0.createdAt == $1.createdAt ? $0.id.description < $1.id.description : $0.createdAt < $1.createdAt }
+    }
+
+    private func setSession(_ session: Session) {
+        var updated = sessionStore
+        updated[session.id] = session
+        setSessions(updated)
+    }
+
+    /// The one write path for sessions: diffs old against new and notifies only the reads whose value changed.
+    private func setSessions(_ updated: [SessionID: Session]) {
+        let old = sessionStore
+        guard old != updated else { return }
+        var notifiers: [(willSet: () -> Void, didSet: () -> Void)] = []
+        func notify<Member>(_ keyPath: KeyPath<DaemonStore, Member>) {
+            notifiers.append((
+                willSet: { self._$observationRegistrar.willSet(self, keyPath: keyPath) },
+                didSet: { self._$observationRegistrar.didSet(self, keyPath: keyPath) }
+            ))
+        }
+        for (id, session) in updated where old[id] != session { notify(\.[observedSession: id]) }
+        for id in old.keys where updated[id] == nil { notify(\.[observedSession: id]) }
+        notify(\.sessionsByID)
+        // Compared as the sidebar would show them (every project's archived rows included), so a field it doesn't
+        // render, or an activity time that keeps the order, leaves it alone.
+        let shown = Set(projects.map(\.id))
+        let at = Date()
+        let before = SidebarModel(projects: projects, sessions: Array(old.values), showArchived: shown, now: at)
+        let after = SidebarModel(projects: projects, sessions: Array(updated.values), showArchived: shown, now: at)
+        if before != after { notify(\.sidebarSessions) }
+        for notifier in notifiers { notifier.willSet() }
+        sessionStore = updated
+        for notifier in notifiers { notifier.didSet() }
+        let counts = AttentionCounts(sessions: updated.values)
+        if counts != attention { attention = counts }
+    }
 
     /// The live `DaemonClient`, for views that subscribe to terminal or agent streams.
     public var client: DaemonClient? { (link as? DaemonClientLink)?.client }
@@ -303,7 +364,7 @@ public final class DaemonStore {
         remoteStatus = nil
         invitation = nil
         invitationResult = nil
-        sessionsByID = Dictionary(welcome.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
+        setSessions(Dictionary(welcome.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest }))
         lastSeq = welcome.seq
         epoch = welcome.epoch
         connection = .connected(daemonVersion: welcome.daemonVersion)
@@ -317,7 +378,7 @@ public final class DaemonStore {
         lastSeq = sequenced.seq
         switch sequenced.event {
         case .projectUpserted(let project): upsert(project)
-        case .sessionUpserted(let session): sessionsByID[session.id] = session
+        case .sessionUpserted(let session): setSession(session)
         case .accountsUpdated(let accounts):
             self.accounts = accounts
             // A finished sign-in of an account the daemon removed (a new account whose sign-in failed) has nothing to show.
@@ -386,7 +447,7 @@ public final class DaemonStore {
     public func createSession(projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil) async throws -> Session {
         let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace, accountID: accountID)
         guard case .session(let session) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
-        if sessionsByID[session.id] == nil { sessionsByID[session.id] = session }
+        if sessionStore[session.id] == nil { setSession(session) }
         return session
     }
 
@@ -613,7 +674,7 @@ public final class DaemonStore {
     /// Pins the session to an account (nil: back to the default). Refused with `accountLocked` once Claude has a conversation.
     public func setSessionAccount(_ sessionID: SessionID, accountID: AccountID?) async throws {
         guard case .session(let session) = try await send(.sessionSetAccount(SetAccountParams(sessionID: sessionID, accountID: accountID))) else { throw ClientError.unexpectedResponse }
-        if sessionsByID[session.id] != nil { sessionsByID[session.id] = session }
+        if sessionStore[session.id] != nil { setSession(session) }
     }
 
     public func setProjectDefaultAccount(_ projectID: ProjectID, accountID: AccountID?) async throws {

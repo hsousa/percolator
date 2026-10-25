@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
-@Suite struct BannerTextTests {
+@MainActor @Suite struct BannerTextTests {
     private static let project = ProjectID(host: HostID(rawValue: "mac"), local: "p")
 
     private func status(_ state: TrustState, items: Int) -> ProjectTrustStatus {

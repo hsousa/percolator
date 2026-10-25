@@ -16,6 +16,13 @@ public struct SidebarModel: Equatable, Sendable {
         public let sharedWorkspace: Bool
         public let isArchived: Bool
         fileprivate let lastActivityAt: Date
+
+        /// The activity time only orders rows, and the order is the rows' position: two models with the same rows in
+        /// the same places show the same sidebar, so `DaemonStore` doesn't wake the sidebar for a bare activity change.
+        public static func == (lhs: Row, rhs: Row) -> Bool {
+            lhs.id == rhs.id && lhs.name == rhs.name && lhs.kind == rhs.kind && lhs.badge == rhs.badge
+                && lhs.sharedWorkspace == rhs.sharedWorkspace && lhs.isArchived == rhs.isArchived
+        }
     }
 
     /// A ⌘1–9 target: just what the menu needs, so a window can keep it without following every session change.
@@ -60,9 +67,9 @@ public struct SidebarModel: Equatable, Sendable {
             sections.append(ProjectSection(id: project.id, name: project.name, rows: rows, archivedCount: all.count - live.count))
         }
         self.sections = sections
-        let live = sessions.filter { $0.status != .archived }
-        runningCount = live.filter { $0.status == .running }.count
-        waitingCount = live.filter { $0.status == .waiting }.count
+        let counts = AttentionCounts(sessions: sessions)
+        runningCount = counts.running
+        waitingCount = counts.waiting
         quickSwitch = sections.flatMap(\.rows).filter { !$0.isArchived }.prefix(9).map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }
 

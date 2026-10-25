@@ -48,20 +48,22 @@ struct ConnectionBanner: View {
         if case .connected = app.local.store.connection { return nil }
         // The automatic replacement already ran once and the daemon still differs: the person decides.
         if app.local.store.mismatchPersists {
-            let detail = app.local.store.mismatchDetail.map { " (\($0))" } ?? ""
-            return "Another copy of Percolator owns the daemon\(detail)."
+            if let detail = app.local.store.mismatchDetail {
+                return String(localized: "Another copy of Percolator owns the daemon (\(detail)).")
+            }
+            return String(localized: "Another copy of Percolator owns the daemon.")
         }
         switch app.launchState {
-        case .requiresApproval?: return "Allow Percolator's background service in System Settings → Login Items."
-        case .failed(let reason)?: return "Couldn't start the background service: \(reason)"
+        case .requiresApproval?: return String(localized: "Allow Percolator's background service in System Settings → Login Items.")
+        case .failed(let reason)?: return String(localized: "Couldn't start the background service: \(reason)")
         case .enabled?, nil: break
         }
         switch app.local.store.connection {
         case .connected, .connecting: return nil
-        case .reconnecting: return "Reconnecting to the daemon…"
-        case .versionMismatch: return "Restarting the daemon: it is a different version."
+        case .reconnecting: return String(localized: "Reconnecting to the daemon…")
+        case .versionMismatch: return String(localized: "Restarting the daemon: it is a different version.")
         // Only a remote host's store blocks (#158 words it); kept neutral for completeness.
-        case .blocked: return "Can't connect to the daemon."
+        case .blocked: return String(localized: "Can't connect to the daemon.")
         }
     }
 }

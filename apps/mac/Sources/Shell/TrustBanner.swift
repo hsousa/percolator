@@ -13,7 +13,7 @@ struct TrustBanner: View {
         if host.trust.needsReview(projectID), let status = host.trust.status(for: projectID) {
             HStack(spacing: Spacing.m) {
                 Image(systemName: "lock.shield").foregroundStyle(.statusWaiting)
-                Text(message(status))
+                Text(Self.message(status))
                 Spacer()
                 Button("Review…") { scene.trustReview = SceneModel.TrustReview(status: status) }
                     .accessibilityIdentifier("trust-review-button")
@@ -31,11 +31,10 @@ struct TrustBanner: View {
         }
     }
 
-    private func message(_ status: ProjectTrustStatus) -> String {
+    static func message(_ status: ProjectTrustStatus) -> String {
         let count = status.items.count
         return status.state == .changed
-            ? "This repo's commands changed since you approved them. They are ignored until you review them again."
-            : "This repo wants to run \(count) command\(count == 1 ? "" : "s"). "
-                + "They are ignored until you approve them."
+            ? String(localized: "This repo's commands changed since you approved them. They are ignored until you review them again.")
+            : String(localized: "This repo wants to run \(count) commands. They are ignored until you approve them.")
     }
 }

@@ -10,7 +10,7 @@ struct SidebarView: View {
         let removeWorktree: Bool
     }
 
-    let scene: SceneModel
+    @Bindable var scene: SceneModel
     let host: HostScope
     @State private var showsFolderPicker = false
     @State private var confirmingArchive: Session?
@@ -46,7 +46,7 @@ struct SidebarView: View {
             projects: store.projects, sessions: store.sessions,
             filter: scene.state.sidebarFilter, showArchived: scene.state.showArchived
         )
-        return List(selection: Binding(get: { scene.selectedSessionID }, set: { scene.selectedSessionID = $0 })) {
+        return List(selection: $scene.selectedSessionID) {
             ForEach(model.sections) { section in
                 Section {
                     header(section)
@@ -69,7 +69,7 @@ struct SidebarView: View {
             }
         }
         .accessibilityIdentifier("sidebar")
-        .searchable(text: filterBinding, placement: .sidebar, prompt: "Filter")
+        .searchable(text: $scene.state.sidebarFilter, placement: .sidebar, prompt: "Filter")
         .overlay {
             if model.sections.isEmpty {
                 ContentUnavailableView(
@@ -249,10 +249,6 @@ struct SidebarView: View {
     }
 
     // MARK: Actions
-
-    private var filterBinding: Binding<String> {
-        Binding(get: { scene.state.sidebarFilter }, set: { scene.state.sidebarFilter = $0 })
-    }
 
     /// Shows or hides the project's archived sessions; hiding drops an archived selection (and its tab state).
     private func toggleArchived(_ id: ProjectID) {

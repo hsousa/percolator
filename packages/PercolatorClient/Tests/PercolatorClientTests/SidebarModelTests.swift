@@ -18,7 +18,6 @@ import PercolatorProtocol
         let model = SidebarModel(projects: [Self.alpha], sessions: [old, recent, root])
         #expect(model.sections.first?.rows.map(\.name) == ["root", "recent", "old"])
         #expect(model.sections.first?.rows.map(\.kind) == [.root, .worktree, .worktree])
-        #expect(model.sections.first?.rows.last?.branch == "b-old")
     }
 
     @Test func statusesMapToBadges() {

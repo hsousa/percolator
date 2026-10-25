@@ -12,7 +12,6 @@ public struct SidebarModel: Equatable, Sendable {
         public let name: String
         public let kind: Kind
         public let badge: Badge
-        public let branch: String?
         /// Another live session of the same project uses this session's folder.
         public let sharedWorkspace: Bool
         public let isArchived: Bool
@@ -108,12 +107,8 @@ extension SidebarModel.Row {
         sharedWorkspace = shared
         lastActivityAt = session.lastActivityAt
         switch session.workspace {
-        case .root:
-            kind = .root
-            branch = nil
-        case .worktree(_, let branchName, _, _):
-            kind = .worktree
-            branch = branchName
+        case .root: kind = .root
+        case .worktree: kind = .worktree
         }
     }
 }

@@ -663,7 +663,8 @@ private struct Rig {
         _ = try await client.subscribe(rig.terminal.id, stream: 1)
         let oversized = TerminalData(streamID: 1, offset: 0, bytes: Data(count: TerminalData.maxChunk + 1)).frame()
         try await client.sendRaw(oversized)
-        #expect(await client.next() == nil)
+        // The shell's startup output may still be in flight ahead of the close: read through it to the end of the link.
+        while await client.next() != nil {}
         await rig.teardown()
     }
 

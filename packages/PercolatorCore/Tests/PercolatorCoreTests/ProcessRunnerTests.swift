@@ -94,6 +94,49 @@ import Testing
         #expect(result == CommandResult(status: 0, stdout: "done\n", stderr: ""))
     }
 
+    /// Cancelling the awaiting task kills the command (and its group) instead of leaving it running to completion.
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingTheTaskKillsTheCommandAndItsGroup() async throws {
+        let marker = "33.\(Int.random(in: 100...999))"
+        let start = ContinuousClock.now
+        let task = Task {
+            try await ProcessRunner().run(
+                URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep \(marker) & wait"], currentDirectory: nil,
+                environment: nil, timeout: nil
+            )
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(ContinuousClock.now - start < .seconds(10))
+        let gone = await Self.eventuallyGone("sleep \(marker)")
+        #expect(gone)
+    }
+
+    /// A task cancelled before the command starts never runs it to completion.
+    @Test(.timeLimit(.minutes(1)))
+    func aTaskCancelledBeforeTheRunDoesNotWaitForTheCommand() async throws {
+        let start = ContinuousClock.now
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await ProcessRunner().run(
+                URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], currentDirectory: nil, environment: nil, timeout: nil
+            )
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(ContinuousClock.now - start < .seconds(10))
+    }
+
+    /// A command that finishes on its own is a normal result even though cancellation support is installed.
+    @Test func aCommandCompletesNormallyWhenNotCancelled() async throws {
+        let result = try await Task {
+            try await ProcessRunner().run(
+                URL(fileURLWithPath: "/bin/echo"), arguments: ["ok"], currentDirectory: nil, environment: nil, timeout: nil
+            )
+        }.value
+        #expect(result.stdout == "ok\n")
+    }
+
     private static func eventuallyGone(_ pattern: String) async -> Bool {
         for _ in 0..<20 {
             let found = try? await ProcessRunner().run(

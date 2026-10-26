@@ -42,7 +42,10 @@ public struct WorktreeService: Sendable {
 
     public func add(repository: URL, path: URL, branch: String, baseRef: String) async throws {
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try await git.run(["worktree", "add", "-b", branch, "--end-of-options", path.path, baseRef], in: repository)
+        // A checkout of a big repository (and its post-checkout hook) can legitimately outlast the usual deadline.
+        try await git.run(
+            ["worktree", "add", "-b", branch, "--end-of-options", path.path, baseRef], in: repository, timeout: .seconds(600)
+        )
     }
 
     public func remove(repository: URL, path: URL, force: Bool) async throws {

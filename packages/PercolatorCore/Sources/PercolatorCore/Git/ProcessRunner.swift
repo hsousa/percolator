@@ -10,6 +10,7 @@ public struct CommandResult: Sendable, Equatable {
 public protocol CommandRunning: Sendable {
     /// Runs `executable` to completion. `environment` nil inherits the daemon's; a `timeout` kills a command still running
     /// after it (with its process group, so a grandchild holding the output can't outlive it) and throws `CommandTimedOut`.
+    /// Cancelling the calling task kills the command the same way and throws `CancellationError`.
     func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
     ) async throws -> CommandResult
@@ -74,35 +75,47 @@ public struct ProcessRunner: CommandRunning {
         // waits for it to close the pipe. No drain deadline: commands run here don't do that.
         let pgid = getpgid(pid)
         let ownGroup = pgid == pid || (pgid == -1 && errno == ESRCH)
+        /// SIGTERM, then SIGKILL after `killGrace`, until the command and its pipes are gone. `timedOut` marks the run as
+        /// killed by its deadline rather than by cancellation. Returns once signalling is over (or its task is cancelled).
+        @Sendable func terminate(timedOut: Bool) async {
+            for signal in [SIGTERM, SIGKILL] {
+                let signalled = flags.state.withLock { state -> Bool in
+                    // The group outlives its leader while a member holds a pipe, so keep signalling until both pipes
+                    // close; the pid alone is never signalled after its exit (it may be reused).
+                    if ownGroup {
+                        guard !(state.exited && state.drained) else { return false }
+                        if timedOut { state.timedOut = true } else { state.cancelled = true }
+                        return killpg(pid, signal) == 0
+                    }
+                    guard !state.exited else { return false }
+                    if timedOut { state.timedOut = true } else { state.cancelled = true }
+                    return kill(pid, signal) == 0
+                }
+                guard signalled, (try? await Task.sleep(for: Self.killGrace)) != nil else { return }
+            }
+        }
         let watchdog = timeout.map { timeout in
             Task {
                 guard (try? await Task.sleep(for: timeout)) != nil else { return }
-                for signal in [SIGTERM, SIGKILL] {
-                    let signalled = flags.state.withLock { state -> Bool in
-                        // The group outlives its leader while a member holds a pipe, so keep signalling until both pipes
-                        // close; the pid alone is never signalled after its exit (it may be reused).
-                        if ownGroup {
-                            guard !(state.exited && state.drained) else { return false }
-                            state.timedOut = true
-                            return killpg(pid, signal) == 0
-                        }
-                        guard !state.exited else { return false }
-                        state.timedOut = true
-                        return kill(pid, signal) == 0
-                    }
-                    guard signalled, (try? await Task.sleep(for: Self.killGrace)) != nil else { return }
-                }
+                await terminate(timedOut: true)
             }
         }
         defer { watchdog?.cancel() }
 
-        async let stdout = Self.drain(outPipe.fileHandleForReading)
-        async let stderr = Self.drain(errPipe.fileHandleForReading)
-        let (out, err) = try await (stdout, stderr)
+        // Cancelling the caller kills the command rather than waiting it out; the kill runs in a task of its own because
+        // the cancelled one can no longer sleep through the grace period. It ends by itself once the command is gone.
+        let (out, err) = try await withTaskCancellationHandler {
+            async let stdout = Self.drain(outPipe.fileHandleForReading)
+            async let stderr = Self.drain(errPipe.fileHandleForReading)
+            return try await (stdout, stderr)
+        } onCancel: {
+            Task { await terminate(timedOut: false) }
+        }
         flags.state.withLock { $0.drained = true }
         var status: Int32 = -1
         for await code in exits { status = code }
         if let timeout, flags.state.withLock({ $0.timedOut }) { throw CommandTimedOut(timeout: timeout) }
+        if flags.state.withLock({ $0.cancelled }) { throw CancellationError() }
         return CommandResult(
             status: status,
             stdout: String(decoding: out, as: UTF8.self),
@@ -124,5 +137,5 @@ public struct ProcessRunner: CommandRunning {
 
 /// What `ProcessRunner.run` shares with its termination handler and timeout.
 private final class RunFlags: Sendable {
-    let state = Mutex((exited: false, drained: false, timedOut: false))
+    let state = Mutex((exited: false, drained: false, timedOut: false, cancelled: false))
 }

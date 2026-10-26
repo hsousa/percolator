@@ -11,18 +11,40 @@ public struct GitError: Error, Equatable, Sendable, CustomStringConvertible {
 }
 
 public struct Git: Sendable {
+    /// How long a git command may run before it is killed (with its process group) and `CommandTimedOut` is thrown.
+    public static let defaultTimeout: Duration = .seconds(120)
+
     public let executable: URL
     let runner: any CommandRunning
+    let timeout: Duration
 
-    public init(executable: URL = URL(fileURLWithPath: "/usr/bin/git"), runner: any CommandRunning = ProcessRunner()) {
+    public init(
+        executable: URL = URL(fileURLWithPath: "/usr/bin/git"), runner: any CommandRunning = ProcessRunner(),
+        timeout: Duration = Git.defaultTimeout
+    ) {
         self.executable = executable
         self.runner = runner
+        self.timeout = timeout
     }
 
-    /// Runs git in `directory`; returns stdout or throws `GitError` on a non-zero exit.
+    /// The daemon's environment with git kept non-interactive (`GIT_TERMINAL_PROMPT=0`: a credential or host-key question
+    /// fails instead of waiting on a terminal nobody has) and `GIT_OPTIONAL_LOCKS=0` (`status` and friends don't take
+    /// `index.lock` to refresh the index, so they can't make an agent's `git commit` fail).
+    static func environment() -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        environment["GIT_OPTIONAL_LOCKS"] = "0"
+        return environment
+    }
+
+    /// Runs git in `directory`; returns stdout or throws `GitError` on a non-zero exit, `CommandTimedOut` past `timeout`
+    /// (this call's, else the instance's). Cancelling the calling task kills the command.
     @discardableResult
-    public func run(_ arguments: [String], in directory: URL) async throws -> String {
-        let result = try await runner.run(executable, arguments: arguments, currentDirectory: directory)
+    public func run(_ arguments: [String], in directory: URL, timeout: Duration? = nil) async throws -> String {
+        let result = try await runner.run(
+            executable, arguments: arguments, currentDirectory: directory, environment: Self.environment(),
+            timeout: timeout ?? self.timeout
+        )
         guard result.status == 0 else {
             throw GitError(arguments: arguments, status: result.status, stderr: result.stderr)
         }

@@ -101,13 +101,16 @@ public final class Daemon: Sendable {
     ///   - catalogProbe: Whether `start` probes Claude's `initialize` in the background (catalog and plans before any
     ///     turn) and each account once after it signs in. Off unless asked for (the executable passes
     ///     `CatalogProbeSwitch.isEnabled()`), so a test daemon never starts an extra `claude`.
+    ///   - protocolVersion: The protocol this daemon speaks: hellos at any other version are refused, and Welcome states
+    ///     it. Only the DEBUG executable passes another (`ProtocolVersionOverride`, for UI tests of a mismatch).
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
-        ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false
+        ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false,
+        protocolVersion: Int = ProtocolVersion.current
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
-            catalogProbe: catalogProbe
+            catalogProbe: catalogProbe, protocolVersion: protocolVersion
         )
     }
 
@@ -119,7 +122,8 @@ public final class Daemon: Sendable {
     init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
-        heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProbe.defaultTimeout
+        heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProbe.defaultTimeout,
+        protocolVersion: Int = ProtocolVersion.current
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -195,9 +199,11 @@ public final class Daemon: Sendable {
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
         let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store)
+        // One gate for every hello, local and remote, so an overridden protocol version is stated the same everywhere.
+        let gate = VersionGate(daemonVersion: version, protocolVersion: protocolVersion)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, accounts: accountService,
-            remote: remote, hostID: hostID, daemonVersion: version
+            remote: remote, hostID: hostID, gate: gate
         )
         self.instanceLock = instanceLock
         self.registry = registry
@@ -213,7 +219,8 @@ public final class Daemon: Sendable {
         self.diffs = diffs
         self.remote = remote
         let server = DaemonServer(
-            socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, remote: remote, sessions: store
+            socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, remote: remote,
+            sessions: store, gate: gate
         )
         self.server = server
         // Without a host key no remote connection could be served: nothing listens (status says why) until

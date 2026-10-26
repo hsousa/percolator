@@ -26,12 +26,12 @@ public struct RequestHandler: RequestHandling {
     let accounts: AccountService?
     let remote: RemoteService?
     let hostID: HostID
-    let daemonVersion: String
+    let gate: VersionGate
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
         diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, remote: RemoteService? = nil,
-        hostID: HostID, daemonVersion: String
+        hostID: HostID, gate: VersionGate
     ) {
         self.manager = manager
         self.store = store
@@ -41,7 +41,7 @@ public struct RequestHandler: RequestHandling {
         self.accounts = accounts
         self.remote = remote
         self.hostID = hostID
-        self.daemonVersion = daemonVersion
+        self.gate = gate
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -60,16 +60,20 @@ public struct RequestHandler: RequestHandling {
         do {
             switch request {
             case .hello(let hello):
-                guard hello.protocolVersion == ProtocolVersion.current else {
-                    return .failure(ProtocolError(
-                        code: .versionMismatch,
-                        message: "Daemon speaks protocol \(ProtocolVersion.current), client sent \(hello.protocolVersion)"
-                    ))
+                guard gate.accepts(hello) else {
+                    // Only the local socket is counted; a remote connection (paired: an unpaired one is refused before it
+                    // gets here), or any hello not stamped "local", gets versions only (fails closed).
+                    // `transport` is stamped by `DaemonServer` from how the connection was adopted, never the client's claim.
+                    guard hello.transport == ConnectionKind.localTransportName else {
+                        return .failure(gate.mismatch(for: hello, live: nil))
+                    }
+                    // Counted only on a mismatch: the person deciding whether to restart the daemon sees what would stop.
+                    return .failure(gate.mismatch(for: hello, live: LiveWork.count(in: await store.welcomeState().snapshot)))
                 }
                 let state = await store.welcomeState()
                 return .welcome(Welcome(
-                    protocolVersion: ProtocolVersion.current,
-                    daemonVersion: daemonVersion,
+                    protocolVersion: gate.protocolVersion,
+                    daemonVersion: gate.daemonVersion,
                     hostID: hostID,
                     snapshot: state.snapshot,
                     seq: state.seq,

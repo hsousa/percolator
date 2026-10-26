@@ -2,68 +2,74 @@ import PercolatorClient
 import PercolatorUI
 import SwiftUI
 
-/// Tells the person why the window may be stale or empty: the daemon is unreachable, being replaced, or needs
-/// approval.
+/// Tells the person why the window may be stale or empty: the daemon is unreachable, being replaced, of another
+/// version, or needs approval (`ConnectionBannerModel` decides what it says). Replace asks first: it stops the daemon's
+/// terminals and agents.
 struct ConnectionBanner: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var confirming = false
+
+    private var model: ConnectionBannerModel {
+        let store = app.local.store
+        return ConnectionBannerModel(
+            connection: store.connection, mismatch: store.mismatch, awaitingReplace: store.awaitingReplace,
+            mismatchPersists: store.mismatchPersists, isReplacing: app.isReplacing, launchState: app.launchState,
+            canReplace: app.replacer != nil,
+            app: AppVersion.main()
+        )
+    }
 
     var body: some View {
-        if let message {
-            HStack(spacing: Spacing.m) {
-                if showsSpinner {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusWaiting)
-                }
-                Text(message)
-                Spacer()
-                if app.local.store.mismatchPersists, app.launcher != nil {
-                    Button("Replace") { Task { await app.replaceDaemon() } }
-                        .help("Restart the daemon from this copy. Running terminals and agents stop.")
-                        .accessibilityIdentifier("replace-daemon-button")
-                } else if app.launchState == .requiresApproval {
-                    Button("Open Settings") { app.launcher?.openLoginItemsSettings() }
-                }
+        let model = self.model
+        VStack(spacing: 0) {
+            if let message = model.message {
+                banner(message, model: model)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .padding(.horizontal, Spacing.l)
-            .padding(.vertical, Spacing.m)
-            .background(.bar)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("connection-banner")
         }
+        // The whole model: the banner appearing, and what changes inside it (spinner, Replace, Open Settings).
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model)
+        .alert("Replace the daemon?", isPresented: $confirming) {
+            Button("Replace", role: .destructive) { Task { await app.replaceDaemon() } }
+                .accessibilityIdentifier("replace-daemon-confirm-replace")
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("replace-daemon-confirm-cancel")
+        } message: {
+            Text(model.confirmationMessage ?? "")
+                .accessibilityIdentifier("replace-daemon-confirm")
+        }
+        // The daemon connected (replaced elsewhere) or a registration problem took over: nothing left to confirm.
+        .onChange(of: model.action) { _, action in
+            if action != .replace { confirming = false }
+        }
+        .reportsPresentation("replace-daemon-confirm", isPresented: confirming)
     }
 
-    /// A registration problem is a warning, not progress.
-    private var showsSpinner: Bool {
-        if app.local.store.mismatchPersists { return false }
-        switch app.launchState {
-        case .requiresApproval?, .failed?: return false
-        case .enabled?, nil: return true
-        }
-    }
-
-    /// Connected: nothing to say. Otherwise the registration problem (it explains the missing daemon), else the
-    /// connection's. The initial `connecting` state says nothing, so the banner doesn't flash at launch.
-    private var message: String? {
-        if case .connected = app.local.store.connection { return nil }
-        // The automatic replacement already ran once and the daemon still differs: the person decides.
-        if app.local.store.mismatchPersists {
-            if let detail = app.local.store.mismatchDetail {
-                return String(localized: "Another copy of Percolator owns the daemon (\(detail)).")
+    private func banner(_ message: String, model: ConnectionBannerModel) -> some View {
+        HStack(spacing: Spacing.m) {
+            if model.showsSpinner {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusWaiting)
             }
-            return String(localized: "Another copy of Percolator owns the daemon.")
+            Text(message)
+            Spacer()
+            switch model.action {
+            case .replace?:
+                Button("Replace") { confirming = true }
+                    .help("Restart the daemon from this copy. Running terminals and agents stop.")
+                    .accessibilityIdentifier("replace-daemon-button")
+            case .openSettings?:
+                Button("Open Settings") { app.launcher?.openLoginItemsSettings() }
+            case nil:
+                EmptyView()
+            }
         }
-        switch app.launchState {
-        case .requiresApproval?: return String(localized: "Allow Percolator's background service in System Settings → Login Items.")
-        case .failed(let reason)?: return String(localized: "Couldn't start the background service: \(reason)")
-        case .enabled?, nil: break
-        }
-        switch app.local.store.connection {
-        case .connected, .connecting: return nil
-        case .reconnecting: return String(localized: "Reconnecting to the daemon…")
-        case .versionMismatch: return String(localized: "Restarting the daemon: it is a different version.")
-        // Only a remote host's store blocks (#158 words it); kept neutral for completeness.
-        case .blocked: return String(localized: "Can't connect to the daemon.")
-        }
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.m)
+        .background(.bar)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("connection-banner")
     }
 }

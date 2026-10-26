@@ -153,7 +153,7 @@ import Testing
         await devices.load()
         let device = try await devices.add(name: "Phone", key: key(1))
         let remote = RemoteService(hostKey: nil, devices: devices, state: m.store)
-        let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, remote: remote, hostID: ManagerFixture.host, daemonVersion: "test")
+        let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, remote: remote, hostID: ManagerFixture.host, gate: .test)
         #expect(await handler.handle(.deviceList) == .devices([device]))
         #expect(await handler.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false, bind: [], port: 7777)))
         #expect(await handler.handle(.deviceRevoke(id: device.id)) == .accepted)
@@ -164,7 +164,7 @@ import Testing
     @Test func requestHandlerWithoutRemoteReportsItOff() async throws {
         let m = try await ManagerFixture.make()
         defer { m.temp.remove() }
-        let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
+        let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, hostID: ManagerFixture.host, gate: .test)
         #expect(await handler.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)))
         for request in [Request.deviceList, .deviceRevoke(id: "d-1"), .pairingApprove(id: "x"), .pairingDeny(id: "x"), .remoteConfigure(RemoteConfigureParams(enabled: true)), .remoteInterfaces] {
             guard case .failure(let error) = await handler.handle(request) else { Issue.record("expected a failure for \(request.method)"); continue }

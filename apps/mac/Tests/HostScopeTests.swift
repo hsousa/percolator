@@ -49,10 +49,14 @@ import Testing
 
     /// A store whose remote hosts never connect (their connector throws) and whose registry lives in a temp file.
     static func hosts(
-        local: any DaemonConnecting = NeverConnects(), file: URL? = nil, made: Made = Made()
+        local: any DaemonConnecting = NeverConnects(), file: URL? = nil, made: Made = Made(),
+        onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil
     ) -> HostsStore {
         let registry = HostRegistry(file: file ?? directory().appending(path: "hosts.json"), secrets: InMemorySecretStore())
-        return HostsStore(local: local, registry: registry, backoff: Backoff(initial: .seconds(60), maximum: .seconds(60))) { _, _ in
+        return HostsStore(
+            local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry,
+            backoff: Backoff(initial: .seconds(60), maximum: .seconds(60))
+        ) { _, _ in
             made.bump()
             return NeverConnects()
         }

@@ -19,7 +19,8 @@ struct PercolatorDaemonMain {
         do {
             daemon = try await Daemon(
                 paths: paths, version: PercolatorCoreVersion.current, ledger: ProcessGroupLedger(url: paths.processGroupsFile),
-                terminalShell: TerminalShellOverride.url(), catalogProbe: CatalogProbeSwitch.isEnabled()
+                terminalShell: TerminalShellOverride.url(), catalogProbe: CatalogProbeSwitch.isEnabled(),
+                protocolVersion: ProtocolVersionOverride.protocolVersion()
             )
         } catch {
             fail(error)

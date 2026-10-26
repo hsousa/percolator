@@ -38,6 +38,25 @@ import Testing
         await f.finish()
     }
 
+    @Test func pairedDeviceHelloWithTheWrongVersionGetsVersionsOnly() async throws {
+        let m = try await ManagerFixture.make()
+        defer { m.temp.remove() }
+        let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, hostID: ManagerFixture.host, gate: .test)
+        let f = try await RemoteFixture(serverHandler: handler)
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (peer, _, _) = try await f.remoteClient(key: key)
+        // It claims to be local: the server stamps the hello remote before the handler sees it.
+        let hello = Hello(protocolVersion: 999, clientKind: .ios, transport: "local")
+        guard case .failure(let error) = try await peer.request(.hello(hello)) else {
+            Issue.record("expected versionMismatch")
+            return
+        }
+        #expect(error.code == .versionMismatch)
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current))
+        await f.finish()
+    }
+
     @Test func localHelloIsStampedLocalWhateverItClaims() async throws {
         let f = try await RemoteFixture()
         let (client, served) = LoopbackTransport.pair()
@@ -209,7 +228,29 @@ import Testing
             return
         }
         #expect(error.code == .versionMismatch)
+        // Versions only: an unpaired device never learns what runs.
+        #expect(error.mismatch?.protocolVersion == ProtocolVersion.current)
+        #expect(error.mismatch?.runningTerminals == nil)
+        #expect(error.mismatch?.busyAgents == nil)
         #expect(await f.remote.pairing.pending == nil)
+        await f.finish()
+    }
+
+    @Test func pendingHelloIsCheckedAgainstTheServersGate() async throws {
+        let next = ProtocolVersion.current + 1
+        let f = try await RemoteFixture(gate: VersionGate(daemonVersion: "next", protocolVersion: next))
+        let (remote, _, _) = try await f.remoteClient()
+        guard case .failure(let error) = try await remote.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios))) else {
+            Issue.record("expected versionMismatch")
+            return
+        }
+        #expect(error.code == .versionMismatch)
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "next", protocolVersion: next))
+        // At the gate's version the hello goes on to pairing.
+        guard case .pairing = try await remote.request(.hello(Hello(protocolVersion: next, clientKind: .ios))) else {
+            Issue.record("expected pairing")
+            return
+        }
         await f.finish()
     }
 

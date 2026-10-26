@@ -321,10 +321,11 @@ public final class HostsStore {
     @ObservationIgnored private let makeRemoteStore: @MainActor (any DaemonConnecting) -> DaemonStore
 
     /// - Parameters:
-    ///   - local: this Mac's daemon (host 0); `onLocalVersionMismatch` may replace it. A remote daemon can't be replaced.
+    ///   - local: this Mac's daemon (host 0); `onLocalVersionMismatch` decides whether to replace it and answers whether it
+    ///     did (`DaemonStore.awaitingReplace` when not). A remote daemon can't be replaced: its stores get no hook.
     ///   - backoff, sleep: every host's reconnect delays (each host backs off on its own).
     public init(
-        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable () async -> Void)? = nil, registry: HostRegistry,
+        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
         backoff: Backoff = .standard, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         connectorFactory: @escaping InvitingConnectorFactory
     ) {
@@ -346,7 +347,7 @@ public final class HostsStore {
 
     /// A factory that ignores invitations (a host added from a link then pairs the ordinary way).
     public convenience init(
-        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable () async -> Void)? = nil, registry: HostRegistry,
+        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
         backoff: Backoff = .standard, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         connectorFactory: @escaping ConnectorFactory
     ) {
@@ -357,7 +358,7 @@ public final class HostsStore {
 
     /// Remote hosts connect with `RemoteConnector` (this device's identity, the registry's pins and header secrets).
     public convenience init(
-        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable () async -> Void)? = nil, registry: HostRegistry,
+        local: any DaemonConnecting, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
         identity: DeviceIdentity, deviceName: String, clientKind: ClientKind = .mac, backoff: Backoff = .standard
     ) {
         self.init(local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff) { [registry] host, invitation, status in

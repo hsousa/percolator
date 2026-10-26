@@ -19,8 +19,11 @@ import PercolatorProtocol
             registry = HostRegistry(file: directory.appending(path: "hosts.json"), secrets: secrets)
         }
 
-        func makeStore() -> HostsStore {
-            HostsStore(local: local, registry: registry, sleep: gate.sleeper, connectorFactory: box.factory)
+        func makeStore(onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil) -> HostsStore {
+            HostsStore(
+                local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, sleep: gate.sleeper,
+                connectorFactory: box.factory
+            )
         }
 
         func cleanUp() { try? FileManager.default.removeItem(at: directory) }
@@ -523,11 +526,16 @@ import PercolatorProtocol
         let a = try harness.registry.add(name: "A", url: HostFixtures.url("a"))
         let connector = harness.box.connector(a.id)
         connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "13 vs 15"))
-        let hosts = harness.makeStore()
+        let localHook = MismatchRecorder()
+        let hosts = harness.makeStore(onLocalVersionMismatch: { info in localHook.record(info); return true })
         hosts.startAll()
         let connection = try #require(hosts.connection(for: a.ref))
         await waitUntil { connection.store.connection == .versionMismatch }
         #expect(connection.status == .versionMismatch)
+        // A remote daemon can't be replaced from here: the local hook is never asked, and neither flag is set.
+        #expect(localHook.values.isEmpty)
+        #expect(!connection.store.awaitingReplace)
+        #expect(!connection.store.mismatchPersists)
         // The retry's attempt starts with "connecting": the host still runs another version until shown otherwise.
         let handled = connection.handledReports
         harness.box.report(.connecting, for: a.id)
@@ -537,6 +545,20 @@ import PercolatorProtocol
         connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a")))
         harness.gate.release()
         await waitUntil { connection.status == .connected }
+        await hosts.stopAll()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLocalVersionMismatchAsksTheLocalHook() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let details = VersionMismatch(daemonVersion: "0.1.0", protocolVersion: 25, runningTerminals: 0, busyAgents: 0)
+        harness.local.enqueue(failure: ProtocolError(code: .versionMismatch, message: "old", mismatch: details))
+        let localHook = MismatchRecorder()
+        let hosts = harness.makeStore(onLocalVersionMismatch: { info in localHook.record(info); return false })
+        hosts.startAll()
+        await waitUntil { hosts.local.store.awaitingReplace }
+        #expect(localHook.values == [MismatchInfo(message: "old", details: details)])
         await hosts.stopAll()
     }
 }

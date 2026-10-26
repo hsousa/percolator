@@ -56,7 +56,7 @@ private struct Rig {
     let registry: ProcessGroupRegistry
     let repo: URL
 
-    static func make() async throws -> Rig {
+    static func make(protocolVersion: Int = ProtocolVersion.current) async throws -> Rig {
         let temp = try TempDir()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
@@ -67,7 +67,7 @@ private struct Rig {
         let home = temp.url.path
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },
-            terminalShell: shell.executable, registry: registry
+            terminalShell: shell.executable, registry: registry, protocolVersion: protocolVersion
         )
         try await daemon.start()
         return Rig(temp: temp, paths: paths, daemon: daemon, registry: registry, repo: repo)
@@ -339,14 +339,51 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
     func aClientSpeakingProtocolVersionOneGetsVersionMismatch() async throws {
         let rig = try await Rig.make()
         defer { await rig.teardown() }
-        let connection = try await FramedConnection.connect(unixPath: rig.paths.socket.path)
-        try await connection.send(Envelope.request(id: 1, .hello(Hello(protocolVersion: 1, clientKind: .test))).frame())
+        let response = try await rawHello(protocolVersion: 1, at: rig.paths.socket)
+        guard case let .failure(failure) = response else { Issue.record("expected versionMismatch, got \(response)"); return }
+        #expect(failure.code == .versionMismatch)
+        #expect(failure.mismatch?.runningTerminals == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aVersionMismatchCountsTheRunningTerminals() async throws {
+        let rig = try await Rig.make()
+        defer { await rig.teardown() }
+        let (client, _) = try await rig.connect()
+        let session = try await rig.session(client)
+        let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        let (_, events) = try await client.subscribe(terminal: info.id)
+        var reader = StreamReader(events)
+        #expect(await reader.until("READY"))
+
+        let response = try await rawHello(protocolVersion: 1, at: rig.paths.socket)
+        await client.close()
+        guard case let .failure(failure) = response else { Issue.record("expected versionMismatch, got \(response)"); return }
+        #expect(failure.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, runningTerminals: 1, busyAgents: 0))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDaemonWithAnotherProtocolVersionSpeaksOnlyThatVersion() async throws {
+        let next = ProtocolVersion.current + 1
+        let rig = try await Rig.make(protocolVersion: next)
+        defer { await rig.teardown() }
+        let refused = try await rawHello(protocolVersion: ProtocolVersion.current, at: rig.paths.socket)
+        guard case let .failure(failure) = refused else { Issue.record("expected versionMismatch, got \(refused)"); return }
+        #expect(failure.mismatch?.protocolVersion == next)
+        let welcomed = try await rawHello(protocolVersion: next, at: rig.paths.socket)
+        guard case let .welcome(welcome) = welcomed else { Issue.record("expected welcome, got \(welcomed)"); return }
+        #expect(welcome.protocolVersion == next)
+    }
+
+    /// The answer to one hello at `protocolVersion` on a fresh connection, below `DaemonClient` (which would refuse to send it).
+    private func rawHello(protocolVersion: Int, at socket: URL) async throws -> Response {
+        let connection = try await FramedConnection.connect(unixPath: socket.path)
+        defer { connection.cancel() }
+        try await connection.send(Envelope.request(id: 1, .hello(Hello(protocolVersion: protocolVersion, clientKind: .test))).frame())
         var iterator = connection.frames.makeAsyncIterator()
-        var failure: ProtocolError?
         while let frame = try await iterator.next() {
-            if case let .response(1, .failure(error))? = try? Envelope(frame: frame) { failure = error; break }
+            if case let .response(1, response)? = try? Envelope(frame: frame) { return response }
         }
-        #expect(failure?.code == .versionMismatch)
-        connection.cancel()
+        throw CancellationError()
     }
 }

@@ -8,7 +8,7 @@ import PercolatorProtocol
     static let project = Fixtures.project()
     static let main = Fixtures.session("main", in: project)
 
-    private func makeStore(_ connector: ScriptedConnector, gate: SleepGate = SleepGate(), onVersionMismatch: (@Sendable () async -> Void)? = nil) -> DaemonStore {
+    private func makeStore(_ connector: ScriptedConnector, gate: SleepGate = SleepGate(), onVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil) -> DaemonStore {
         DaemonStore(connector: connector, sleep: gate.sleeper, onVersionMismatch: onVersionMismatch)
     }
 
@@ -183,7 +183,7 @@ import PercolatorProtocol
         connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "old daemon"))
         connector.enqueue(ScriptedLink(welcome: Fixtures.welcome()))
         let gate = SleepGate()
-        let store = makeStore(connector, gate: gate, onVersionMismatch: { hookCalls.increment() })
+        let store = makeStore(connector, gate: gate, onVersionMismatch: { _ in hookCalls.increment(); return true })
         store.start()
         await waitUntil { store.connection == .versionMismatch }
         #expect(hookCalls.value == 1)
@@ -199,19 +199,20 @@ import PercolatorProtocol
         for _ in 0 ..< 3 { connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "protocol 9")) }
         connector.enqueue(ScriptedLink(welcome: Fixtures.welcome()))
         let gate = SleepGate()
-        let store = makeStore(connector, gate: gate, onVersionMismatch: { hookCalls.increment() })
+        let store = makeStore(connector, gate: gate, onVersionMismatch: { _ in hookCalls.increment(); return true })
         store.start()
         await waitUntil { store.connection == .versionMismatch }
         #expect(!store.mismatchPersists)
         gate.release()
         await waitUntil { store.mismatchPersists }
-        #expect(store.mismatchDetail == "protocol 9")
+        #expect(store.mismatch?.message == "protocol 9")
+        #expect(!store.awaitingReplace)
         gate.release()
         gate.release()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
         #expect(hookCalls.value == 1)
         #expect(!store.mismatchPersists)
-        #expect(store.mismatchDetail == nil)
+        #expect(store.mismatch == nil)
         await store.stop()
     }
 
@@ -225,7 +226,7 @@ import PercolatorProtocol
         connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "b"))
         connector.enqueue(ScriptedLink(welcome: Fixtures.welcome()))
         let gate = SleepGate()
-        let store = makeStore(connector, gate: gate, onVersionMismatch: { hookCalls.increment() })
+        let store = makeStore(connector, gate: gate, onVersionMismatch: { _ in hookCalls.increment(); return true })
         store.start()
         await waitUntil { store.connection == .versionMismatch }
         gate.release()
@@ -237,6 +238,98 @@ import PercolatorProtocol
         gate.release()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
         #expect(hookCalls.value == 2)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDeclinedReplaceAwaitsThePersonAndNeverBecomesPersisting() async {
+        let hookCalls = CallCounter()
+        let connector = ScriptedConnector()
+        for n in 1 ... 3 { connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "busy \(n)")) }
+        let gate = SleepGate()
+        let store = makeStore(connector, gate: gate, onVersionMismatch: { _ in hookCalls.increment(); return false })
+        store.start()
+        await waitUntil { store.awaitingReplace }
+        #expect(!store.mismatchPersists)
+        gate.release()
+        gate.release()
+        // The flags are set in the same main-actor turn as `mismatch`: the third mismatch is fully handled.
+        await waitUntil { store.mismatch?.message == "busy 3" }
+        #expect(store.connection == .versionMismatch)
+        #expect(store.awaitingReplace)
+        #expect(!store.mismatchPersists)
+        #expect(hookCalls.value == 1)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theHookGetsTheMismatchDetailsTheDaemonSent() async {
+        let received = MismatchRecorder()
+        let details = VersionMismatch(daemonVersion: "0.1.0", protocolVersion: 25, runningTerminals: 2, busyAgents: 0)
+        let connector = ScriptedConnector()
+        connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "m", mismatch: details))
+        let gate = SleepGate()
+        let store = makeStore(connector, gate: gate, onVersionMismatch: { info in received.record(info); return false })
+        store.start()
+        await waitUntil { store.awaitingReplace }
+        let expected = MismatchInfo(message: "m", details: details)
+        #expect(received.values == [expected])
+        #expect(store.mismatch == expected)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aConnectEndsADeclinedStreakAndTheNextStreakAsksAgain() async {
+        let hookCalls = CallCounter()
+        let first = ScriptedLink(welcome: Fixtures.welcome())
+        let connector = ScriptedConnector()
+        connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "a"))
+        connector.enqueue(first)
+        connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "b"))
+        let gate = SleepGate()
+        let store = makeStore(connector, gate: gate, onVersionMismatch: { _ in hookCalls.increment(); return false })
+        store.start()
+        await waitUntil { store.awaitingReplace }
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        #expect(!store.awaitingReplace)
+        #expect(store.mismatch == nil)
+        first.drop()
+        await waitUntil { if case .reconnecting = store.connection { true } else { false } }
+        gate.release()
+        await waitUntil { store.awaitingReplace }
+        #expect(store.mismatch?.message == "b")
+        #expect(hookCalls.value == 2)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stopClearsADeclinedMismatch() async {
+        let connector = ScriptedConnector()
+        connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "m"))
+        let store = makeStore(connector, onVersionMismatch: { _ in false })
+        store.start()
+        await waitUntil { store.awaitingReplace }
+        await store.stop()
+        #expect(!store.awaitingReplace)
+        #expect(store.mismatch == nil)
+        #expect(store.connection == .connecting)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func withoutAHookAMismatchSetsNeitherFlag() async {
+        let connector = ScriptedConnector()
+        for n in 1 ... 2 { connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "m\(n)")) }
+        let gate = SleepGate()
+        let store = makeStore(connector, gate: gate)
+        store.start()
+        await waitUntil { store.mismatch?.message == "m1" }
+        #expect(!store.awaitingReplace)
+        #expect(!store.mismatchPersists)
+        gate.release()
+        await waitUntil { store.mismatch?.message == "m2" }
+        #expect(!store.awaitingReplace)
+        #expect(!store.mismatchPersists)
         await store.stop()
     }
 
@@ -459,4 +552,11 @@ final class CallCounter: Sendable {
     private let count = Mutex(0)
     var value: Int { count.withLock { $0 } }
     func increment() { count.withLock { $0 += 1 } }
+}
+
+/// What a mismatch hook was given, in order.
+final class MismatchRecorder: Sendable {
+    private let received = Mutex<[MismatchInfo]>([])
+    var values: [MismatchInfo] { received.withLock { $0 } }
+    func record(_ info: MismatchInfo) { received.withLock { $0.append(info) } }
 }

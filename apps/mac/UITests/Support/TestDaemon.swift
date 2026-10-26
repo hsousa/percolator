@@ -43,6 +43,9 @@ final class TestDaemon: @unchecked Sendable {
     /// The remote listener's loopback port (nil: remote access off).
     let remotePort: UInt16?
     var remoteURL: URL { URL(string: "ws://127.0.0.1:\(remotePort ?? 0)")! }
+    /// The protocol the daemon speaks and reports instead of the real one (`PERCOLATOR_PROTOCOL_VERSION_OVERRIDE`, DEBUG
+    /// daemons only), to stand in for an older or newer daemon than the app.
+    let protocolVersion: Int?
     private let binary: URL
     private let shell: URL
     private let log: URL
@@ -54,10 +57,11 @@ final class TestDaemon: @unchecked Sendable {
     ///
     /// `remoteOffPort` leaves remote access off but names the port (`config.json` has `remote.port` and no bind), so
     /// the app's Settings > Devices toggle can turn it on, on This Mac only, at a port the harness knows is free.
-    init(remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil) throws {
+    init(remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil, protocolVersion: Int? = nil) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
         self.remotePort = remotePort
+        self.protocolVersion = protocolVersion
         binary = URL(fileURLWithPath: path)
         home = URL(fileURLWithPath: "/tmp/pct-\(UUID().uuidString.prefix(6).lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -116,6 +120,7 @@ final class TestDaemon: @unchecked Sendable {
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
         ]
+        if let protocolVersion { process.environment?["PERCOLATOR_PROTOCOL_VERSION_OVERRIDE"] = String(protocolVersion) }
         let output = try FileHandle(forWritingTo: log)
         logHandle = output
         try output.seekToEnd()
@@ -132,12 +137,21 @@ final class TestDaemon: @unchecked Sendable {
                 let (client, _) = try await DaemonClient.connect(socketPath: socket, clientKind: .test)
                 await client.close()
                 return
+            } catch let error as ProtocolError where protocolVersion != nil && error.code == .versionMismatch {
+                // The overridden daemon refuses a hello at the app's protocol, which is how it answers: it is up.
+                return
             } catch {
                 lastError = String(describing: error)
             }
             try await Task.sleep(for: .milliseconds(100))
         }
         throw HarnessError.daemonDidNotStart(lastError: lastError, log: logText())
+    }
+
+    /// Whether the app asked to replace the daemon: under `-UITesting` its replacer only writes this marker
+    /// (`UITestDaemonReplacer`) instead of restarting anything.
+    var replaceRequested: Bool {
+        FileManager.default.fileExists(atPath: home.appending(path: "ui-test-replace-requested").path)
     }
 
     /// SIGKILL: a crash, so nothing is cleaned up (the socket file stays behind).

@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 @Suite struct RequestHandlerTests {
     func handler(_ f: ManagerFixture) -> RequestHandler {
-        RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
+        RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
     }
 
     @Test func helloReturnsWelcomeWithSnapshot() async throws {
@@ -24,9 +24,51 @@ import PercolatorProtocol
     @Test func helloWithWrongVersionFails() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let response = await handler(f).handle(.hello(Hello(protocolVersion: 999, clientKind: .test)))
+        // `transport` as DaemonServer stamps it for the local socket.
+        let response = await handler(f).handle(.hello(Hello(protocolVersion: 999, clientKind: .test, transport: "local")))
         guard case let .failure(error) = response else { Issue.record("expected failure"); return }
         #expect(error.code == .versionMismatch)
+        // The local socket says what runs: nothing here.
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, runningTerminals: 0, busyAgents: 0))
+    }
+
+    @Test func aRemoteHelloWithTheWrongVersionGetsVersionsOnly() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        // `transport` as DaemonServer stamps it for a remote connection.
+        let response = await handler(f).handle(.hello(Hello(protocolVersion: 999, clientKind: .ios, transport: "remote")))
+        guard case let .failure(error) = response else { Issue.record("expected failure"); return }
+        #expect(error.code == .versionMismatch)
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current))
+        // A local one is counted.
+        let local = await handler(f).handle(.hello(Hello(protocolVersion: 999, clientKind: .test, transport: "local")))
+        guard case let .failure(localError) = local else { Issue.record("expected failure"); return }
+        #expect(localError.mismatch?.runningTerminals == 0)
+        // Fails closed: a hello nobody stamped (or stamped with anything but "local") is not counted.
+        for transport in [nil, "", "Local", "unknown"] as [String?] {
+            let unstamped = await handler(f).handle(.hello(Hello(protocolVersion: 999, clientKind: .test, transport: transport)))
+            guard case let .failure(unstampedError) = unstamped else { Issue.record("expected failure"); return }
+            #expect(unstampedError.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current), "transport \(String(describing: transport))")
+        }
+    }
+
+    @Test func aDaemonOnAnotherProtocolWelcomesItsOwnVersion() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let next = ProtocolVersion.current + 1
+        let gate = VersionGate(daemonVersion: "next", protocolVersion: next)
+        let h = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: gate)
+        guard case let .failure(error) = await h.handle(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
+            Issue.record("expected versionMismatch")
+            return
+        }
+        #expect(error.mismatch?.protocolVersion == next)
+        guard case let .welcome(welcome) = await h.handle(.hello(Hello(protocolVersion: next, clientKind: .test))) else {
+            Issue.record("expected welcome")
+            return
+        }
+        #expect(welcome.protocolVersion == next)
+        #expect(welcome.daemonVersion == "next")
     }
 
     @Test func domainErrorsBecomeFailures() async throws {

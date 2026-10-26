@@ -1,0 +1,196 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import Testing
+@testable import Percolator_Dev
+
+@Suite struct ConnectionBannerModelTests {
+    static let app = AppVersion(short: "1.2", build: "34")
+    static let older = VersionMismatch(daemonVersion: "1.1", protocolVersion: 25, runningTerminals: 0, busyAgents: 0)
+    static let olderClause =
+        "This app is Percolator 1.2 (34) (protocol 26); the daemon is 1.1 (protocol 25). Replace it to continue."
+    static let nothingRunning = "Nothing is running in the daemon."
+    static let unknownCounts = "This daemon can't report what's running. Any terminals and agents stop: terminals "
+        + "restart with a new shell and agents lose the turn in progress."
+
+    private func model(
+        connection: DaemonStore.Connection = .versionMismatch, details: VersionMismatch? = older, message: String = "differs",
+        mismatch: Bool = true, awaitingReplace: Bool = false, mismatchPersists: Bool = false, isReplacing: Bool = false,
+        launchState: DaemonLauncher.State? = .enabled, canReplace: Bool = true
+    ) -> ConnectionBannerModel {
+        ConnectionBannerModel(
+            connection: connection, mismatch: mismatch ? MismatchInfo(message: message, details: details) : nil,
+            awaitingReplace: awaitingReplace, mismatchPersists: mismatchPersists, isReplacing: isReplacing,
+            launchState: launchState,
+            canReplace: canReplace, app: Self.app, appProtocol: 26
+        )
+    }
+
+    // MARK: Messages and actions
+
+    @Test func connectedSaysNothing() {
+        let banner = model(connection: .connected(daemonVersion: "1.1"), awaitingReplace: true, mismatchPersists: true)
+        #expect(banner.message == nil)
+        #expect(banner.action == nil)
+        #expect(banner.confirmationMessage == nil)
+        #expect(!banner.showsSpinner)
+    }
+
+    @Test func connectingSaysNothing() {
+        let banner = model(connection: .connecting, mismatch: false)
+        #expect(banner.message == nil)
+        #expect(banner.action == nil)
+    }
+
+    @Test func anAutomaticReplaceInFlightSpinsWithoutAnAction() {
+        let banner = model()
+        #expect(banner.message == "Restarting the daemon: it is a different version.")
+        #expect(banner.showsSpinner)
+        #expect(banner.action == nil)
+        #expect(banner.confirmationMessage == nil)
+    }
+
+    @Test func awaitingReplaceNamesBothVersionsAndOffersReplace() {
+        let banner = model(awaitingReplace: true)
+        #expect(banner.message == Self.olderClause)
+        #expect(!banner.showsSpinner)
+        #expect(banner.action == .replace)
+        #expect(banner.confirmationMessage == Self.nothingRunning)
+    }
+
+    @Test func aPersistingMismatchSaysAnotherCopyOwnsTheDaemon() {
+        let banner = model(mismatchPersists: true)
+        #expect(banner.message == "Another copy of Percolator owns the daemon. " + Self.olderClause)
+        #expect(!banner.showsSpinner)
+        #expect(banner.action == .replace)
+    }
+
+    @Test func anEqualProtocolUsesTheOlderClause() {
+        let equal = VersionMismatch(daemonVersion: "1.2", protocolVersion: 26, runningTerminals: 0, busyAgents: 0)
+        let banner = model(details: equal, awaitingReplace: true)
+        #expect(banner.message
+            == "This app is Percolator 1.2 (34) (protocol 26); the daemon is 1.2 (protocol 26). Replace it to continue.")
+    }
+
+    @Test func aNewerDaemonSuggestsUpdatingThisApp() {
+        let newer = VersionMismatch(daemonVersion: "2.0", protocolVersion: 27, runningTerminals: 0, busyAgents: 0)
+        let banner = model(details: newer, awaitingReplace: true)
+        #expect(banner.message == "The daemon (Percolator 2.0, protocol 27) is newer than this app (1.2 (34), protocol 26). "
+            + "Update this app, or replace the daemon with this copy.")
+        #expect(banner.action == .replace)
+    }
+
+    @Test func aDaemonWithoutDetailsIsDescribedByItsMessage() {
+        let banner = model(details: nil, message: "protocol 25 != 26", awaitingReplace: true)
+        #expect(banner.message == "This app is Percolator 1.2 (34) (protocol 26); the daemon differs (protocol 25 != 26).")
+        #expect(banner.confirmationMessage == Self.unknownCounts)
+    }
+
+    @Test func withoutAReplacerThereIsNoActionAndNoConfirmation() {
+        for banner in [model(awaitingReplace: true, canReplace: false), model(mismatchPersists: true, canReplace: false)] {
+            #expect(banner.message != nil)
+            #expect(banner.action == nil)
+            #expect(banner.confirmationMessage == nil)
+            #expect(!banner.showsSpinner)
+        }
+    }
+
+    @Test func withoutTheDaemonsAnswerTheClauseIsNeutral() {
+        let neutral = "This app is Percolator 1.2 (34) (protocol 26); the daemon runs another version."
+        let awaiting = model(mismatch: false, awaitingReplace: true)
+        #expect(awaiting.message == neutral)
+        #expect(!awaiting.showsSpinner)
+        #expect(awaiting.action == .replace)
+        #expect(awaiting.confirmationMessage == Self.unknownCounts)
+        #expect(model(mismatch: false, mismatchPersists: true).message
+            == "Another copy of Percolator owns the daemon. " + neutral)
+    }
+
+    @Test func aReplaceUnderWaySpinsAndOffersNothing() {
+        for banner in [model(awaitingReplace: true, isReplacing: true), model(mismatchPersists: true, isReplacing: true)] {
+            #expect(banner.message == "Replacing the daemon…")
+            #expect(banner.showsSpinner)
+            #expect(banner.action == nil)
+            #expect(banner.confirmationMessage == nil)
+        }
+    }
+
+    /// A Replace that failed lands in the launch state: it must show, not the stale "Replace it to continue."
+    @Test(arguments: [(true, false), (false, true)])
+    func aRegistrationProblemWinsOverAMismatch(awaitingReplace: Bool, mismatchPersists: Bool) {
+        let approval = model(
+            awaitingReplace: awaitingReplace, mismatchPersists: mismatchPersists, launchState: .requiresApproval
+        )
+        #expect(approval.message == "Allow Percolator's background service in System Settings → Login Items.")
+        #expect(!approval.showsSpinner)
+        #expect(approval.action == .openSettings)
+        #expect(approval.confirmationMessage == nil)
+        let failed = model(
+            awaitingReplace: awaitingReplace, mismatchPersists: mismatchPersists, isReplacing: true,
+            launchState: .failed("boom")
+        )
+        #expect(failed.message == "Couldn't start the background service: boom")
+        #expect(!failed.showsSpinner)
+        #expect(failed.action == nil)
+        #expect(failed.confirmationMessage == nil)
+    }
+
+    // MARK: Launch state and connection (unchanged from before)
+
+    @Test func approvalNeededWarnsAndOpensSettings() {
+        let banner = model(connection: .reconnecting(attempt: 1), mismatch: false, launchState: .requiresApproval)
+        #expect(banner.message == "Allow Percolator's background service in System Settings → Login Items.")
+        #expect(!banner.showsSpinner)
+        #expect(banner.action == .openSettings)
+    }
+
+    @Test func aFailedRegistrationWarnsWithoutAnAction() {
+        let banner = model(connection: .reconnecting(attempt: 1), mismatch: false, launchState: .failed("boom"))
+        #expect(banner.message == "Couldn't start the background service: boom")
+        #expect(!banner.showsSpinner)
+        #expect(banner.action == nil)
+    }
+
+    @Test func reconnectingSpins() {
+        for state in [DaemonLauncher.State.enabled, nil] {
+            let banner = model(connection: .reconnecting(attempt: 2), mismatch: false, launchState: state)
+            #expect(banner.message == "Reconnecting to the daemon…")
+            #expect(banner.showsSpinner)
+            #expect(banner.action == nil)
+        }
+    }
+
+    // MARK: Confirmation text
+
+    static let stops = " Replacing the daemon stops them: terminals restart with a new shell and agents lose the turn in progress."
+
+    @Test(arguments: [
+        (0, 0, nothingRunning),
+        (1, 0, "1 terminal is running." + stops),
+        (2, 0, "2 terminals are running." + stops),
+        (0, 1, "1 agent is running." + stops),
+        (0, 2, "2 agents are running." + stops),
+        (1, 1, "1 terminal and 1 agent are running." + stops),
+        (2, 3, "2 terminals and 3 agents are running." + stops),
+    ] as [(Int, Int, String)])
+    func theConfirmationCountsWhatIsRunning(terminals: Int, agents: Int, expected: String) {
+        let details = VersionMismatch(daemonVersion: "1.1", protocolVersion: 25, runningTerminals: terminals, busyAgents: agents)
+        #expect(model(details: details, awaitingReplace: true).confirmationMessage == expected)
+    }
+
+    @Test(arguments: [(nil, 0), (0, nil), (nil, nil)] as [(Int?, Int?)])
+    func anUnknownCountMeansTheDaemonCantReport(terminals: Int?, agents: Int?) {
+        let details = VersionMismatch(daemonVersion: "1.1", protocolVersion: 25, runningTerminals: terminals, busyAgents: agents)
+        #expect(model(details: details, awaitingReplace: true).confirmationMessage == Self.unknownCounts)
+    }
+
+    // MARK: AppVersion
+
+    @Test func theAppVersionReadsTheBundleKeys() {
+        let version = AppVersion(info: ["CFBundleShortVersionString": "3.1", "CFBundleVersion": "77"])
+        #expect(version == AppVersion(short: "3.1", build: "77"))
+        #expect(version.display == "3.1 (77)")
+        #expect(AppVersion(info: nil).display == "? (?)")
+        #expect(AppVersion(info: ["CFBundleVersion": 5]).display == "? (?)")
+    }
+}

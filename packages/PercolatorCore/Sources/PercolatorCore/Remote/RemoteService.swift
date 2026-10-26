@@ -16,7 +16,11 @@ public enum ConnectionKind: Sendable, Equatable {
 
     var isRemote: Bool { if case .remote = self { true } else { false } }
     /// What `Hello.transport` is stamped with before the handler sees it.
-    var transportName: String { isRemote ? "remote" : "local" }
+    var transportName: String { isRemote ? Self.remoteTransportName : Self.localTransportName }
+    /// `Hello.transport` of a local-socket connection, as the handler sees it.
+    static let localTransportName = "local"
+    /// `Hello.transport` of a remote connection, as the handler sees it.
+    static let remoteTransportName = "remote"
 }
 
 /// Remote access: the paired devices, the single pending pairing, the connection limits and the host key. Answers the

@@ -44,7 +44,7 @@ extension DaemonServer {
     /// pending, which the pairing timeout bounds), then `approvedHelloGrace` after approval for the second.
     static func serveRemote(
         _ base: any FrameTransport, hostKey: Curve25519.KeyAgreement.PrivateKey, ticket: ConnectionLimiter.Ticket,
-        remote: RemoteService, served: Served, admitted: @Sendable (String) async -> Bool
+        remote: RemoteService, gate: VersionGate, served: Served, admitted: @Sendable (String) async -> Bool
     ) async {
         // An invited handshake (#176) asks the open invitation for its PSK, read when it arrives (remote access may have
         // no coordinator yet, or a new one): no coordinator refuses it as invalid.
@@ -71,7 +71,7 @@ extension DaemonServer {
         var device = await remote.devices.device(forKey: key)
         if device == nil {
             guard let (paired, hello) = await pendingPairing(
-                secure, frames: &frames, key: key, hash: hash, invitationID: secure.invitationID, remote: remote, deadline: deadline
+                secure, frames: &frames, key: key, hash: hash, invitationID: secure.invitationID, remote: remote, gate: gate, deadline: deadline
             ) else {
                 secure.cancel()
                 return
@@ -119,7 +119,7 @@ extension DaemonServer {
     /// Returns the device and the hello frame once a hello finds the key paired (approved: the client says hello
     /// again), or nil to close: denied, expired, busy, or the connection ended (which drops the pending request).
     /// `deadline` is lifted once the pairing is pending and armed with `approvedHelloGrace` once it is approved.
-    /// Checks, per hello: version, then a key paired meanwhile, then this connection's pending pairing (a later hello's
+    /// Checks, per hello: version (`gate`, without live counts), then a key paired meanwhile, then this connection's pending pairing (a later hello's
     /// invitation is ignored). Otherwise a hello carrying an invitation redeems it (`InvitationCoordinator`, bound to this
     /// connection's handshake hash and to the invitation its invited handshake authenticated, `invitationID`) without the
     /// pending slot: paired, it is returned like an approved device's hello (a
@@ -128,7 +128,7 @@ extension DaemonServer {
     /// `remote.invitationOnly`, and asks for a pairing otherwise. The hello deadline bounds all of it until pending.
     static func pendingPairing(
         _ connection: any FrameTransport, frames: inout AsyncThrowingStream<Frame, any Error>.AsyncIterator, key: Data,
-        hash: Data, invitationID: Data?, remote: RemoteService, deadline: ConnectionDeadline
+        hash: Data, invitationID: Data?, remote: RemoteService, gate: VersionGate, deadline: ConnectionDeadline
     ) async -> (Device, Frame)? {
         var pending: PairingInfo?
         var outcomeTask: Task<Void, Never>?
@@ -151,9 +151,9 @@ extension DaemonServer {
                     try await send(.failure(ProtocolError(code: .notPaired, message: "This device isn't paired with this Mac.")), id: id, on: connection)
                     continue
                 }
-                guard hello.protocolVersion == ProtocolVersion.current else {
-                    let message = "Daemon speaks protocol \(ProtocolVersion.current), client sent \(hello.protocolVersion)"
-                    try await send(.failure(ProtocolError(code: .versionMismatch, message: message)), id: id, on: connection)
+                // Versions only (`live: nil`): an unpaired device never learns what runs here.
+                if let refusal = gate.refusal(for: hello, live: nil) {
+                    try await send(.failure(refusal), id: id, on: connection)
                     continue
                 }
                 if let device = await remote.devices.device(forKey: key) {

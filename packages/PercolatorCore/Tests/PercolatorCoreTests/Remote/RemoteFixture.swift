@@ -56,7 +56,8 @@ struct RemoteFixture {
 
     /// The hello deadlines run on `clock` (15 s each by default). `beforeAdmission` runs before a remote connection's
     /// device is recorded on it. `bind`/`port` are the configuration the service starts with; `makeHostKey` defaults to
-    /// `HostKeyStore` under the temp directory.
+    /// `HostKeyStore` under the temp directory. `serverHandler` replaces `handler` as what the server routes to (a real
+    /// `RequestHandler`, say); `handler` then records nothing.
     init(
         limiter: ConnectionLimiter = ConnectionLimiter(), handshakeTimeout: Duration = .seconds(10), enabled: Bool = true,
         conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
@@ -66,7 +67,9 @@ struct RemoteFixture {
         listening: [String]? = ["127.0.0.1:7777"], interfaceAddresses: @escaping @Sendable () -> [String] = { [] },
         startupFailure: String? = nil, withHostKey: Bool = true, bind: [String] = ["127.0.0.1"], port: UInt16 = 7777,
         makeHostKey: (@Sendable () throws -> Curve25519.KeyAgreement.PrivateKey)? = nil,
-        listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { [] }
+        listInterfaces: @escaping @Sendable () -> [RemoteInterface] = { [] },
+        gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
+        serverHandler: (any RequestHandling)? = nil
     ) async throws {
         temp = try TempDir()
         let key = Curve25519.KeyAgreement.PrivateKey()
@@ -97,8 +100,8 @@ struct RemoteFixture {
             seam = { deviceID in await beforeAdmission(remote, deviceID) }
         }
         server = DaemonServer(
-            socketPath: temp.url.appending(path: "d.sock"), handler: handler, hub: hub, conversations: conversations, terminals: terminals,
-            diffs: diffs, remote: remote, sessions: sessions, beforeAdmission: seam
+            socketPath: temp.url.appending(path: "d.sock"), handler: serverHandler ?? handler, hub: hub, conversations: conversations, terminals: terminals,
+            diffs: diffs, remote: remote, sessions: sessions, gate: gate, beforeAdmission: seam
         )
     }
 

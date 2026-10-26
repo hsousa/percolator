@@ -42,6 +42,8 @@ public final class DaemonServer: @unchecked Sendable {
     private let diffs: (any DiffSubscribing)?
     private let remote: RemoteService?
     private let sessions: (any SessionResolving)?
+    /// Checks a remote hello's version before pairing (the handler checks every other hello).
+    private let gate: VersionGate
     private let streamStopTimeout: Duration
     /// Test seam: runs before a remote connection's device is recorded on it (see `serveRemote`).
     private let beforeAdmission: (@Sendable (String) async -> Void)?
@@ -61,6 +63,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
          diffs: (any DiffSubscribing)? = nil, remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil,
+         gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
         self.socketPath = socketPath
         self.handler = handler
@@ -70,6 +73,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.diffs = diffs
         self.remote = remote
         self.sessions = sessions
+        self.gate = gate
         self.streamStopTimeout = streamStopTimeout
         self.beforeAdmission = beforeAdmission
         remote?.onDisconnect { [weak self] deviceID in self?.disconnect(deviceID: deviceID) }
@@ -156,10 +160,10 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, terminals, diffs, remote, sessions, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, remote, sessions, gate, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, sessions: sessions,
-                    connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote,
+                    connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
@@ -418,7 +422,7 @@ public final class DaemonServer: @unchecked Sendable {
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, sessions: (any SessionResolving)? = nil,
         connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
-        admitted: @escaping @Sendable (String) async -> Bool = { _ in true }
+        gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true }
     ) async {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, sessions: sessions,
@@ -439,7 +443,7 @@ public final class DaemonServer: @unchecked Sendable {
                 transport.cancel()
                 return
             }
-            await serveRemote(transport, hostKey: hostKey, ticket: ticket, remote: remote, served: served, admitted: admitted)
+            await serveRemote(transport, hostKey: hostKey, ticket: ticket, remote: remote, gate: gate, served: served, admitted: admitted)
             await remote.limiter.release(ticket)
         }
     }

@@ -70,7 +70,7 @@ private let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: 
     func terminalDataFramesCrossWebSocket() async throws {
         let f = try await ManagerFixture.make()
         let session = try await f.rootSession()
-        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
         let rig = try await WebSocketRig.start(handler: handler, hub: f.hub, terminals: f.terminals)
         let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
 
@@ -142,7 +142,7 @@ private let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: 
     @Test(.timeLimit(.minutes(1)))
     func versionMismatchOverWebSocketReturnsVersionMismatch() async throws {
         let f = try await ManagerFixture.make()
-        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
         let rig = try await WebSocketRig.start(handler: handler, hub: f.hub)
         let transport = try await rig.dial()
         var frames = transport.frames.makeAsyncIterator()

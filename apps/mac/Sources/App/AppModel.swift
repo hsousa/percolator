@@ -58,6 +58,11 @@ final class AppModel {
     @ObservationIgnored var bringForward: (@MainActor () -> Void)?
     /// nil under `-SkipDaemonRegistration`.
     let launcher: DaemonLauncher?
+    /// What replaces This Mac's daemon: the launcher, or under UI tests with no launcher a stand-in that only records
+    /// the request; nil otherwise (nothing to offer).
+    let replacer: (any DaemonReplacing)?
+    /// A Replace the person confirmed is running (the banner spins and offers nothing meanwhile).
+    private(set) var isReplacing = false
     /// Each window's state copy, restored from after a force-kill (`WindowStateStore`).
     let windows: WindowStateStore
     /// The app is quitting: a window disappearing then was not closed by the person, so its state copy stays.
@@ -65,22 +70,25 @@ final class AppModel {
     @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
     var launchState: DaemonLauncher.State? { launcher?.state }
 
-    /// `service`, `connector` and `hosts` default to the real LaunchAgent, the daemon's socket and the hosts in
-    /// `hosts.json`; tests pass fakes. A given `hosts` makes `connector` unused.
+    /// `service`, `connector`, `hosts` and `replacer` default to the real LaunchAgent, the daemon's socket, the hosts in
+    /// `hosts.json` and `makeReplacer`'s pick; tests pass fakes. A given `hosts` makes `connector` unused.
     init(
         options: LaunchOptions = LaunchOptions(),
         service: (any ServiceRegistration)? = nil,
         connector: (any DaemonConnecting)? = nil,
-        hosts: HostsStore? = nil
+        hosts: HostsStore? = nil,
+        replacer: (any DaemonReplacing)? = nil
     ) {
         self.options = options
         let launcher = options.registersDaemon ? (service.map { DaemonLauncher(service: $0) } ?? DaemonLauncher()) : nil
         self.launcher = launcher
+        let replacer = replacer ?? Self.makeReplacer(launcher: launcher, options: options)
+        self.replacer = replacer
         windows = WindowStateStore(file: Self.windowsFile(options: options))
         self.hosts = hosts ?? Self.makeHosts(
             options: options,
             local: connector ?? SocketConnector(socket: PercolatorHome.socket()),
-            onLocalVersionMismatch: { await launcher?.restart() }
+            onLocalVersionMismatch: Self.versionMismatchHook(replacer: replacer)
         )
         let viewing = self.viewing
         local = HostScope(connection: self.hosts.local, viewing: { viewing.sessions(on: .local) })
@@ -118,10 +126,31 @@ final class AppModel {
 
     // MARK: Hosts
 
+    /// The launcher; under UI tests with no launcher a stand-in that records the request in `home`; else nil.
+    static func makeReplacer(
+        launcher: DaemonLauncher?, options: LaunchOptions, home: @autoclosure () -> URL = PercolatorHome.root()
+    ) -> (any DaemonReplacing)? {
+        if let launcher { return launcher }
+        return options.isUITesting ? UITestDaemonReplacer(home: home()) : nil
+    }
+
+    /// This Mac's store asks this once per mismatch streak: it replaces the daemon only when the policy allows (idle and
+    /// older) and a replacer exists, and answers whether it did; otherwise the banner asks the person. Never waits for
+    /// the person (`DaemonStore.stop()` waits for it).
+    nonisolated static func versionMismatchHook(
+        replacer: (any DaemonReplacing)?
+    ) -> @Sendable (MismatchInfo) async -> Bool {
+        { info in
+            guard let replacer, DaemonReplacePolicy.mayReplaceAutomatically(info.details) else { return false }
+            await replacer.restart()
+            return true
+        }
+    }
+
     /// The real hosts: This Mac over `local`, the remotes in `hosts.json` with this install's identity.
     private static func makeHosts(
         options: LaunchOptions, local: any DaemonConnecting,
-        onLocalVersionMismatch: @escaping @Sendable () async -> Void
+        onLocalVersionMismatch: @escaping @Sendable (MismatchInfo) async -> Bool
     ) -> HostsStore {
         let secrets = makeSecretStore(options: options)
         return HostsStore(
@@ -347,9 +376,17 @@ final class AppModel {
         Task { for scope in scopes { await scope.notifications.viewingChanged(scope.store.sessionsByID) } }
     }
 
-    /// The person chose to replace a daemon another copy of the app owns (the banner's "Replace" button).
+    /// The person confirmed the banner's Replace. Checked again here: the alert may have stayed up while the daemon was
+    /// replaced elsewhere, and a matching daemon (or a replace already running) must not be restarted.
+    /// Then the store reconnects at once (a new streak, no backoff wait), so the banner doesn't offer Replace again for
+    /// a daemon that was just replaced.
     func replaceDaemon() async {
-        await launcher?.restart()
+        let store = local.store
+        guard let replacer, !isReplacing, store.awaitingReplace || store.mismatchPersists else { return }
+        isReplacing = true
+        defer { isReplacing = false }
+        await replacer.restart()
+        await store.restart()
     }
 
     /// The menu bar's "Restart Daemon": restarts the running daemon in place; the connection reconnects by itself.

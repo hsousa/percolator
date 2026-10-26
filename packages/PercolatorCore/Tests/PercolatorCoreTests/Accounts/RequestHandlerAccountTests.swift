@@ -7,7 +7,7 @@ import Testing
     private func handler(_ f: ManagerFixture) -> RequestHandler {
         RequestHandler(
             manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, accounts: f.accountService(),
-            hostID: ManagerFixture.host, daemonVersion: "test"
+            hostID: ManagerFixture.host, gate: .test
         )
     }
 
@@ -82,7 +82,7 @@ import Testing
         let logins = f.loginService()
         let h = RequestHandler(
             manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, accounts: f.accountService(logins: logins),
-            hostID: ManagerFixture.host, daemonVersion: "test"
+            hostID: ManagerFixture.host, gate: .test
         )
         guard case let .account(work) = await h.handle(.accountCreate(AccountCreateParams(label: "Work"))) else {
             Issue.record("expected an account"); return
@@ -102,7 +102,7 @@ import Testing
     @Test func accountRequestsFailWithoutAnAccountService() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let h = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
+        let h = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
         guard case let .failure(error) = await h.handle(.accountList) else { Issue.record("expected a failure"); return }
         #expect(error.code == .invalidRequest)
     }

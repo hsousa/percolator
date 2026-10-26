@@ -225,7 +225,7 @@ private struct Rig {
     static func make(pendingLimit: Int = TerminalOutputHub.defaultPendingLimit, streamStopTimeout: Duration = DaemonServer.streamStopTimeout) async throws -> Rig {
         let f = try await ManagerFixture.make(subscriberPendingLimit: pendingLimit)
         let session = try await f.rootSession()
-        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
         let socket = f.temp.url.appending(path: "d.sock")
         let server = DaemonServer(socketPath: socket, handler: handler, hub: f.hub, terminals: f.terminals, streamStopTimeout: streamStopTimeout)
         try await server.start()

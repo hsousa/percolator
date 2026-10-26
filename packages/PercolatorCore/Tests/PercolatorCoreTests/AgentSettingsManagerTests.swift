@@ -49,7 +49,7 @@ actor RecordingHostCache: HostCaching {
     static let claudeID = "00000000-0000-4000-8000-0000000000cc"
 
     func handler(_ f: ManagerFixture) -> RequestHandler {
-        RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, daemonVersion: "test")
+        RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
     }
 
     /// The control requests written to the fake (startup `initialize`/`get_settings` excluded), by subtype and payload.

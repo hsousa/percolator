@@ -182,13 +182,64 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
 
     public var code: Code
     public var message: String
+    /// Added in 26; only with `code == .versionMismatch`.
+    public var mismatch: VersionMismatch?
 
-    public init(code: Code, message: String) {
+    public init(code: Code, message: String, mismatch: VersionMismatch? = nil) {
         self.code = code
         self.message = message
+        self.mismatch = mismatch
+    }
+
+    private enum CodingKeys: String, CodingKey { case code, message, mismatch }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = try container.decode(Code.self, forKey: .code)
+        message = try container.decode(String.self, forKey: .message)
+        // Tolerant: a malformed or unknown-shaped field never fails the envelope.
+        mismatch = (try? container.decodeIfPresent(VersionMismatch.self, forKey: .mismatch)) ?? nil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(code, forKey: .code)
+        try container.encode(message, forKey: .message)
+        try container.encodeIfPresent(mismatch, forKey: .mismatch)
     }
 
     public var description: String { "\(code.rawValue): \(message)" }
+}
+
+/// What a daemon says about itself when it refuses a client over `ProtocolVersion`.
+public struct VersionMismatch: Codable, Hashable, Sendable {
+    public var daemonVersion: String
+    public var protocolVersion: Int
+    /// Local socket only; nil from a remote listener or an older daemon.
+    public var runningTerminals: Int?
+    public var busyAgents: Int?
+
+    public init(daemonVersion: String, protocolVersion: Int, runningTerminals: Int? = nil, busyAgents: Int? = nil) {
+        self.daemonVersion = daemonVersion
+        self.protocolVersion = protocolVersion
+        self.runningTerminals = runningTerminals
+        self.busyAgents = busyAgents
+    }
+
+    private enum CodingKeys: String, CodingKey { case daemonVersion, protocolVersion, runningTerminals, busyAgents }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        daemonVersion = try c.decode(String.self, forKey: .daemonVersion)
+        protocolVersion = try c.decode(Int.self, forKey: .protocolVersion)
+        runningTerminals = Self.count(c, .runningTerminals)
+        busyAgents = Self.count(c, .busyAgents)
+    }
+
+    /// A negative or wrong-typed count is unknown, not an error.
+    private static func count(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int? {
+        ((try? c.decodeIfPresent(Int.self, forKey: key)) ?? nil).flatMap { $0 >= 0 ? $0 : nil }
+    }
 }
 
 public struct AgentPromptParams: Codable, Hashable, Sendable {

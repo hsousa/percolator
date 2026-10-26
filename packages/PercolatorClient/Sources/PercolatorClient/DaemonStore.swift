@@ -13,7 +13,7 @@ public final class DaemonStore {
         case connected(daemonVersion: String)
         /// Lost the daemon; `attempt` counts failures since the last good connection. The last state stays visible.
         case reconnecting(attempt: Int)
-        /// The daemon speaks another protocol version; `onVersionMismatch` was asked to replace it (once per streak).
+        /// The daemon speaks another protocol version; `onVersionMismatch` was asked whether to replace it (once per streak).
         case versionMismatch
         /// A failure the person must resolve first (`PermanentConnectError`, e.g. a changed host key): the store stopped
         /// trying; `start()` or `restart()` tries again. `reason` describes `blockingError`.
@@ -67,11 +67,17 @@ public final class DaemonStore {
     /// restarted and any remembered seq is meaningless. `nil` before the first Welcome or from a daemon without one.
     public private(set) var epoch: String?
     public private(set) var link: (any DaemonLink)?
-    /// The replace hook already ran for this mismatch streak and the daemon still speaks another version, so it is
-    /// not retried on its own: another copy of the app probably owns the daemon. Cleared on the next connection.
+    /// The replace hook replaced the daemon for this mismatch streak and the daemon still speaks another version, so it
+    /// is not retried on its own: another copy of the app probably owns the daemon. Cleared on the next connection and
+    /// by `stop()`. Never set while `awaitingReplace`.
     public private(set) var mismatchPersists = false
-    /// What the daemon said about the mismatch, while `connection == .versionMismatch`.
-    public private(set) var mismatchDetail: String?
+    /// What the daemon said about the mismatch (its text, and from protocol 26 its version and live work). Set on every
+    /// mismatch of a streak, so it reflects the latest counts; cleared by the next connection or `stop()`.
+    public private(set) var mismatch: MismatchInfo?
+    /// The replace hook declined for this mismatch streak (the daemon has live work, or can't say): the person decides.
+    /// Stays set while the mismatch recurs (the store keeps retrying, so a daemon replaced elsewhere is picked up);
+    /// cleared on the next connection and by `stop()`. Never set without a hook.
+    public private(set) var awaitingReplace = false
     /// Why the store stopped trying, while `connection` is `.blocked`.
     public private(set) var blockingError: (any PermanentConnectError)?
 
@@ -84,7 +90,8 @@ public final class DaemonStore {
     /// How long a link must stay up before its end resets the reconnect backoff.
     @ObservationIgnored private let stableAfter: Duration
     @ObservationIgnored private let now: @Sendable () -> ContinuousClock.Instant
-    @ObservationIgnored private let onVersionMismatch: (@Sendable () async -> Void)?
+    /// Asked once per mismatch streak; answers whether it replaced the daemon.
+    @ObservationIgnored private let onVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)?
     /// How long the connect-time `refreshRemote()` may take before it is abandoned (event consumption goes on).
     @ObservationIgnored private let remoteRefreshTimeout: Duration
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -102,7 +109,7 @@ public final class DaemonStore {
         connector: any DaemonConnecting,
         backoff: Backoff = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        onVersionMismatch: (@Sendable () async -> Void)? = nil,
+        onVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil,
         remoteRefreshTimeout: Duration = .seconds(5),
         stableAfter: Duration = .seconds(10),
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
@@ -206,7 +213,8 @@ public final class DaemonStore {
         guard lifecycle == mine else { return }
         connection = .connecting
         mismatchPersists = false
-        mismatchDetail = nil
+        mismatch = nil
+        awaitingReplace = false
         mismatchHookRan = false
         blockingError = nil
         let current = link
@@ -264,13 +272,20 @@ public final class DaemonStore {
                 guard !Task.isCancelled else { return }
                 attempt += 1
                 connection = .versionMismatch
-                mismatchDetail = error.message
-                // Replacing the daemon kills its terminals and agents: once per streak, never on a loop.
-                if mismatchHookRan {
-                    mismatchPersists = true
-                } else {
-                    mismatchHookRan = true
-                    await onVersionMismatch?()
+                let info = MismatchInfo(message: error.message, details: error.mismatch)
+                mismatch = info
+                // Replacing the daemon kills its terminals and agents: asked once per streak, never on a loop. Without a
+                // hook (a remote host) there is nothing to ask and neither flag is set.
+                if let onVersionMismatch {
+                    if mismatchHookRan {
+                        // A declined streak still waits for the person; only a replace that didn't take persists.
+                        if !awaitingReplace { mismatchPersists = true }
+                    } else {
+                        mismatchHookRan = true
+                        let replaced = await onVersionMismatch(info)
+                        guard !Task.isCancelled else { return }
+                        awaitingReplace = !replaced
+                    }
                 }
             } catch let error as any PermanentConnectError {
                 guard !Task.isCancelled else { return }
@@ -376,7 +391,8 @@ public final class DaemonStore {
         connection = .connected(daemonVersion: welcome.daemonVersion)
         mismatchHookRan = false
         mismatchPersists = false
-        mismatchDetail = nil
+        mismatch = nil
+        awaitingReplace = false
     }
 
     private func apply(_ sequenced: SequencedEvent) {

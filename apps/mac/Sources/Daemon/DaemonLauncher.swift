@@ -13,8 +13,9 @@ protocol ServiceRegistration {
 extension SMAppService: @MainActor ServiceRegistration {}
 
 /// Registers this build's embedded `percolatord` as a LaunchAgent (Debug and Release have distinct labels and plists).
+/// The conformance lives here: `DaemonReplacing` is `Sendable`, which only the class's own file may declare.
 @MainActor @Observable
-final class DaemonLauncher {
+final class DaemonLauncher: DaemonReplacing {
     enum State: Equatable {
         case enabled
         /// The person has to allow Percolator's background service in System Settings → Login Items.
@@ -117,6 +118,8 @@ final class DaemonLauncher {
     }
 
     private static let missingPlist = "The agent's plist is missing from the app bundle"
+
+    func restart() async { await restart(uid: getuid()) }
 
     private func currentStatus() -> State {
         switch service.status {

@@ -233,6 +233,29 @@ final class InvitationUITests: PercolatorUITestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 10))
     }
 
+    /// An opened link waits for another sheet (New Session): Add Host doesn't replace it, and shows once it closes (#181).
+    func testOpenedLinkWaitsForAnotherSheet() async throws {
+        let invitation = try await remote.createInvitation()
+        launchShowingThisMac()
+        element("new-session-demo").click()
+        XCTAssertTrue(element("new-session-name").waitForExistence(timeout: 10))
+        try await openLink(try XCTUnwrap(URL(string: invitation.link)))
+
+        let waited = await stays(for: 3) {
+            element("new-session-name").exists && !element("add-host-link").exists
+        }
+        XCTAssertTrue(waited, "the link replaced New Session instead of waiting")
+        assertOneWindow()
+
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("new-session-name").waitForNonExistence(timeout: 10))
+        let field = element("add-host-link")
+        XCTAssertTrue(field.waitForExistence(timeout: 15), "the link didn't show Add Host once New Session closed")
+        let prefilled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", invitation.link), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [prefilled], timeout: 10), .completed, "the link field isn't prefilled")
+        assertOneWindow()
+    }
+
     func testOpenedMalformedLinkShowsWhy() async throws {
         launchShowingThisMac()
         try await openLink(try XCTUnwrap(URL(string: "percolator-dev://pair?v=9")))

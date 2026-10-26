@@ -6,6 +6,8 @@ public enum Request: Sendable, Equatable {
     case projectTrust(ProjectTarget)
     case projectSetTrust(SetTrustParams)
     case projectSetTint(SetTintParams)
+    /// `projects.setGrouping`: set the host-wide project grouping; answered with `.projectGrouping`. Added in 26.
+    case projectsSetGrouping(ProjectGrouping)
     case sessionCreate(SessionCreateParams)
     case sessionPreviewWorkspace(SessionPreviewParams)
     case sessionArchive(SessionArchiveParams)
@@ -61,6 +63,7 @@ public enum Request: Sendable, Equatable {
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
         case .projectSetTint: "project.setTint"
+        case .projectsSetGrouping: "projects.setGrouping"
         case .sessionCreate: "session.create"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
         case .sessionArchive: "session.archive"
@@ -118,6 +121,7 @@ public enum Request: Sendable, Equatable {
         case .projectTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTint(let params): try container.encode(params, forKey: key)
+        case .projectsSetGrouping(let grouping): try container.encode(grouping, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionPreviewWorkspace(let params): try container.encode(params, forKey: key)
         case .sessionArchive(let params): try container.encode(params, forKey: key)
@@ -168,6 +172,7 @@ public enum Request: Sendable, Equatable {
         case "project.trust": .projectTrust(try container.decode(ProjectTarget.self, forKey: key))
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "project.setTint": .projectSetTint(try container.decode(SetTintParams.self, forKey: key))
+        case "projects.setGrouping": .projectsSetGrouping(try container.decode(ProjectGrouping.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.previewWorkspace": .sessionPreviewWorkspace(try container.decode(SessionPreviewParams.self, forKey: key))
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
@@ -223,6 +228,8 @@ public enum Request: Sendable, Equatable {
 public enum Response: Sendable, Equatable {
     case welcome(Welcome)
     case project(Project)
+    /// `projects.setGrouping`'s answer: the grouping now in force. Added in 26.
+    case projectGrouping(ProjectGrouping)
     case projectTrust(ProjectTrustStatus)
     case session(Session)
     /// `agent.setSettings`'s answer: the agent with its new settings (and what it runs with once they were applied). Added in 24.
@@ -257,6 +264,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .project(let value):
             try container.encode("project", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .projectGrouping(let value):
+            try container.encode("projectGrouping", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .projectTrust(let value):
             try container.encode("projectTrust", forKey: kindKey)
@@ -326,6 +336,7 @@ public enum Response: Sendable, Equatable {
         switch kind {
         case "welcome": .welcome(try container.decode(Welcome.self, forKey: key))
         case "project": .project(try container.decode(Project.self, forKey: key))
+        case "projectGrouping": .projectGrouping(try container.decode(ProjectGrouping.self, forKey: key))
         case "projectTrust": .projectTrust(try container.decode(ProjectTrustStatus.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
         case "agent": .agent(try container.decode(Agent.self, forKey: key))
@@ -353,6 +364,8 @@ public enum Response: Sendable, Equatable {
 
 public enum Event: Sendable, Equatable {
     case projectUpserted(Project)
+    /// The project order and the grouping behind it, sent whenever either changes. Added in 26.
+    case projectsOrder(ProjectOrder)
     case sessionUpserted(Session)
     /// The full account list, sent whenever any account changes.
     case accountsUpdated([Account])
@@ -376,6 +389,7 @@ public enum Event: Sendable, Equatable {
     public var name: String {
         switch self {
         case .projectUpserted: "project.upserted"
+        case .projectsOrder: "projects.order"
         case .sessionUpserted: "session.upserted"
         case .accountsUpdated: "accounts"
         case .usageUpdated: "usage"
@@ -392,6 +406,7 @@ public enum Event: Sendable, Equatable {
     func encodePayload<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, key: K) throws {
         switch self {
         case .projectUpserted(let project): try container.encode(project, forKey: key)
+        case .projectsOrder(let order): try container.encode(order, forKey: key)
         case .sessionUpserted(let session): try container.encode(session, forKey: key)
         case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
         case .usageUpdated(let usage): try container.encode(usage, forKey: key)
@@ -408,6 +423,7 @@ public enum Event: Sendable, Equatable {
     static func decode<K: CodingKey>(name: String, from container: KeyedDecodingContainer<K>, key: K) throws -> Event {
         switch name {
         case "project.upserted": .projectUpserted(try container.decode(Project.self, forKey: key))
+        case "projects.order": .projectsOrder(try container.decode(ProjectOrder.self, forKey: key))
         case "session.upserted": .sessionUpserted(try container.decode(Session.self, forKey: key))
         case "accounts": .accountsUpdated(try container.decode([Account].self, forKey: key))
         case "usage": .usageUpdated(try container.decode([AccountID: AccountUsage].self, forKey: key))

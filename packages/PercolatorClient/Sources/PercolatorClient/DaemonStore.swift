@@ -22,7 +22,9 @@ public final class DaemonStore {
 
     public private(set) var connection: Connection = .connecting
     public private(set) var hostID: HostID?
+    /// In the daemon's order (`projectGrouping`): the client never sorts them.
     public private(set) var projects: [Project] = []
+    public private(set) var projectGrouping: ProjectGrouping = .default
     public private(set) var accounts: [Account] = []
     /// Claude usage windows per account (empty until the daemon reports them, or for an older daemon).
     public private(set) var usage: [AccountID: AccountUsage] = [:]
@@ -95,6 +97,8 @@ public final class DaemonStore {
     /// How long the connect-time `refreshRemote()` may take before it is abandoned (event consumption goes on).
     @ObservationIgnored private let remoteRefreshTimeout: Duration
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The last `setProjectGrouping` call, which the next one waits for.
+    @ObservationIgnored private var groupingTail: Task<Void, Never>?
     /// The run loop returned on its own (blocked): `start()` may run a new one.
     @ObservationIgnored private var runEnded = false
     /// Bumped by every `start()` and `stop()`: a stop whose wait saw a newer one leaves the state to it.
@@ -376,6 +380,7 @@ public final class DaemonStore {
         self.link = link
         hostID = welcome.hostID
         projects = welcome.snapshot.projects
+        projectGrouping = welcome.snapshot.projectGrouping ?? .default
         accounts = welcome.snapshot.accounts
         usage = welcome.snapshot.usage
         modelCatalog = welcome.snapshot.modelCatalog
@@ -400,6 +405,7 @@ public final class DaemonStore {
         lastSeq = sequenced.seq
         switch sequenced.event {
         case .projectUpserted(let project): upsert(project)
+        case .projectsOrder(let order): reorder(order)
         case .sessionUpserted(let session): setSession(session)
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let models): modelCatalog = models
@@ -427,21 +433,26 @@ public final class DaemonStore {
         }
     }
 
-    private static func projectOrder(_ a: Project, _ b: Project) -> Bool {
-        switch a.name.localizedStandardCompare(b.name) {
-        case .orderedAscending: true
-        case .orderedDescending: false
-        case .orderedSame: a.id.description < b.id.description
-        }
-    }
-
     private func upsert(_ project: Project) {
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             projects[index] = project
         } else {
+            // The daemon places it with a following `projects.order` event.
             projects.append(project)
-            projects.sort(by: Self.projectOrder)
         }
+    }
+
+    /// Unknown ids are skipped; projects the event omits keep their relative order after the listed ones.
+    private func reorder(_ order: ProjectOrder) {
+        projectGrouping = order.grouping
+        let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var placed = Set<ProjectID>()
+        var result: [Project] = []
+        for id in order.ids {
+            if let project = byID[id], placed.insert(id).inserted { result.append(project) }
+        }
+        result += projects.filter { !placed.contains($0.id) }
+        projects = result
     }
 
     // MARK: Intents
@@ -633,6 +644,22 @@ public final class DaemonStore {
         guard case .project(let project) = try await send(.projectSetTint(SetTintParams(projectID: id, tint: tint))) else { throw ClientError.unexpectedResponse }
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
         return project
+    }
+
+    /// Asks the daemon to group the projects by parent folder or not; the mirror changes only when its `projects.order` event arrives.
+    @discardableResult
+    ///
+    /// Calls are sent one at a time, each after the previous one was answered (the daemon runs a connection's requests
+    /// concurrently, so two quick calls could otherwise be applied in the other order); an earlier failure doesn't block later calls.
+    public func setProjectGrouping(_ grouping: ProjectGrouping) async throws -> ProjectGrouping {
+        let previous = groupingTail
+        let call = Task { () -> Result<Response, any Error> in
+            await previous?.value
+            do { return .success(try await send(.projectsSetGrouping(grouping))) } catch { return .failure(error) }
+        }
+        groupingTail = Task { _ = await call.value }
+        guard case .projectGrouping(let applied) = try await call.value.get() else { throw ClientError.unexpectedResponse }
+        return applied
     }
 
     // MARK: Accounts (the list itself changes only through the `accounts` event)

@@ -46,28 +46,41 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func sessionsAndProjectsWithEqualKeysOrderByID() async {
-        let twinA = Project(id: ProjectID(host: Fixtures.host, local: "p-a"), name: "same", path: "/tmp/a", isGitRepository: true)
-        let twinB = Project(id: ProjectID(host: Fixtures.host, local: "p-b"), name: "same", path: "/tmp/b", isGitRepository: true)
-        let first = Fixtures.session("first", in: twinA, created: 7)
-        let second = Fixtures.session("second", in: twinA, created: 7)
-        let third = Fixtures.session("third", in: twinA, created: 7)
-        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [twinB], sessions: [third, first], seq: 1))
+    func sessionsWithEqualCreationTimesAreOrderedByID() async {
+        let project = Project(id: ProjectID(host: Fixtures.host, local: "p-a"), name: "same", path: "/tmp/a", isGitRepository: true)
+        let first = Fixtures.session("first", in: project, created: 7)
+        let second = Fixtures.session("second", in: project, created: 7)
+        let third = Fixtures.session("third", in: project, created: 7)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [third, first], seq: 1))
         let connector = ScriptedConnector()
         connector.enqueue(link)
         let store = makeStore(connector)
         store.start()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
-        link.emit(2, .projectUpserted(twinA))
-        link.emit(3, .sessionUpserted(second))
-        await waitUntil { store.lastSeq == 3 }
-        #expect(store.projects.map(\.id) == [twinA.id, twinB.id])
+        link.emit(2, .sessionUpserted(second))
+        await waitUntil { store.lastSeq == 2 }
         #expect(store.sessions.map(\.name) == ["first", "second", "third"])
         await store.stop()
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aNewProjectAndSessionAppearAndProjectsStayNameSorted() async {
+    func anUpsertedNewProjectIsAppendedAfterTheWelcomeOnes() async {
+        let existing = Project(id: ProjectID(host: Fixtures.host, local: "p-b"), name: "same", path: "/tmp/b", isGitRepository: true)
+        let added = Project(id: ProjectID(host: Fixtures.host, local: "p-a"), name: "same", path: "/tmp/a", isGitRepository: true)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [existing], seq: 1))
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = makeStore(connector)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        link.emit(2, .projectUpserted(added))
+        await waitUntil { store.lastSeq == 2 }
+        #expect(store.projects.map(\.id) == [existing.id, added.id])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aNewProjectAndSessionAppearAndTheProjectIsAppendedUntilTheDaemonOrdersIt() async {
         let beta = Fixtures.project("beta")
         let alpha = Fixtures.project("alpha")
         let extra = Fixtures.session("extra", in: alpha)
@@ -80,7 +93,7 @@ import PercolatorProtocol
         link.emit(2, .projectUpserted(alpha))
         link.emit(3, .sessionUpserted(extra))
         await waitUntil { store.lastSeq == 3 }
-        #expect(store.projects.map(\.name) == ["alpha", "beta"])
+        #expect(store.projects.map(\.name) == ["beta", "alpha"])
         #expect(store.sessions == [extra])
         await store.stop()
     }
@@ -330,23 +343,6 @@ import PercolatorProtocol
         await waitUntil { store.mismatch?.message == "m2" }
         #expect(!store.awaitingReplace)
         #expect(!store.mismatchPersists)
-        await store.stop()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func projectsWithEqualNamesKeepAStableOrderByID() async {
-        let a = Fixtures.project("same")
-        let b = Project(id: ProjectID(host: Fixtures.host, local: "aaa"), name: "same", path: "/tmp/other", isGitRepository: true)
-        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [a], seq: 1))
-        let connector = ScriptedConnector()
-        connector.enqueue(link)
-        let store = makeStore(connector)
-        store.start()
-        await waitUntil { store.connection == .connected(daemonVersion: "test") }
-        link.emit(2, .projectUpserted(b))
-        await waitUntil { store.lastSeq == 2 }
-        let expected = [a, b].sorted { $0.id.description < $1.id.description }
-        #expect(store.projects.map(\.id) == expected.map(\.id))
         await store.stop()
     }
 

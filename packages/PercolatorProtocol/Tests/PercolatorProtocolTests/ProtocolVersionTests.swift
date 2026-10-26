@@ -2,5 +2,5 @@ import Testing
 @testable import PercolatorProtocol
 
 @Test func protocolVersionIsPinned() {
-    #expect(ProtocolVersion.current == 26)
+    #expect(ProtocolVersion.current == 27)
 }

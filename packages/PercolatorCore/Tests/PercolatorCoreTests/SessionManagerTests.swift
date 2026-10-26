@@ -19,6 +19,15 @@ import PercolatorProtocol
         #expect(await f.store.projects.count == 1)
     }
 
+    @Test func setProjectGroupingAppliesAndPersistsThroughTheStore() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let grouping = ProjectGrouping(groupByParent: true)
+        #expect(try await f.manager.setProjectGrouping(grouping) == grouping)
+        #expect(await f.store.projectGrouping == grouping)
+        #expect(FileManager.default.fileExists(atPath: f.paths.projectGroupingFile.path))
+    }
+
     @Test func addProjectPathMatchesGitToplevel() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
@@ -400,6 +409,7 @@ import PercolatorProtocol
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next()?.event == .projectUpserted(project))
+        #expect(await iterator.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])))
         #expect(await iterator.next()?.event == .sessionUpserted(session))
     }
 

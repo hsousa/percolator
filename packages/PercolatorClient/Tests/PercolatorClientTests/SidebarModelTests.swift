@@ -160,4 +160,109 @@ import PercolatorProtocol
         #expect(model.quickSwitch.map(\.name) == ["alpha-one", "beta-one"])
         #expect(model.quickSwitch.map(\.id) == model.quickSwitchOrder)
     }
+
+    // MARK: Group headers
+
+    static func project(_ name: String, at path: String) -> Project {
+        Project(id: ProjectID(host: Fixtures.host, local: "p-\(name)"), name: name, path: path, isGitRepository: true)
+    }
+
+    static func headers(_ projects: [Project], filter: String = "", groupByParent: Bool = true, home: String = "/Users/h") -> [String?] {
+        let sessions = projects.map { Fixtures.session("s-\($0.name)", in: $0) }
+        return SidebarModel(projects: projects, sessions: sessions, filter: filter, groupByParent: groupByParent, home: home)
+            .sections.map(\.groupHeader)
+    }
+
+    @Test func theFirstSectionOfEachRunGetsTheHeader() {
+        let projects = [
+            Self.project("a", at: "/Users/h/Code/a"), Self.project("b", at: "/Users/h/Code/b"),
+            Self.project("c", at: "/Users/h/Play/c"),
+        ]
+        #expect(Self.headers(projects) == ["~/Code", nil, "~/Play"])
+    }
+
+    @Test func theRawParentPathAccompaniesEachHeader() {
+        let projects = [
+            Self.project("a", at: "/Users/h/a"), Self.project("b", at: "/Users/h/Code/b"),
+            Self.project("c", at: "/Users/h/Code/c"), Self.project("d", at: "/opt/d"),
+        ]
+        let sessions = projects.map { Fixtures.session("s-\($0.name)", in: $0) }
+        let grouped = SidebarModel(projects: projects, sessions: sessions, groupByParent: true, home: "/Users/h")
+        #expect(grouped.sections.map(\.groupHeader) == ["~", "~/Code", nil, "/opt"])
+        #expect(grouped.sections.map(\.groupParentPath) == ["/Users/h", "/Users/h/Code", nil, "/opt"])
+        let flat = SidebarModel(projects: projects, sessions: sessions, groupByParent: false, home: "/Users/h")
+        #expect(flat.sections.allSatisfy { $0.groupParentPath == nil })
+    }
+
+    @Test func nonAdjacentProjectsWithTheSameParentEachGetAHeader() {
+        let projects = [
+            Self.project("a", at: "/Users/h/Code/a"), Self.project("m", at: "/Users/h/Play/m"),
+            Self.project("b", at: "/Users/h/Code/b"),
+        ]
+        #expect(Self.headers(projects) == ["~/Code", "~/Play", "~/Code"])
+    }
+
+    @Test func aDifferentlyParentedProjectInTheMiddleSplitsARun() {
+        let projects = [
+            Self.project("a", at: "/Users/h/Code/a"), Self.project("b", at: "/Users/h/Code/b"),
+            Self.project("m", at: "/Users/h/Play/m"),
+            Self.project("c", at: "/Users/h/Code/c"), Self.project("d", at: "/Users/h/Code/d"),
+        ]
+        #expect(Self.headers(projects) == ["~/Code", nil, "~/Play", "~/Code", nil])
+    }
+
+    @Test func aFilterThatHidesAWholeGroupDropsItsHeader() {
+        let projects = [Self.project("a", at: "/Users/h/Code/a"), Self.project("m", at: "/Users/h/Play/m")]
+        #expect(Self.headers(projects, filter: "m") == ["~/Play"])
+    }
+
+    @Test func aFilterKeepingOneProjectOfAGroupKeepsTheHeaderOnIt() {
+        let projects = [
+            Self.project("a", at: "/Users/h/Code/a"), Self.project("b", at: "/Users/h/Code/b"),
+            Self.project("c", at: "/Users/h/Code/c"),
+        ]
+        #expect(Self.headers(projects, filter: "b") == ["~/Code"])
+    }
+
+    @Test func aFilterRemovingTheFirstOfARunMovesTheHeaderToTheNextSurvivor() {
+        let projects = [Self.project("a", at: "/Users/h/Code/a"), Self.project("b", at: "/Users/h/Code/b")]
+        #expect(Self.headers(projects, filter: "b") == ["~/Code"])
+    }
+
+    @Test func withoutTheFlagNoSectionHasAHeader() {
+        let projects = [Self.project("a", at: "/Users/h/Code/a"), Self.project("m", at: "/Users/h/Play/m")]
+        #expect(Self.headers(projects, groupByParent: false) == [nil, nil])
+    }
+
+    @Test func theHomeDirectoryIsAbbreviatedToTilde() {
+        let projects = [
+            Self.project("a", at: "/Users/h/a"), Self.project("b", at: "/Users/h/Code/deep/b"),
+            Self.project("c", at: "/Users/hx/c"),
+        ]
+        #expect(Self.headers(projects) == ["~", "~/Code/deep", "/Users/hx"])
+    }
+
+    @Test func aPathOutsideHomeStaysAbsolute() {
+        let projects = [Self.project("a", at: "/opt/work/a"), Self.project("r", at: "/r")]
+        #expect(Self.headers(projects) == ["/opt/work", "/"])
+    }
+
+    @Test func aTrailingSlashOnHomeIsIgnored() {
+        #expect(Self.headers([Self.project("a", at: "/Users/h/Code/a")], home: "/Users/h/") == ["~/Code"])
+    }
+
+    @Test func noProjectsHaveNoSections() {
+        let model = SidebarModel(projects: [], sessions: [], groupByParent: true)
+        #expect(model.sections.isEmpty)
+        #expect(model.quickSwitch.isEmpty)
+    }
+
+    @Test func groupingDoesNotChangeTheQuickSwitchOrder() {
+        let projects = [Self.project("a", at: "/Users/h/Code/a"), Self.project("m", at: "/Users/h/Play/m"), Self.project("b", at: "/Users/h/Code/b")]
+        let sessions = projects.map { Fixtures.session("s-\($0.name)", in: $0) }
+        let flat = SidebarModel(projects: projects, sessions: sessions, groupByParent: false, home: "/Users/h")
+        let grouped = SidebarModel(projects: projects, sessions: sessions, groupByParent: true, home: "/Users/h")
+        #expect(grouped.quickSwitch == flat.quickSwitch)
+        #expect(grouped.quickSwitchOrder.count == 3)
+    }
 }

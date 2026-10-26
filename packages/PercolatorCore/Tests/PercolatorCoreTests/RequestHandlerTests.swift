@@ -71,6 +71,26 @@ import PercolatorProtocol
         #expect(welcome.daemonVersion == "next")
     }
 
+    @Test func projectsSetGroupingAnswersWithTheGroupingAndReordersTheStore() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))) else {
+            Issue.record("expected a project"); return
+        }
+        let other = try await f.store.addProject(at: "/zzz/other") {
+            Project(id: ProjectID(host: ManagerFixture.host, local: "zzz"), name: "aaa", path: "/zzz/other", isGitRepository: false)
+        }
+        #expect(await f.store.projects.map(\.id) == [other.id, project.id])
+        let events = f.hub.subscribe()
+        var iterator = events.makeAsyncIterator()
+        let grouping = ProjectGrouping(groupByParent: true)  // the repo's parent sorts before /zzz
+        guard case let .projectGrouping(applied) = await h.handle(.projectsSetGrouping(grouping)) else { Issue.record("expected projectGrouping"); return }
+        #expect(applied == grouping)
+        #expect(await f.store.projects.map(\.id) == [project.id, other.id])
+        #expect(await iterator.next()?.event == .projectsOrder(ProjectOrder(grouping: grouping, ids: [project.id, other.id])))
+    }
+
     @Test func domainErrorsBecomeFailures() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

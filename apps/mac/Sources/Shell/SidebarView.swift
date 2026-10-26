@@ -30,6 +30,12 @@ private struct SidebarSessionRow: View {
     }
 }
 
+/// What animates the project list: the order of the projects and whether they are grouped.
+private struct GroupingAnimationKey: Equatable {
+    let ids: [ProjectID]
+    let grouped: Bool
+}
+
 struct SidebarView: View {
     private struct PendingArchive {
         let session: Session
@@ -41,6 +47,10 @@ struct SidebarView: View {
     @State private var showsFolderPicker = false
     @State private var confirmingArchive: Session?
     @State private var dirtyArchive: PendingArchive?
+    /// The grouping just chosen and not yet confirmed by the daemon's `projects.order` event, so the toggle shows the
+    /// choice at once instead of snapping back until the event arrives.
+    @State private var pendingGrouping: ProjectGrouping?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         content.safeAreaInset(edge: .bottom, spacing: 0) { HostButton(scene: scene) }
@@ -70,11 +80,17 @@ struct SidebarView: View {
         let store = host.store
         let model = SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions,
-            filter: scene.state.sidebarFilter, showArchived: scene.state.showArchived
+            filter: scene.state.sidebarFilter, showArchived: scene.state.showArchived,
+            groupByParent: store.projectGrouping.groupByParent
         )
         return List(selection: $scene.selectedSessionID) {
             ForEach(model.sections) { section in
                 Section {
+                    if let folder = section.groupHeader, let parentPath = section.groupParentPath {
+                        groupHeader(folder, parentPath: parentPath)
+                            .selectionDisabled()
+                            .transition(.opacity)
+                    }
                     header(section)
                         .selectionDisabled()
                     ForEach(section.rows) { row in
@@ -91,6 +107,7 @@ struct SidebarView: View {
             }
         }
         .accessibilityIdentifier("sidebar")
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: GroupingAnimationKey(ids: store.projects.map(\.id), grouped: store.projectGrouping.groupByParent))
         .searchable(text: $scene.state.sidebarFilter, placement: .sidebar, prompt: "Filter")
         .overlay {
             if model.sections.isEmpty {
@@ -104,6 +121,7 @@ struct SidebarView: View {
             }
         }
         .toolbar {
+            ToolbarItem { groupToggle(store: store) }
             ToolbarItem {
                 Button("Add Project", systemImage: "folder.badge.plus") { showsFolderPicker = true }
                     .help("Add a project folder")
@@ -142,6 +160,45 @@ struct SidebarView: View {
     }
 
     // MARK: Pieces
+
+    private func groupToggle(store: DaemonStore) -> some View {
+        let binding = Binding<Bool>(
+            get: { (pendingGrouping ?? store.projectGrouping).groupByParent },
+            set: { applyGrouping(ProjectGrouping(groupByParent: $0), store: store) }
+        )
+        return Toggle("Group by Folder", systemImage: "folder", isOn: binding)
+            .help("Group projects by their parent folder")
+            .accessibilityIdentifier("group-by-folder")
+            .onChange(of: store.projectGrouping) { _, new in
+                if pendingGrouping == new { pendingGrouping = nil }
+            }
+            .onChange(of: host.ref) { pendingGrouping = nil }
+    }
+
+    private func applyGrouping(_ grouping: ProjectGrouping, store: DaemonStore) {
+        pendingGrouping = grouping
+        Task {
+            var failed = false
+            do { _ = try await store.setProjectGrouping(grouping) } catch {
+                failed = true
+                scene.errorMessage = UserMessage.text(for: error)
+            }
+            // The answer can beat the `projects.order` event: on success wait for the mirror (`onChange` clears it).
+            // Only this request's own value: a newer choice made meanwhile stays pending.
+            if pendingGrouping == grouping, failed || store.projectGrouping == grouping { pendingGrouping = nil }
+        }
+    }
+
+    /// The caption above the first project of a run in one parent folder.
+    private func groupHeader(_ folder: String, parentPath: String) -> some View {
+        Text(folder)
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+            .truncationMode(.head)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("group-header-\(parentPath)")
+    }
 
     private func color(of project: Project?) -> Color { ProjectTint.color(hex: project?.tint) }
 

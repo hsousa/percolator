@@ -24,6 +24,7 @@ import Testing
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
         case .projectSetTint: "project.setTint"
+        case .projectsSetGrouping: "projects.setGrouping"
         case .sessionCreate: "session.create"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
         case .sessionArchive: "session.archive"
@@ -78,6 +79,7 @@ import Testing
         switch response {
         case .welcome: "welcome"
         case .project: "project"
+        case .projectGrouping: "projectGrouping"
         case .projectTrust: "projectTrust"
         case .session: "session"
         case .agent: "agent"
@@ -105,6 +107,7 @@ import Testing
     static func name(_ event: Event) -> String {
         switch event {
         case .projectUpserted: "project.upserted"
+        case .projectsOrder: "projects.order"
         case .sessionUpserted: "session.upserted"
         case .accountsUpdated: "accounts"
         case .usageUpdated: "usage"
@@ -215,6 +218,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated"],
         26: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated"],
+        27: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -235,6 +240,7 @@ import Testing
             .projectTrust(ProjectTarget(projectID: project.id)),
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
             .projectSetTint(SetTintParams(projectID: project.id, tint: nil)),
+            .projectsSetGrouping(ProjectGrouping(groupByParent: true)),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionPreviewWorkspace(SessionPreviewParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false)),
@@ -287,6 +293,7 @@ import Testing
         [
             .welcome(Welcome(protocolVersion: 0, daemonVersion: "", hostID: host, snapshot: Snapshot(projects: [], sessions: []), seq: 0)),
             .project(project),
+            .projectGrouping(ProjectGrouping(groupByParent: true)),
             .projectTrust(ProjectTrustStatus(projectID: project.id, state: .noCommands, hash: nil, items: [])),
             .session(session),
             .agent(Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])),
@@ -313,7 +320,7 @@ import Testing
 
     static func allEvents() -> [Event] {
         [
-            .projectUpserted(project), .sessionUpserted(session), .accountsUpdated([]),
+            .projectUpserted(project), .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])), .sessionUpserted(session), .accountsUpdated([]),
             .usageUpdated([:]), .modelCatalogUpdated([]),
             .accountLoginNeedsCode(AccountTarget(accountID: "a")), .accountLoginResult(AccountLoginResult(accountID: "a", ok: true)),
             .pairingRequested(PairingInfo(id: "p", code: "123456", deviceName: "iPhone", expiresAt: Date(timeIntervalSince1970: 0))),
@@ -515,6 +522,16 @@ import Testing
              "session.setAccount", "project.setDefaultAccount", "agent.setSettings", "project.setAgentDefaults",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
              "invitation.create", "invitation.cancel", "sub", "unsub"],
+        27: ["hello", "project.add", "project.trust", "project.setTrust", "project.setTint", "projects.setGrouping", "session.create", "session.previewWorkspace",
+             "session.archive",
+             "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "task.output", "task.stop", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount", "agent.setSettings", "project.setAgentDefaults",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
+             "invitation.create", "invitation.cancel", "sub", "unsub"],
     ]
     static let responseSurfaces: [Int: [String]] = [
         1: ["welcome", "project", "session", "accepted", "failure"],
@@ -543,6 +560,7 @@ import Testing
         24: ["welcome", "project", "projectTrust", "session", "workspacePreview", "accepted", "conversation", "history", "taskOutput", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "failure"],
         25: ["welcome", "project", "projectTrust", "session", "agent", "workspacePreview", "accepted", "conversation", "history", "taskOutput", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "failure"],
         26: ["welcome", "project", "projectTrust", "session", "agent", "workspacePreview", "accepted", "conversation", "history", "taskOutput", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "failure"],
+        27: ["welcome", "project", "projectGrouping", "projectTrust", "session", "agent", "workspacePreview", "accepted", "conversation", "history", "taskOutput", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account", "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -571,6 +589,7 @@ import Testing
         24: ["project.upserted", "session.upserted", "accounts", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result"],
         25: ["project.upserted", "session.upserted", "accounts", "usage", "modelCatalog", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result"],
         26: ["project.upserted", "session.upserted", "accounts", "usage", "modelCatalog", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result"],
+        27: ["project.upserted", "projects.order", "session.upserted", "accounts", "usage", "modelCatalog", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -599,9 +618,10 @@ import Testing
         24: ["req", "res", "evt", "stream", "tnote", "diff"],
         25: ["req", "res", "evt", "stream", "tnote", "diff"],
         26: ["req", "res", "evt", "stream", "tnote", "diff"],
+        27: ["req", "res", "evt", "stream", "tnote", "diff"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, 11: 12, 12: 12, 13: 12, 14: 12, 15: 12, 16: 12, 17: 12, 18: 12, 19: 12, 20: 12, 21: 12, 22: 12, 23: 12, 24: 12, 25: 12, 26: 12]
+    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, 11: 12, 12: 12, 13: 12, 14: 12, 15: 12, 16: 12, 17: 12, 18: 12, 19: 12, 20: 12, 21: 12, 22: 12, 23: 12, 24: 12, 25: 12, 26: 12, 27: 12]
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
     static let dataHeaderGolden: [Int: [UInt8]] = [
@@ -630,6 +650,7 @@ import Testing
         24: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         25: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         26: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        27: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
     ]
 
     /// `ProtocolError.Code` raw values, in declaration order; pinned from version 9.
@@ -702,6 +723,10 @@ import Testing
              "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable"],
+        27: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable"],
     ]
 
     /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
@@ -721,6 +746,7 @@ import Testing
         24: [64, 96, 96],
         25: [64, 96, 96],
         26: [64, 96, 96],
+        27: [64, 96, 96],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -733,6 +759,7 @@ import Testing
         24: [96, 96, 96],
         25: [96, 96, 96],
         26: [96, 96, 96],
+        27: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -744,6 +771,7 @@ import Testing
         24: ["expired": 1, "used": 2, "invalid": 3],
         25: ["expired": 1, "used": 2, "invalid": 3],
         26: ["expired": 1, "used": 2, "invalid": 3],
+        27: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -766,6 +794,7 @@ import Testing
     static let accountUsageFieldSurfaces: [Int: [String]] = [
         25: ["fiveHour", "plan", "sevenDay", "updatedAt"],
         26: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        27: ["fiveHour", "plan", "sevenDay", "updatedAt"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAccountUsageFields() throws {
@@ -845,7 +874,7 @@ import Testing
     static func allSurfaces() -> [Surface] { [.agent(agent), .diff, .terminal(terminal), .tasks(agent)] }
 
     /// Layout surface kinds; pinned from version 24 (a kind a peer doesn't know is kept as `.unknown`).
-    static let surfaceKinds: [Int: [String]] = [24: ["agent", "diff", "terminal", "tasks"], 25: ["agent", "diff", "terminal", "tasks"], 26: ["agent", "diff", "terminal", "tasks"]]
+    static let surfaceKinds: [Int: [String]] = [24: ["agent", "diff", "terminal", "tasks"], 25: ["agent", "diff", "terminal", "tasks"], 26: ["agent", "diff", "terminal", "tasks"], 27: ["agent", "diff", "terminal", "tasks"]]
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
         #expect(Self.surfaceKinds[ProtocolVersion.current] == Self.allSurfaces().map(Self.surfaceKind))

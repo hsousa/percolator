@@ -31,19 +31,22 @@ public struct Snapshot: Codable, Hashable, Sendable {
     public var usage: [AccountID: AccountUsage]
     /// The models the host's Claude offers; empty until the daemon has them. Added in 24.
     public var modelCatalog: [ClaudeModel]
+    /// The host's project grouping; nil from a daemon that predates it. Added in 26.
+    public var projectGrouping: ProjectGrouping?
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
-        modelCatalog: [ClaudeModel] = []
+        modelCatalog: [ClaudeModel] = [], projectGrouping: ProjectGrouping? = nil
     ) {
         self.projects = projects
         self.sessions = sessions
         self.accounts = accounts
         self.usage = usage
         self.modelCatalog = modelCatalog
+        self.projectGrouping = projectGrouping
     }
 
-    private enum CodingKeys: String, CodingKey { case projects, sessions, accounts, usage, modelCatalog }
+    private enum CodingKeys: String, CodingKey { case projects, sessions, accounts, usage, modelCatalog, projectGrouping }
 
     /// Tolerant: a daemon that predates accounts sends none.
     public init(from decoder: any Decoder) throws {
@@ -53,6 +56,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         accounts = try container.decodeIfPresent([Account].self, forKey: .accounts) ?? []
         usage = try container.decodeIfPresent([AccountID: AccountUsage].self, forKey: .usage) ?? [:]
         modelCatalog = try container.decodeIfPresent([ClaudeModel].self, forKey: .modelCatalog) ?? []
+        projectGrouping = try container.decodeIfPresent(ProjectGrouping.self, forKey: .projectGrouping)
     }
 }
 

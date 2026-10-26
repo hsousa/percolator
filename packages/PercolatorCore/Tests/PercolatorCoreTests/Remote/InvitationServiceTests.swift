@@ -165,6 +165,11 @@ import Testing
         await f.finish()
     }
 
+    @Test func projectOrderEventIsNotLocalOnly() {
+        let order = ProjectOrder(grouping: ProjectGrouping(groupByParent: true), ids: [])
+        #expect(!DaemonServer.isLocalOnly(.projectsOrder(order)))
+    }
+
     @Test func listenerStoppedCancelsTheOpenInvitation() async throws {
         let f = try await RemoteFixture()
         let local = try await f.local()

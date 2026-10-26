@@ -81,6 +81,8 @@ public struct RequestHandler: RequestHandling {
                 ))
             case .projectAdd(let params):
                 return .project(try await manager.addProject(path: params.path))
+            case .projectsSetGrouping(let grouping):
+                return .projectGrouping(try await manager.setProjectGrouping(grouping))
             case .projectTrust(let target):
                 return .projectTrust(try await manager.projectTrust(target))
             case .projectSetTrust(let params):

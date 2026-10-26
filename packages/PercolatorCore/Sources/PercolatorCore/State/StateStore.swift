@@ -29,6 +29,11 @@ public actor StateStore {
         var sessions: [Session]
     }
 
+    private struct ProjectGroupingFile: Codable {
+        var version: Int
+        var grouping: ProjectGrouping
+    }
+
     private struct VersionProbe: Decodable {
         var version: Int
     }
@@ -48,6 +53,10 @@ public actor StateStore {
     public private(set) var modelCatalog: [ClaudeModel] = []
     /// The `DeviceStore` revision last published (`setDevices`).
     private var devicesRevision = 0
+    /// Whether projects are grouped by parent folder (`project-grouping.json`); `projects` and snapshots follow it.
+    public private(set) var projectGrouping: ProjectGrouping = .default
+    /// The project ids as last published or loaded, to tell whether a change moved anything.
+    private var lastOrder: [ProjectID] = []
 
     public init(paths: PercolatorPaths, hub: EventHub) {
         self.paths = paths
@@ -59,8 +68,17 @@ public actor StateStore {
     @discardableResult
     public func load() throws -> [StateIssue] {
         let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: paths.projectsRoot.path) else { return [] }
         var issues: [StateIssue] = []
+        // Before the projects guard below: a home with a grouping file but no projects directory keeps its grouping.
+        if fileManager.fileExists(atPath: paths.projectGroupingFile.path),
+           case let .loaded(file) = read(paths.projectGroupingFile, as: ProjectGroupingFile.self, issues: &issues) {
+            projectGrouping = file.grouping
+        }
+        guard fileManager.fileExists(atPath: paths.projectsRoot.path) else {
+            logIssues(issues)
+            lastOrder = projects.map(\.id)
+            return issues
+        }
         for directory in try fileManager.contentsOfDirectory(at: paths.projectsRoot, includingPropertiesForKeys: nil) {
             let projectURL = directory.appending(path: "project.json")
             guard fileManager.fileExists(atPath: projectURL.path),
@@ -99,10 +117,15 @@ public actor StateStore {
                 sessionsByID[session.id] = session
             }
         }
+        logIssues(issues)
+        lastOrder = projects.map(\.id)
+        return issues
+    }
+
+    private func logIssues(_ issues: [StateIssue]) {
         for issue in issues {
             Self.logger.warning("\(issue.file, privacy: .public): \(issue.message, privacy: .public)")
         }
-        return issues
     }
 
     private enum ReadOutcome<T> {
@@ -141,13 +164,33 @@ public actor StateStore {
     }
 
     public var projects: [Project] {
-        projectsByID.values.sorted {
-            switch $0.name.localizedStandardCompare($1.name) {
-            case .orderedAscending: true
-            case .orderedDescending: false
-            case .orderedSame: $0.id.description < $1.id.description
+        let grouped = projectGrouping.groupByParent
+        return projectsByID.values.sorted { lhs, rhs in
+            if grouped {
+                let byParent = lhs.parentPath.localizedStandardCompare(rhs.parentPath)
+                if byParent != .orderedSame { return byParent == .orderedAscending }
             }
+            let byName = lhs.name.localizedStandardCompare(rhs.name)
+            return byName == .orderedSame ? lhs.id.description < rhs.id.description : byName == .orderedAscending
         }
+    }
+
+    /// Sets and persists the project grouping, then publishes the order. Nothing happens when it is the current grouping.
+    @discardableResult
+    public func setProjectGrouping(_ grouping: ProjectGrouping) throws -> ProjectGrouping {
+        guard grouping != projectGrouping else { return projectGrouping }
+        try write(ProjectGroupingFile(version: Self.schemaVersion, grouping: grouping), to: paths.projectGroupingFile)
+        projectGrouping = grouping
+        publishOrderIfChanged(force: true)
+        return grouping
+    }
+
+    /// Publishes `projects.order` when the order differs from the last one published (or `force`, for a grouping change).
+    private func publishOrderIfChanged(force: Bool = false) {
+        let ids = projects.map(\.id)
+        guard force || ids != lastOrder else { return }
+        lastOrder = ids
+        hub.publish(.projectsOrder(ProjectOrder(grouping: projectGrouping, ids: ids)))
     }
 
     public func project(_ id: ProjectID) -> Project? {
@@ -171,7 +214,7 @@ public actor StateStore {
     }
 
     public var snapshot: Snapshot {
-        Snapshot(projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts, usage: usage, modelCatalog: modelCatalog)
+        Snapshot(projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts, usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping)
     }
 
     private func save(_ project: Project) throws {
@@ -197,6 +240,7 @@ public actor StateStore {
         let project = make()
         try save(project)
         hub.publish(.projectUpserted(project))
+        publishOrderIfChanged()
         return project
     }
 
@@ -209,6 +253,7 @@ public actor StateStore {
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.projectUpserted(updated))
+        publishOrderIfChanged()
         return updated
     }
 

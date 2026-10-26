@@ -316,8 +316,8 @@ final class TestDaemon: @unchecked Sendable {
 
     /// A git repo with one commit, registered as a project, with `sessions` created in it: the first as a root session,
     /// the rest as new worktrees. `committedConfig` is written to a committed `.percolator.json` first.
-    func seed(projectName: String = "demo", sessions names: [String] = ["main"], committedConfig: String? = nil) async throws -> Seed {
-        let repo = home.appending(path: "repos/\(projectName)", directoryHint: .isDirectory)
+    func seed(projectName: String = "demo", parent: String = "repos", sessions names: [String] = ["main"], committedConfig: String? = nil) async throws -> Seed {
+        let repo = home.appending(path: "\(parent)/\(projectName)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         try git(["init", "-b", "main"], in: repo)
         try "# \(projectName)\n".write(to: repo.appending(path: "README.md"), atomically: true, encoding: .utf8)

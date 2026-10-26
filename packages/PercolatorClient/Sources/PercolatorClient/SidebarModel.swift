@@ -41,6 +41,11 @@ public struct SidebarModel: Equatable, Sendable {
         public let name: String
         public let rows: [Row]
         public let archivedCount: Int
+        /// The parent folder (home shown as `~`), on the first section of each run of projects with the same parent
+        /// folder; nil elsewhere and when the sidebar is not grouped.
+        public let groupHeader: String?
+        /// The unabbreviated parent folder behind `groupHeader`; non-nil exactly when `groupHeader` is.
+        public let groupParentPath: String?
     }
 
     public let sections: [ProjectSection]
@@ -50,9 +55,13 @@ public struct SidebarModel: Equatable, Sendable {
     public let quickSwitch: [QuickSwitchItem]
     public var quickSwitchOrder: [SessionID] { quickSwitch.map(\.id) }
 
-    public init(projects: [Project], sessions: [Session], filter: String = "", showArchived: Set<ProjectID> = [], now: Date = Date()) {
+    public init(
+        projects: [Project], sessions: [Session], filter: String = "", showArchived: Set<ProjectID> = [], groupByParent: Bool = false,
+        home: String = NSHomeDirectory(), now: Date = Date()
+    ) {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         var sections: [ProjectSection] = []
+        var previousParent: String?
         for project in projects {
             let all = sessions.filter { $0.projectID == project.id }
             let live = all.filter { $0.status != .archived }
@@ -64,7 +73,14 @@ public struct SidebarModel: Equatable, Sendable {
                 if rows.isEmpty { continue }
             }
             rows.sort(by: Self.isOrderedBefore)
-            sections.append(ProjectSection(id: project.id, name: project.name, rows: rows, archivedCount: all.count - live.count))
+            let parent = project.parentPath
+            let startsRun = groupByParent && parent != previousParent
+            let header = startsRun ? Self.abbreviated(parent, home: home) : nil
+            previousParent = parent
+            sections.append(ProjectSection(
+                id: project.id, name: project.name, rows: rows, archivedCount: all.count - live.count, groupHeader: header,
+                groupParentPath: startsRun ? parent : nil
+            ))
         }
         self.sections = sections
         let counts = AttentionCounts(sessions: sessions)
@@ -83,6 +99,15 @@ public struct SidebarModel: Equatable, Sendable {
         case .idle: limit?.isActive(at: now) == true ? .limited : unread ? .unread : .none
         case .archived: .none
         }
+    }
+
+    /// `path` with the home directory shown as `~`; a path outside home stays absolute.
+    static func abbreviated(_ path: String, home: String) -> String {
+        var home = home
+        while home.count > 1, home.hasSuffix("/") { home.removeLast() }
+        guard home != "/", !home.isEmpty else { return path }
+        if path == home { return "~" }
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 
     private static func workspaceKey(_ session: Session) -> String {

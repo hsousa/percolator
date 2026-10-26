@@ -29,6 +29,36 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.defaultAccountID = defaultAccountID
         self.agentDefaults = agentDefaults
     }
+
+    /// The folder holding the project: the path without its last component (`/` for a root-level path; trailing slashes ignored). Paths are absolute (validated when a project is added); an empty or relative path is read as rooted, so `""` maps to `/`. Added in 26.
+    public var parentPath: String {
+        var components = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard !components.isEmpty else { return "/" }
+        components.removeLast()
+        return "/" + components.joined(separator: "/")
+    }
+}
+
+/// Whether the sidebar groups projects by their parent folder. Added in 26.
+public struct ProjectGrouping: Codable, Hashable, Sendable {
+    public var groupByParent: Bool
+
+    public static let `default` = ProjectGrouping(groupByParent: false)
+
+    public init(groupByParent: Bool) {
+        self.groupByParent = groupByParent
+    }
+}
+
+/// The `projects.order` event: the grouping in force and the project ids in the daemon's order. Added in 26.
+public struct ProjectOrder: Codable, Hashable, Sendable {
+    public var grouping: ProjectGrouping
+    public var ids: [ProjectID]
+
+    public init(grouping: ProjectGrouping, ids: [ProjectID]) {
+        self.grouping = grouping
+        self.ids = ids
+    }
 }
 
 /// A Claude account the daemon can run agents under (its own config directory and keychain login).

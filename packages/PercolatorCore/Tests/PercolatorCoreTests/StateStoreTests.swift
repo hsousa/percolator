@@ -57,10 +57,11 @@ import PercolatorProtocol
         #expect(await store.sessions(in: project.id).count == 1)
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next() == SequencedEvent(seq: 1, event: .projectUpserted(project)))
-        #expect(await iterator.next() == SequencedEvent(seq: 2, event: .sessionUpserted(session)))
-        #expect(await iterator.next() == SequencedEvent(seq: 3, event: .sessionUpserted(updated)))
+        #expect(await iterator.next() == SequencedEvent(seq: 2, event: .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id]))))
+        #expect(await iterator.next() == SequencedEvent(seq: 3, event: .sessionUpserted(session)))
+        #expect(await iterator.next() == SequencedEvent(seq: 4, event: .sessionUpserted(updated)))
         let state = await store.welcomeState()
-        #expect(state.seq == 3)
+        #expect(state.seq == 4)
         #expect(state.epoch == hub.epoch)
         #expect(state.snapshot.sessions == [updated])
     }
@@ -112,7 +113,7 @@ import PercolatorProtocol
 
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next()?.event == .sessionUpserted(updated))
-        #expect(hub.lastSeq == 3)
+        #expect(hub.lastSeq == 4)
     }
 
     @Test func applyLayoutPropagatesEngineErrors() async throws {
@@ -171,7 +172,7 @@ import PercolatorProtocol
         try await store.addProject(at: project.path) { project }
         let again = try await store.addProject(at: project.path) { makeProject("p2") }
         #expect(again == project)
-        #expect(hub.lastSeq == 1)
+        #expect(hub.lastSeq == 2)  // the project, then its place in the order; the repeat adds nothing
     }
 
     @Test func updatingAnUnknownSessionThrows() async throws {

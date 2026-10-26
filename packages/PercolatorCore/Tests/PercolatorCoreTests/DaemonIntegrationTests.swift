@@ -75,6 +75,7 @@ import PercolatorClient
         #expect(FileManager.default.fileExists(atPath: path))
 
         #expect(await bobEvents.next()?.event == .projectUpserted(project))
+        #expect(await bobEvents.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])))
         #expect(await bobEvents.next()?.event == .sessionUpserted(session))
 
         let failure = try await alice.request(.sessionCreate(SessionCreateParams(projectID: ProjectID(host: daemon.hostID, local: "nope"), name: "x", workspace: .root)))
@@ -311,14 +312,14 @@ import PercolatorClient
         }
         let (bob, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await bob.close() } }
-        #expect(welcome.seq == 1)
+        #expect(welcome.seq == 2)
         #expect(welcome.snapshot.projects == [project])
 
         var bobEvents = bob.events.makeAsyncIterator()
         guard case let .session(session) = try await alice.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "s", workspace: .root))) else {
             Issue.record("expected session"); return
         }
-        #expect(await bobEvents.next() == SequencedEvent(seq: 2, event: .sessionUpserted(session)))
+        #expect(await bobEvents.next() == SequencedEvent(seq: 3, event: .sessionUpserted(session)))
         guard case .failure(let error) = try await bob.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
             Issue.record("expected failure"); return
         }
@@ -443,6 +444,7 @@ import PercolatorClient
         guard case let .project(project) = try await alice.request(.projectAdd(ProjectAddParams(path: repo.path))) else { Issue.record("expected project"); return }
         let session = try await Self.createRootSession(alice, project: project)
         _ = await bobEvents.next() // project.upserted
+        _ = await bobEvents.next() // projects.order
         _ = await bobEvents.next() // session.upserted
 
         let updated = try await alice.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)

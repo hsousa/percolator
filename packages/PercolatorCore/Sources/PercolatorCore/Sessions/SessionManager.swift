@@ -64,6 +64,11 @@ public actor SessionManager {
         }
     }
 
+    /// Sets the host-wide project grouping; every client follows the `projects.order` event it publishes.
+    public func setProjectGrouping(_ grouping: ProjectGrouping) async throws -> ProjectGrouping {
+        try await store.setProjectGrouping(grouping)
+    }
+
     // MARK: Trust
 
     /// Evaluates now what the project's repo commits that needs approval, and where approval stands.

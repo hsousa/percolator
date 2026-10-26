@@ -2,6 +2,12 @@ import Foundation
 import Synchronization
 @testable import PercolatorCore
 
+extension FileWatching {
+    func watch(_ root: URL, gitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+        watch(root, gitDirs: gitDirs, sharedGitDirs: [], onChange: onChange)
+    }
+}
+
 /// A `FileWatching` the test drives: `fire()` stands in for the file system reporting a change.
 final class FakeWatching: FileWatching, Sendable {
     private struct State {
@@ -9,19 +15,22 @@ final class FakeWatching: FileWatching, Sendable {
         var stopped = 0
         var callbacks: [Int: @Sendable () -> Void] = [:]
         var gitDirs: [[URL]] = []
+        var sharedGitDirs: [[URL]] = []
     }
 
     private let state = Mutex(State())
 
     var started: Int { state.withLock { $0.started } }
     var gitDirs: [[URL]] { state.withLock { $0.gitDirs } }
+    var sharedGitDirs: [[URL]] { state.withLock { $0.sharedGitDirs } }
     var stopped: Int { state.withLock { $0.stopped } }
 
-    func watch(_ root: URL, gitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
         let id = state.withLock { state -> Int in
             state.started += 1
             state.callbacks[state.started] = onChange
             state.gitDirs.append(gitDirs)
+            state.sharedGitDirs.append(sharedGitDirs)
             return state.started
         }
         return Handle(owner: self, id: id)

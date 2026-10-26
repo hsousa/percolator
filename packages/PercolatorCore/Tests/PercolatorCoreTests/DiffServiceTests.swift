@@ -76,10 +76,12 @@ private struct Rig {
         let watched = rig.watching.gitDirs
         #expect(watched.count == 2)
         #expect(watched[0].isEmpty) // a root session's .git is inside its root
+        #expect(rig.watching.sharedGitDirs[0].isEmpty)
         let common = rig.f.repo.appending(path: ".git").canonicalized.path
-        let paths = watched[1].map(\.path)
-        #expect(paths.contains(common))
-        #expect(paths.contains { $0.hasPrefix(common + "/worktrees/") })
+        // The worktree's own directory gets HEAD, index and refs; the common one (the main checkout's) only its refs.
+        #expect(watched[1].count == 1)
+        #expect(watched[1].allSatisfy { $0.path.hasPrefix(common + "/worktrees/") })
+        #expect(rig.watching.sharedGitDirs[1].map(\.path) == [common])
     }
 
     @Test(.timeLimit(.minutes(1)))

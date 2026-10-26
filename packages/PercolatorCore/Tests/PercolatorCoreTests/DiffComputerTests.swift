@@ -195,6 +195,50 @@ import PercolatorProtocol
         #expect(file.hunks.isEmpty)
     }
 
+    @Test func readRegularFileNeverFollowsASymlinkOrBlocksOnAFIFO() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let outside = temp.url.appending(path: "outside.txt")
+        try "secret\n".write(to: outside, atomically: true, encoding: .utf8)
+        let link = temp.url.appending(path: "link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+        let fifo = temp.url.appending(path: "pipe")
+        #expect(mkfifo(fifo.path, 0o600) == 0)
+        let plain = temp.url.appending(path: "plain.txt")
+        try "one\ntwo\n".write(to: plain, atomically: true, encoding: .utf8)
+
+        #expect(DiffComputer.readRegularFile(at: link, maxBytes: 1024) == .notRegular)
+        #expect(DiffComputer.readRegularFile(at: fifo, maxBytes: 1024) == .notRegular)
+        #expect(DiffComputer.readRegularFile(at: temp.url, maxBytes: 1024) == .notRegular)
+        #expect(DiffComputer.readRegularFile(at: plain, maxBytes: 1024) == .content(Data("one\ntwo\n".utf8)))
+        #expect(DiffComputer.readRegularFile(at: plain, maxBytes: 8) == .content(Data("one\ntwo\n".utf8)))
+        #expect(DiffComputer.readRegularFile(at: plain, maxBytes: 7) == .tooLarge)
+        if case .unreadable = DiffComputer.readRegularFile(at: temp.url.appending(path: "missing"), maxBytes: 8) {} else {
+            Issue.record("a missing file should be unreadable")
+        }
+    }
+
+    @Test func anUntrackedFifoAndAnOverLimitFileAreSummarisedWithoutBeingRead() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        #expect(mkfifo(repo.appending(path: "pipe").path, 0o600) == 0)
+        try GitFixture.write(String(repeating: "x\n", count: 100), to: "big.txt", in: repo)
+        try GitFixture.write("a\nb\n", to: "small.txt", in: repo)
+
+        let computer = DiffComputer(maxFileBytes: 50)
+        let base = await computer.base(workspace: repo, isWorktree: false, baseRef: "HEAD")
+        let files = try await computer.summary(workspace: repo, base: base).files
+        let byPath = Dictionary(uniqueKeysWithValues: files.map { ($0.path, $0) })
+        #expect(byPath["big.txt"]?.tooLarge == true && byPath["big.txt"]?.additions == 0)
+        #expect(byPath["small.txt"]?.additions == 2 && byPath["small.txt"]?.tooLarge == false)
+        // git itself never lists an untracked FIFO, so it can't reach a read (a FIFO swapped in after listing is
+        // `readRegularFile`'s case, tested above) and listing the other files didn't block on it.
+        #expect(byPath["pipe"] == nil)
+        let big = try #require(byPath["big.txt"])
+        #expect(try await computer.file(big, workspace: repo, base: base).tooLarge)
+    }
+
     @Test func oddPathsAreHandled() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

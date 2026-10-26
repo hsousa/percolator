@@ -193,6 +193,15 @@ actor AgentSupervisor {
         return TerminalProgram(executable: binary, arguments: arguments, accountOverlay: accountOverlay)
     }
 
+    /// Whether `claude` resolves now for this session, in the environment its launches use (an unavailable account's overlay
+    /// counts as empty: the binary question is separate from the account's).
+    func claudeResolves(for session: Session, project: Project) async -> Bool {
+        let overlay = (try? await accountOverlay(for: session.id)) ?? [:]
+        let config = await configs.config(for: project)
+        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config, accountOverlay: overlay)
+        return ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) != nil
+    }
+
     func interrupt(_ agentID: AgentID) async throws {
         guard await store.session(containingAgent: agentID) != nil else {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")

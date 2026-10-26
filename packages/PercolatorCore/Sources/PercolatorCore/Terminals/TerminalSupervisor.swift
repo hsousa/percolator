@@ -55,6 +55,9 @@ actor TerminalSupervisor: TerminalAttaching {
     private let now: @Sendable () -> Date
     private var entries: [TerminalID: Entry] = [:]
     private var shuttingDown = false
+    var isShuttingDown: Bool { shuttingDown }
+    // `close` and `teardown` work during shutdown on purpose: an explicit close or archive must still remove terminals. A clean
+    // stop leaves them on disk because `shutdown()` terminates processes without going through `teardown`.
     /// Terminals `restoreAll` has yet to start. A close that gets there first removes the id, so the restore skips it.
     private var pendingRestore: Set<TerminalID> = []
     private var flushed: [TerminalID: UInt64] = [:]
@@ -405,7 +408,13 @@ actor TerminalSupervisor: TerminalAttaching {
             hub.finish(id, .exited)
             // In its own task: the handler removes this very terminal, and a close waits for this watcher to finish.
             if let agent = entry.info.agentID, let handler = onAgentTerminalExit {
-                Task { await handler(agent, id) }
+                // A stop that begins before the task runs must not end the hand-off: that would remove the terminal from disk.
+                // `SessionManager.shuttingDown` guards the same thing from the manager's side (the daemon tells it first); both are
+                // needed because a notice can be in flight on either side of the moment the other one learns of the stop.
+                Task { [weak self] in
+                    guard await self?.isShuttingDown == false else { return }
+                    await handler(agent, id)
+                }
             }
         }
     }

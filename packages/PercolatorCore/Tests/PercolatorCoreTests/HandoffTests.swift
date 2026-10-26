@@ -325,6 +325,139 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func anExitNoticeAfterShutdownBeganLeavesTheHandoffTerminalOnDisk() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        let info = try await handOff(f, idle.agent)
+        #expect(await eventually { await f.terminals.write(Data("exit 0\n".utf8), to: info.id) })
+        #expect(await eventually { await f.store.session(idle.session.id)?.terminals.first?.state == .exited })
+
+        await f.manager.beginShutdown()
+        await f.manager.handoffEnded(agent: idle.agent, terminal: info.id)
+        let stored = try #require(await f.store.session(idle.session.id))
+        #expect(stored.agents[0].mode == .terminal, "a stopping daemon doesn't end hand-offs")
+        #expect(stored.terminals.map(\.id) == [info.id])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closingAHandoffTerminalThatWaitedThroughShutdownIsRefusedAndLeavesItOnDisk() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        let info = try await handOff(f, idle.agent)
+
+        try await f.manager.beginOperation(on: idle.session.id)
+        let closing = Task { try await f.manager.closeTerminal(info.id) }
+        #expect(await eventually { await f.manager.operationWaiterCount(idle.session.id) == 1 })
+        await f.manager.beginShutdown()
+        await f.manager.endOperation(on: idle.session.id)
+        await #expect(throws: ProtocolError.self) { try await closing.value }
+        let stored = try #require(await f.store.session(idle.session.id))
+        #expect(stored.agents[0].mode == .terminal, "a stopping daemon doesn't end hand-offs")
+        #expect(stored.terminals.map(\.id) == [info.id])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingTheTerminalsLeavesAHandoffTerminalRunningOnDisk() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        let info = try await handOff(f, idle.agent)
+        await f.terminals.shutdown()
+        let stored = try #require(await f.store.session(idle.session.id))
+        #expect(stored.terminals.map(\.id) == [info.id])
+        #expect(stored.terminals.first?.state == .running, "a clean stop leaves terminals running on disk")
+        #expect(stored.agents[0].mode == .terminal)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func archivingAfterTheTerminalsShutDownStillRemovesTheirEntries() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        _ = try await handOff(f, idle.agent)
+        await f.manager.beginShutdown()
+        await f.terminals.shutdown()
+        let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: idle.session.id, removeWorktree: false, force: false))
+        #expect(archived.terminals.isEmpty, "restoreAll skips archived sessions, so nothing may stay behind")
+        #expect(try #require(await f.store.session(idle.session.id)).terminals.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRealExitAfterShutdownBeganDoesNotEndTheHandoff() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        await f.manager.installTerminalHooks()
+        let info = try await handOff(f, idle.agent)
+        await f.manager.beginShutdown()
+        #expect(await eventually { await f.terminals.write(Data("exit 0\n".utf8), to: info.id) })
+        #expect(await eventually { await f.store.session(idle.session.id)?.terminals.first?.state == .exited })
+        // The exit notice's task has had its chance to (wrongly) end the hand-off.
+        try await Task.sleep(for: .milliseconds(300))
+        let stored = try #require(await f.store.session(idle.session.id))
+        #expect(stored.agents[0].mode == .terminal)
+        #expect(stored.terminals.map(\.id) == [info.id])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closingAHandoffTerminalWhileShuttingDownFailsInsteadOfSucceedingSilently() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        let info = try await handOff(f, idle.agent)
+        await f.manager.beginShutdown()
+        await #expect(throws: ProtocolError.self) { try await f.manager.closeTerminal(info.id) }
+        let stored = try #require(await f.store.session(idle.session.id))
+        #expect(stored.agents[0].mode == .terminal)
+        #expect(stored.terminals.map(\.id) == [info.id])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func exit127NamesTheBinaryPathOnlyWhenClaudeDoesntResolve() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        await f.manager.installTerminalHooks()
+        let info = try await handOff(f, idle.agent)
+        // Claude is still there: the failure is about the directory or the environment.
+        #expect(await eventually { await f.terminals.write(Data("exit 127\n".utf8), to: info.id) })
+        #expect(await eventually { await f.store.session(idle.session.id)?.agents[0].mode == .rendered })
+        let resolved = try #require(await f.store.session(idle.session.id)?.agents[0].lastExit)
+        #expect(resolved.message?.contains("claude.binaryPath") == false)
+        #expect(resolved.message?.contains("working directory") == true)
+
+        // Claude has gone since: the path is the thing to check. (First, the earlier notice's work must be over.)
+        await f.manager.waitForOperation(on: idle.session.id)
+        await f.manager.endOperation(on: idle.session.id)
+        let second = try await handOff(f, idle.agent)
+        try FileManager.default.removeItem(at: f.fake.executable)
+        // The executable is gone, so the terminal may already have failed with 127 by itself before this write.
+        _ = await eventually { await f.terminals.write(Data("exit 127\n".utf8), to: second.id) }
+        #expect(await eventually { await f.store.session(idle.session.id)?.agents[0].mode == .rendered })
+        let missing = try #require(await f.store.session(idle.session.id)?.agents[0].lastExit)
+        #expect(missing.message?.contains("claude.binaryPath") == true)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closingAHandoffTerminalWaitsForABusySessionInsteadOfFailing() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let idle = try await idleAgent(f)
+        let info = try await handOff(f, idle.agent)
+        try await f.manager.beginOperation(on: idle.session.id)
+        let closing = Task { try await f.manager.closeTerminal(info.id) }
+        #expect(await eventually { await f.manager.operationWaiterCount(idle.session.id) == 1 })
+        #expect(await f.store.session(idle.session.id)?.terminals.count == 1, "nothing happens while the operation runs")
+        await f.manager.endOperation(on: idle.session.id)
+        try await closing.value
+        let stored = try #require(await f.store.session(idle.session.id))
+        #expect(stored.agents[0].mode == .rendered)
+        #expect(stored.terminals.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func restartingAnExitedHandoffTerminalRunsANewlyBuiltCommand() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

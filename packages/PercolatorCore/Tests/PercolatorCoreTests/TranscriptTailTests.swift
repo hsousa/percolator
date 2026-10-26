@@ -148,6 +148,158 @@ import PercolatorProtocol
         #expect(ClaudeTranscripts.created(in: workspace, environment: environment, since: Date(timeIntervalSinceNow: 60), excluding: []).isEmpty)
         #expect(Set(ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: [])) == [known, fresh])
     }
+
+    private func longWorkspace(in temp: TempDir) throws -> URL {
+        var url = temp.url.appending(path: "ws", directoryHint: .isDirectory)
+        for letter in ["a", "b", "c"] { url = url.appending(path: String(repeating: letter, count: 60), directoryHint: .isDirectory) }
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @Test func aLongWorkspaceAdoptsFromClaudesTruncatedFolder() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let workspace = try longWorkspace(in: temp)
+        let name = ClaudeTranscripts.folderName(forWorkspace: workspace)
+        #expect(name.count > 200)
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.appending(path: "claude").path]
+        let projects = temp.url.appending(path: "claude/projects", directoryHint: .isDirectory)
+        let truncated = projects.appending(path: "\(name.prefix(200))-x9f3k2", directoryHint: .isDirectory)
+        let unrelated = projects.appending(path: "\(String(name.prefix(199)))Z-x9f3k2", directoryHint: .isDirectory)
+        let noDash = projects.appending(path: "\(name.prefix(200))x9f3k2", directoryHint: .isDirectory) // same 200 characters, no "-" continuation
+        let fresh = UUID().uuidString.lowercased(), other = UUID().uuidString.lowercased(), third = UUID().uuidString.lowercased()
+        for (folder, id) in [(truncated, fresh), (unrelated, other), (noDash, third)] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try "{}\n".write(to: folder.appending(path: "\(id).jsonl"), atomically: true, encoding: .utf8)
+        }
+        let since = Date(timeIntervalSinceNow: -60)
+        #expect(ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: []) == [fresh])
+    }
+
+    @Test func aLongWorkspaceWithItsExactFolderDoesNotScanTheOthers() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let workspace = try longWorkspace(in: temp)
+        let name = ClaudeTranscripts.folderName(forWorkspace: workspace)
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.appending(path: "claude").path]
+        let projects = temp.url.appending(path: "claude/projects", directoryHint: .isDirectory)
+        let exact = UUID().uuidString.lowercased(), sibling = UUID().uuidString.lowercased()
+        for (folder, id) in [(name, exact), ("\(name.prefix(200))-x9f3k2", sibling)] {
+            let url = projects.appending(path: folder, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try "{}\n".write(to: url.appending(path: "\(id).jsonl"), atomically: true, encoding: .utf8)
+        }
+        let since = Date(timeIntervalSinceNow: -60)
+        #expect(ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: []) == [exact])
+    }
+
+    @Test func aShortWorkspaceNeverScansPrefixSiblings() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let workspace = temp.url.appending(path: "ws", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let name = ClaudeTranscripts.folderName(forWorkspace: workspace)
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.appending(path: "claude").path]
+        let sibling = temp.url.appending(path: "claude/projects/\(name)-more", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+        try "{}\n".write(to: sibling.appending(path: "\(UUID().uuidString.lowercased()).jsonl"), atomically: true, encoding: .utf8)
+        #expect(ClaudeTranscripts.created(in: workspace, environment: environment, since: Date(timeIntervalSinceNow: -60), excluding: []).isEmpty)
+    }
+
+    // MARK: Chunked reads
+
+    private static let chunk = 1024 * 1024
+
+    /// Transcript lines for `turns` exchanges whose answers are `character` repeated; `pad` lengthens the first prompt.
+    private func transcriptData(turns: Int, answer: String, pad: Int = 0, tag: String = "t") -> Data {
+        var text = ""
+        for turn in 0 ..< turns {
+            let prompt = "prompt \(turn)" + (turn == 0 ? String(repeating: "p", count: pad) : "")
+            text += #"{"type":"user","uuid":"\#(tag)-u-\#(turn)","message":{"role":"user","content":"\#(prompt)"}}"# + "\n"
+            text += #"{"type":"assistant","message":{"id":"\#(tag)_msg_\#(turn)","role":"assistant","content":[{"type":"text","text":"\#(answer)-\#(turn)"}]}}"# + "\n"
+        }
+        return Data(text.utf8)
+    }
+
+    private func expectedJSON(of data: Data) -> [String] {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        var result: [String] = []
+        for line in data.split(separator: 0x0A) {
+            for case let .event(event) in adapter.decode(Data(line)) {
+                result.append(String(decoding: (try? PercolatorJSON.encoder().encode(event)) ?? Data(), as: UTF8.self))
+            }
+        }
+        return result
+    }
+
+    private func write(_ data: Data, to url: URL) throws {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aTranscriptBeyondOneChunkYieldsEveryLineOnceInOrder() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = temp.url.appending(path: "t.jsonl")
+        try Data().write(to: url)
+        let data = transcriptData(turns: 4000, answer: String(repeating: "a", count: 300))
+        #expect(data.count > 3 * Self.chunk / 2)
+        #expect(data[Self.chunk - 1] != 0x0A) // the first chunk boundary falls mid-line
+        let collected = Collected()
+        let tail = TranscriptTail(locate: { url }, interval: .seconds(3600), publish: { collected.add($0) })
+        await tail.start()
+        try write(data, to: url)
+        await tail.stop()
+        let expected = expectedJSON(of: data)
+        #expect(expected.count == 8000)
+        #expect(collected.json == expected)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aMultibyteCharacterSplitAcrossAChunkBoundaryStaysIntact() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = temp.url.appending(path: "t.jsonl")
+        try Data().write(to: url)
+        // Shift the file until the boundary falls inside a three-byte character.
+        var data = Data()
+        for pad in 0 ..< 3 {
+            data = transcriptData(turns: 1200, answer: String(repeating: "\u{20AC}", count: 300), pad: pad)
+            if data[Self.chunk] & 0xC0 == 0x80 { break }
+        }
+        #expect(data[Self.chunk] & 0xC0 == 0x80)
+        let collected = Collected()
+        let tail = TranscriptTail(locate: { url }, interval: .seconds(3600), publish: { collected.add($0) })
+        await tail.start()
+        try write(data, to: url)
+        await tail.stop()
+        let expected = expectedJSON(of: data)
+        #expect(collected.json == expected)
+        #expect(collected.json.joined().contains("\u{FFFD}") == false)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRewriteSmallerThanTheOffsetIsReadAgainFromItsStart() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = temp.url.appending(path: "t.jsonl")
+        try Data().write(to: url)
+        let big = transcriptData(turns: 600, answer: String(repeating: "a", count: 300), tag: "big")
+        let small = transcriptData(turns: 3, answer: "short", tag: "small")
+        let collected = Collected()
+        let tail = TranscriptTail(locate: { url }, interval: .milliseconds(10), publish: { collected.add($0) })
+        await tail.start()
+        try write(big, to: url)
+        await waitFor(expectedJSON(of: big).count, in: collected)
+        #expect(collected.json == expectedJSON(of: big))
+        try small.write(to: url)
+        await waitFor(expectedJSON(of: big).count + expectedJSON(of: small).count, in: collected)
+        await tail.stop()
+        #expect(collected.json == expectedJSON(of: big) + expectedJSON(of: small))
+    }
 }
 
 @Suite struct TranscriptMirroringTests {

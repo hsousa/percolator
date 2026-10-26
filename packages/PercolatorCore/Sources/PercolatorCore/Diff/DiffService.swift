@@ -67,12 +67,12 @@ actor DiffService: DiffSubscribing {
             let base = await computer.base(workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef)
             let (files, truncated) = try await typed { try await computer.summary(workspace: context.workspace, base: base) }
             // Another subscriber may have created the watch while this one computed.
-            let gitDirs = await externalGitDirs(of: context.workspace)
+            let (gitDirs, sharedGitDirs) = await externalGitDirs(of: context.workspace)
             if watches[sessionID] == nil, !shuttingDown {
                 let summary = DiffSummary(sessionID: sessionID, revision: 1, base: base.label, files: files, truncated: truncated)
                 let watch = Watch(workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef, latest: summary)
                 watches[sessionID] = watch
-                watch.handle = watching.watch(context.workspace, gitDirs: gitDirs) { [weak self] in
+                watch.handle = watching.watch(context.workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] in
                     Task { await self?.changed(sessionID) }
                 }
             }
@@ -89,18 +89,21 @@ actor DiffService: DiffSubscribing {
     }
 
     /// The git directory and common directory when they live outside the workspace (a linked worktree): its HEAD, index
-    /// and the shared refs are there, not under the workspace's `.git` file.
-    private func externalGitDirs(of workspace: URL) async -> [URL] {
+    /// and the shared refs are there, not under the workspace's `.git` file. The worktree's own directory keeps HEAD, index
+    /// and refs; the common directory (when it is another one) is `shared`: the main checkout and every other worktree
+    /// write its HEAD and index, so only its refs count.
+    private func externalGitDirs(of workspace: URL) async -> (own: [URL], shared: [URL]) {
         let root = workspace.canonicalized.path
-        var found: [URL] = []
-        for flag in ["--absolute-git-dir", "--git-common-dir"] {
-            guard let output = try? await computer.read(["rev-parse", flag], in: workspace) else { continue }
+        func resolve(_ flag: String) async -> URL? {
+            guard let output = try? await computer.read(["rev-parse", flag], in: workspace) else { return nil }
             let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { continue }
+            guard !text.isEmpty else { return nil }
             let url = (text.hasPrefix("/") ? URL(fileURLWithPath: text) : workspace.appending(path: text)).canonicalized
-            if !url.path.hasPrefix(root + "/"), !found.contains(url) { found.append(url) }
+            return url.path.hasPrefix(root + "/") ? nil : url
         }
-        return found
+        let own = await resolve("--absolute-git-dir")
+        let common = await resolve("--git-common-dir")
+        return (own.map { [$0] } ?? [], common.flatMap { $0 == own ? nil : [$0] } ?? [])
     }
 
     private func drop(_ id: UUID, from sessionID: SessionID) {

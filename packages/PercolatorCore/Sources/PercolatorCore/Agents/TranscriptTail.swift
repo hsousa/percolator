@@ -85,9 +85,25 @@ actor TranscriptTail {
             offset = size
             return
         }
-        // A failed read leaves `offset` where it was, so the next poll retries those bytes.
-        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd(), !data.isEmpty else { return }
-        offset = start + UInt64(data.count)
+        guard (try? handle.seek(toOffset: start)) != nil else { return }
+        // At most `size - start` bytes, in chunks, so a long transcript (or a re-read after a rewrite) never sits in memory whole.
+        // A failed read leaves `offset` at the last chunk published, so the next poll retries the rest.
+        var position = start
+        while position < size {
+            let wanted = Int(min(UInt64(Self.chunkSize), size - position))
+            guard let data = try? handle.read(upToCount: wanted), !data.isEmpty else { return }
+            position += UInt64(data.count)
+            offset = position
+            publishLines(in: data)
+        }
+    }
+
+    /// Reads at most this many bytes at a time.
+    static let chunkSize = 1024 * 1024
+
+    /// Publishes the complete lines of `carry + data` and keeps the unterminated rest (bytes, so a character split across
+    /// two reads is whole again once the line is).
+    private func publishLines(in data: Data) {
         let buffer = carry + data
         guard let lastNewline = buffer.lastIndex(of: 0x0A) else {
             carry = buffer

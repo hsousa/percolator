@@ -26,6 +26,7 @@ struct MenuBarContent: View {
             group("Running", running)
             Divider()
             Button("Open Percolator") { app.bringWindowToFront(openWindow: openWindow) }
+            // Asks first (an alert, run modally: the extra's window can't host a SwiftUI one).
             Button("Restart Daemon") { Task { await app.restartDaemon() } }
                 .accessibilityIdentifier("restart-daemon")
             Button("Quit Percolator") { NSApp.terminate(nil) }

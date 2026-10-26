@@ -336,6 +336,8 @@ public final class Daemon: Sendable {
     public func stop() async {
         // First: once the server drains, its connections end, which must not read as clients abandoning new accounts.
         await accountService.beginShutdown()
+        // Before terminals stop: their exit notices must not end hand-offs (that would remove the terminals from disk).
+        await manager.beginShutdown()
         // Before the server drains: no new remote connection arrives, live ones close and the ports are freed.
         await remoteListener.stop()
         async let drained: Void = server.stop()

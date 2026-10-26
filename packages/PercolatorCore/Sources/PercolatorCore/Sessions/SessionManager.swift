@@ -16,6 +16,7 @@ public actor SessionManager {
     private let hostID: HostID
     private let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
+    private var shuttingDown = false
     /// Sessions with terminal opens/restarts in flight. These share the session (any number at once) but exclude the
     /// exclusive operations (prompt, archive), which in turn exclude them.
     private var openingTerminals: [SessionID: Int] = [:]
@@ -450,7 +451,7 @@ public actor SessionManager {
     }
 
     /// Like `beginOperation`, but waits for the session to be free instead of failing. Pair with `endOperation(on:)`.
-    private func waitForOperation(on id: SessionID) async {
+    func waitForOperation(on id: SessionID) async {
         while busySessions.contains(id) || openingTerminals[id] != nil {
             await withCheckedContinuation { operationWaiters[id, default: []].append($0) }
         }
@@ -462,6 +463,9 @@ public actor SessionManager {
         guard !busySessions.contains(id), openingTerminals[id] == nil, let waiters = operationWaiters.removeValue(forKey: id) else { return }
         for waiter in waiters { waiter.resume() }
     }
+
+    /// Called when the daemon starts stopping: hand-offs no longer end (their terminals stay `running` on disk to be restored).
+    func beginShutdown() { shuttingDown = true }
 
     func operationWaiterCount(_ id: SessionID) -> Int { operationWaiters[id]?.count ?? 0 }
 
@@ -768,8 +772,13 @@ public actor SessionManager {
             try await terminals.close(id)
             return
         }
-        try await beginOperation(on: session.id)
+        // An explicit close can't be honoured while stopping (the hand-off stays for the next start): say so.
+        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
+        // Waits for a busy session rather than failing: the person asked for the terminal to go.
+        await waitForOperation(on: session.id)
         defer { endOperation(on: session.id) }
+        // Shutdown may have begun while this waited: the hand-off stays for the next start.
+        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
         guard let current = await store.session(session.id), let terminal = current.terminals.first(where: { $0.id == id }) else {
             throw ProtocolError(code: .notFound, message: "No such terminal \(id)")
         }
@@ -785,10 +794,10 @@ public actor SessionManager {
     /// rendered again. Waits for the session rather than being refused, and changes nothing if the notice is stale: the
     /// terminal was restarted meanwhile, or the hand-off already ended (a later one may be running).
     func handoffEnded(agent agentID: AgentID, terminal terminalID: TerminalID) async {
-        guard let session = await store.session(containingAgent: agentID) else { return }
+        guard !shuttingDown, let session = await store.session(containingAgent: agentID) else { return }
         await waitForOperation(on: session.id)
         defer { endOperation(on: session.id) }
-        guard let current = await store.session(session.id), current.status != .archived,
+        guard !shuttingDown, let current = await store.session(session.id), current.status != .archived,
               current.agents.first(where: { $0.id == agentID })?.mode == .terminal else { return }
         let terminal = current.terminals.first { $0.id == terminalID }
         if let terminal {
@@ -837,6 +846,7 @@ public actor SessionManager {
     /// and the agent is rendered again. A TUI that couldn't start is recorded as the agent's last exit, so the rendered view
     /// says why the hand-off ended.
     private func endHandoff(_ agentID: AgentID, terminal: TerminalInfo?, in sessionID: SessionID) async {
+        guard !shuttingDown else { return }
         // Read before the close forgets it.
         let notRestored: String? = if let terminal { await terminals.notRestoredReason(of: terminal.id) } else { nil }
         if let terminal {
@@ -861,7 +871,7 @@ public actor SessionManager {
         let failure: AgentExit? = if let notRestored {
             AgentExit(reason: .launchFailed, message: "Claude couldn't be restarted in its terminal: \(notRestored)", at: now())
         } else if terminal?.exitCode == 127 {
-            AgentExit(reason: .launchFailed, message: "Claude couldn't be started in its terminal (exit status 127); check claude.binaryPath.", at: now())
+            AgentExit(reason: .launchFailed, message: await exit127Message(for: agent, in: session, project: project), at: now())
         } else {
             nil
         }
@@ -891,6 +901,15 @@ public actor SessionManager {
         let config = await configs.config(for: project)
         let resolved = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
         await agents.scheduleReconcile(agent: agentID, session: sessionID, previous: resolved).value
+    }
+
+    /// A bare 127 means the program couldn't be run: `claude.binaryPath` is the suspect only when claude no longer resolves.
+    private func exit127Message(for agent: Agent, in session: Session, project: Project) async -> String {
+        let base = "Claude couldn't be started in its terminal (exit status 127)"
+        if await agents.claudeResolves(for: session, project: project) {
+            return base + "; check the working directory and the account's environment."
+        }
+        return base + "; check claude.binaryPath."
     }
 
     private func setMode(_ mode: AgentMode, of agentID: AgentID, in sessionID: SessionID) async throws -> Session {

@@ -62,7 +62,8 @@ final class AppModel {
     /// the request; nil otherwise (nothing to offer).
     let replacer: (any DaemonReplacing)?
     /// A Replace the person confirmed is running (the banner spins and offers nothing meanwhile).
-    private(set) var isReplacing = false
+    /// Set only by `replaceDaemon` (tests set it to stand in for one that is running).
+    var isReplacing = false
     /// Each window's state copy, restored from after a force-kill (`WindowStateStore`).
     let windows: WindowStateStore
     /// The app is quitting: a window disappearing then was not closed by the person, so its state copy stays.
@@ -77,10 +78,20 @@ final class AppModel {
         service: (any ServiceRegistration)? = nil,
         connector: (any DaemonConnecting)? = nil,
         hosts: HostsStore? = nil,
-        replacer: (any DaemonReplacing)? = nil
+        replacer: (any DaemonReplacing)? = nil,
+        kickstarter: (@Sendable (String) async -> Int32)? = nil
     ) {
         self.options = options
-        let launcher = options.registersDaemon ? (service.map { DaemonLauncher(service: $0) } ?? DaemonLauncher()) : nil
+        let launcher: DaemonLauncher? = if options.registersDaemon {
+            switch (service, kickstarter) {
+            case let (service?, kickstarter?): DaemonLauncher(service: service, kickstarter: kickstarter)
+            case let (service?, nil): DaemonLauncher(service: service)
+            case let (nil, kickstarter?): DaemonLauncher(kickstarter: kickstarter)
+            case (nil, nil): DaemonLauncher()
+            }
+        } else {
+            nil
+        }
         self.launcher = launcher
         let replacer = replacer ?? Self.makeReplacer(launcher: launcher, options: options)
         self.replacer = replacer
@@ -389,9 +400,18 @@ final class AppModel {
         await store.restart()
     }
 
-    /// The menu bar's "Restart Daemon": restarts the running daemon in place; the connection reconnects by itself.
+    /// Asks the person to confirm `RestartDaemonPrompt` (tests replace it).
+    @ObservationIgnored var confirmRestart: @MainActor (RestartDaemonPrompt) -> Bool = RestartDaemonAlert.confirm
+
+    /// The menu bar's "Restart Daemon": after the person confirms (the prompt says what it stops), restarts the
+    /// running daemon in place; the connection reconnects by itself. Cancelling does nothing.
     func restartDaemon() async {
-        await launcher?.kickstart()
+        // Not while a Replace runs, and checked again once the alert returns: it may have stayed up meanwhile.
+        guard let launcher, !isReplacing else { return }
+        let store = local.store
+        let prompt = RestartDaemonPrompt(sessions: store.sessions, connection: store.connection, mismatch: store.mismatch)
+        guard confirmRestart(prompt), !isReplacing else { return }
+        await launcher.kickstart()
     }
 
     /// Re-reads the agent's status when the app becomes active, so approving in System Settings shows. Never

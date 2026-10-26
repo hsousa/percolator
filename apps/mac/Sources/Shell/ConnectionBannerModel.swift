@@ -102,24 +102,6 @@ struct ConnectionBannerModel: Equatable {
 
     /// What replacing stops, from the daemon's counts; a count it couldn't report is not zero.
     private static func confirmation(_ details: VersionMismatch?) -> String {
-        guard let terminals = details?.runningTerminals, let agents = details?.busyAgents else {
-            return String(localized: """
-                This daemon can't report what's running. Any terminals and agents stop: terminals restart with a new \
-                shell and agents lose the turn in progress.
-                """)
-        }
-        if terminals == 0, agents == 0 { return String(localized: "Nothing is running in the daemon.") }
-        // Singular and plural forms are the String Catalog's plural variations (Localizable.xcstrings).
-        var parts: [String] = []
-        if terminals > 0 { parts.append(String(localized: "\(terminals) terminals")) }
-        if agents > 0 { parts.append(String(localized: "\(agents) agents")) }
-        let subject = parts.joined(separator: String(localized: " and "))
-        let running = terminals + agents == 1
-            ? String(localized: "\(subject) is running.")
-            : String(localized: "\(subject) are running.")
-        let stops = String(localized: """
-            Replacing the daemon stops them: terminals restart with a new shell and agents lose the turn in progress.
-            """)
-        return running + " " + stops
+        RunningWorkMessage.message(for: RunningWorkMessage.work(details), verb: .replacing)
     }
 }

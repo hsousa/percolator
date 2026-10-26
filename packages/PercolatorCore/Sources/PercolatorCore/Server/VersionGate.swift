@@ -29,21 +29,6 @@ struct VersionGate: Sendable {
     }
 }
 
-/// What a daemon restart would interrupt, as a version mismatch reports it.
-struct LiveWork: Equatable, Sendable {
-    var runningTerminals: Int
-    var busyAgents: Int
-
-    /// Terminals with state .running and agents with turn != nil, in sessions that aren't archived.
-    static func count(in snapshot: Snapshot) -> LiveWork {
-        let live = snapshot.sessions.filter { $0.status != .archived }
-        return LiveWork(
-            runningTerminals: live.reduce(0) { $0 + $1.terminals.count { $0.state == .running } },
-            busyAgents: live.reduce(0) { $0 + $1.agents.count { $0.turn != nil } }
-        )
-    }
-}
-
 /// DEBUG-only `PERCOLATOR_PROTOCOL_VERSION_OVERRIDE` (UI tests); nil in Release, unset, or not an integer > 0.
 public enum ProtocolVersionOverride {
     public static func value(

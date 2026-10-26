@@ -8,9 +8,11 @@ protocol FileWatchHandle: Sendable {
 }
 
 /// Reports that something under a folder changed. Coalesced by the system, not per file: callers recompute and compare.
-/// `gitDirs` are git directories outside `root` (a linked worktree's `.git` is a file; its HEAD and index live elsewhere).
+/// `gitDirs` are git directories outside `root` (a linked worktree's `.git` is a file; its HEAD and index live elsewhere):
+/// their HEAD, index and refs count. `sharedGitDirs` is the common directory of a linked worktree, which other worktrees
+/// write to as well: only its refs and `packed-refs` count (a base branch moving), never its own HEAD or index.
 protocol FileWatching: Sendable {
-    func watch(_ root: URL, gitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle
 }
 
 struct FSEventsWatching: FileWatching {
@@ -20,8 +22,8 @@ struct FSEventsWatching: FileWatching {
         self.latency = latency
     }
 
-    func watch(_ root: URL, gitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
-        FSEventsWatcher(root: root, gitDirs: gitDirs, latency: latency, onChange: onChange)
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+        FSEventsWatcher(root: root, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs, latency: latency, onChange: onChange)
     }
 }
 
@@ -30,8 +32,10 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private final class Box {
         let onChange: @Sendable () -> Void
         let gitDirs: [String]
-        init(gitDirs: [String], _ onChange: @escaping @Sendable () -> Void) {
+        let sharedGitDirs: [String]
+        init(gitDirs: [String], sharedGitDirs: [String], _ onChange: @escaping @Sendable () -> Void) {
             self.gitDirs = gitDirs
+            self.sharedGitDirs = sharedGitDirs
             self.onChange = onChange
         }
     }
@@ -40,9 +44,10 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private let queue = DispatchQueue(label: "percolator.file-watcher")
 
-    init(root: URL, gitDirs: [URL] = [], latency: TimeInterval, onChange: @escaping @Sendable () -> Void) {
+    init(root: URL, gitDirs: [URL] = [], sharedGitDirs: [URL] = [], latency: TimeInterval, onChange: @escaping @Sendable () -> Void) {
         let gitPaths = gitDirs.map { $0.canonicalized.path }
-        let box = Box(gitDirs: gitPaths, onChange)
+        let sharedPaths = sharedGitDirs.map { $0.canonicalized.path }
+        let box = Box(gitDirs: gitPaths, sharedGitDirs: sharedPaths, onChange)
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passRetained(box).toOpaque(), retain: nil,
             release: { info in
@@ -54,13 +59,14 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             guard let info else { return }
             let box = Unmanaged<Box>.fromOpaque(info).takeUnretainedValue()
             let changed = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] ?? []
-            if changed.prefix(count).contains(where: { FSEventsWatcher.isRelevant($0, gitDirs: box.gitDirs) }) { box.onChange() }
+            if changed.prefix(count).contains(where: { FSEventsWatcher.isRelevant($0, gitDirs: box.gitDirs, sharedGitDirs: box.sharedGitDirs) }) { box.onChange() }
         }
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
         )
+        let paths = [root.path] + gitPaths + sharedPaths.filter { !gitPaths.contains($0) }
         guard let created = FSEventStreamCreate(
-            nil, callback, &context, ([root.path] + gitPaths) as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags
+            nil, callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags
         ) else {
             Unmanaged.passUnretained(box).release() // balances passRetained: no stream owns the context
             Logger(subsystem: "dev.percolator.daemon", category: "diff").error("Couldn't watch \(root.path, privacy: .public)")
@@ -89,9 +95,17 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
 
     /// Anything outside `.git`, plus the few things inside it that move a diff: `HEAD`, the index and refs (a commit or a
     /// checkout). Object writes, logs and lock files are noise.
-    static func isRelevant(_ path: String, gitDirs: [String] = []) -> Bool {
+    ///
+    /// A path under one of `gitDirs` is judged like `.git`; under `sharedGitDirs` (a linked worktree's common directory,
+    /// which every worktree writes to) only refs and `packed-refs` count. A worktree's own directory usually sits inside the
+    /// common one (`.git/worktrees/<name>`), so `gitDirs` is checked first.
+    static func isRelevant(_ path: String, gitDirs: [String] = [], sharedGitDirs: [String] = []) -> Bool {
         for dir in gitDirs where path.hasPrefix(dir + "/") {
             return isGitFileRelevant(path[path.index(path.startIndex, offsetBy: dir.count + 1)...])
+        }
+        for dir in sharedGitDirs where path.hasPrefix(dir + "/") {
+            let inside = path[path.index(path.startIndex, offsetBy: dir.count + 1)...]
+            return inside == "packed-refs" || inside.hasPrefix("refs/")
         }
         guard let range = path.range(of: "/.git/") else { return !path.hasSuffix("/.git") }
         let inside = path[range.upperBound...]

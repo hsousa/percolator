@@ -82,21 +82,64 @@ struct DiffComputer: Sendable {
 
     private func untrackedSummary(_ path: String, in workspace: URL) -> DiffFileSummary {
         let url = workspace.appending(path: path)
-        // attributesOfItem is lstat: a symlink reports itself, never its target, and only regular files are ever read.
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let isRegular = attributes?[.type] as? FileAttributeType == .typeRegular
-        let size = attributes?[.size] as? Int ?? 0
-        let tooLarge = isRegular && size > maxFileBytes
         var additions = 0
         var isBinary = false
-        if isRegular, !tooLarge, let data = try? Data(contentsOf: url) {
+        var tooLarge = false
+        switch Self.readRegularFile(at: url, maxBytes: maxFileBytes) {
+        case let .content(data):
             isBinary = data.prefix(8000).contains(0)
             if !isBinary { additions = Self.lineCount(data) }
+        case .tooLarge:
+            tooLarge = true
+        case .notRegular, .unreadable:
+            break
         }
         return DiffFileSummary(
             path: path, status: .untracked, additions: additions, deletions: 0, isBinary: isBinary, tooLarge: tooLarge,
             hash: Self.token(path, .untracked, additions, 0, url)
         )
+    }
+
+    /// What `readRegularFile` found.
+    enum RegularFileRead: Equatable {
+        case content(Data)
+        case tooLarge
+        /// A symlink (never followed), FIFO, device, directory or socket: not ours to read.
+        case notRegular
+        /// Could not be opened or read (errno).
+        case unreadable(Int32)
+    }
+
+    /// Reads a working-tree file without trusting what it was a moment ago: opens it `O_NOFOLLOW` (a symlink is never
+    /// followed, and a swap for one between listing and reading can't leak its target), `O_NONBLOCK` (a FIFO swapped in can't
+    /// block the open) and checks the open descriptor with `fstat` (regular file, size within `maxBytes`), then reads at most
+    /// `maxBytes + 1` bytes from it, so a file that grew past the limit meanwhile is `tooLarge` too. `O_NOFOLLOW` covers only
+    /// the last path component: a symlinked parent directory is still followed (the daemon builds `url` from the workspace
+    /// root and a path git listed).
+    static func readRegularFile(at url: URL, maxBytes: Int) -> RegularFileRead {
+        var descriptor: Int32
+        repeat {
+            descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        } while descriptor < 0 && errno == EINTR
+        guard descriptor >= 0 else { return errno == ELOOP ? .notRegular : .unreadable(errno) }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { return .unreadable(errno) }
+        guard (info.st_mode & S_IFMT) == S_IFREG else { return .notRegular }
+        guard info.st_size <= maxBytes else { return .tooLarge }
+        let limit = min(Int(info.st_size), maxBytes) + 1
+        var bytes = [UInt8](repeating: 0, count: limit)
+        var total = 0
+        while total < limit {
+            let count = bytes.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress! + total, limit - total) }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return .unreadable(errno)
+            }
+            if count == 0 { break }
+            total += count
+        }
+        return total > maxBytes ? .tooLarge : .content(Data(bytes[..<total]))
     }
 
     private static func lineCount(_ data: Data) -> Int {
@@ -133,10 +176,13 @@ struct DiffComputer: Sendable {
     /// An untracked file has no diff in git's eyes: its lines are all additions.
     private func untrackedHunks(_ entry: DiffFileSummary, in workspace: URL) throws -> (hunks: [DiffHunk], isBinary: Bool, tooLarge: Bool) {
         let url = workspace.appending(path: entry.path)
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard attributes[.type] as? FileAttributeType == .typeRegular else { return ([], false, false) }
-        guard (attributes[.size] as? Int ?? 0) <= maxFileBytes else { return ([], false, true) }
-        let data = try Data(contentsOf: url)
+        let data: Data
+        switch Self.readRegularFile(at: url, maxBytes: maxFileBytes) {
+        case let .content(read): data = read
+        case .tooLarge: return ([], false, true)
+        case .notRegular: return ([], false, false)
+        case let .unreadable(code): throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
         if data.prefix(8000).contains(0) { return ([], true, false) }
         // Split on bytes: Character-wise "\r\n" is one Character and would collapse a CRLF file into one line.
         var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }

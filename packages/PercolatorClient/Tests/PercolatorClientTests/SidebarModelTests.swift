@@ -265,4 +265,49 @@ import PercolatorProtocol
         #expect(grouped.quickSwitch == flat.quickSwitch)
         #expect(grouped.quickSwitchOrder.count == 3)
     }
+
+    // MARK: Collapsed groups
+
+    static let twoGroups = [
+        project("a", at: "/Users/h/Code/a"), project("b", at: "/Users/h/Code/b"), project("m", at: "/Users/h/Play/m"),
+    ]
+
+    static func collapsed(_ paths: Set<String>, filter: String = "", groupByParent: Bool = true) -> SidebarModel {
+        let sessions = twoGroups.map { Fixtures.session("s-\($0.name)", in: $0) }
+        return SidebarModel(
+            projects: twoGroups, sessions: sessions, filter: filter, groupByParent: groupByParent,
+            collapsedGroups: paths, home: "/Users/h"
+        )
+    }
+
+    @Test func aCollapsedGroupMarksEverySectionOfItAndKeepsTheHeader() {
+        let model = Self.collapsed(["/Users/h/Code"])
+        #expect(model.sections.map(\.isCollapsed) == [true, true, false])
+        #expect(model.sections.map(\.groupHeader) == ["~/Code", nil, "~/Play"])
+    }
+
+    @Test func aCollapsedGroupsSessionsAreNotQuickSwitchTargets() {
+        #expect(Self.collapsed(["/Users/h/Code"]).quickSwitch.map(\.name) == ["s-m"])
+        #expect(Self.collapsed([]).quickSwitch.map(\.name) == ["s-a", "s-b", "s-m"])
+    }
+
+    @Test func aFilterShowsCollapsedGroupsExpanded() {
+        let model = Self.collapsed(["/Users/h/Code"], filter: "b")
+        #expect(model.sections.map(\.isCollapsed) == [false])
+        #expect(model.quickSwitch.map(\.name) == ["s-b"])
+    }
+
+    @Test func withoutGroupingNothingIsCollapsed() {
+        let model = Self.collapsed(["/Users/h/Code"], groupByParent: false)
+        #expect(model.sections.allSatisfy { !$0.isCollapsed })
+        #expect(model.quickSwitch.count == 3)
+    }
+
+    @Test func anUnknownCollapsedPathChangesNothing() {
+        #expect(Self.collapsed(["/gone"]) == Self.collapsed([]))
+    }
+
+    @Test func collapsingDoesNotChangeTheAttentionCounts() {
+        #expect(Self.collapsed(["/Users/h/Code"]).runningCount == Self.collapsed([]).runningCount)
+    }
 }

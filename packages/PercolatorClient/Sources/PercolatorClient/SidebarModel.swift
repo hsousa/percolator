@@ -46,18 +46,21 @@ public struct SidebarModel: Equatable, Sendable {
         public let groupHeader: String?
         /// The unabbreviated parent folder behind `groupHeader`; non-nil exactly when `groupHeader` is.
         public let groupParentPath: String?
+        /// The section's group is collapsed: its projects are not listed (the group's header stays), and its sessions are
+        /// not quick-switch targets. Never set when the sidebar is not grouped or a filter is active.
+        public let isCollapsed: Bool
     }
 
     public let sections: [ProjectSection]
     public let runningCount: Int
     public let waitingCount: Int
-    /// Up to nine live sessions in the order the sidebar shows them (project order, then row order; the filter applies), for ⌘1–9.
+    /// Up to nine live sessions in the order the sidebar shows them (project order, then row order; the filter applies; collapsed groups are skipped), for ⌘1–9.
     public let quickSwitch: [QuickSwitchItem]
     public var quickSwitchOrder: [SessionID] { quickSwitch.map(\.id) }
 
     public init(
         projects: [Project], sessions: [Session], filter: String = "", showArchived: Set<ProjectID> = [], groupByParent: Bool = false,
-        home: String = NSHomeDirectory(), now: Date = Date()
+        collapsedGroups: Set<String> = [], home: String = NSHomeDirectory(), now: Date = Date()
     ) {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         var sections: [ProjectSection] = []
@@ -77,16 +80,17 @@ public struct SidebarModel: Equatable, Sendable {
             let startsRun = groupByParent && parent != previousParent
             let header = startsRun ? Self.abbreviated(parent, home: home) : nil
             previousParent = parent
+            let collapsed = groupByParent && query.isEmpty && collapsedGroups.contains(parent)
             sections.append(ProjectSection(
                 id: project.id, name: project.name, rows: rows, archivedCount: all.count - live.count, groupHeader: header,
-                groupParentPath: startsRun ? parent : nil
+                groupParentPath: startsRun ? parent : nil, isCollapsed: collapsed
             ))
         }
         self.sections = sections
         let counts = AttentionCounts(sessions: sessions)
         runningCount = counts.running
         waitingCount = counts.waiting
-        quickSwitch = sections.flatMap(\.rows).filter { !$0.isArchived }.prefix(9).map { QuickSwitchItem(id: $0.id, name: $0.name) }
+        quickSwitch = sections.filter { !$0.isCollapsed }.flatMap(\.rows).filter { !$0.isArchived }.prefix(9).map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }
 
     /// An idle session whose limit is in force at `now` is `.limited` (a wait, shown above unread); every other status wins over it.

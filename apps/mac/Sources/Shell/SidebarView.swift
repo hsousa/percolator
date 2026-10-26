@@ -34,6 +34,7 @@ private struct SidebarSessionRow: View {
 private struct GroupingAnimationKey: Equatable {
     let ids: [ProjectID]
     let grouped: Bool
+    let collapsed: Set<String>
 }
 
 struct SidebarView: View {
@@ -81,33 +82,44 @@ struct SidebarView: View {
         let model = SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions,
             filter: scene.state.sidebarFilter, showArchived: scene.state.showArchived,
-            groupByParent: store.projectGrouping.groupByParent
+            groupByParent: store.projectGrouping.groupByParent, collapsedGroups: scene.state.collapsedParentPaths
         )
         return List(selection: $scene.selectedSessionID) {
-            ForEach(model.sections) { section in
+            // A collapsed group lists only its header; the sections of its other projects have nothing to show.
+            ForEach(model.sections.filter { !$0.isCollapsed || $0.groupHeader != nil }) { section in
                 Section {
                     if let folder = section.groupHeader, let parentPath = section.groupParentPath {
-                        groupHeader(folder, parentPath: parentPath)
+                        groupHeader(folder, parentPath: parentPath, isCollapsed: section.isCollapsed)
                             .selectionDisabled()
                             .transition(.opacity)
                     }
-                    header(section)
-                        .selectionDisabled()
-                    ForEach(section.rows) { row in
-                        SidebarSessionRow(row: row, store: store)
-                            .accessibilityIdentifier("session-row-\(row.name)")
-                            .tag(row.id)
-                            .contextMenu { rowMenu(row, store: store) }
-                    }
-                    if showsArchiveToggle(section) {
-                        archiveToggle(section)
+                    if !section.isCollapsed {
+                        header(section)
                             .selectionDisabled()
+                            .transition(.opacity)
+                        ForEach(section.rows) { row in
+                            SidebarSessionRow(row: row, store: store)
+                                .accessibilityIdentifier("session-row-\(row.name)")
+                                .tag(row.id)
+                                .contextMenu { rowMenu(row, store: store) }
+                                .transition(.opacity)
+                        }
+                        if showsArchiveToggle(section) {
+                            archiveToggle(section)
+                                .selectionDisabled()
+                                .transition(.opacity)
+                        }
                     }
                 }
             }
         }
         .accessibilityIdentifier("sidebar")
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: GroupingAnimationKey(ids: store.projects.map(\.id), grouped: store.projectGrouping.groupByParent))
+        .animation(
+            Motion.toggle(reduceMotion: reduceMotion),
+            value: GroupingAnimationKey(
+                ids: store.projects.map(\.id), grouped: store.projectGrouping.groupByParent, collapsed: scene.state.collapsedGroups
+            )
+        )
         .searchable(text: $scene.state.sidebarFilter, placement: .sidebar, prompt: "Filter")
         .overlay {
             if model.sections.isEmpty {
@@ -189,15 +201,30 @@ struct SidebarView: View {
         }
     }
 
-    /// The caption above the first project of a run in one parent folder.
-    private func groupHeader(_ folder: String, parentPath: String) -> some View {
-        Text(folder)
+    /// The header above the first project of a run in one parent folder: a button that collapses or expands the group.
+    private func groupHeader(_ folder: String, parentPath: String, isCollapsed: Bool) -> some View {
+        Button {
+            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
+                scene.state.setGroup(parentPath, collapsed: !isCollapsed)
+            }
+        } label: {
+            HStack(spacing: Spacing.s) {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                Text(folder)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                Spacer(minLength: 0)
+            }
             .font(.caption)
             .foregroundStyle(.tertiary)
-            .lineLimit(1)
-            .truncationMode(.head)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("group-header-\(parentPath)")
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(isCollapsed ? "collapsed" : "expanded")
+        .accessibilityIdentifier("group-header-\(parentPath)")
     }
 
     private func color(of project: Project?) -> Color { ProjectTint.color(hex: project?.tint) }

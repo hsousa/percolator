@@ -60,11 +60,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var focus: [String: Surface]
     /// Unsent composer text per agent, keyed by `AgentID.description`. Client state: a draft is not the daemon's.
     public var drafts: [String: String]
+    /// The sidebar's collapsed project groups, one `<host>\n<parent folder path>` key per group (the path is the raw
+    /// `Project.parentPath`), so a folder shared by two hosts collapses on one only. Use `isCollapsed(group:)`.
+    public var collapsedGroups: Set<String>
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
         sidebarFilter: String = "", showArchived: Set<ProjectID> = [],
-        focus: [String: Surface] = [:], drafts: [String: String] = [:]
+        focus: [String: Surface] = [:], drafts: [String: String] = [:], collapsedGroups: Set<String> = []
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -73,9 +76,10 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.showArchived = showArchived
         self.focus = focus
         self.drafts = drafts
+        self.collapsedGroups = collapsedGroups
     }
 
-    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, showArchived, focus, drafts }
+    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, showArchived, focus, drafts, collapsedGroups }
 
     /// Tolerant: any field may be missing (an older app version wrote the string).
     public init(from decoder: any Decoder) throws {
@@ -89,6 +93,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         showArchived = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .showArchived) ?? []
         focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
+        collapsedGroups = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedGroups)) ?? []
     }
 
     public func selection(in session: Session) -> SurfaceSelection {
@@ -161,6 +166,29 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if !projectName.localizedStandardContains(query) && !session.name.localizedStandardContains(query) { sidebarFilter = "" }
     }
 
+    // MARK: Collapsed project groups
+
+    private func groupKey(_ parentPath: String) -> String { "\((selectedHost ?? .local).rawValue)\n\(parentPath)" }
+
+    /// The shown host's collapsed groups, as raw parent folder paths (what `SidebarModel` takes).
+    public var collapsedParentPaths: Set<String> {
+        let prefix = "\((selectedHost ?? .local).rawValue)\n"
+        return Set(collapsedGroups.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
+    }
+
+    public func isCollapsed(group parentPath: String) -> Bool { collapsedGroups.contains(groupKey(parentPath)) }
+
+    /// Collapses or expands the shown host's group for `parentPath`.
+    public mutating func setGroup(_ parentPath: String, collapsed: Bool) {
+        if collapsed { collapsedGroups.insert(groupKey(parentPath)) } else { collapsedGroups.remove(groupKey(parentPath)) }
+    }
+
+    /// Expands the group `session`'s project is in, so a session being shown is never hidden inside a collapsed group.
+    public mutating func expandGroup(containing session: Session, in projects: [Project]) {
+        guard let project = projects.first(where: { $0.id == session.projectID }) else { return }
+        setGroup(project.parentPath, collapsed: false)
+    }
+
     /// Resets a selected remote host that is no longer registered to This Mac (nil), clearing the selected session with
     /// it (a session id belongs to its host). This Mac is always valid. Other sessions are left for `reconciled(with:)`.
     public func reconciled(withHosts hosts: Set<HostRef>) -> ClientSceneState {
@@ -169,6 +197,9 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
             result.selectedHost = nil
             result.selectedSession = nil
         }
+        // A removed host's groups go with it.
+        let known = Set(hosts.map { "\($0.rawValue)\n" } + ["local\n"])
+        result.collapsedGroups = result.collapsedGroups.filter { key in known.contains { key.hasPrefix($0) } }
         return result
     }
 

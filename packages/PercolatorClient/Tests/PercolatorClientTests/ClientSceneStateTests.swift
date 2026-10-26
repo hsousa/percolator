@@ -347,4 +347,69 @@ import PercolatorProtocol
         let old = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x"}"#))
         #expect(old.drafts.isEmpty)
     }
+
+    // MARK: collapsed groups
+
+    @Test func collapsedGroupsRoundTripAndAreScopedToTheShownHost() throws {
+        var state = ClientSceneState()
+        state.setGroup("/Users/h/Code", collapsed: true)
+        #expect(state.isCollapsed(group: "/Users/h/Code"))
+        #expect(state.collapsedParentPaths == ["/Users/h/Code"])
+        let decoded = try #require(ClientSceneState(encoded: state.encoded()))
+        #expect(decoded == state)
+        state.selectHost(.remote("h-1"))
+        #expect(!state.isCollapsed(group: "/Users/h/Code"))
+        #expect(state.collapsedParentPaths.isEmpty)
+        state.selectHost(.local)
+        #expect(state.isCollapsed(group: "/Users/h/Code"))
+    }
+
+    @Test func expandingRemovesTheGroupAndIsIdempotent() {
+        var state = ClientSceneState()
+        state.setGroup("/a", collapsed: true)
+        state.setGroup("/a", collapsed: false)
+        state.setGroup("/a", collapsed: false)
+        #expect(state.collapsedGroups.isEmpty)
+    }
+
+    @Test func anOldStringWithoutCollapsedGroupsDecodesToNone() throws {
+        let old = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x"}"#))
+        #expect(old.collapsedGroups.isEmpty)
+    }
+
+    @Test func aMalformedCollapsedGroupsFieldKeepsTheRestOfTheState() throws {
+        let state = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x","collapsedGroups":{"a":1}}"#))
+        #expect(state.sidebarFilter == "x")
+        #expect(state.collapsedGroups.isEmpty)
+    }
+
+    @Test func showingASessionExpandsItsProjectsGroup() {
+        let project = Fixtures.project("p")
+        let session = Fixtures.session("s", in: project)
+        var state = ClientSceneState()
+        state.setGroup(project.parentPath, collapsed: true)
+        state.setGroup("/other", collapsed: true)
+        state.expandGroup(containing: session, in: [project])
+        #expect(!state.isCollapsed(group: project.parentPath))
+        #expect(state.isCollapsed(group: "/other"))
+    }
+
+    @Test func expandingForASessionWhoseProjectIsUnknownChangesNothing() {
+        var state = ClientSceneState()
+        state.setGroup("/a", collapsed: true)
+        state.expandGroup(containing: Self.session, in: [])
+        #expect(state.isCollapsed(group: "/a"))
+    }
+
+    @Test func aRemovedHostsCollapsedGroupsAreDropped() {
+        var state = ClientSceneState()
+        state.setGroup("/a", collapsed: true)
+        state.selectHost(.remote("h-1"))
+        state.setGroup("/b", collapsed: true)
+        state.selectHost(.local)
+        let result = state.reconciled(withHosts: [.local])
+        #expect(result.collapsedGroups.count == 1)
+        #expect(result.isCollapsed(group: "/a"))
+        #expect(state.reconciled(withHosts: [.local, .remote("h-1")]).collapsedGroups.count == 2)
+    }
 }

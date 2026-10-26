@@ -159,7 +159,22 @@ private struct SceneSideEffects: View {
 
     private var quickSwitch: [SidebarModel.QuickSwitchItem] {
         let store = host.store
-        return SidebarModel(projects: store.projects, sessions: store.sidebarSessions, filter: scene.state.sidebarFilter).quickSwitch
+        return SidebarModel(
+            projects: store.projects, sessions: store.sidebarSessions, filter: scene.state.sidebarFilter,
+            groupByParent: store.projectGrouping.groupByParent, collapsedGroups: scene.state.collapsedParentPaths
+        ).quickSwitch
+    }
+
+    /// The selected session once its project is known: changes when the selection does or when it first resolves
+    /// (a restored selection before the connect), never when a group is collapsed by hand.
+    private struct SelectionAnchor: Equatable {
+        let session: SessionID?
+        let resolved: Bool
+    }
+
+    private var selectionAnchor: SelectionAnchor {
+        let id = scene.selectedSessionID
+        return SelectionAnchor(session: id, resolved: id.flatMap { host.store.session($0) } != nil)
     }
 
     var body: some View {
@@ -170,6 +185,12 @@ private struct SceneSideEffects: View {
             }
             // Reads the sidebar's rows, so it lives here: the Session menu follows `scene.quickSwitch` only.
             .onChange(of: quickSwitch, initial: true) { _, items in scene.setQuickSwitch(items) }
+            // A session that gets selected (a click, a notification, a restore, a new session) is never left hidden inside
+            // a collapsed group: its group expands.
+            .onChange(of: selectionAnchor, initial: true) { _, anchor in
+                guard anchor.resolved, let id = anchor.session, let session = host.store.session(id) else { return }
+                scene.expandGroup(containing: session, in: host.store.projects)
+            }
             // A removed selected host falls back to This Mac (nothing selected).
             .onChange(of: app.knownHostRefs) { _, known in scene.reconcile(withHosts: known) }
             // Keyed on the store too: switching between two connected hosts reconciles the new host's sessions and

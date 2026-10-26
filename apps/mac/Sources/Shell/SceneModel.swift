@@ -194,6 +194,14 @@ final class SceneModel {
         if selectedHost != before { clearHostState() }
     }
 
+    /// Expands the sidebar group of `session`'s project when it is collapsed (no-op, and no state change, otherwise).
+    func expandGroup(containing session: Session, in projects: [Project]) {
+        var next = state
+        next.expandGroup(containing: session, in: projects)
+        guard next.collapsedGroups != state.collapsedGroups else { return }
+        state = next  // the sidebar animates the change (`GroupingAnimationKey`)
+    }
+
     /// The selected session was archived: nothing is selected any more.
     func didArchive(_ id: SessionID) {
         if selectedSessionID == id { selectedSessionID = nil }

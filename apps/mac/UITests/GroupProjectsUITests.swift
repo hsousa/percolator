@@ -14,7 +14,7 @@ final class GroupProjectsUITests: PercolatorUITestCase {
     /// The full parent path in every group header's identifier, top to bottom (one entry per identifier).
     private func groupHeaderPaths() -> [String] {
         let prefix = "group-header-"
-        let query = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+        let query = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
         var seen = Set<String>()
         return query.allElementsBoundByIndex
             .sorted { $0.frame.minY < $1.frame.minY }

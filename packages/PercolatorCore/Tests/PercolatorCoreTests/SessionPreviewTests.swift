@@ -180,7 +180,7 @@ import PercolatorProtocol
         let error = await #expect(throws: ProtocolError.self) {
             try await preview(f, project, "x", .newWorktree(branch: "bad..name", baseRef: nil))
         }
-        #expect(error?.code == .invalidRequest)
+        #expect(error?.code == .invalidBranchName)
     }
 
     @Test func previewCreatesNothingAndChangesNoState() async throws {

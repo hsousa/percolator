@@ -95,7 +95,7 @@ import Testing
     }
 
     @Test func newErrorCodesRoundTripAndUnknownCodesStayTolerant() throws {
-        for code in [ProtocolError.Code.notAGitRepo, .turnActive, .inTerminal, .invalidTint] {
+        for code in [ProtocolError.Code.notAGitRepo, .turnActive, .inTerminal, .invalidTint, .invalidBranchName] {
             let data = try PercolatorJSON.encoder().encode(ProtocolError(code: code, message: "m"))
             #expect(try PercolatorJSON.decoder().decode(ProtocolError.self, from: data).code == code)
         }

@@ -13,6 +13,8 @@ enum UserMessage {
     }
 
     private static func text(for error: ProtocolError) -> String {
+        // The daemon's message names the branch and the rule it breaks; the fixed text is the fallback.
+        if error.code == .invalidBranchName, !error.message.isEmpty { return error.message }
         let detail = error.message.isEmpty ? "" : " (\(error.message))"
         return summary(for: error.code) + detail
     }
@@ -42,6 +44,7 @@ enum UserMessage {
         case .invitationExpired: String(localized: "That pairing invitation has expired.")
         case .invitationUsed: String(localized: "That pairing invitation was already used.")
         case .remoteUnavailable: String(localized: "Remote access isn't available on this Mac.")
+        case .invalidBranchName: String(localized: "That isn't a valid branch name.")
         }
     }
 

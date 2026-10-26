@@ -40,6 +40,12 @@ public struct WorktreeService: Sendable {
         }
     }
 
+    /// True for the verdict `validateBranchName` gives on a bad name (`check-ref-format` exits 1, as does the echo
+    /// mismatch it synthesizes); any other status (128: not a repository, say) means git itself failed.
+    static func isInvalidNameVerdict(_ error: GitError) -> Bool {
+        error.arguments.first == "check-ref-format" && error.status == 1
+    }
+
     public func add(repository: URL, path: URL, branch: String, baseRef: String) async throws {
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         // A checkout of a big repository (and its post-checkout hook) can legitimately outlast the usual deadline.

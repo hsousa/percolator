@@ -64,6 +64,10 @@ import Testing
         #expect(query(choice: .newWorktree).isPreviewable)
         #expect(!query(choice: .newWorktree, branch: "x").isPreviewable)
         #expect(!query(choice: .root).isPreviewable)
+        // A branch the client already flags is never sent for a preview.
+        #expect(Hints.branchProblem(choice: .newWorktree, branch: "bad name") != nil)
+        #expect(!query(choice: .newWorktree, branch: "bad name").isPreviewable)
+        #expect(!query(choice: .newWorktree, branch: "HEAD").isPreviewable)
     }
 
     @Test func clearingTheBranchDropsTheEchoedBranch() {
@@ -125,6 +129,43 @@ import Testing
         hints.record(worktree, for: query("one"))
         hints.begin(query("one two"))
         #expect(hints.branchPlaceholder == "claude/fix-login")
+    }
+
+    @Test(arguments: [
+        ("feature/login", false), ("good-name", false), ("bad name", true), ("-x", true), ("a..b", true),
+        ("a~b", true), ("x.lock", true), ("/a", true), ("a/", true), ("@", true), ("a.", true)
+    ])
+    func branchProblemFollowsTheRules(branch: String, invalid: Bool) {
+        let problem = Hints.branchProblem(choice: .newWorktree, branch: branch)
+        #expect((problem != nil) == invalid)
+        if invalid { #expect(problem == BranchNameRules.violation(branch)?.description) }
+    }
+
+    @Test func theBranchIsIgnoredUnlessItIsANewWorktree() {
+        #expect(Hints.branchProblem(choice: .projectDefault, branch: "bad name") == nil)
+        #expect(Hints.branchProblem(choice: .root, branch: "bad name") == nil)
+        #expect(Hints.request(choice: .root, branch: "bad name") == .root)
+        #expect(Hints.request(choice: .projectDefault, branch: "bad name") == nil)
+    }
+
+    @Test func aBlankBranchIsNotAProblem() {
+        #expect(Hints.branchProblem(choice: .newWorktree, branch: "") == nil)
+        #expect(Hints.branchProblem(choice: .newWorktree, branch: "   ") == nil)
+        #expect(Hints.request(choice: .newWorktree, branch: "   ") == .newWorktree(branch: nil, baseRef: nil))
+    }
+
+    @Test func theTrimmedBranchIsValidatedAndSent() {
+        #expect(Hints.branchProblem(choice: .newWorktree, branch: " feature ") == nil)
+        #expect(Hints.request(choice: .newWorktree, branch: " feature ") == .newWorktree(branch: "feature", baseRef: nil))
+    }
+
+    @Test func createNeedsANameNoBadBranchAndNothingInFlight() {
+        #expect(Hints.canCreate(name: "a", choice: .newWorktree, branch: "ok", isCreating: false))
+        #expect(Hints.canCreate(name: "a", choice: .newWorktree, branch: "", isCreating: false))
+        #expect(!Hints.canCreate(name: "  ", choice: .newWorktree, branch: "ok", isCreating: false))
+        #expect(!Hints.canCreate(name: "a", choice: .newWorktree, branch: "bad name", isCreating: false))
+        #expect(!Hints.canCreate(name: "a", choice: .newWorktree, branch: "ok", isCreating: true))
+        #expect(Hints.canCreate(name: "a", choice: .root, branch: "bad name", isCreating: false))
     }
 
     @Test func queriesTrimAndBuildTheRequest() {

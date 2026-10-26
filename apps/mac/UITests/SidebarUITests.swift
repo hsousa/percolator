@@ -55,6 +55,32 @@ final class SidebarUITests: PercolatorUITestCase {
         await fulfillment(of: [previewed], timeout: 10)
     }
 
+    func testTheNewSessionSheetFlagsAnInvalidBranchAndBlocksCreate() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+
+        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
+        element("new-session-demo").click()
+        let name = element("new-session-name")
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.click()
+        name.typeText("Fix login")
+        element("new-session-workspace-picker").click()
+        app.menuItems["New worktree"].click()
+        let branch = element("new-session-branch")
+        XCTAssertTrue(branch.waitForExistence(timeout: 5))
+        branch.click()
+        branch.typeText("bad name")
+
+        XCTAssertTrue(element("new-session-branch-error").waitForExistence(timeout: 5))
+        XCTAssertFalse(element("new-session-create").isEnabled)
+
+        branch.typeKey("a", modifierFlags: .command)
+        branch.typeText("good-name")
+        waitUntilGone("new-session-branch-error")
+        XCTAssertTrue(element("new-session-create").isEnabled)
+    }
+
     func testTheSidebarFilterNarrowsTheList() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()

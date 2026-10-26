@@ -27,6 +27,12 @@ import Testing
         #expect(UserMessage.text(for: HostsStoreError.noChangedHostKey) == "The host's key hasn't changed.")
     }
 
+    @Test func invalidBranchNameShowsTheDaemonsReasonOrTheFallback() {
+        let reason = "Invalid branch name \"a..b\": A branch name can't contain \"..\"."
+        #expect(UserMessage.text(for: ProtocolError(code: .invalidBranchName, message: reason)) == reason)
+        #expect(UserMessage.text(for: ProtocolError(code: .invalidBranchName, message: "")) == "That isn't a valid branch name.")
+    }
+
     @Test func accountInUseHasItsOwnText() {
         #expect(UserMessage.text(for: ProtocolError(code: .accountInUse, message: "2 sessions use this account"))
             == "Sessions still use this account. (2 sessions use this account)")

@@ -24,6 +24,7 @@
 /// 25: agent settings/effective/context, project agent defaults, host usage (with the account's plan) and model catalog (agent.setSettings, project.setAgentDefaults, the `agent` result, usage, modelCatalog events) (#139)
 /// 26: `ProtocolError.mismatch` (daemon version, protocol and, on the local socket, running terminals/busy agents) on `versionMismatch` (#77)
 /// 27: project grouping (projects.setGrouping, the projectGrouping result, the projects.order event; ProjectGrouping, ProjectOrder, Snapshot.projectGrouping) (#69)
+/// 28: error code invalidBranchName (#117)
 public enum ProtocolVersion {
-    public static let current = 27
+    public static let current = 28
 }

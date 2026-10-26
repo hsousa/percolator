@@ -7,6 +7,7 @@ struct NewSessionSheet: View {
     private typealias WorkspaceChoice = NewSessionHints.WorkspaceChoice
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let project: Project
     let host: HostScope
     let onCreated: (Session) -> Void
@@ -47,6 +48,13 @@ struct NewSessionSheet: View {
             if choice == .newWorktree {
                 TextField("Branch", text: $branch, prompt: Text(hints.branchPlaceholder))
                     .accessibilityIdentifier("new-session-branch")
+                if let branchProblem {
+                    Text(branchProblem)
+                        .font(.caption)
+                        .foregroundStyle(.statusError)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("new-session-branch-error")
+                }
             }
             if !host.store.accounts.isEmpty || project.defaultAccountID != nil {
                 AccountPicker(accounts: host.store.accounts, selection: $accountID)
@@ -54,10 +62,14 @@ struct NewSessionSheet: View {
             }
             if let errorMessage {
                 Text(errorMessage).foregroundStyle(.statusError)
+                    .transition(.opacity)
             }
         }
         .formStyle(.grouped)
-        .animation(.default, value: hints.workspaceHint)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: hints.workspaceHint)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: branchProblem)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: errorMessage)
+        .onChange(of: query) { errorMessage = nil }
         .task(id: query) { await refreshPreview(query) }
         .frame(width: 420)
         .navigationTitle("New Session in \(project.name)")
@@ -65,13 +77,15 @@ struct NewSessionSheet: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Create") { create() }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isCreating)
+                    .disabled(!NewSessionHints.canCreate(name: name, choice: choice, branch: branch, isCreating: isCreating))
                     .accessibilityIdentifier("new-session-create")
             }
         }
     }
 
     private var query: NewSessionHints.Query { .init(name: name, choice: choice, branch: branch) }
+
+    private var branchProblem: String? { NewSessionHints.branchProblem(choice: choice, branch: branch) }
 
     private var workspace: WorkspaceRequest? { NewSessionHints.request(choice: choice, branch: branch) }
 

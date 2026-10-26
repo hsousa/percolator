@@ -43,12 +43,28 @@ struct NewSessionHints: Equatable {
         self.isGitRepository = isGitRepository
     }
 
+    /// The branch is trimmed here, so what is validated and what is sent are the same value.
     static func request(choice: WorkspaceChoice, branch: String) -> WorkspaceRequest? {
+        let branch = branch.trimmingCharacters(in: .whitespacesAndNewlines)
         switch choice {
-        case .projectDefault: nil
-        case .root: .root
-        case .newWorktree: .newWorktree(branch: branch.isEmpty ? nil : branch, baseRef: nil)
+        case .projectDefault: return nil
+        case .root: return .root
+        case .newWorktree: return .newWorktree(branch: branch.isEmpty ? nil : branch, baseRef: nil)
         }
+    }
+
+    /// Why the typed branch can't be used, for a new worktree only; an empty (or blank) branch is fine, the daemon
+    /// derives one.
+    static func branchProblem(choice: WorkspaceChoice, branch: String) -> String? {
+        guard choice == .newWorktree else { return nil }
+        let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return BranchNameRules.violation(trimmed)?.description
+    }
+
+    static func canCreate(name: String, choice: WorkspaceChoice, branch: String, isCreating: Bool) -> Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isCreating
+            && branchProblem(choice: choice, branch: branch) == nil
     }
 
     /// The query changed. The last result stays until the next one lands (no flicker), except when nothing can be

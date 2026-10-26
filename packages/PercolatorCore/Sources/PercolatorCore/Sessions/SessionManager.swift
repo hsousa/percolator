@@ -337,6 +337,9 @@ public actor SessionManager {
             let branchName: String
             let directory: URL
             if let branch {
+                if let violation = BranchNameRules.violation(branch) {
+                    throw ProtocolError(code: .invalidBranchName, message: "Invalid branch name \"\(branch)\": \(violation)")
+                }
                 branchName = branch
                 directory = worktreeRoot.appending(path: slug, directoryHint: .isDirectory)
                 guard !FileManager.default.fileExists(atPath: directory.path) else {
@@ -362,8 +365,16 @@ public actor SessionManager {
             }
             do {
                 try await worktrees.validateBranchName(branchName, repository: projectURL)
-            } catch is GitError {
-                throw ProtocolError(code: .invalidRequest, message: "Invalid branch name: \(branchName)")
+            } catch let error as GitError where WorktreeService.isInvalidNameVerdict(error) {
+                let reason = error.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw ProtocolError(
+                    code: .invalidBranchName, message: "Invalid branch name \"\(branchName)\"" + (reason.isEmpty ? "" : " (\(reason))")
+                )
+            } catch let error as GitError {
+                // git itself failed (not a repository, ...): not a verdict on the name.
+                throw ProtocolError(code: .gitFailed, message: error.description)
+            } catch let error as CocoaError {
+                throw ProtocolError(code: .gitFailed, message: error.localizedDescription)
             }
             return .newWorktree(directory: directory, branch: branchName, baseRef: base)
 

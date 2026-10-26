@@ -497,11 +497,15 @@ private final class Counter: Sendable {
         #expect(await TerminalProbe.eventually { fds.allSatisfy { $0.isClosed } })
     }
 
-    /// A stand-in helper: a shell script given the real helper's argv (`$1` is the status descriptor).
+    /// A stand-in helper: a shell script given the real helper's argv (`$1` is the status descriptor). Written under
+    /// `SpawnGate`: a spawn running while the script is still open for writing inherits that descriptor, and executing the
+    /// script then fails with ETXTBSY. Blocks on the gate, so call it from a dedicated thread.
     private static func fakeHelper(_ body: String, in temp: TempDir) throws -> URL {
         let url = temp.url.appending(path: "fake-pty-helper")
-        try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        try SpawnGate.withLock {
+            try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
         return url
     }
 
@@ -516,13 +520,13 @@ private final class Counter: Sendable {
     func aHelperThatNeitherExecsNorReportsCleanlyFailsTheLaunch(body: String) async throws {
         let temp = try TempDir()
         defer { temp.remove() }
-        let helper = try Self.fakeHelper(body, in: temp)
         let reported = Mutex<[Seen]>([])
         do {
             _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PTYProcess, any Error>) in
                 Thread.detachNewThread {
                     continuation.resume(with: Result {
-                        try PTYProcess.launch(
+                        let helper = try Self.fakeHelper(body, in: temp)
+                        return try PTYProcess.launch(
                             Self.configuration(directory: URL(fileURLWithPath: "/")), registry: ProcessGroupRegistry(), helper: helper,
                             onDescriptors: { fds in reported.withLock { $0 = fds.map(Seen.init) } }, onOutput: { _ in }
                         )
@@ -531,9 +535,9 @@ private final class Counter: Sendable {
             }
             Issue.record("launch should have failed")
         } catch {
-            #expect(error as? ManagedProcessError == .spawnHelperFailed)
+            #expect(error as? ManagedProcessError == .spawnHelperFailed, "got \(error) for \(body)")
         }
-        #expect(reported.withLock { $0 }.count == 2)
-        #expect(reported.withLock { $0 }.allSatisfy { $0.isClosed })
+        #expect(reported.withLock { $0 }.count == 2, "descriptors reported: \(reported.withLock { $0 }.count) for \(body)")
+        #expect(reported.withLock { $0 }.allSatisfy { $0.isClosed }, "open after failure: \(reported.withLock { $0 }.filter { !$0.isClosed }.map(\.fd)) for \(body)")
     }
 }

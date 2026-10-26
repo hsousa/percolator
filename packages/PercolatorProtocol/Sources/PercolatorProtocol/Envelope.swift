@@ -383,6 +383,9 @@ public enum Event: Sendable, Equatable {
     case pairingResult(PairingResult)
     /// The full paired-device list, sent whenever it changes.
     case devicesUpdated([Device])
+    /// The remote status, pushed whenever it changes (connections, configuration, pairing, invitation). Carries no state.
+    /// Local connections only: it carries `pendingPairing` and `invitation` (whose link holds the invitation's secret).
+    case remoteStatusUpdated(RemoteStatus)
     /// An invitation ended (see `InvitationResult`). Carries no state.
     case invitationResult(InvitationResult)
 
@@ -399,6 +402,7 @@ public enum Event: Sendable, Equatable {
         case .pairingRequested: "pairing.requested"
         case .pairingResult: "pairing.result"
         case .devicesUpdated: "devices"
+        case .remoteStatusUpdated: "remote.status"
         case .invitationResult: "invitation.result"
         }
     }
@@ -416,6 +420,7 @@ public enum Event: Sendable, Equatable {
         case .pairingRequested(let info): try container.encode(info, forKey: key)
         case .pairingResult(let result): try container.encode(result, forKey: key)
         case .devicesUpdated(let devices): try container.encode(devices, forKey: key)
+        case .remoteStatusUpdated(let status): try container.encode(status, forKey: key)
         case .invitationResult(let result): try container.encode(result, forKey: key)
         }
     }
@@ -433,6 +438,7 @@ public enum Event: Sendable, Equatable {
         case "pairing.requested": .pairingRequested(try container.decode(PairingInfo.self, forKey: key))
         case "pairing.result": .pairingResult(try container.decode(PairingResult.self, forKey: key))
         case "devices": .devicesUpdated(try container.decode([Device].self, forKey: key))
+        case "remote.status": .remoteStatusUpdated(try container.decode(RemoteStatus.self, forKey: key))
         case "invitation.result": .invitationResult(try container.decode(InvitationResult.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }

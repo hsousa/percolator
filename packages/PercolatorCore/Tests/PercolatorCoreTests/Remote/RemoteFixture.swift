@@ -116,6 +116,9 @@ struct RemoteFixture {
         return listener
     }
 
+    /// `RemoteStatus.hostKey` while the fixture's host key is loaded.
+    var hostKeyText: String { hostKey.publicKey.rawRepresentation.base64URL }
+
     /// `remote.configure` through the service.
     func configure(_ params: RemoteConfigureParams) async -> Response {
         await remote.handle(.remoteConfigure(params)) ?? .accepted
@@ -230,11 +233,21 @@ final class Peer {
         return response
     }
 
-    func event() async throws -> Event {
-        if !stashed.isEmpty { return stashed.removeFirst() }
-        let envelope = await next()
-        guard case let .event(sequenced)? = envelope else { throw PeerError.unexpected(String(describing: envelope)) }
-        return sequenced.event
+    /// The next event. `remote.status` follows nearly every remote change (#182), so it is skipped unless
+    /// `includingStatus` (`ConnectedDevicesTests` covers when it is published).
+    func event(includingStatus: Bool = false) async throws -> Event {
+        while true {
+            let event: Event
+            if !stashed.isEmpty {
+                event = stashed.removeFirst()
+            } else {
+                let envelope = await next()
+                guard case let .event(sequenced)? = envelope else { throw PeerError.unexpected(String(describing: envelope)) }
+                event = sequenced.event
+            }
+            if !includingStatus, case .remoteStatusUpdated = event { continue }
+            return event
+        }
     }
 
     func hello(transport claimed: String? = nil, deviceName: String? = nil, version: Int = ProtocolVersion.current, invitation: InvitationProof? = nil) async throws {
@@ -250,6 +263,15 @@ final class Peer {
             Issue.record("expected the connection to close, got \(envelope)")
         }
         return true
+    }
+}
+
+extension Device {
+    /// This device as `device.list` and the `devices` event report it (with its live `connected` flag).
+    func live(_ connected: Bool) -> Device {
+        var device = self
+        device.connected = connected
+        return device
     }
 }
 

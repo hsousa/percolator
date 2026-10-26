@@ -78,6 +78,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.beforeAdmission = beforeAdmission
         remote?.onDisconnect { [weak self] deviceID in self?.disconnect(deviceID: deviceID) }
         remote?.onDisconnectAll { [weak self] in self?.disconnectRemote() }
+        remote?.onConnectedDevices { [weak self] in self?.connectedDeviceIDs() ?? [] }
     }
 
     public func start() async throws {
@@ -169,7 +170,11 @@ public final class DaemonServer: @unchecked Sendable {
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
                     }
                 )
-                self?.lock.withLock { _ = self?.connections.removeValue(forKey: id) }
+                // Unregistered after `serve` has released the limiter ticket, so the status published below counts it
+                // gone. `stop()` unregisters every connection itself (nothing is published then: the daemon is going away).
+                guard let self else { return }
+                let deviceID = lock.withLock { connections.removeValue(forKey: id)?.deviceID }
+                if deviceID != nil { await remote?.connectionsChanged() }
             }
             connections[id] = Connection(transport: transport, task: task, kind: kind)
             return true
@@ -186,6 +191,11 @@ public final class DaemonServer: @unchecked Sendable {
             connections[id]?.deviceID = deviceID
             return true
         }
+    }
+
+    /// The devices with at least one live admitted connection (`Device.connected`).
+    func connectedDeviceIDs() -> Set<String> {
+        lock.withLock { Set(connections.values.compactMap(\.deviceID)) }
     }
 
     /// Closes every live connection admitted as `deviceID` (the device was revoked). Its tasks end on their own.

@@ -8,13 +8,16 @@ public struct Device: Codable, Sendable, Hashable, Identifiable {
     public var publicKey: String
     public var addedAt: Date
     public var lastSeen: Date?
+    /// Whether the device has a live adopted connection right now (nil from older daemons).
+    public var connected: Bool?
 
-    public init(id: String, name: String, publicKey: String, addedAt: Date, lastSeen: Date? = nil) {
+    public init(id: String, name: String, publicKey: String, addedAt: Date, lastSeen: Date? = nil, connected: Bool? = nil) {
         self.id = id
         self.name = name
         self.publicKey = publicKey
         self.addedAt = addedAt
         self.lastSeen = lastSeen
+        self.connected = connected
     }
 }
 
@@ -65,11 +68,14 @@ public struct RemoteStatus: Codable, Sendable, Equatable {
     public var port: UInt16?
     /// Per bind address, why it could not be bound.
     public var bindFailures: [String: String]?
+    /// The host's public Noise static key, base64URL (nil from older daemons or before the key exists). Public: remote
+    /// devices may see it.
+    public var hostKey: String?
 
     public init(
         enabled: Bool, listening: [String], failure: String? = nil, connections: Int, pendingPairing: PairingInfo? = nil,
         invitation: Invitation? = nil, invitationOnly: Bool? = nil, bind: [String]? = nil, port: UInt16? = nil,
-        bindFailures: [String: String]? = nil
+        bindFailures: [String: String]? = nil, hostKey: String? = nil
     ) {
         self.enabled = enabled
         self.listening = listening
@@ -81,6 +87,7 @@ public struct RemoteStatus: Codable, Sendable, Equatable {
         self.bind = bind
         self.port = port
         self.bindFailures = bindFailures
+        self.hostKey = hostKey
     }
 }
 

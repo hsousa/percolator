@@ -79,6 +79,16 @@ actor RemoteService {
     private nonisolated let remoteDisconnector = Mutex<(@Sendable () -> Void)?>(nil)
     /// Set by `Daemon`: rebinds the listener to a new configuration; returns once each address has bound or failed.
     private nonisolated let reconfigurer = Mutex<(@Sendable (ResolvedRemote) async -> Void)?>(nil)
+    /// Set by `DaemonServer`: the ids of the devices with a live adopted connection (`Device.connected`).
+    private nonisolated let connectedDevices = Mutex<(@Sendable () -> Set<String>)?>(nil)
+    /// Runs `publishStatus` after each pairing or invitation notice (the coordinators are made before `self` exists).
+    private nonisolated let statusRelay: StatusRelay
+    /// The `remote.status` last published, so an unchanged status isn't published again.
+    private var lastPublishedStatus: RemoteStatus?
+    /// `publishStatus` calls run one at a time, in arrival order, so the last published status is never older than the
+    /// state when the last call began.
+    private var publishingStatus = false
+    private var publishWaiters: [CheckedContinuation<Void, Never>] = []
     /// `remote.configure` calls run one at a time (validate, write, apply, rebind), in arrival order.
     private var configuring = false
     private var configureWaiters: [CheckedContinuation<Void, Never>] = []
@@ -120,27 +130,42 @@ actor RemoteService {
         self.makeHostKey = makeHostKey
         self.hostName = hostName
         self.invitationLifetime = invitationLifetime
-        // Pairing notices carry no state: they go to clients as notices (DaemonServer keeps them from remote ones).
+        let relay = StatusRelay()
+        statusRelay = relay
+        // Pairing notices carry no state: they go to clients as notices (DaemonServer keeps them from remote ones). Each
+        // one changes the status (`pendingPairing`), which follows it.
         pairing = PairingCoordinator(
-            timeout: pairingTimeout, notify: { await state.publishNotice($0) }, deviceStore: devices, clock: clock
+            timeout: pairingTimeout,
+            notify: {
+                await state.publishNotice($0)
+                await relay.fire()
+            },
+            deviceStore: devices, clock: clock
         )
         live = Mutex(Live(
             current: current ?? ResolvedRemote(enabled: false, bind: [], port: ResolvedRemote.defaultPort), hostKey: hostKey,
             invitations: hostKey.map {
                 Self.makeInvitations(
-                    key: $0, hostName: hostName, lifetime: invitationLifetime, state: state, devices: devices, clock: clock
+                    key: $0, hostName: hostName, lifetime: invitationLifetime, state: state, devices: devices, clock: clock,
+                    relay: relay
                 )
             }
         ))
+        relay.set { [weak self] in await self?.publishStatus() }
     }
 
+    /// Each invitation notice (an invitation ended) changes the status (`invitation`), which follows it.
     private static func makeInvitations(
         key: Curve25519.KeyAgreement.PrivateKey, hostName: String, lifetime: Duration, state: StateStore,
-        devices: DeviceStore, clock: any Clock<Duration>
+        devices: DeviceStore, clock: any Clock<Duration>, relay: StatusRelay
     ) -> InvitationCoordinator {
         InvitationCoordinator(
             hostKey: key.publicKey.rawRepresentation, hostName: hostName, lifetime: lifetime,
-            notify: { await state.publishNotice($0) }, deviceStore: devices, clock: clock
+            notify: {
+                await state.publishNotice($0)
+                await relay.fire()
+            },
+            deviceStore: devices, clock: clock
         )
     }
 
@@ -150,6 +175,10 @@ actor RemoteService {
 
     nonisolated func onDisconnectAll(_ disconnect: @escaping @Sendable () -> Void) {
         remoteDisconnector.withLock { $0 = disconnect }
+    }
+
+    nonisolated func onConnectedDevices(_ provider: @escaping @Sendable () -> Set<String>) {
+        connectedDevices.withLock { $0 = provider }
     }
 
     nonisolated func onReconfigure(_ reconfigure: @escaping @Sendable (ResolvedRemote) async -> Void) {
@@ -164,11 +193,14 @@ actor RemoteService {
                 // One step on the coordinator: the request approved is the one echoed.
                 let (info, _) = try await pairing.approve(id: id)
                 await publishDevices()
+                await publishStatus()
                 return .pairing(info)
             case .pairingDeny(let id):
-                return .pairing(try await pairing.deny(id: id))
+                let info = try await pairing.deny(id: id)
+                await publishStatus()
+                return .pairing(info)
             case .deviceList:
-                return .devices(await devices.all())
+                return .devices(await deviceListing().devices)
             case .deviceRevoke(let id):
                 // A device revoking itself from its own remote connection may never get this answer: its connection is
                 // closed while the request is still in flight.
@@ -193,10 +225,13 @@ actor RemoteService {
                 guard let invitations else { throw ProtocolError(code: .remoteUnavailable, message: "Remote access isn't running.") }
                 let urls = InvitationURLs.build(listening: listening, interfaces: interfaceAddresses())
                 guard !urls.isEmpty else { throw ProtocolError(code: .remoteUnavailable, message: "No address to put in an invitation.") }
-                return .invitation(try await invitations.create(urls: urls))
+                let invitation = try await invitations.create(urls: urls)
+                await publishStatus()
+                return .invitation(invitation)
             case .invitationCancel(let id):
                 guard let invitations else { throw ProtocolError(code: .notFound, message: "No such invitation.") }
                 try await invitations.cancel(id: id)
+                await publishStatus()
                 return .accepted
             default:
                 return nil
@@ -224,8 +259,36 @@ actor RemoteService {
             enabled: current.enabled, listening: listening, failure: startupFailure ?? listenerFailure,
             connections: await limiter.adoptedCount, pendingPairing: await pairing.pending,
             invitation: await invitations?.open, invitationOnly: current.invitationOnly, bind: current.bind,
-            port: current.port, bindFailures: listenerFailures.isEmpty ? nil : listenerFailures
+            port: current.port, bindFailures: listenerFailures.isEmpty ? nil : listenerFailures,
+            hostKey: hostKey?.publicKey.rawRepresentation.base64URL
         )
+    }
+
+    /// Publishes `remote.status` (a notice: local connections only, `DaemonServer.isLocalOnly`) unless it equals the one
+    /// published last. Calls run one at a time in arrival order, so the status a call publishes is read after every change
+    /// that preceded the call. Every change is published once; a configure that rebinds may also publish from
+    /// `recordListener` (once per distinct listener snapshot) on top of configure's own final publish.
+    func publishStatus() async {
+        if publishingStatus {
+            // Resumed by the call ahead, which hands the turn over (`publishingStatus` stays true).
+            await withCheckedContinuation { publishWaiters.append($0) }
+        } else {
+            publishingStatus = true
+        }
+        defer {
+            if publishWaiters.isEmpty { publishingStatus = false } else { publishWaiters.removeFirst().resume() }
+        }
+        let status = await status()
+        guard status != lastPublishedStatus else { return }
+        lastPublishedStatus = status
+        await state.publishNotice(.remoteStatusUpdated(status))
+    }
+
+    /// A remote connection was admitted as a paired device, or one that was ended: republishes the device list (its
+    /// `connected` flags) and the status (its `connections`).
+    func connectionsChanged() async {
+        await publishDevices()
+        await publishStatus()
     }
 
     /// `remote.configure`: validates `params` over the current configuration, loads the host key if turning on needs
@@ -253,12 +316,13 @@ actor RemoteService {
         }
         try configWriter?.write(new)
         let (name, lifetime, store, devices, clock) = (self.hostName, self.invitationLifetime, self.state, self.devices, self.clock)
+        let relay = statusRelay
         live.withLock { live in
             live.current = new
             live.hostKey = key
             if live.invitations == nil, let key {
                 live.invitations = Self.makeInvitations(
-                    key: key, hostName: name, lifetime: lifetime, state: store, devices: devices, clock: clock
+                    key: key, hostName: name, lifetime: lifetime, state: store, devices: devices, clock: clock, relay: relay
                 )
             }
         }
@@ -272,6 +336,7 @@ actor RemoteService {
         await reconfigurer.withLock { $0 }?(new)
         // Belt and braces: nothing may have opened an invitation naming the old addresses while the listener rebound.
         if moved { await invitations?.cancelOpen() }
+        await publishStatus()
         return await status()
     }
 
@@ -301,12 +366,13 @@ actor RemoteService {
     /// Called by `RemoteListener` whenever an address binds, fails or recovers. `sequence` grows with each snapshot;
     /// one older than the last recorded (overlapping calls landing out of order) is dropped. `failures` is per bind
     /// address.
-    func recordListener(listening: [String], failure: String?, failures: [String: String] = [:], sequence: UInt64) {
+    func recordListener(listening: [String], failure: String?, failures: [String: String] = [:], sequence: UInt64) async {
         guard sequence > listenerSequence else { return }
         listenerSequence = sequence
         self.listening = listening
         listenerFailure = failure
         listenerFailures = failures
+        await publishStatus()
     }
 
     /// Ends the pending pairing (its device is told it expired) and refuses new ones, and `remote.configure` from now on.
@@ -333,7 +399,26 @@ actor RemoteService {
     }
 
     func publishDevices() async {
-        let (list, revision) = await devices.listing()
+        let (list, revision) = await deviceListing()
         await state.setDevices(list, revision: revision)
+    }
+
+    /// The paired devices with their live `connected` flags (read in the store's turn, see `DeviceStore.listing(connected:)`).
+    private func deviceListing() async -> (devices: [Device], revision: Int) {
+        let provider = connectedDevices.withLock { $0 }
+        return await devices.listing(connected: { provider?() ?? [] })
+    }
+}
+
+/// Holds what runs after a pairing or invitation notice (`RemoteService.publishStatus`), set once the service exists.
+private final class StatusRelay: Sendable {
+    private let action = Mutex<(@Sendable () async -> Void)?>(nil)
+
+    func set(_ action: @escaping @Sendable () async -> Void) {
+        self.action.withLock { $0 = action }
+    }
+
+    func fire() async {
+        await action.withLock { $0 }?()
     }
 }

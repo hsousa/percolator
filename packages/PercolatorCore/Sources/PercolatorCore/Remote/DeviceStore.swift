@@ -28,8 +28,10 @@ actor DeviceStore {
     private let now: @Sendable () -> Date
     private var devices: [Device] = []
     private var lastSaved: [String: Date] = [:]
-    /// Bumped by every change to `devices`.
+    /// Bumped by every change to `devices`, and by a change in which of them are connected (`listing(connected:)`).
     private(set) var revision = 0
+    /// The connected device ids `listing(connected:)` saw last.
+    private var lastConnected: Set<String> = []
 
     init(file: URL, now: @Sendable @escaping () -> Date = Date.init) {
         self.file = file
@@ -41,6 +43,7 @@ actor DeviceStore {
     func load() {
         devices = []
         lastSaved = [:]
+        lastConnected = []
         revision += 1
         guard let data = try? Data(contentsOf: file) else { return }
         do {
@@ -55,6 +58,11 @@ actor DeviceStore {
             devices = decoded.devices.filter {
                 PercolatorPaths.isSafeFileName($0.id) && !seenIDs.contains($0.id) && !seenKeys.contains($0.publicKey)
                     && seenIDs.insert($0.id).inserted && seenKeys.insert($0.publicKey).inserted
+            }.map { device in
+                // Live state, never stored: a file that carries it (written by hand) doesn't bring it back.
+                var device = device
+                device.connected = nil
+                return device
             }
         } catch {
             Self.logger.error("devices.json is unreadable: \(String(describing: error), privacy: .public)")
@@ -65,6 +73,27 @@ actor DeviceStore {
 
     /// The list with the revision it was read at, read in one actor turn (for `StateStore.setDevices`).
     func listing() -> (devices: [Device], revision: Int) { (devices, revision) }
+
+    /// `listing()` with each device's live `connected` flag set from `connected` (the ids with a live connection), read in
+    /// the same actor turn, so a later call always reflects later connection state. A change in which paired devices are
+    /// connected bumps `revision`, so `StateStore.setDevices` publishes it. The flag lives only in the copies returned:
+    /// what is stored (and saved) never carries one. A plain read (`device.list`) records `lastConnected` and bumps
+    /// `revision` too: whichever caller sees a change first records it, so the bump must go with it; otherwise the
+    /// `publishDevices` that follows the connection change would find nothing changed and the revision already
+    /// published, `setDevices` would skip it, and other clients would keep the stale flags.
+    func listing(connected: @Sendable () -> Set<String>) -> (devices: [Device], revision: Int) {
+        let live = connected().intersection(devices.map(\.id))
+        if live != lastConnected {
+            lastConnected = live
+            revision += 1
+        }
+        let overlaid = devices.map { device in
+            var device = device
+            device.connected = live.contains(device.id)
+            return device
+        }
+        return (overlaid, revision)
+    }
 
     func device(forKey raw: Data) -> Device? {
         let encoded = raw.base64EncodedString()
@@ -99,6 +128,8 @@ actor DeviceStore {
             throw error
         }
         lastSaved[id] = nil
+        // Not paired any more, so not "connected" either: a listing while its connection winds down changes nothing.
+        lastConnected.remove(id)
         revision += 1
         return removed
     }

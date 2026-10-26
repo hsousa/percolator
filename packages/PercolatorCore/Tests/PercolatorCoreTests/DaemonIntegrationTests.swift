@@ -306,20 +306,22 @@ import PercolatorClient
 
         let (alice, first) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await alice.close() } }
-        #expect(first.seq == 0)
+        // `start` awaits the remote listener's first bind, which publishes one `remote.status`: seq 1.
+        #expect(first.seq == 1)
+        let start = first.seq
         guard case let .project(project) = try await alice.request(.projectAdd(ProjectAddParams(path: folder.path))) else {
             Issue.record("expected project"); return
         }
         let (bob, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await bob.close() } }
-        #expect(welcome.seq == 2)
+        #expect(welcome.seq == start + 2)
         #expect(welcome.snapshot.projects == [project])
 
         var bobEvents = bob.events.makeAsyncIterator()
         guard case let .session(session) = try await alice.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "s", workspace: .root))) else {
             Issue.record("expected session"); return
         }
-        #expect(await bobEvents.next() == SequencedEvent(seq: 3, event: .sessionUpserted(session)))
+        #expect(await bobEvents.next() == SequencedEvent(seq: start + 3, event: .sessionUpserted(session)))
         guard case .failure(let error) = try await bob.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
             Issue.record("expected failure"); return
         }

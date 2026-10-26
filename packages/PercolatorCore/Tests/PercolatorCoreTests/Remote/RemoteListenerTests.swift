@@ -23,7 +23,7 @@ import Testing
         let port = try #require(await listener.boundPorts.first)
         #expect(port != 0)
         let status = await listener.status
-        #expect(status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777))
+        #expect(status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(port)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText))
         // `remote.status` answers the same.
         #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(status))
         await listener.stop()
@@ -85,7 +85,7 @@ import Testing
         blocker.stop()
         // Recovery: bound on the same port, failure cleared.
         #expect(await pollUntil { await listener.boundPorts == [taken] })
-        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(taken)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777))
+        #expect(await listener.status == RemoteStatus(enabled: true, listening: ["127.0.0.1:\(taken)"], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText))
         await listener.stop()
         await f.finish()
     }
@@ -192,9 +192,10 @@ import Testing
         await listener.stop()
         #expect(await peer.closes())
         #expect(await portIsFree(port))
-        #expect(await pollUntil { await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777) })
-        // Local connections are untouched.
-        #expect(try await local.request(.deviceList) == .devices(await f.devices.all()))
+        #expect(await pollUntil { await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText) })
+        // Local connections are untouched (the closed remote one no longer counts its device connected).
+        #expect(await pollUntil { f.server.connectedDeviceIDs().isEmpty })
+        #expect(try await local.request(.deviceList) == .devices(await f.devices.all().map { $0.live(false) }))
         // Final: a later start binds nothing.
         await listener.start()
         #expect(await listener.boundPorts.isEmpty)
@@ -244,7 +245,7 @@ import Testing
         #expect(listener.liveTaskCount == 0)
         #expect(await portIsFree(port))
         #expect(await listener.boundPorts.isEmpty)
-        #expect(await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777))
+        #expect(await listener.status == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText))
         await starting.value
         #expect(made.count == 1)
         await f.finish()

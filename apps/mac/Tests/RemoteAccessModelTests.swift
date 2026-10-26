@@ -14,11 +14,11 @@ private enum R {
 
     static func status(
         enabled: Bool = true, listening: [String] = ["127.0.0.1:7420"], connections: Int = 0, bind: [String]? = ["127.0.0.1"],
-        failures: [String: String]? = nil, invitation: Invitation? = nil, failure: String? = nil
+        failures: [String: String]? = nil, invitation: Invitation? = nil, failure: String? = nil, hostKey: String? = nil
     ) -> RemoteStatus {
         RemoteStatus(
             enabled: enabled, listening: listening, failure: failure, connections: connections, invitation: invitation,
-            invitationOnly: false, bind: bind, port: 7420, bindFailures: failures
+            invitationOnly: false, bind: bind, port: 7420, bindFailures: failures, hostKey: hostKey
         )
     }
 }
@@ -139,10 +139,26 @@ private enum R {
         #expect(only6.reachParams(.network) == RemoteConfigureParams(bind: ["2001:db8::5"]))
     }
 
-    @Test func theEncryptionLineOfTheSectionIsPlain() {
-        let invitation = Invitation(id: "i", link: "l", urls: [], hostKey: R.key.base64URL, expiresAt: .distantFuture)
+    @Test func theSectionShowsTheStatusHostKeyWithNoInvitationOpen() {
         #expect(RemoteAccessModel.plainEncryptionText == "Encrypted end to end")
-        #expect(RemoteAccessModel(status: R.status(invitation: invitation)).encryptionText != RemoteAccessModel.plainEncryptionText)
+        let model = RemoteAccessModel(status: R.status(hostKey: R.key.base64URL))
+        #expect(model.encryptionText == "Encrypted end to end · key 0108…d3da")
+        // Kept once remote access is off (the key is never replaced).
+        #expect(RemoteAccessModel(status: R.status(enabled: false, listening: [], hostKey: R.key.base64URL)).hostKey == R.key.base64URL)
+        // No key yet, or an older daemon: plain.
+        #expect(RemoteAccessModel(status: R.status(hostKey: nil)).encryptionText == RemoteAccessModel.plainEncryptionText)
+        #expect(RemoteAccessModel(status: R.status(hostKey: "!!")).encryptionText == RemoteAccessModel.plainEncryptionText)
+    }
+
+    @Test func thePairSheetUsesTheStatusKeyAndFallsBackToTheInvitations() {
+        let other = Data((0..<32).map { UInt8(255 - $0) }).base64URL
+        let invitation = Invitation(id: "i", link: "l", urls: [], hostKey: other, expiresAt: .distantFuture)
+        #expect(RemoteAccessModel.pairSheetEncryptionText(status: R.status(hostKey: R.key.base64URL), invitation: invitation)
+            == "Encrypted end to end · key 0108…d3da")
+        #expect(RemoteAccessModel.pairSheetEncryptionText(status: R.status(), invitation: invitation)
+            == "Encrypted end to end · key fffe…e1e0")
+        #expect(RemoteAccessModel.pairSheetEncryptionText(status: nil, invitation: invitation) == "Encrypted end to end · key fffe…e1e0")
+        #expect(RemoteAccessModel.pairSheetEncryptionText(status: R.status(), invitation: nil) == RemoteAccessModel.plainEncryptionText)
     }
 
     @Test func noAddressIsNotSaidWhileTheInterfacesAreStillLoading() {
@@ -364,6 +380,7 @@ private final class ConfigLink: DaemonLink, Sendable {
         var status = R.status(enabled: false, listening: [], bind: [])
         var refusal: ProtocolError?
         var interfacesFail = false
+        var statusFails = false
         var requests: [Request] = []
         var createRefusal: ProtocolError?
         /// The daemon opens the invitation but the answer doesn't reach the client.
@@ -378,6 +395,7 @@ private final class ConfigLink: DaemonLink, Sendable {
     var requests: [Request] { state.withLock { $0.requests } }
     func refuse(with error: ProtocolError?) { state.withLock { $0.refusal = error } }
     func failInterfaces() { state.withLock { $0.interfacesFail = true } }
+    func failStatus(_ fail: Bool) { state.withLock { $0.statusFails = fail } }
     func refuseCreate(with error: ProtocolError?) { state.withLock { $0.createRefusal = error } }
     func dropCreateAnswers(_ drop: Bool) { state.withLock { $0.dropCreateAnswer = drop } }
     /// The invitation the daemon has open.
@@ -414,7 +432,10 @@ private final class ConfigLink: DaemonLink, Sendable {
                 return .accepted
             }
         case .deviceList: return .devices([])
-        case .remoteStatus: return .remoteStatus(state.withLock { $0.status })
+        case .remoteStatus:
+            return state.withLock { state in
+                state.statusFails ? .failure(ProtocolError(code: .internalError, message: "x")) : .remoteStatus(state.status)
+            }
         case .remoteInterfaces:
             if state.withLock({ $0.interfacesFail }) { return .failure(ProtocolError(code: .internalError, message: "x")) }
             return .remoteInterfaces([R.wifi])
@@ -534,58 +555,77 @@ private struct ConfigConnector: DaemonConnecting {
 
     private func statusReads(_ link: ConfigLink) -> Int { link.requests.filter { $0 == .remoteStatus }.count }
 
-    @Test func refreshRereadsTheStatusAndTheInterfaces() async throws {
+    private func interfaceReads(_ link: ConfigLink) -> Int { link.requests.filter { $0 == .remoteInterfaces }.count }
+
+    @Test func monitorReadsAnUnknownStatusOnceThenStopsReadingIt() async throws {
         let link = ConfigLink()
-        let store = try await connected(link)
-        let flow = RemoteAccessFlow()
-        #expect(!flow.interfacesLoaded)
-        let before = statusReads(link)
-        await flow.refresh(store: store)
-        #expect(statusReads(link) == before + 1)
-        #expect(flow.interfacesLoaded && flow.interfaces == [R.wifi])
+        link.failStatus(true)
+        let store = DaemonStore(connector: ConfigConnector(link: link))
+        store.start()
+        let failed = await HostScopeFixtures.eventually {
+            store.connection == .connected(daemonVersion: "test") && statusReads(link) >= 1
+        }
+        try #require(failed)
+        #expect(store.remoteStatus == nil, "the connect-time read failed")
+        link.failStatus(false)
+        let flow = RemoteAccessFlow(refreshInterval: .milliseconds(10))
+        let statusBefore = statusReads(link)
+        let interfacesBefore = interfaceReads(link)
+        let monitor = Task { await flow.monitor(store: store) }
+        let ticked = await HostScopeFixtures.eventually { interfaceReads(link) >= interfacesBefore + 3 }
+        #expect(ticked)
+        #expect(store.remoteStatus != nil, "a tick recovers the status")
+        #expect(statusReads(link) == statusBefore + 1, "read once while unknown, then left to the daemon's pushes")
+        monitor.cancel()
+        await monitor.value
         await store.stop()
     }
 
-    @Test func refreshIsSkippedWhileAConfigureIsInFlight() async throws {
+    @Test func monitorRereadsTheInterfacesButNotAKnownStatus() async throws {
         let link = ConfigLink()
         let store = try await connected(link)
-        let flow = RemoteAccessFlow()
+        let flow = RemoteAccessFlow(refreshInterval: .milliseconds(10))
+        let statusBefore = statusReads(link)
+        let interfacesBefore = interfaceReads(link)
+        let monitor = Task { await flow.monitor(store: store) }
+        let ticked = await HostScopeFixtures.eventually { interfaceReads(link) >= interfacesBefore + 2 }
+        #expect(ticked)
+        #expect(flow.interfacesLoaded && flow.interfaces == [R.wifi])
+        #expect(statusReads(link) == statusBefore, "the status is pushed by the daemon, never polled")
+        monitor.cancel()
+        await monitor.value
+        let after = interfaceReads(link)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(interfaceReads(link) <= after + 1)
+        await store.stop()
+    }
+
+    @Test func monitorSkipsTicksWhileAConfigureIsInFlight() async throws {
+        let link = ConfigLink()
+        let store = try await connected(link)
+        let flow = RemoteAccessFlow(refreshInterval: .milliseconds(10))
         link.hold()
         let first = Task { await flow.apply(RemoteConfigureParams(enabled: true, bind: ["127.0.0.1"]), store: store) }
         let sent = await HostScopeFixtures.eventually { flow.inFlight && !configures(link).isEmpty }
         try #require(sent)
-        let before = statusReads(link)
-        await flow.refresh(store: store)
-        #expect(statusReads(link) == before && !flow.interfacesLoaded)
+        let before = interfaceReads(link)
+        let monitor = Task { await flow.monitor(store: store) }
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(interfaceReads(link) == before && !flow.interfacesLoaded)
         link.release()
         await first.value
-        await flow.refresh(store: store)
-        #expect(statusReads(link) == before + 1)
-        await store.stop()
-    }
-
-    @Test func monitorRefreshesPeriodicallyUntilCancelled() async throws {
-        let link = ConfigLink()
-        let store = try await connected(link)
-        let flow = RemoteAccessFlow(refreshInterval: .milliseconds(10))
-        let before = statusReads(link)
-        let monitor = Task { await flow.monitor(store: store) }
-        let ticked = await HostScopeFixtures.eventually { statusReads(link) >= before + 2 }
-        #expect(ticked)
+        let resumed = await HostScopeFixtures.eventually { interfaceReads(link) > before }
+        #expect(resumed)
         monitor.cancel()
         await monitor.value
-        let after = statusReads(link)
-        try? await Task.sleep(for: .milliseconds(60))
-        #expect(statusReads(link) <= after + 1)
         await store.stop()
     }
 
     @Test func aStatusReadStartedBeforeANewInvitationDoesNotEraseIt() async throws {
         let link = ConfigLink()
         let store = try await connected(link)
-        let flow = RemoteAccessFlow()
         let pairing = PairingFlow()
-        let refresh = Task { await flow.refresh(store: store) }
+        let refresh = Task { try? await store.refreshRemote() }
         await pairing.start(store: store)?.value
         await refresh.value
         #expect(store.invitation?.id == "inv-1")

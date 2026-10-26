@@ -8,7 +8,7 @@ extension DaemonServer {
     /// Events only local connections receive: pairing prompts and results, invitation results and the device list.
     static func isLocalOnly(_ event: Event) -> Bool {
         switch event {
-        case .pairingRequested, .pairingResult, .devicesUpdated, .invitationResult: true
+        case .pairingRequested, .pairingResult, .devicesUpdated, .remoteStatusUpdated, .invitationResult: true
         default: false
         }
     }
@@ -86,6 +86,9 @@ extension DaemonServer {
             return
         }
         await remote.devices.touch(id: device.id, at: Date())
+        // Admitted (recorded on the connection, counted by the limiter): local clients see it connected, with its
+        // `lastSeen`. Its end is published by `adopt` once the connection is unregistered.
+        await remote.connectionsChanged()
         await run(served, on: secure, frames: frames, replaying: replay, welcomed: { deadline.disarm() })
     }
 

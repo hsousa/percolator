@@ -81,8 +81,9 @@ private struct NoKey: Error {}
         #expect(served.startCount == 0)
         _ = client
         #expect(await f.limiter.preAuthCount == 0)
-        // Local connections are untouched.
-        #expect(try await local.request(.deviceList) == .devices(devices))
+        // Local connections are untouched (the closed remote one no longer counts its device connected).
+        #expect(await pollUntil { f.server.connectedDeviceIDs().isEmpty })
+        #expect(try await local.request(.deviceList) == .devices(devices.map { $0.live(false) }))
         await listener.stop()
         await f.finish()
     }

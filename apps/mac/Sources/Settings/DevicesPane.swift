@@ -14,7 +14,15 @@ struct DevicesPaneModel {
         let accessibilityID: String
         let added: String
         let lastSeen: String
+        /// The device has a live connection now (`Device.connected == true`): "Connected" replaces the last-seen caption.
+        /// False when the daemon doesn't say (an older daemon).
+        let isConnected: Bool
+
+        /// `device-connected-<device id>`, on the "Connected" caption (absent while the device isn't connected).
+        var connectedAccessibilityID: String { "device-connected-\(id)" }
     }
+
+    static let connectedText = String(localized: "Connected")
 
     static let emptyText = String(localized: "No paired devices.")
 
@@ -35,7 +43,8 @@ struct DevicesPaneModel {
                 id: device.id, name: device.name,
                 accessibilityID: unique ? "device-row-\(device.name)" : "device-row-\(device.name)-\(device.id)",
                 added: Self.addedCaption(device.addedAt, locale: locale, timeZone: timeZone),
-                lastSeen: Self.lastSeenCaption(device.lastSeen, now: now, locale: locale)
+                lastSeen: Self.lastSeenCaption(device.lastSeen, now: now, locale: locale),
+                isConnected: device.connected == true
             )
         }
         status = Self.statusText(remoteStatus)
@@ -145,11 +154,10 @@ struct DevicesPane: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("devices-pane")
+        // One read on appear; after that the daemon's `devices` and `remote.status` events keep both current.
         .task { try? await app.store.refreshRemote() }
-        // The status is a snapshot (no event updates it): read it again while the pane is visible.
+        // The interfaces change outside the daemon (Wi-Fi, VPN): read them again while the pane is visible.
         .task { await remote.monitor(store: app.store) }
-        .onChange(of: app.store.devices) { refreshStatus() }
-        .onChange(of: app.store.invitationResult) { refreshStatus() }
         .confirmationDialog(
             flow.pending.map(DevicesPaneModel.revokeTitle(for:)) ?? "", isPresented: confirmationBinding,
             presenting: flow.pending
@@ -173,11 +181,6 @@ struct DevicesPane: View {
         }
     }
 
-    private func refreshStatus() {
-        let store = app.store
-        Task { await remote.refresh(store: store) }
-    }
-
     private var confirmationBinding: Binding<Bool> {
         Binding(get: { flow.pending != nil }, set: { if !$0 { flow.cancel() } })
     }
@@ -192,13 +195,32 @@ struct DevicesPane: View {
 
 private struct DeviceRow: View {
     let row: DevicesPaneModel.Row
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(verbatim: row.name).fontWeight(.medium)
-            Text(verbatim: "\(row.added) · \(row.lastSeen)").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: Spacing.xs) {
+                Text(verbatim: "\(row.added) ·")
+                if row.isConnected {
+                    HStack(spacing: Spacing.xs) {
+                        Circle().fill(.green).frame(width: 6, height: 6).accessibilityHidden(true)
+                        Text(DevicesPaneModel.connectedText)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(row.connectedAccessibilityID)
+                    .transition(.opacity)
+                } else {
+                    Text(verbatim: row.lastSeen).transition(.opacity)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .padding(.vertical, Spacing.xs)
-        .accessibilityElement(children: .combine)
+        // A join can flip it twice in quick succession (the invited handshake's connection, then the paired one).
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: row.isConnected)
+        // `.contain`, not `.combine`: the "Connected" caption keeps its own identifier.
+        .accessibilityElement(children: .contain)
     }
 }

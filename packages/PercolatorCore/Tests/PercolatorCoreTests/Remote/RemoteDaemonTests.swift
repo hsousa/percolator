@@ -237,7 +237,8 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
         await daemon.stop()
         #expect(listener.liveTaskCount == 0)
         #expect(await daemon.remoteBoundPorts.isEmpty)
-        #expect(await daemon.remoteStatus == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 0))
+        let hostKey = try HostKeyStore.loadOrCreate(at: home.paths.hostKeyFile).publicKey.rawRepresentation.base64URL
+        #expect(await daemon.remoteStatus == RemoteStatus(enabled: true, listening: [], failure: nil, connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 0, hostKey: hostKey))
         #expect(await remote.closes())
         let probe = WebSocketListener(host: "127.0.0.1", port: port)
         defer { probe.stop() }

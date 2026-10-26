@@ -157,6 +157,22 @@ enum DeviceFixtures {
         #expect(Set(ids).count == ids.count)
     }
 
+    @Test func aConnectedDeviceIsMarkedConnectedAndTheOthersKeepTheirLastSeen() {
+        var connected = D.phone
+        connected.connected = true
+        var disconnected = D.laptop
+        disconnected.connected = false
+        // `D.otherPhone` has no `connected` (an older daemon): not connected.
+        let model = DevicesPaneModel(
+            devices: [connected, disconnected, D.otherPhone], remoteStatus: nil, now: D.added, locale: D.english
+        )
+        #expect(model.rows.map(\.isConnected) == [true, false, false])
+        #expect(model.rows[0].connectedAccessibilityID == "device-connected-d-00000001")
+        #expect(model.rows[1].lastSeen == "Last seen never")
+        #expect(model.rows[2].lastSeen == "Last seen never")
+        #expect(DevicesPaneModel.connectedText == "Connected")
+    }
+
     @Test func theSelectionResolvesToAListedDevice() {
         #expect(DevicesPaneModel(devices: [D.phone], remoteStatus: nil, selection: D.phone.id).selected?.id == D.phone.id)
         // A revoked device's selection reads as nothing selected (Revoke disables).
@@ -284,6 +300,21 @@ enum DeviceFixtures {
         #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.id) == [D.phone.id] })
         link.send(.devicesUpdated([D.phone, D.laptop]))
         #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.id) == [D.phone.id, D.laptop.id] })
+        await app.hosts.stopAll()
+    }
+
+    @Test func theConnectedMarkFollowsTheDevicesEvent() async throws {
+        let link = DevicesLink(devices: [D.phone])
+        let app = AppModel(options: F.options(), hosts: F.hosts(local: DevicesConnector(link: link)))
+        app.hosts.startAll()
+        #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.isConnected) == [false] })
+        var connected = D.phone
+        connected.connected = true
+        link.send(.devicesUpdated([connected]))
+        #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.isConnected) == [true] })
+        connected.connected = false
+        link.send(.devicesUpdated([connected]))
+        #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.isConnected) == [false] })
         await app.hosts.stopAll()
     }
 

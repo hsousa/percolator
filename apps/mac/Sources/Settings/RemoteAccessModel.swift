@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// What Settings > Devices' Remote access section shows and writes: the reach (This Mac only, or the local network /
 /// VPN on one address or on all interfaces), the port, the status and whether a device can be paired now. Pure: the
-/// section feeds it `DaemonStore.remoteStatus`, the interface list and, when one is open, the invitation's host key.
+/// section feeds it `DaemonStore.remoteStatus` and the interface list; the pair sheet adds the invitation's host key.
 struct RemoteAccessModel: Equatable {
     enum Reach: Equatable, Sendable { case thisMac, network }
 
@@ -41,7 +41,8 @@ struct RemoteAccessModel: Equatable {
 
     let status: RemoteStatus?
     let interfaces: [RemoteInterface]
-    /// The host key (base64url) of an open invitation: the only place a client learns it.
+    /// The host key (base64url): the one passed in, else the status's (`RemoteStatus.hostKey`, once a key exists),
+    /// else an open invitation's.
     let hostKey: String?
     /// The last `remote.interfaces` call failed (the list is the last good one, or empty).
     let interfacesFailed: Bool
@@ -56,7 +57,7 @@ struct RemoteAccessModel: Equatable {
         self.interfaces = interfaces
         self.interfacesFailed = interfacesFailed
         self.interfacesLoaded = interfacesLoaded
-        self.hostKey = hostKey ?? status?.invitation?.hostKey
+        self.hostKey = hostKey ?? status?.hostKey ?? status?.invitation?.hostKey
     }
 
     // MARK: Status
@@ -79,7 +80,7 @@ struct RemoteAccessModel: Equatable {
         (status?.bindFailures ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
     }
 
-    /// The section's line: no key (the fingerprint is shown where the host key is known, in the pair sheet).
+    /// The line without a key (no host key yet, or an older daemon that doesn't report it).
     static let plainEncryptionText = String(localized: "Encrypted end to end")
 
     /// "Encrypted end to end · key 3f9a…d2e1" while the host key is known, else without the key.
@@ -88,6 +89,11 @@ struct RemoteAccessModel: Equatable {
             return Self.plainEncryptionText
         }
         return String(localized: "Encrypted end to end · key \(fingerprint)")
+    }
+
+    /// The pair sheet's line: the status's host key, falling back to the open invitation's when the status has none.
+    static func pairSheetEncryptionText(status: RemoteStatus?, invitation: Invitation?) -> String {
+        RemoteAccessModel(status: status, hostKey: status?.hostKey ?? invitation?.hostKey).encryptionText
     }
 
     /// The key's first two and last two bytes in hex, "3f9a…d2e1"; nil when it isn't a key.
@@ -262,7 +268,7 @@ final class RemoteAccessFlow {
     private(set) var interfacesFailed = false
     /// A `loadInterfaces` has answered or failed at least once (until then an empty list is "loading").
     private(set) var interfacesLoaded = false
-    /// How often `monitor` re-reads the status while the pane is visible.
+    /// How often `monitor` re-reads the interfaces while the pane is visible.
     let refreshInterval: Duration
 
     init(refreshInterval: Duration = .seconds(3)) { self.refreshInterval = refreshInterval }
@@ -307,20 +313,17 @@ final class RemoteAccessFlow {
         interfacesLoaded = true
     }
 
-    /// Re-reads the status (`remoteStatus` is a snapshot: connections, a bind that succeeded on retry) and the
-    /// interfaces. Skipped while a configure is in flight, so a read can't overwrite the answer it is waiting for.
-    func refresh(store: DaemonStore) async {
-        guard !inFlight else { return }
-        try? await store.refreshRemote()
-        guard !inFlight else { return }
-        await loadInterfaces(store: store)
-    }
-
-    /// Refreshes every `refreshInterval` until cancelled (the pane's `.task`, so it ends when the pane disappears).
+    /// Re-reads the interfaces every `refreshInterval` until cancelled (the pane's `.task`, so it ends when the pane
+    /// disappears): addresses change outside the daemon. The status is not polled: the daemon pushes it
+    /// (`remote.status`), and `DaemonStore.remoteStatus` follows. Only while it is still unknown (the pane's first read
+    /// or the connect-time one failed or timed out, and nothing was pushed since) does a tick read it again.
+    /// Skipped while a configure is in flight.
     func monitor(store: DaemonStore) async {
         while !Task.isCancelled {
             do { try await Task.sleep(for: refreshInterval) } catch { return }
-            await refresh(store: store)
+            guard !inFlight else { continue }
+            if store.remoteStatus == nil { try? await store.refreshRemote() }
+            await loadInterfaces(store: store)
         }
     }
 }

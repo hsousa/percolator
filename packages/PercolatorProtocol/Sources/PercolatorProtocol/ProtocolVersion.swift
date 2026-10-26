@@ -25,6 +25,7 @@
 /// 26: `ProtocolError.mismatch` (daemon version, protocol and, on the local socket, running terminals/busy agents) on `versionMismatch` (#77)
 /// 27: project grouping (projects.setGrouping, the projectGrouping result, the projects.order event; ProjectGrouping, ProjectOrder, Snapshot.projectGrouping) (#69)
 /// 28: error code invalidBranchName (#117)
+/// 29: event remote.status; Device.connected, RemoteStatus.hostKey (#182)
 public enum ProtocolVersion {
-    public static let current = 28
+    public static let current = 29
 }

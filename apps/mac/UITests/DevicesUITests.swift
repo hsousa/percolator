@@ -33,6 +33,15 @@ final class DevicesUITests: PercolatorUITestCase {
         return button
     }
 
+    /// "3f9a…d2e1": the daemon's host key's first two and last two bytes in hex (as the section shows it).
+    private func hostKeyFingerprint() async throws -> String {
+        let status = try await daemon.remoteStatus()
+        let key = try XCTUnwrap(status.hostKey.flatMap { Data(base64URL: $0) }, "the daemon reports no host key")
+        XCTAssertGreaterThanOrEqual(key.count, 4)
+        let hex = key.map { String(format: "%02x", $0) }
+        return "\(hex[0])\(hex[1])…\(hex[hex.count - 2])\(hex[hex.count - 1])"
+    }
+
     func testPairingPromptApproveAndRevoke() async throws {
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
@@ -50,8 +59,25 @@ final class DevicesUITests: PercolatorUITestCase {
             object: element("remote-status")
         )
         XCTAssertEqual(XCTWaiter().wait(for: [listening], timeout: 10), .completed)
+        // The host key's fingerprint shows from the pushed status, with no pairing sheet open.
+        let fingerprint = try await hostKeyFingerprint()
+        let key = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", fingerprint, fingerprint),
+            object: element("remote-key")
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [key], timeout: 10), .completed, "no fingerprint \(fingerprint) in remote-key")
+        XCTAssertFalse(element("pair-qr").exists)
         let row = element("device-row-\(Self.deviceName)")
         XCTAssertTrue(row.waitForExistence(timeout: 10))
+
+        // Live state: connected while the device's link is open, gone when it closes (no reopen of the pane).
+        let paired = try await daemon.pairedDevices()
+        let id = try XCTUnwrap(paired.first { $0.name == Self.deviceName }?.id)
+        let connected = element("device-connected-\(id)")
+        XCTAssertTrue(connected.waitForExistence(timeout: 10), "the connected device isn't marked connected")
+        await link.close()
+        XCTAssertTrue(connected.waitForNonExistence(timeout: 10), "the device is still marked connected after closing")
+
         row.click()
         let revoke = app.buttons["device-revoke"]
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: revoke)

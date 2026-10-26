@@ -189,7 +189,10 @@ private final class Locked: @unchecked Sendable {
         #expect(try await local.request(.deviceRevoke(id: device.id)) == .accepted)
         var revokedList: [Device]?
         while revokedList == nil, let event = await localEvents.next()?.event {
-            if case .devicesUpdated(let list) = event { revokedList = list }
+            guard case .devicesUpdated(let list) = event else { continue }
+            // The connect published the device connected before the revoke.
+            if list.count == 1, list.first?.id == device.id, list.first?.connected == true { continue }
+            revokedList = list
         }
         #expect(revokedList == [])
         // The live remote connection ends.

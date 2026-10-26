@@ -89,7 +89,7 @@ struct PairDeviceSheet: View {
                 .foregroundStyle(.statusWaiting)
                 .fixedSize(horizontal: false, vertical: true)
             Label(
-                RemoteAccessModel(status: app.store.remoteStatus, hostKey: model.invitation?.hostKey).encryptionText,
+                RemoteAccessModel.pairSheetEncryptionText(status: app.store.remoteStatus, invitation: model.invitation),
                 systemImage: "lock.fill"
             )
             .font(.caption)

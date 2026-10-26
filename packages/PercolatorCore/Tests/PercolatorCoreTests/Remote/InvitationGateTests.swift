@@ -95,7 +95,13 @@ import Testing
         await f.remote.invitations?.drainNotices()
         let stored = Device(id: device.id, name: device.name, publicKey: device.publicKey, addedAt: device.addedAt)
         #expect(try await local.event() == .invitationResult(InvitationResult(id: invitation.id, outcome: .paired, device: stored)))
-        #expect(try await local.event() == .devicesUpdated([stored]))
+        #expect(try await local.event() == .devicesUpdated([stored.live(false)]))
+        // Then admitted, it is published connected (#182).
+        guard case .devicesUpdated(let connected) = try await local.event() else {
+            Issue.record("expected the device list")
+            return
+        }
+        #expect(connected.map(\.connected) == [true])
         // Handled as a known device: the handler sees the stamped hello.
         let hello = try #require(await f.handler.hellos.last)
         #expect(hello.transport == "remote")
@@ -287,6 +293,12 @@ import Testing
         #expect(await f.remote.invitations?.open == invitation)
         #expect(await f.devices.all().count == 1)
         #expect(await f.devices.all().first?.name == "Phone")
+        // Its connect publishes it connected (#182), and nothing about the invitation follows.
+        guard case .devicesUpdated(let list) = try await local.event() else {
+            Issue.record("expected the device list")
+            return
+        }
+        #expect(list.map(\.connected) == [true])
         try await expectNothingElse(f, on: local)
         // Still redeemable by another key.
         try await join(f, link, source: "10.0.0.2")

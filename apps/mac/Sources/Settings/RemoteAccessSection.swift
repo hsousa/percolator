@@ -17,6 +17,7 @@ struct RemoteAccessSection: View {
     /// choice, never made for the person) and nothing is written until one is picked.
     @State private var wantsNetwork = false
     @FocusState private var portFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let model = currentModel
@@ -145,12 +146,18 @@ struct RemoteAccessSection: View {
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("remote-status")
             if let connections = model.connectionsText {
-                Text(connections).font(.caption).foregroundStyle(.secondary)
-            }
-            if model.isEnabled {
-                Label(RemoteAccessModel.plainEncryptionText, systemImage: "lock.fill")
+                // Pushed live (`remote.status`): the count rolls rather than jumping, and the line fades in and out.
+                Text(connections)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                    .transition(.opacity)
+            }
+            if model.isEnabled {
+                Label(model.encryptionText, systemImage: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("remote-key")
             }
             ForEach(model.failureLines, id: \.self) { line in
                 Label(line, systemImage: "exclamationmark.triangle")
@@ -158,6 +165,7 @@ struct RemoteAccessSection: View {
                     .foregroundStyle(.statusError)
             }
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.connectionsText)
     }
 
     // MARK: Bindings (a change applies at once and the status that comes back is what shows)

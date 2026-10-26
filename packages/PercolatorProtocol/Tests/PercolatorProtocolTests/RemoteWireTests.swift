@@ -46,7 +46,8 @@ import Testing
             let envelope = Envelope.response(id: 7, response)
             #expect(try roundTrip(envelope) == envelope)
         }
-        let events: [Event] = [.pairingRequested(Self.info), .pairingResult(PairingResult(id: "p1", outcome: .denied)), .devicesUpdated([Self.device])]
+        let events: [Event] = [.pairingRequested(Self.info), .pairingResult(PairingResult(id: "p1", outcome: .denied)), .devicesUpdated([Self.device]),
+            .remoteStatusUpdated(RemoteStatus(enabled: true, listening: ["127.0.0.1:7777"], connections: 1, hostKey: "AB:CD"))]
         for event in events {
             let envelope = Envelope.event(SequencedEvent(seq: 3, event: event))
             #expect(try roundTrip(envelope) == envelope)
@@ -58,6 +59,25 @@ import Testing
         let decoded = try roundTrip(status)
         #expect(decoded == status)
         #expect(decoded.pendingPairing == Self.info)
+    }
+
+    @Test func deviceAndStatusRoundTripWithTheNewFields() throws {
+        var device = Self.device
+        device.connected = true
+        #expect(try roundTrip(device) == device)
+        #expect(try roundTrip(device).connected == true)
+        let status = RemoteStatus(enabled: true, listening: [], connections: 0, hostKey: "AB:CD")
+        #expect(try roundTrip(status) == status)
+        #expect(try roundTrip(status).hostKey == "AB:CD")
+    }
+
+    @Test func deviceAndStatusWithoutTheNewFieldsDecode() throws {
+        let deviceJSON = #"{"id":"d-1","name":"n","publicKey":"k","addedAt":"1970-01-01T00:00:00Z"}"#
+        let device = try PercolatorJSON.decoder().decode(Device.self, from: Data(deviceJSON.utf8))
+        #expect(device.connected == nil)
+        let statusJSON = #"{"enabled":true,"listening":[],"connections":1}"#
+        let status = try PercolatorJSON.decoder().decode(RemoteStatus.self, from: Data(statusJSON.utf8))
+        #expect(status.hostKey == nil)
     }
 
     @Test func remoteStatusWithoutPendingPairingDecodes() throws {

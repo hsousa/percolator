@@ -37,10 +37,22 @@ public final class DaemonStore {
     /// that connects late never saw the notice). Cleared by the matching `pairing.result`, by approve/deny and on every (re)connect.
     public private(set) var pendingPairing: PairingInfo?
     /// Devices paired with this daemon (`device.list`, then `devices` events).
-    public private(set) var devices: [Device] = []
-    /// The remote listener's status as of the last connect, `refreshRemote()` or `configureRemote(...)` answer; `nil` until answered. Its
-    /// `pendingPairing` may be stale: read `pendingPairing`.
-    public private(set) var remoteStatus: RemoteStatus?
+    public private(set) var devices: [Device] = [] {
+        didSet { devicesRevision &+= 1 }
+    }
+    /// Counts changes to `devices`: a `device.list` answer to a read that started before one (a pushed `devices` event,
+    /// say, flipping a device's `connected`) is older and must not overwrite it.
+    @ObservationIgnored private var devicesRevision = 0
+    /// The remote listener's status: the daemon pushes it whole in every `remote.status` event (connections, listening
+    /// addresses, bind failures), so nothing polls it; a connect, `refreshRemote()` or `configureRemote(...)` answer also
+    /// sets it. `nil` until the first answer or event, and again after a reconnect. Its `pendingPairing` may be stale:
+    /// read `pendingPairing`.
+    public private(set) var remoteStatus: RemoteStatus? {
+        didSet { remoteStatusRevision &+= 1 }
+    }
+    /// Counts changes to `remoteStatus`: a `remote.status` answer to a read that started before one (a pushed event, say)
+    /// is older and must not overwrite it.
+    @ObservationIgnored private var remoteStatusRevision = 0
     /// The open invitation (one at a time): from `createInvitation`, `remote.status` (connect, refresh, configure) or
     /// nothing; cleared by its `invitation.result`, a cancel, and a reconnect.
     public private(set) var invitation: Invitation? {
@@ -425,6 +437,7 @@ public final class DaemonStore {
         case .pairingRequested(let info): pendingPairing = info
         case .pairingResult(let result): if result.id == pendingPairing?.id { pendingPairing = nil }
         case .devicesUpdated(let list): devices = list
+        case .remoteStatusUpdated(let status): remoteStatus = status
         case .invitationResult(let result):
             // Only the open invitation's end counts: a late result for an older one must not clear a newer one.
             guard result.id == invitation?.id else { break }
@@ -513,11 +526,15 @@ public final class DaemonStore {
     /// picking up a request made before this connection (or clearing one from the last).
     private func refreshRemote(takingPendingPairing: Bool) async throws {
         let revision = invitationRevision
+        let listRevision = devicesRevision
         guard case .devices(let list) = try await send(.deviceList) else { throw ClientError.unexpectedResponse }
+        let statusRevision = remoteStatusRevision
         guard case .remoteStatus(let status) = try await send(.remoteStatus) else { throw ClientError.unexpectedResponse }
         guard !Task.isCancelled else { return }
-        devices = list
-        remoteStatus = status
+        // A `devices` event pushed while this was in flight is newer than the answer.
+        if listRevision == devicesRevision { devices = list }
+        // A status pushed (or configured) while this was in flight is newer than the answer.
+        if statusRevision == remoteStatusRevision { remoteStatus = status }
         // An invitation created, cancelled or ended while this was in flight is newer than the status read.
         if revision == invitationRevision { invitation = status.invitation }
         if takingPendingPairing { pendingPairing = status.pendingPairing }

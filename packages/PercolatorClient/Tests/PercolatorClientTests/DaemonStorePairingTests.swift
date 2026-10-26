@@ -86,6 +86,117 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aRemoteStatusEventSetsAndReplacesRemoteStatus() async {
+        let (store, link) = await connect(Self.responder())
+        let first = RemoteStatus(enabled: true, listening: ["127.0.0.1:2"], connections: 1)
+        let second = RemoteStatus(enabled: false, listening: [], connections: 0)
+        link.emit(1, .remoteStatusUpdated(first))
+        await waitUntil { store.remoteStatus == first }
+        link.emit(2, .remoteStatusUpdated(second))
+        await waitUntil { store.remoteStatus == second }
+        #expect(store.remoteStatus == second)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aStatusEventDuringARefreshIsNotOverwrittenByItsOlderAnswer() async throws {
+        let answered = RemoteStatus(enabled: true, listening: ["127.0.0.1:1"], connections: 0)
+        let pushed = RemoteStatus(enabled: true, listening: ["127.0.0.1:1"], connections: 3)
+        let hold = Hold()
+        let statusReads = Mutex(0)
+        let link = ScriptedLink(welcome: Fixtures.welcome(), responder: Self.responder(status: answered), beforeAnswering: { request in
+            guard case .remoteStatus = request else { return }
+            // The connect-time read answers at once; the next one waits while an event overtakes it.
+            if statusReads.withLock({ count in count += 1; return count }) == 2 { await hold.arrive() }
+        })
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
+        store.start()
+        await waitUntil { store.remoteStatus == answered }
+        let refresh = Task { try await store.refreshRemote() }
+        await hold.arrived()
+        link.emit(1, .remoteStatusUpdated(pushed))
+        await waitUntil { store.remoteStatus == pushed }
+        hold.release()
+        try await refresh.value
+        #expect(store.remoteStatus == pushed)
+        try await store.refreshRemote() // a read with nothing newer still applies
+        #expect(store.remoteStatus == answered)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDevicesEventDuringARefreshIsNotOverwrittenByItsOlderAnswer() async throws {
+        var offline = Self.device
+        offline.connected = false
+        var online = Self.device
+        online.connected = true
+        let hold = Hold()
+        let listReads = Mutex(0)
+        let link = ScriptedLink(welcome: Fixtures.welcome(), responder: Self.responder(devices: [offline]), beforeAnswering: { request in
+            guard case .deviceList = request else { return }
+            // The connect-time read answers at once; the next one waits while an event overtakes it.
+            if listReads.withLock({ count in count += 1; return count }) == 2 { await hold.arrive() }
+        })
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
+        store.start()
+        await waitUntil { store.devices == [offline] }
+        let refresh = Task { try await store.refreshRemote() }
+        await hold.arrived()
+        link.emit(1, .devicesUpdated([online]))
+        await waitUntil { store.devices == [online] }
+        hold.release()
+        try await refresh.value
+        #expect(store.devices == [online])
+        try await store.refreshRemote() // a read with nothing newer still applies
+        #expect(store.devices == [offline])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDevicesEventKeepsConnectedValuesUnchanged() async {
+        let (store, link) = await connect(Self.responder())
+        var online = Self.device
+        online.connected = true
+        var offline = Device(id: "d-00000002", name: "iPad", publicKey: "BBBB", addedAt: Date(timeIntervalSince1970: 0))
+        offline.connected = false
+        let legacy = Device(id: "d-00000003", name: "Old", publicKey: "CCCC", addedAt: Date(timeIntervalSince1970: 0))
+        link.emit(1, .devicesUpdated([online, offline, legacy]))
+        await waitUntil { store.devices.count == 3 }
+        #expect(store.devices.map(\.connected) == [true, false, nil])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func reconnectingClearsAPushedRemoteStatus() async {
+        let pushed = RemoteStatus(enabled: true, listening: ["127.0.0.1:9"], connections: 5)
+        let first = ScriptedLink(welcome: Fixtures.welcome(), responder: Self.responder())
+        let second = ScriptedLink(welcome: Fixtures.welcome()) { request in
+            switch request {
+            case .deviceList, .remoteStatus: .failure(ProtocolError(code: .invalidRequest, message: "nope"))
+            default: .accepted
+            }
+        }
+        let connector = ScriptedConnector()
+        connector.enqueue(first)
+        connector.enqueue(second)
+        let gate = SleepGate()
+        let store = DaemonStore(connector: connector, sleep: gate.sleeper)
+        store.start()
+        await waitUntil { store.remoteStatus != nil }
+        first.emit(1, .remoteStatusUpdated(pushed))
+        await waitUntil { store.remoteStatus == pushed }
+        first.drop()
+        gate.release()
+        await waitUntil { store.remoteStatus == nil }
+        #expect(store.remoteStatus == nil)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func connectingPicksUpAPairingThatWasAlreadyPending() async {
         let status = RemoteStatus(enabled: true, listening: [], connections: 0, pendingPairing: Self.info)
         let (store, _) = await connect(Self.responder(status: status))

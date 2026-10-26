@@ -20,7 +20,7 @@ import Testing
         let f = try await RemoteFixture()
         #expect(await f.remote.handle(.deviceList) == .devices([]))
         let device = try await f.devices.add(name: "Phone", key: key(1))
-        #expect(await f.remote.handle(.deviceList) == .devices([device]))
+        #expect(await f.remote.handle(.deviceList) == .devices([device.live(false)]))
         await f.finish()
     }
 
@@ -34,7 +34,7 @@ import Testing
 
         #expect(await f.remote.handle(.deviceRevoke(id: device.id)) == .accepted)
         #expect(await f.devices.all() == [kept])
-        #expect(await nextDevices(&events) == [kept])
+        #expect(await nextDevices(&events) == [kept.live(false)])
         #expect(disconnected.ids == [device.id])
         // Persisted.
         let reloaded = DeviceStore(file: f.temp.url.appending(path: "remote/devices.json"))
@@ -48,12 +48,13 @@ import Testing
         _ = try await f.devices.add(name: "Phone", key: key(1))
         let disconnected = DisconnectLog()
         f.remote.onDisconnect { id in disconnected.add(id) }
+        let before = f.hub.lastSeq
         guard case .failure(let error) = await f.remote.handle(.deviceRevoke(id: "d-00000000")) else {
             Issue.record("expected notFound")
             return
         }
         #expect(error.code == .notFound)
-        #expect(f.hub.lastSeq == 0)
+        #expect(f.hub.lastSeq == before)
         #expect(disconnected.ids.isEmpty)
         #expect(await f.devices.all().count == 1)
         await f.finish()
@@ -100,7 +101,7 @@ import Testing
         let f = try await RemoteFixture(listening: nil)
         #expect(await f.remote.status().pendingPairing == nil)
         let (info, _) = try await f.remote.pairing.request(deviceName: "Phone", key: key(1), handshakeHash: Data(count: 32))
-        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0, pendingPairing: info, invitationOnly: false, bind: ["127.0.0.1"], port: 7777)))
+        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0, pendingPairing: info, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText)))
         switch end {
         case .approve: _ = await f.remote.handle(.pairingApprove(id: info.id))
         case .deny: _ = await f.remote.handle(.pairingDeny(id: info.id))
@@ -116,10 +117,10 @@ import Testing
 
     @Test func remoteStatusReportsEnabledAndAdoptedConnections() async throws {
         let f = try await RemoteFixture(listening: nil)
-        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777)))
+        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText)))
         let ticket = try #require(await f.limiter.admit(source: "a"))
         #expect(await f.limiter.authenticated(ticket))
-        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 1, invitationOnly: false, bind: ["127.0.0.1"], port: 7777)))
+        #expect(await f.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: true, listening: [], connections: 1, invitationOnly: false, bind: ["127.0.0.1"], port: 7777, hostKey: f.hostKeyText)))
         let off = try await RemoteFixture(enabled: false)
         #expect(await off.remote.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false, bind: ["127.0.0.1"], port: 7777)))
         await f.finish()
@@ -154,7 +155,7 @@ import Testing
         let device = try await devices.add(name: "Phone", key: key(1))
         let remote = RemoteService(hostKey: nil, devices: devices, state: m.store)
         let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, remote: remote, hostID: ManagerFixture.host, gate: .test)
-        #expect(await handler.handle(.deviceList) == .devices([device]))
+        #expect(await handler.handle(.deviceList) == .devices([device.live(false)]))
         #expect(await handler.handle(.remoteStatus) == .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false, bind: [], port: 7777)))
         #expect(await handler.handle(.deviceRevoke(id: device.id)) == .accepted)
         #expect(await devices.all().isEmpty)

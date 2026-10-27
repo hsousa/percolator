@@ -292,3 +292,14 @@ extension Session {
     /// The stored layout, or the default arrangement until one has been stored.
     public var effectiveLayout: SessionLayout { layout ?? .default(for: self) }
 }
+
+extension Session {
+    /// The agent the session was created with. Its tab is permanent: not stored, derived from creation order.
+    public var coreAgentID: AgentID? { agents.first?.id }
+
+    /// False for the core agent's tab; every other tab can be closed.
+    public func canClose(_ surface: Surface) -> Bool {
+        guard case .agent(let id) = surface else { return true }
+        return id != coreAgentID
+    }
+}

@@ -66,6 +66,16 @@ import PercolatorProtocol
         #expect(try LayoutEngine.apply(.closeTab(.diff), to: Self.layout(), in: Self.session()) == Self.layout())
     }
 
+    @Test func theMainAgentTabCannotBeClosedButOtherAgentTabsCan() throws {
+        #expect(code(.closeTab(.agent(Self.agent))) == .invalidRequest)
+        var session = Self.session()
+        let extra = AgentID(host: Self.host, local: "extra")
+        session.agents.append(Agent(id: extra, claudeSessionID: nil, previousClaudeSessionIDs: []))
+        let opened = try LayoutEngine.apply(.openTab(.agent(extra), in: .main, at: nil), to: Self.layout(), in: session)
+        let closed = try LayoutEngine.apply(.closeTab(.agent(extra)), to: opened, in: session)
+        #expect(closed.main == [.agent(Self.agent)])
+    }
+
     @Test func movingATabNeedsItToBeOpen() throws {
         let moved = try LayoutEngine.apply(.moveTab(.terminal(Self.t2), to: .bottom, at: 0), to: Self.layout(), in: Self.session())
         #expect(moved.bottom == [.terminal(Self.t2), .terminal(Self.t1)])

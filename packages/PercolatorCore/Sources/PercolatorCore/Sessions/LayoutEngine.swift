@@ -11,6 +11,9 @@ enum LayoutEngine {
             remove(surface, from: &result)
             insert(surface, into: region, at: index, of: &result)
         case let .closeTab(surface):
+            guard session.canClose(surface) else {
+                throw ProtocolError(code: .invalidRequest, message: "The session's main agent tab cannot be closed")
+            }
             remove(surface, from: &result)
         case let .moveTab(surface, region, index):
             guard result.region(of: surface) != nil else {

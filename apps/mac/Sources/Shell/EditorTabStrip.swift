@@ -23,7 +23,7 @@ struct EditorTabStrip: View {
                 ForEach(surfaces) { surface in
                     TabItem(
                         surface: surface, presentation: TabPresentation(surface: surface, session: session),
-                        isSelected: surface == selected, style: style,
+                        isSelected: surface == selected, style: style, isCloseable: session.canClose(surface),
                         select: { scene.select(surface, in: session) },
                         close: { requestClose(surface) }
                     )
@@ -59,6 +59,7 @@ private struct TabItem: View {
     let presentation: TabPresentation
     let isSelected: Bool
     let style: EditorTabStrip.Style
+    let isCloseable: Bool
     let select: () -> Void
     let close: () -> Void
 
@@ -69,18 +70,20 @@ private struct TabItem: View {
             Text(presentation.title)
                 .font(style == .editor ? .callout : .caption)
                 .lineLimit(1)
-            Button("Close Tab", systemImage: "xmark", action: close)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .accessibilityIdentifier("tab-close-\(surface.id)")
+            if isCloseable {
+                Button("Close Tab", systemImage: "xmark", action: close)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("tab-close-\(surface.id)")
+            }
         }
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.xs)
         .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
-        .contextMenu { Button("Close Tab", action: close) }
+        .contextMenu { if isCloseable { Button("Close Tab", action: close) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tab-\(surface.id)")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

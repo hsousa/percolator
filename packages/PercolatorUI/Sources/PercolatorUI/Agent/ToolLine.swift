@@ -4,17 +4,30 @@ import SwiftUI
 /// A tool call as a one-liner (icon tile, monospaced summary, trailing result) that expands to its body.
 public struct ToolLine: View {
     let tool: ToolRow
-    @State private var expanded: Bool
+    /// Used where no `TranscriptRowState` is in the environment.
+    @State private var localExpanded: Bool
+    @Environment(\.transcriptRowState) private var rowState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(tool: ToolRow) {
         self.tool = tool
-        _expanded = State(initialValue: ToolSummary(tool).expandsByDefault)
+        _localExpanded = State(initialValue: ToolSummary(tool).expandsByDefault)
+    }
+
+    private var expanded: Bool {
+        rowState?.isExpanded(tool.id, default: ToolSummary(tool).expandsByDefault) ?? localExpanded
+    }
+
+    private func toggle() {
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
+            if let rowState { rowState.toggle(tool.id, default: ToolSummary(tool).expandsByDefault) } else { localExpanded.toggle() }
+        }
     }
 
     public var body: some View {
         let summary = ToolSummary(tool)
         VStack(alignment: .leading, spacing: Spacing.s) {
-            Button { expanded.toggle() } label: {
+            Button { toggle() } label: {
                 HStack(spacing: Spacing.m) {
                     Image(systemName: summary.symbol)
                         .font(.caption).frame(width: 18, height: 18)

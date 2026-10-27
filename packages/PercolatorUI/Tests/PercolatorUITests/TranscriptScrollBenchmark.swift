@@ -10,6 +10,8 @@ import Testing
 @MainActor
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PERCOLATOR_BENCHMARK"] == "1"))
 struct TranscriptScrollBenchmark {
+    /// Claude's `/context` report. Kept in step by hand with `TranscriptLargeConversation.contextMessage` and
+    /// `LargeTranscript.contextMessage` (apps/mac/UITests/Support/FakeClaudeSupport.swift).
     static func contextMessage(tables: Bool) -> String {
         var text = "## Context Usage\n\n**Model:** claude-opus  \n**Tokens:** 52.1k / 200k (26%)\n\n"
         for section in ["Estimated usage by category", "MCP Tools", "Custom Agents", "Memory Files", "Skills"] {

@@ -1,0 +1,951 @@
+#if os(macOS)
+import AppKit
+import PercolatorProtocol
+import SwiftUI
+
+/// The transcript's macOS container: an `NSScrollView` around a single-column, view-based `NSTableView` whose rows are
+/// the SwiftUI row views. Each row's height is measured once at the column width (when it is about to show) and cached,
+/// or estimated from its content (`RowHeightEstimator`) until then, so an open costs the visible rows only and the
+/// scroller's size never depends on a neighbour's height. `TranscriptScroller` keeps the bottom (pinned) or the first
+/// visible row in place through every change. A cell whose content changes size by itself (streaming, async
+/// highlighting, an expansion) reports its new natural height through `onGeometryChange` and is re-measured on the next
+/// run-loop turn.
+struct TranscriptTable: NSViewRepresentable {
+    let rows: [TranscriptRow]
+    let isTurnActive: Bool
+    let retry: (() -> Void)?
+    let showsLoadEarlier: Bool
+    let isLoadingOlder: Bool
+    let loadOlder: (@MainActor @Sendable () async -> Bool)?
+    let followRequest: Int
+    /// Changes when the Jump to latest pill is pressed: follow again, scrolling there with an animation.
+    let jumpRequest: Int
+    /// Mirrors "not pinned" for the pill; written on the next run-loop turn, never during an update.
+    @Binding var showsJumpToLatest: Bool
+
+    func makeCoordinator() -> TranscriptTableCoordinator { TranscriptTableCoordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.showsJumpToLatest = $showsJumpToLatest
+        coordinator.environmentReducesMotion = context.environment.accessibilityReduceMotion
+        coordinator.update(TranscriptTableCoordinator.Input(
+            rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
+            isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
+            openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse
+        ))
+    }
+
+    /// Takes whatever it is offered. Without this SwiftUI asks AppKit for the scroll view's fitting size, which builds a
+    /// constraint engine over every cell's subtree, on each of its transactions. An unspecified dimension (an ideal-size
+    /// query, e.g. inside a `fixedSize` or a scroll view) gets a modest stand-in, not the transcript's full height: the
+    /// transcript is meant to fill a frame its container gives it.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: Self.idealSize)
+    }
+
+    static let idealSize = CGSize(width: 480, height: 320)
+
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: TranscriptTableCoordinator) {
+        coordinator.dismantle()
+    }
+}
+
+/// The table's data source and delegate. Table row 0 is a fixed spacer (the transcript's top inset); item `i` is table
+/// row `i + 1`, and the last item is the `bottom` spacer.
+@MainActor
+final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    struct Input {
+        var rows: [TranscriptRow]
+        var isTurnActive: Bool
+        var retry: (() -> Void)?
+        var showsLoadEarlier: Bool
+        var isLoadingOlder: Bool
+        var loadOlder: (@MainActor @Sendable () async -> Bool)?
+        var followRequest: Int
+        var jumpRequest: Int
+        var openTask: ((String) -> Void)?
+        var taskKeys: [String: String]
+    }
+
+    /// The top spacer's height and the bottom item's: with each row's own `Spacing.l / 2` above and below, the content
+    /// starts and ends `Spacing.xl` from the edges.
+    static let edgeInset = Double(Spacing.xl - Spacing.l / 2)
+    /// Rows this far above and below the viewport are measured before they scroll in, so they never show at an
+    /// estimated height.
+    static let prefetchMargin = 240.0
+
+    var showsJumpToLatest: Binding<Bool>?
+    /// Reduce Motion as the environment says.
+    var environmentReducesMotion = false
+    var reduceMotion: Bool { reduceMotionOverride ?? environmentReducesMotion }
+
+    private(set) var items: [TranscriptItem] = []
+    private var versions: [Int] = []
+    private var indexByID: [String: Int] = [:]
+    private var rows: [TranscriptRow] = []
+    private var retry: (() -> Void)?
+    private var loadOlder: (@MainActor @Sendable () async -> Bool)?
+    private var openTask: ((String) -> Void)?
+    private var taskKeys: [String: String] = [:]
+    private var isLoadingOlder = false
+
+    private(set) var cache = RowHeightCache()
+    private var estimates = RowHeightCache()
+    private(set) var scroller = TranscriptScroller()
+    let rowState = TranscriptRowState()
+    /// Cells made to measure rows that haven't shown yet, by row id; the table takes them when the rows show.
+    private(set) var prepared: [String: TranscriptCell] = [:]
+    static let maxPreparedCells = 32
+
+    private(set) weak var tableView: TranscriptTableView?
+    private weak var scrollView: NSScrollView?
+
+    private var hasUpdated = false
+    private var lastFollowRequest = 0
+    private var lastJumpRequest = 0
+    private var lastTurnActive = false
+    private var lastPromptID: String?
+    /// Set by Load earlier: the row that was first keeps the top once older rows land above it.
+    private var loadEarlierAnchor: TranscriptScroller.Anchor?
+    /// The load returned true: the next update is the last that may use `loadEarlierAnchor`.
+    private var loadEarlierFinished = false
+    /// Our own scrolling and height changes: bounds changes they cause are not the person's.
+    private var isAdjusting = false
+    private var isAnimatingScroll = false
+    private var scrollAnimation: Timer?
+    private var publishedPinned = true
+    private var lastWidth = 0.0
+    private var lastViewportHeight = 0.0
+    /// Opening (or a full replace) while pinned waits for a width to measure the bottom rows at.
+    private var needsBottomFill = true
+    private var pendingHeightChanges = Set<String>()
+    /// Rows whose expansion changed, and when: the height pass that moves their height animates it.
+    private var expansions: [String: Date] = [:]
+    private var heightPassScheduled = false
+    private var widthPassScheduled = false
+    /// A live resize noted only the rows around the viewport.
+    private var needsFullHeightNote = false
+    /// Measurements that came back unusable, by id; tried again when the row's cell is made again.
+    private var unmeasurable = Set<String>()
+
+    override init() {
+        super.init()
+        rowState.onChange = { [weak self] id in self?.rowStateChanged(id) }
+    }
+
+    // MARK: Setup
+
+    func makeScrollView() -> NSScrollView {
+        let tableView = TranscriptTableView()
+        tableView.coordinator = self
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("transcript"))
+        column.resizingMask = .autoresizingMask
+        tableView.addTableColumn(column)
+        tableView.headerView = nil
+        tableView.style = .plain
+        tableView.intercellSpacing = .zero
+        tableView.gridStyleMask = []
+        tableView.selectionHighlightStyle = .none
+        tableView.usesAlternatingRowBackgroundColors = false
+        tableView.allowsColumnResizing = false
+        tableView.allowsColumnReordering = false
+        tableView.allowsEmptySelection = true
+        tableView.usesAutomaticRowHeights = false
+        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        tableView.backgroundColor = .clear
+        tableView.focusRingType = .none
+        tableView.dataSource = self
+        tableView.delegate = self
+
+        let scrollView = NSScrollView()
+        scrollView.documentView = tableView
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsetsZero
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollView.contentView.postsFrameChangedNotifications = true
+        // Also given by `TranscriptView`'s modifier on the representable; set here too so the scroll view carries it
+        // whether or not SwiftUI has built its accessibility tree (it does so only for an accessibility client).
+        scrollView.setAccessibilityIdentifier("transcript")
+        self.tableView = tableView
+        self.scrollView = scrollView
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(boundsDidChange), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        center.addObserver(self, selector: #selector(frameDidChange), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
+        center.addObserver(self, selector: #selector(willStartLiveScroll), name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+        center.addObserver(self, selector: #selector(didEndLiveScroll), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        return scrollView
+    }
+
+    func dismantle() {
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification,
+            NSScrollView.willStartLiveScrollNotification, NSScrollView.didEndLiveScrollNotification,
+        ]
+        for name in names { center.removeObserver(self, name: name, object: nil) }
+        endScrollAnimation()
+        rowState.onChange = nil
+    }
+
+    // MARK: Updates
+
+    func update(_ input: Input) {
+        counters.updates += 1
+        let promptID = input.rows.last { if case .prompt = $0 { true } else { false } }?.id
+        var follow = false
+        var jump = false
+        if hasUpdated {
+            follow = input.followRequest != lastFollowRequest || (input.isTurnActive && !lastTurnActive)
+                || (promptID != nil && promptID != lastPromptID)
+            jump = input.jumpRequest != lastJumpRequest
+        }
+        hasUpdated = true
+        lastFollowRequest = input.followRequest
+        lastJumpRequest = input.jumpRequest
+        lastTurnActive = input.isTurnActive
+        lastPromptID = promptID
+        if follow || jump {
+            scroller.follow()
+            loadEarlierAnchor = nil
+        }
+
+        let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
+            || (input.openTask == nil) != (openTask == nil) || input.taskKeys != taskKeys
+        retry = input.retry
+        loadOlder = input.loadOlder
+        openTask = input.openTask
+        taskKeys = input.taskKeys
+        isLoadingOlder = input.isLoadingOlder
+        rows = input.rows
+
+        let newItems = TranscriptItem.items(rows: input.rows, showsLoadEarlier: input.showsLoadEarlier && input.loadOlder != nil)
+        let diff = TranscriptItemDiff.between(items, newItems)
+        if !diff.isEmpty { apply(diff, newItems) }
+        if loadEarlierFinished {
+            // The page has landed (this update or the one that prepended it): the anchor waits for nothing else.
+            loadEarlierFinished = false
+            loadEarlierAnchor = nil
+        }
+        if contextChanged { refreshCells() }
+        if jump { jumpToLatest() } else if follow && diff.isEmpty { scrollToBottom(animated: false) }
+        publishPin()
+    }
+
+    private func apply(_ diff: TranscriptItemDiff, _ newItems: [TranscriptItem]) {
+        guard let tableView else { return }
+        let oldItems = items
+        let oldVersions = versions
+        let oldIndex = indexByID
+        // Unchanged items keep their version: hashing every row's text on each update would cost a pass over the
+        // whole transcript per streamed chunk.
+        var newVersions: [Int] = []
+        newVersions.reserveCapacity(newItems.count)
+        var newIndex: [String: Int] = [:]
+        newIndex.reserveCapacity(newItems.count)
+        for (index, item) in newItems.enumerated() {
+            if let old = oldIndex[item.id], oldItems[old] == item {
+                newVersions.append(oldVersions[old])
+            } else {
+                newVersions.append(item.contentVersion)
+            }
+            newIndex[item.id] = index
+        }
+
+        // The rows that existed before: when the anchor row is gone, only they may stand in for it (a block
+        // prepended in the same change must not).
+        let previousIDs = Set(oldIndex.keys)
+        let anchor = loadEarlierAnchorIfPrepending(diff, newIndex: newIndex) ?? currentAnchor()
+        isAdjusting = true
+        items = newItems
+        versions = newVersions
+        indexByID = newIndex
+        if diff.isFullReplace || !diff.removed.isEmpty {
+            cache.prune(keeping: Set(newIndex.keys))
+            estimates.prune(keeping: Set(newIndex.keys))
+            unmeasurable.formIntersection(newIndex.keys)
+            prepared = prepared.filter { newIndex[$0.key] != nil }
+            rowState.prune(keeping: TranscriptRowState.ids(in: rows))
+        }
+        withoutAnimation {
+            if diff.isFullReplace {
+                tableView.reloadData()
+            } else {
+                tableView.beginUpdates()
+                if !diff.removed.isEmpty { tableView.removeRows(at: Self.tableRows(diff.removed), withAnimation: []) }
+                if !diff.inserted.isEmpty { tableView.insertRows(at: Self.tableRows(diff.inserted), withAnimation: []) }
+                tableView.endUpdates()
+                if !diff.reloaded.isEmpty {
+                    // In place, so a streaming row keeps its SwiftUI state (the reader, the scroll inside a tool).
+                    // A shown row keeps its last height until its cell reports the new one (each streamed chunk
+                    // would otherwise flash its estimate for a frame).
+                    for index in diff.reloaded {
+                        guard let cell = cell(forItem: index) else { continue }
+                        let id = newItems[index].id
+                        if let old = oldIndex[id], let height = cache.height(forID: id, version: oldVersions[old], width: width) {
+                            cache.store(height, forID: id, version: newVersions[index], width: width)
+                        }
+                        cell.rootView = content(for: index)
+                    }
+                    tableView.noteHeightOfRows(withIndexesChanged: Self.tableRows(diff.reloaded))
+                }
+            }
+        }
+        if diff.isFullReplace { needsBottomFill = true }
+        fitDocument()
+        restore(anchor, eligible: previousIDs)
+        isAdjusting = false
+        if needsBottomFill && scroller.pin.isPinned { fillFromBottom() }
+        measureNearViewport()
+        observeGeometry()
+    }
+
+    /// Load earlier's anchor, once rows land above its row (an append while the page loads must not use it up).
+    private func loadEarlierAnchorIfPrepending(_ diff: TranscriptItemDiff, newIndex: [String: Int]) -> TranscriptScroller.Anchor? {
+        guard let anchor = loadEarlierAnchor, let row = newIndex[anchor.id], let first = diff.inserted.first, first < row else { return nil }
+        loadEarlierAnchor = nil
+        return anchor
+    }
+
+    private static func tableRows(_ items: IndexSet) -> IndexSet { IndexSet(items.map { $0 + 1 }) }
+
+    // MARK: Data source and delegate
+
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count + 1 }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard row > 0, row <= items.count else { return Self.edgeInset }
+        return height(ofItem: row - 1)
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard row > 0, row <= items.count else { return nil }
+        counters.viewRequests += 1
+        let index = row - 1
+        if case .bottom = items[index] { return nil }
+        let id = items[index].id
+        // Far from the viewport (an accessibility walk asks for every row): no hosted row until it comes near.
+        if prepared[id] == nil, !tableView.rect(ofRow: row).intersects(nearViewport) {
+            counters.placeholders += 1
+            return tableView.makeView(withIdentifier: TranscriptPlaceholderCell.reuseIdentifier, owner: nil)
+                ?? TranscriptPlaceholderCell(frame: .zero)
+        }
+        unmeasurable.remove(id)
+        let cell = prepared.removeValue(forKey: id) ?? dequeueCell()
+        if cell.rootView.item.id != id { cell.reported = nil }
+        cell.rootView = content(for: index)
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        // A row that shows unmeasured (scrolled faster than the prefetch, or a jump) is measured on the next turn; a
+        // placeholder never is.
+        guard row > 0, row <= items.count, !(rowView.view(atColumn: 0) is TranscriptPlaceholderCell), needsMeasure(row - 1) else {
+            return
+        }
+        scheduleHeightPass(for: items[row - 1].id)
+    }
+
+    // MARK: Heights
+
+    private var width: Double { Double(scrollView?.contentView.bounds.width ?? 0) }
+
+    private var isInLiveResize: Bool { liveResizeOverride ?? scrollView?.inLiveResize ?? false }
+
+    private func height(ofItem index: Int) -> Double {
+        let item = items[index]
+        if case .bottom = item { return Self.edgeInset }
+        let width = width
+        if let measured = cache.height(forID: item.id, version: versions[index], width: width) { return measured }
+        if let estimate = estimates.height(forID: item.id, version: versions[index], width: width) { return estimate }
+        let estimate = RowHeightEstimator.height(for: item, width: width)
+        estimates.store(estimate, forID: item.id, version: versions[index], width: width)
+        return estimate
+    }
+
+    private func needsMeasure(_ index: Int) -> Bool {
+        let item = items[index]
+        if case .bottom = item { return false }
+        if unmeasurable.contains(item.id) { return false }
+        return cache.height(forID: item.id, version: versions[index], width: width) == nil
+    }
+
+    /// The row's natural height at the column width: what its cell last laid out at, else measured by the cell that
+    /// shows it (or will: a row measured before it scrolls in gets its cell now, and the table takes that cell when the
+    /// row shows). Nil for a streaming row without a cell (its reader fills in only once shown) and for an unusable result.
+    /// `fresh` skips the cell's last report (an expansion just changed what it lays out).
+    private func measure(_ index: Int, fresh: Bool = false) -> Double? {
+        let item = items[index]
+        let width = width
+        guard width > 0 else { return nil }
+        let cell: TranscriptCell
+        if let live = self.cell(forItem: index) {
+            if !fresh, let reported = live.reported, reported.id == item.id, reported.version == versions[index],
+               abs(reported.width - width) < 0.5 {
+                return reported.height
+            }
+            cell = live
+        } else {
+            if case .row(let row) = item, row.isStreaming { return nil }
+            cell = preparedCell(for: index)
+        }
+        counters.measurements += 1
+        guard let height = cell.fittingHeight(width: width) else {
+            unmeasurable.insert(item.id)
+            return nil
+        }
+        return height
+    }
+
+    /// A cell made ahead for a row about to show, kept until the table asks for that row's view.
+    private func preparedCell(for index: Int) -> TranscriptCell {
+        let id = items[index].id
+        let cell = prepared[id] ?? dequeueCell()
+        if prepared[id] == nil {
+            if prepared.count >= Self.maxPreparedCells, let stale = farthestPreparedCell() { prepared[stale] = nil }
+            prepared[id] = cell
+        }
+        let content = content(for: index)
+        if cell.rootView.item.id != id || cell.rootView.version != content.version { cell.rootView = content }
+        return cell
+    }
+
+    /// The prepared cell least likely to show soon: a row that is gone, else the one farthest from the viewport.
+    private func farthestPreparedCell() -> String? {
+        guard let tableView else { return prepared.keys.first }
+        let visible = tableView.rows(in: tableView.visibleRect)
+        let middle = visible.location + visible.length / 2
+        func distance(_ id: String) -> Int { indexByID[id].map { abs($0 + 1 - middle) } ?? .max }
+        return prepared.keys.max { distance($0) < distance($1) }
+    }
+
+    private func dequeueCell() -> TranscriptCell {
+        if let cell = tableView?.makeView(withIdentifier: TranscriptCell.reuseIdentifier, owner: nil) as? TranscriptCell { return cell }
+        counters.cellsMade += 1
+        return TranscriptCell(rootView: .empty)
+    }
+
+    /// The viewport and one viewport (at least the prefetch margin) above and below it: rows here get hosted cells.
+    private var nearViewport: NSRect {
+        guard let scrollView else { return .zero }
+        let visible = scrollView.contentView.bounds
+        return visible.insetBy(dx: 0, dy: -max(visible.height, Self.prefetchMargin))
+    }
+
+    /// Rows near the viewport still holding a placeholder get their hosted cells (measured by the caller, as any
+    /// unmeasured row near the viewport is).
+    func upgradePlaceholdersNearViewport() {
+        guard let tableView else { return }
+        let near = nearViewport
+        var rows = IndexSet()
+        tableView.enumerateAvailableRowViews { rowView, row in
+            if rowView.view(atColumn: 0) is TranscriptPlaceholderCell, rowView.frame.intersects(near) { rows.insert(row) }
+        }
+        guard !rows.isEmpty else { return }
+        counters.upgrades += rows.count
+        withoutAnimation { tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0)) }
+    }
+
+    /// Measures what is in (or near) the viewport and hasn't been, keeping the reading position.
+    func measureNearViewport() {
+        upgradePlaceholdersNearViewport()
+        guard let tableView, let scrollView, width > 0, !isAnimatingScroll else { return }
+        let margin = isInLiveResize ? 0 : Self.prefetchMargin
+        for _ in 0 ..< 4 {
+            let visible = scrollView.contentView.bounds
+            let range = tableView.rows(in: visible.insetBy(dx: 0, dy: -margin))
+            var changed = IndexSet()
+            for row in range.lowerBound ..< range.upperBound where row > 0 && row <= items.count && needsMeasure(row - 1) {
+                if let height = measure(row - 1) {
+                    cache.store(height, forID: items[row - 1].id, version: versions[row - 1], width: width)
+                    changed.insert(row)
+                }
+            }
+            guard !changed.isEmpty else { return }
+            changeHeights(changed)
+        }
+    }
+
+    /// Opening while pinned: measures from the newest row up until the viewport is covered, then keeps the bottom.
+    private func fillFromBottom() {
+        guard let scrollView, width > 0 else { return }
+        needsBottomFill = false
+        let viewport = Double(scrollView.contentView.bounds.height)
+        var covered = 0.0
+        var changed = IndexSet()
+        for index in items.indices.reversed() {
+            if needsMeasure(index), let height = measure(index) {
+                cache.store(height, forID: items[index].id, version: versions[index], width: width)
+                changed.insert(index + 1)
+            }
+            covered += height(ofItem: index)
+            if covered >= viewport { break }
+        }
+        changeHeights(changed)
+        if changed.isEmpty { scrollToBottom(animated: false) }
+    }
+
+    /// Tells the table that rows changed height and keeps the anchor (or the bottom) in place, in one pass. With a
+    /// `duration` (an expansion, not under Reduce Motion) the row views slide to their new frames; the table's row
+    /// geometry, which the anchor and the bottom are kept against, is the new one at once.
+    private func changeHeights(_ tableRows: IndexSet, duration: Double = 0) {
+        guard let tableView, !tableRows.isEmpty else { return }
+        counters.heightChanges += 1
+        let anchor = currentAnchor()
+        isAdjusting = true
+        if duration > 0 {
+            counters.heightAnimations += 1
+            counters.lastHeightAnimationDuration = duration
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                tableView.noteHeightOfRows(withIndexesChanged: tableRows)
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated { self?.heightAnimationEnded() }
+            }
+        } else {
+            withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: tableRows) }
+        }
+        fitDocument()
+        restore(anchor, eligible: nil)
+        isAdjusting = false
+        observeGeometry()
+        // Rows that shrank pull rows below into view without a scroll; `noteHeightOfRows` only moves their existing row
+        // views, so one an accessibility walk left as a placeholder must be upgraded here.
+        upgradePlaceholdersNearViewport()
+    }
+
+    /// An animated height change finished: the document and, while pinned, the bottom are checked against the final
+    /// frames (the clip view may have clamped while the table resized).
+    private func heightAnimationEnded() {
+        guard tableView != nil, !isAnimatingScroll else { return }
+        isAdjusting = true
+        fitDocument()
+        if scroller.pin.isPinned { scroll(to: bottomOffset) }
+        isAdjusting = false
+        observeGeometry()
+    }
+
+    /// A cell's row laid out at a new natural height.
+    private func cellReported(_ size: CGSize, id: String, version: Int, cell: TranscriptCell?) {
+        cell?.reported = (id, version, Double(size.width), Double(size.height))
+        guard let index = indexByID[id], versions[index] == version else { return }
+        let height = Double(size.height)
+        guard abs(Double(size.width) - width) < 0.5, height > 0, height.isFinite, height <= RowHeightCache.maxHeight else { return }
+        if let cached = cache.height(forID: id, version: version, width: width), abs(cached - height) < 0.5 { return }
+        cache.store(height, forID: id, version: version, width: width)
+        scheduleHeightPass(for: id)
+    }
+
+    /// An expansion changed (`id` may be a nested row's or a subagent key): the top-level row holding it re-measures.
+    private func rowStateChanged(_ id: String) {
+        let owner = rows.first { TranscriptRowState.ids(in: [$0]).contains(id) || id == $0.id + TranscriptRowState.subagentSuffix }
+        guard let owner, let index = indexByID[owner.id] else { return }
+        if cell(forItem: index) == nil { cache.invalidate(id: owner.id) }
+        expansions[owner.id] = Date()
+        scheduleHeightPass(for: owner.id)
+    }
+
+    /// Height changes land on the next run-loop turn, together (a cell reports from inside its own layout).
+    private func scheduleHeightPass(for id: String) {
+        pendingHeightChanges.insert(id)
+        guard !heightPassScheduled else { return }
+        heightPassScheduled = true
+        onNextTurn { $0.runHeightPass() }
+    }
+
+    /// Runs `work` on the main run loop's next pass, in every common mode (so live scrolling and resizing don't hold it
+    /// back). A run-loop block rather than the main queue: it also runs inside a nested run of the loop.
+    private func onNextTurn(_ work: @escaping @MainActor @Sendable (TranscriptTableCoordinator) -> Void) {
+        counters.nextTurnBlocks += 1
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                if let self { work(self) }
+            }
+        }
+    }
+
+    private func runHeightPass() {
+        heightPassScheduled = false
+        counters.heightPasses += 1
+        // Kept while Jump to latest animates (its heights may already be cached): the animation's end runs the pass.
+        guard !isAnimatingScroll else { return }
+        let ids = pendingHeightChanges
+        pendingHeightChanges.removeAll()
+        let now = Date()
+        expansions = expansions.filter { now.timeIntervalSince($0.value) < Self.expansionWindow }
+        var changed = IndexSet()
+        var animates = false
+        for id in ids {
+            guard let index = indexByID[id] else { continue }
+            // Measured afresh: the cell's last report may still be from before the expansion.
+            let expanding = expansions[id] != nil
+            if !expanding, let cell = cell(forItem: index), let reported = cell.reported, reported.id == id,
+               reported.version == versions[index], abs(reported.width - width) < 0.5 {
+                cache.store(reported.height, forID: id, version: versions[index], width: width)
+            } else if expanding || needsMeasure(index) || cell(forItem: index) == nil, let height = measure(index, fresh: expanding) {
+                cache.store(height, forID: id, version: versions[index], width: width)
+            }
+            // The pass that moves an expanded row's height animates; one that leaves it (the layout hasn't caught up
+            // yet) keeps it waiting for the cell's report.
+            if expanding, let tableView, abs(Double(tableView.rect(ofRow: index + 1).height) - height(ofItem: index)) >= 0.5 {
+                animates = true
+                expansions[id] = nil
+            }
+            changed.insert(index + 1)
+        }
+        changeHeights(changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0)
+        measureNearViewport()
+    }
+
+    /// How long an expansion waits for its row's height to change before that change no longer animates.
+    static let expansionWindow = 1.0
+
+    // MARK: Cells
+
+    private func cell(forItem index: Int) -> TranscriptCell? {
+        tableView?.view(atColumn: 0, row: index + 1, makeIfNecessary: false) as? TranscriptCell
+    }
+
+    private func content(for index: Int) -> TranscriptCellContent {
+        let item = items[index]
+        let version = versions[index]
+        let report: (CGSize) -> Void = { [weak self] size in
+            guard let self else { return }
+            // Looked up at report time: rows above may have been inserted or removed since the cell was made.
+            let cell = self.indexByID[item.id].flatMap { self.cell(forItem: $0) }
+            self.cellReported(size, id: item.id, version: version, cell: cell?.rootView.item.id == item.id ? cell : nil)
+        }
+        return TranscriptCellContent(
+            item: item, version: version, isLoadingOlder: isLoadingOlder, rowState: rowState,
+            retry: retry == nil ? nil : { [weak self] in self?.retry?() },
+            loadEarlier: { [weak self] in self?.loadEarlier() },
+            openTask: openTask == nil ? nil : { [weak self] key in self?.openTask?(key) },
+            taskKeys: taskKeys, report: report
+        )
+    }
+
+    /// Every cell that exists (shown, prefetched by the table, or prepared ahead) takes the new context.
+    private func refreshCells() {
+        guard let tableView else { return }
+        tableView.enumerateAvailableRowViews { _, row in
+            guard row > 0, row <= items.count else { return }
+            cell(forItem: row - 1)?.rootView = content(for: row - 1)
+        }
+        for (id, cell) in prepared {
+            if let index = indexByID[id] { cell.rootView = content(for: index) }
+        }
+    }
+
+    // MARK: Scrolling
+
+    private var visibleTop: Double { Double(scrollView?.contentView.bounds.minY ?? 0) }
+
+    private func top(ofItem index: Int) -> Double { Double(tableView?.rect(ofRow: index + 1).minY ?? 0) }
+
+    /// The first visible item now, unless pinned (then nil: keep the bottom).
+    private func currentAnchor() -> TranscriptScroller.Anchor? {
+        guard !scroller.pin.isPinned, let tableView, !items.isEmpty else { return nil }
+        let row = tableView.row(at: NSPoint(x: 0, y: visibleTop))
+        let index = row < 1 ? (row == 0 ? 0 : items.count - 1) : min(row - 1, items.count - 1)
+        return scroller.anchor(visibleTop: visibleTop, itemTops: [(items[index].id, top(ofItem: index))])
+    }
+
+    /// Scrolls so the anchor keeps its place (or to the bottom without one). `eligible` limits which rows may stand in
+    /// for an anchor row that is gone.
+    private func restore(_ anchor: TranscriptScroller.Anchor?, eligible: Set<String>?) {
+        guard let tableView, let scrollView else { return }
+        // Jump to latest is on its way to the bottom and tracks it each step: jumping there now would jitter.
+        if isAnimatingScroll && anchor == nil { return }
+        var tops: [(id: String, top: Double)] = []
+        if let anchor {
+            if let index = indexByID[anchor.id] {
+                tops = [(anchor.id, top(ofItem: index))]
+            } else {
+                for (index, item) in items.enumerated() where eligible?.contains(item.id) ?? true { tops.append((item.id, top(ofItem: index))) }
+            }
+        }
+        let offset = scroller.offset(
+            restoring: anchor, itemTops: tops, contentHeight: Double(tableView.frame.height),
+            viewportHeight: Double(scrollView.contentView.bounds.height)
+        )
+        scroll(to: offset)
+    }
+
+    private func scroll(to offset: Double) {
+        guard let scrollView else { return }
+        let clip = scrollView.contentView
+        guard abs(Double(clip.bounds.minY) - offset) >= 0.5 else { return }
+        counters.scrolls += 1
+        let wasAdjusting = isAdjusting
+        isAdjusting = true
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
+        scrollView.reflectScrolledClipView(clip)
+        isAdjusting = wasAdjusting
+    }
+
+    private var bottomOffset: Double {
+        guard let tableView, let scrollView else { return 0 }
+        return max(0, Double(tableView.frame.height - scrollView.contentView.bounds.height))
+    }
+
+    func scrollToBottom(animated: Bool) {
+        guard let scrollView else { return }
+        guard animated, !reduceMotion, scrollView.window != nil else {
+            if isAnimatingScroll { endScrollAnimation() }
+            scroll(to: bottomOffset)
+            observeGeometry()
+            return
+        }
+        // Stepped by a run-loop timer rather than the clip view's animator: the target (the bottom) can move while it
+        // runs, and every step goes through `scroll(to:)`, so nothing mistakes it for the person's scrolling.
+        scrollAnimation?.invalidate()
+        isAnimatingScroll = true
+        let start = visibleTop
+        let began = Date()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            // A coordinator gone without `dismantle` must not leave its timer firing.
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.stepScrollAnimation(from: start, began: began) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        scrollAnimation = timer
+    }
+
+    static let jumpDuration = 0.25
+
+    private func stepScrollAnimation(from start: Double, began: Date) {
+        counters.animationSteps += 1
+        let progress = min(1, Date().timeIntervalSince(began) / Self.jumpDuration)
+        let eased = 1 - pow(1 - progress, 3)
+        scroll(to: start + (bottomOffset - start) * eased)
+        guard progress >= 1 else { return }
+        endScrollAnimation()
+        scroll(to: bottomOffset)
+        observeGeometry()
+        // Height changes that arrived while it animated (`runHeightPass` measures near the viewport too).
+        runHeightPass()
+    }
+
+    /// Stops a Jump to latest. Height changes that waited for it get their pass however it ended (finished, cut short by
+    /// a plain scroll to the bottom, or by the person scrolling).
+    private func endScrollAnimation() {
+        scrollAnimation?.invalidate()
+        scrollAnimation = nil
+        isAnimatingScroll = false
+        if !pendingHeightChanges.isEmpty, !heightPassScheduled {
+            heightPassScheduled = true
+            onNextTurn { $0.runHeightPass() }
+        }
+    }
+
+    /// The Jump to latest pill: follow again and scroll to the bottom, animated unless Reduce Motion is on.
+    func jumpToLatest() {
+        scroller.follow()
+        loadEarlierAnchor = nil
+        scrollToBottom(animated: true)
+        publishPin()
+    }
+
+    /// The document is the table; after heights change its frame must match the rows before scrolling against it.
+    private func fitDocument() {
+        guard let tableView, tableView.numberOfRows > 0 else { return }
+        let rowsHeight = tableView.rect(ofRow: tableView.numberOfRows - 1).maxY
+        if abs(tableView.frame.height - rowsHeight) >= 0.5 { tableView.tile() }
+    }
+
+    private func geometry() -> TranscriptPin.Geometry {
+        TranscriptPin.Geometry(
+            offset: visibleTop, contentHeight: Double(tableView?.frame.height ?? 0),
+            containerHeight: Double(scrollView?.contentView.bounds.height ?? 0)
+        )
+    }
+
+    /// Records the geometry our own change left (no follow: we just placed it).
+    private func observeGeometry() {
+        _ = scroller.observe(geometry())
+        publishPin()
+    }
+
+    private func publishPin() {
+        let pinned = scroller.pin.isPinned
+        guard pinned != publishedPinned else { return }
+        publishedPinned = pinned
+        onNextTurn { coordinator in
+            guard let binding = coordinator.showsJumpToLatest, binding.wrappedValue == pinned else { return }
+            withAnimation(Motion.toggle(reduceMotion: coordinator.reduceMotion)) { binding.wrappedValue = !pinned }
+        }
+    }
+
+    @objc private func boundsDidChange(_ notification: Notification) {
+        // Every scroll, ours too (Jump to latest's steps, keeping the anchor): what comes near must not stay blank.
+        upgradePlaceholdersNearViewport()
+        guard !isAdjusting else { return }
+        let follow = scroller.observe(geometry())
+        publishPin()
+        // An animated scroll (Jump to latest) is already on its way down; following would cut it short.
+        guard !isAnimatingScroll else { return }
+        if follow { scrollToBottom(animated: false) }
+        measureNearViewport()
+    }
+
+    @objc private func frameDidChange(_ notification: Notification) {
+        viewportHeightChanged()
+        // A width change re-measures rows: at most one pass per turn while a live resize sends a frame change per step.
+        guard abs(width - lastWidth) >= 0.5, !widthPassScheduled else { return }
+        widthPassScheduled = true
+        onNextTurn { $0.runWidthPass() }
+    }
+
+    /// The viewport got taller or shorter (something below the transcript grew or shrank, often animated, so once per
+    /// frame): the clip view keeps its top, which keeps the anchor row in place but lets the bottom slide out of view.
+    /// While pinned it goes back to the bottom now, inside the same layout pass, so no frame shows it elsewhere.
+    private func viewportHeightChanged() {
+        guard let scrollView else { return }
+        let height = Double(scrollView.contentView.bounds.height)
+        guard abs(height - lastViewportHeight) >= 0.5 else { return }
+        lastViewportHeight = height
+        guard !isAnimatingScroll else { return }
+        if scroller.pin.isPinned {
+            scroll(to: bottomOffset)
+            observeGeometry()
+        }
+        // A taller viewport may show rows that weren't measured yet.
+        measureNearViewport()
+    }
+
+    /// The width changed: every row's height is now an estimate at the new width until measured; the visible rows are
+    /// measured now and the anchor (or the bottom) keeps its place.
+    private func runWidthPass() {
+        widthPassScheduled = false
+        guard let tableView, let scrollView, width > 0 else { return }
+        lastWidth = width
+        tableView.sizeLastColumnToFit()
+        let anchor = currentAnchor()
+        var rows = IndexSet(integersIn: 0 ..< tableView.numberOfRows)
+        if isInLiveResize {
+            // Per resize step only the rows around the viewport; the rest when the resize ends.
+            let visible = scrollView.contentView.bounds
+            let window = tableView.rows(in: visible.insetBy(dx: 0, dy: -visible.height))
+            rows = IndexSet(integersIn: window.lowerBound ..< window.upperBound)
+            needsFullHeightNote = true
+        } else {
+            needsFullHeightNote = false
+        }
+        isAdjusting = true
+        counters.widthNotedRows += rows.count
+        withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: rows) }
+        fitDocument()
+        restore(anchor, eligible: nil)
+        isAdjusting = false
+        if needsBottomFill && scroller.pin.isPinned { fillFromBottom() }
+        measureNearViewport()
+        observeGeometry()
+    }
+
+    /// The live resize ended: rows the resize steps skipped take their heights at the final width.
+    func liveResizeEnded() {
+        guard needsFullHeightNote, !widthPassScheduled else { return }
+        runWidthPass()
+    }
+
+    @objc private func willStartLiveScroll(_ notification: Notification) {
+        scroller.pin.userScrolling = true
+        // The person takes over: a Jump to latest still on its way stops where it is.
+        if isAnimatingScroll {
+            endScrollAnimation()
+            runHeightPass()
+        }
+    }
+
+    @objc private func didEndLiveScroll(_ notification: Notification) { scroller.pin.userScrolling = false }
+
+    // MARK: Load earlier
+
+    /// The Load earlier button: stop following, load the older page, and keep the row that was first at the top.
+    /// Returns the load (tests wait for it).
+    @discardableResult
+    func loadEarlier() -> Task<Void, Never>? {
+        guard let loadOlder else { return nil }
+        scroller.release()
+        publishPin()
+        loadEarlierFinished = false
+        if let index = items.firstIndex(where: { if case .row = $0 { true } else { false } }) {
+            loadEarlierAnchor = TranscriptScroller.Anchor(id: items[index].id, offsetFromTop: 0, top: top(ofItem: index))
+        }
+        return Task { [weak self] in
+            // Nothing prepended (failure, stale page, cancellation): leave the scroll position alone.
+            let loaded = await loadOlder()
+            guard let self else { return }
+            if !loaded {
+                self.loadEarlierAnchor = nil
+            } else if self.loadEarlierAnchor != nil {
+                self.loadEarlierFinished = true
+            }
+        }
+    }
+
+    // MARK: Test hooks
+
+    // The package tests drive the table on screen and need to see what it did and force what the system decides
+    // (Reduce Motion, live resize); nothing in the app reads or sets these.
+
+    /// How much work the table has done: a count that keeps rising while nothing changes is a feedback loop.
+    struct Counters {
+        var updates = 0, heightPasses = 0, measurements = 0, heightChanges = 0, cellsMade = 0, viewRequests = 0
+        var scrolls = 0, nextTurnBlocks = 0, animationSteps = 0, placeholders = 0, upgrades = 0
+        /// Height changes noted inside an animation, and the duration of the last one.
+        var heightAnimations = 0, lastHeightAnimationDuration = 0.0
+        /// Rows a width pass told the table about.
+        var widthNotedRows = 0
+    }
+    var counters = Counters()
+
+    /// Replaces the environment's Reduce Motion when set (the system setting must not decide a test).
+    var reduceMotionOverride: Bool?
+
+    /// Replaces the scroll view's `inLiveResize` when set (a test can't start a live resize).
+    var liveResizeOverride: Bool?
+
+    /// A row's height measured off screen at `width` (tests compare it with the estimate).
+    func measuredHeight(of row: TranscriptRow, width: Double) -> Double? {
+        TranscriptCell(rootView: TranscriptCellContent(
+            item: .row(row), version: 0, isLoadingOlder: false, rowState: rowState, retry: nil, loadEarlier: {}, openTask: nil,
+            taskKeys: [:], report: nil
+        )).fittingHeight(width: width)
+    }
+
+    /// Item id → table row.
+    func tableRow(forID id: String) -> Int? { indexByID[id].map { $0 + 1 } }
+
+    // MARK: Helpers
+
+    private func withoutAnimation(_ change: () -> Void) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            change()
+        }
+    }
+}
+
+extension TranscriptRow {
+    /// Text still arriving: its view fills in only once shown, so it is measured from its cell, never off screen.
+    var isStreaming: Bool {
+        switch self {
+        case .text(_, _, let streaming), .thinking(_, _, let streaming): streaming
+        default: false
+        }
+    }
+}
+#endif

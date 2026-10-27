@@ -1,0 +1,194 @@
+import XCTest
+
+/// A long, table-heavy conversation (`LargeTranscript`, ~5.8 MB) loaded the way a daemon restart loads it, from Claude's
+/// transcript, then scrolled with real scroll-wheel events (#106). The functional test always runs; the hitch
+/// measurement runs only with `PERCOLATOR_PERF=1` in the test runner's environment
+/// (`TEST_RUNNER_PERCOLATOR_PERF=1 PERCOLATOR_UI=local scripts/test.sh --ui -only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests`).
+final class TranscriptScrollPerfUITests: PercolatorUITestCase {
+    /// Points per scroll-wheel call when travelling the whole transcript.
+    private static let travelStep: CGFloat = 8000
+    /// Points per scroll-wheel call in the measured sequence, and how many calls each way: about the height of the four
+    /// `/context` answers near the bottom.
+    private static let measureStep: CGFloat = 1500
+    private static let measureSteps = 12
+
+    /// The table's scroll view. The `transcript` id is on the SwiftUI representable too, so a typed query picks one element.
+    /// Every text lookup below is scoped to it: a whole-app query walks the sidebar and the rest of the window.
+    private var transcript: XCUIElement { app.scrollViews["transcript"].firstMatch }
+
+    private var isMeasuring: Bool { ProcessInfo.processInfo.environment["PERCOLATOR_PERF"] == "1" }
+
+    /// Scrolls to the top with the wheel (loading every earlier page on the way) until the first prompt is in view, then
+    /// back to the bottom until the last answer is.
+    func testALargeTranscriptScrollsToTheFirstMessageAndBack() async throws {
+        let last = try await loadLargeConversation()
+        let up = upwardSign(from: last)
+
+        let first = text(containing: LargeTranscript.firstMarker)
+        let climb = try await scrollToTop(until: first, up: up, timeout: 360)
+        XCTAssertTrue(
+            isVisible(first),
+            "the first prompt never came into view after \(climb.steps) scrolls and \(climb.pages) earlier pages "
+                + "(load-earlier seen: \(climb.sawLoadEarlier)); static texts: \(staticTexts())"
+        )
+        XCTAssertGreaterThanOrEqual(climb.pages, 1, "the first prompt was in the snapshot: the transcript is too small to exercise paging")
+
+        let descent = scrollToBottom(until: last, up: up, timeout: 420)
+        XCTAssertTrue(isVisible(last), "the last answer never came back into view after \(descent) scrolls (scroll bar at \(scrollPosition())); static texts: \(staticTexts())")
+    }
+
+    /// Hitches while scrolling up and back down over the `/context` answers near the bottom. Opt-in, no baseline.
+    func testScrollingOverTableHeavyAnswersHitchMeasurement() async throws {
+        try XCTSkipUnless(isMeasuring, "set TEST_RUNNER_PERCOLATOR_PERF=1 to measure scroll hitches")
+        let last = try await loadLargeConversation()
+        let up = upwardSign(from: last)
+        _ = scrollToBottom(until: last, up: up, timeout: 30)
+        XCTAssertTrue(isVisible(last), "the last answer is not in view before measuring")
+
+        let options = XCTMeasureOptions()
+        options.iterationCount = 5
+        let transcript = transcript
+        measure(metrics: [XCTHitchMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+            for _ in 0 ..< Self.measureSteps { transcript.scroll(byDeltaX: 0, deltaY: up * Self.measureStep) }
+            for _ in 0 ..< Self.measureSteps { transcript.scroll(byDeltaX: 0, deltaY: -up * Self.measureStep) }
+        }
+    }
+
+    // MARK: Loading
+
+    /// Writes the large transcript through a first prompt, restarts the daemon (it then rebuilds the conversation from
+    /// the transcript, newest 4 MiB first) and waits until the app shows its last answer at the bottom. Returns that answer.
+    private func loadLargeConversation() async throws -> XCUIElement {
+        let template = try installLargeTranscriptFakeClaude()
+        let size = (try FileManager.default.attributesOfItem(atPath: template.path)[.size] as? Int) ?? 0
+        XCTAssertGreaterThan(size, 5_000_000, "the transcript must exceed the daemon's 4 MiB snapshot budget, so earlier items page in")
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("load")
+        element("composer-send").click()
+        XCTAssertTrue(
+            transcript.staticTexts[LargeTranscript.writtenReply].firstMatch.waitForExistence(timeout: 30),
+            "the fake claude never wrote the transcript; static texts: \(staticTexts())"
+        )
+
+        // The live turn only wrote the transcript; a restarted daemon rebuilds the conversation from it.
+        daemon.kill()
+        XCTAssertTrue(element("connection-banner").waitForExistence(timeout: 20))
+        try await daemon.start()
+        XCTAssertTrue(element("connection-banner").waitForNonExistence(timeout: 40))
+
+        let last = text(containing: LargeTranscript.lastMarker)
+        XCTAssertTrue(
+            last.waitForExistence(timeout: 60),
+            "the conversation did not load from the transcript; static texts: \(staticTexts()); transcripts: \(transcriptFiles()); "
+                + "daemon log tail:\n\(daemon.logText().suffix(4000))"
+        )
+        let deadline = Date().addingTimeInterval(10)
+        while !isVisible(last), Date() < deadline { try await Task.sleep(for: .milliseconds(200)) }
+        XCTAssertTrue(isVisible(last), "the last answer is not in view at the bottom")
+        return last
+    }
+
+    // MARK: Scrolling
+
+    /// The sign of `deltaY` that scrolls toward the top, found by trying from the bottom: a scroll toward the top moves the
+    /// last answer down (or out of view), one toward the bottom moves nothing.
+    private func upwardSign(from last: XCUIElement) -> CGFloat {
+        let before = last.frame.minY
+        transcript.scroll(byDeltaX: 0, deltaY: Self.travelStep)
+        return !isVisible(last) || last.frame.minY > before + 1 ? 1 : -1
+    }
+
+    /// Scrolls toward the top, clicking `load-earlier` whenever it is in view, until `target` is in view or `timeout`.
+    /// Like `scrollToBottom`, it looks only every `checkEvery` scrolls (each lookup costs seconds over the /context
+    /// tables); scrolling past the top in between is harmless, the view stops there.
+    private func scrollToTop(
+        until target: XCUIElement, up: CGFloat, timeout: TimeInterval, checkEvery: Int = 4
+    ) async throws -> (steps: Int, pages: Int, sawLoadEarlier: Bool) {
+        let loadEarlier = transcript.descendants(matching: .any).matching(identifier: "load-earlier").firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        var steps = 0, pages = 0, sawLoadEarlier = false
+        while Date() < deadline {
+            if steps % checkEvery != 0 {
+                transcript.scroll(byDeltaX: 0, deltaY: up * Self.travelStep)
+                steps += 1
+                continue
+            }
+            if isVisible(target) { break }
+            if isVisible(loadEarlier) {
+                sawLoadEarlier = true
+                if loadEarlier.isEnabled {
+                    // Each page is up to 200 items / 4 MiB; more than a handful means the button no longer prepends anything.
+                    XCTAssertLessThan(pages, 10, "load-earlier was clicked \(pages) times without reaching the first prompt; static texts: \(staticTexts())")
+                    loadEarlier.click()
+                    pages += 1
+                    // The page lands above the viewport: the button turns busy, then comes back (more to load) or goes away.
+                    try await Task.sleep(for: .milliseconds(300))
+                    let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false OR enabled == true"), object: loadEarlier)
+                    XCTAssertEqual(XCTWaiter().wait(for: [settled], timeout: 20), .completed, "the earlier page never finished loading")
+                    continue
+                }
+            }
+            transcript.scroll(byDeltaX: 0, deltaY: up * Self.travelStep)
+            steps += 1
+        }
+        return (steps, pages, sawLoadEarlier)
+    }
+
+    /// Scrolls toward the bottom until `target` is in view or `timeout`; returns the number of scrolls. The target is looked
+    /// for every `checkEvery` scrolls only: in the VM a wheel call moves the view far less than its delta, and each lookup
+    /// with a /context table on screen costs seconds.
+    private func scrollToBottom(until target: XCUIElement, up: CGFloat, timeout: TimeInterval, checkEvery: Int = 4) -> Int {
+        let deadline = Date().addingTimeInterval(timeout)
+        var steps = 0
+        while Date() < deadline {
+            if steps % checkEvery == 0, isVisible(target) { break }
+            transcript.scroll(byDeltaX: 0, deltaY: -up * Self.travelStep)
+            steps += 1
+        }
+        return steps
+    }
+
+    /// The transcript's vertical scroll bar position (0 top, 1 bottom), for a failure message: tells a slow descent from a
+    /// stuck one.
+    private func scrollPosition() -> String {
+        String(describing: transcript.scrollBars.firstMatch.value ?? "none")
+    }
+
+    // MARK: Queries
+
+    /// A static text whose label, or value (selectable text exposes its string there), contains `text`.
+    private func text(containing text: String) -> XCUIElement {
+        transcript.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
+    }
+
+    /// Whether `element` exists and overlaps the transcript's viewport (the table keeps a few rows beyond it). `exists`
+    /// first (one query; `snapshot()` retries a missing element three times), then the frame from a snapshot, which
+    /// returns nil rather than failing when the table re-hosted the row in between (a page landing, a placeholder upgraded).
+    private func isVisible(_ element: XCUIElement) -> Bool {
+        guard element.exists, let frame = try? element.snapshot().frame else { return false }
+        let overlap = frame.intersection(transcript.frame)
+        return !overlap.isNull && overlap.height > 0
+    }
+
+    /// The transcript files under the test's Claude config dir, with their sizes, for a failure message.
+    private func transcriptFiles() -> [String] {
+        let root = claudeConfigDirectory.appending(path: "projects")
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey])
+        return (enumerator?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "jsonl" }.map { url in
+            "\(url.path) (\((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1) bytes)"
+        }
+    }
+
+    /// The start of the transcript's accessibility tree, for a failure message only: one snapshot (fetching each static
+    /// text in turn costs one snapshot per element, half an hour over the /context tables in the VM).
+    private func staticTexts() -> String {
+        String(transcript.debugDescription.prefix(3000))
+    }
+}

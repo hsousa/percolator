@@ -1,0 +1,83 @@
+import PercolatorProtocol
+
+/// One table row of the transcript: the rows plus the two fixed ends (a "Load earlier" button and a bottom spacer
+/// that the follow logic scrolls to).
+enum TranscriptItem: Identifiable, Equatable, Sendable {
+    case loadEarlier
+    case row(TranscriptRow)
+    case bottom
+
+    static let loadEarlierID = "transcript-load-earlier"
+    static let bottomID = "transcript-bottom"
+
+    var id: String {
+        switch self {
+        case .loadEarlier: Self.loadEarlierID
+        case .row(let row): row.id
+        case .bottom: Self.bottomID
+        }
+    }
+
+    /// A hash of everything the row draws, so a diff can tell a changed row from an unchanged one with the same id.
+    /// Built on `Hasher`, which is seeded per process: equal within a run, never persisted or compared across runs
+    /// (the height cache that uses it lives in memory).
+    var contentVersion: Int {
+        guard case .row(let row) = self else { return 0 }
+        var hasher = Hasher()
+        Self.combine(row, into: &hasher)
+        return hasher.finalize()
+    }
+
+    static func items(rows: [TranscriptRow], showsLoadEarlier: Bool) -> [TranscriptItem] {
+        var items: [TranscriptItem] = []
+        items.reserveCapacity(rows.count + 2)
+        if showsLoadEarlier { items.append(.loadEarlier) }
+        items.append(contentsOf: rows.map(TranscriptItem.row))
+        items.append(.bottom)
+        return items
+    }
+
+    private static func combine(_ row: TranscriptRow, into hasher: inout Hasher) {
+        switch row {
+        case .prompt(let message):
+            hasher.combine(0)
+            hasher.combine(message)
+        case .text(let id, let text, let isStreaming):
+            hasher.combine(1)
+            hasher.combine(id)
+            hasher.combine(text.utf8.count)
+            hasher.combine(text)
+            hasher.combine(isStreaming)
+        case .thinking(let id, let text, let isStreaming):
+            hasher.combine(2)
+            hasher.combine(id)
+            hasher.combine(text.utf8.count)
+            hasher.combine(text)
+            hasher.combine(isStreaming)
+        case .tool(let tool):
+            hasher.combine(3)
+            hasher.combine(tool.id)
+            hasher.combine(tool.name)
+            hasher.combine(tool.input)
+            hasher.combine(tool.result)
+            hasher.combine(tool.children.count)
+            for child in tool.children { combine(child, into: &hasher) }
+        case .turn(let id, let result, let limit):
+            hasher.combine(4)
+            hasher.combine(id)
+            hasher.combine(result)
+            hasher.combine(limit)
+        case .exit(let id, let exit):
+            hasher.combine(5)
+            hasher.combine(id)
+            hasher.combine(exit)
+        case .agentExit(let exit):
+            hasher.combine(6)
+            hasher.combine(exit)
+        case .notice(let id, let value):
+            hasher.combine(7)
+            hasher.combine(id)
+            hasher.combine(value)
+        }
+    }
+}

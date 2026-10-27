@@ -87,6 +87,80 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         )
     }
 
+    /// Clicking empty space in a transcript row, or between rows, leaves the cursor in the composer (#106).
+    func testClickingTheTranscriptKeepsTheComposerFocused() async throws {
+        try installFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("hello")
+        element("composer-send").click()
+        let transcript = app.scrollViews["transcript"].firstMatch
+        let prompt = transcript.staticTexts["hello"].firstMatch
+        let reply = transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+        XCTAssertTrue(reply.waitForExistence(timeout: 20))
+
+        field.click()
+        field.typeText("q")
+        let origin = transcript.coordinate(withNormalizedOffset: .zero)
+        let right = transcript.frame.width - 24
+        // Empty space to the right of the prompt row's content, then of the reply row's, then in the gap between the two rows.
+        for y in [prompt.frame.midY, reply.frame.midY, (prompt.frame.maxY + reply.frame.minY) / 2] {
+            origin.withOffset(CGVector(dx: right, dy: y - transcript.frame.minY)).click()
+        }
+        app.typeText("z")
+        let typed = field.value as? String ?? ""
+        XCTAssertTrue(typed.contains("z") && typed.contains("q"), "typing after clicking the transcript did not reach the composer; value: \(typed)")
+    }
+
+    /// A tool row opened by the person stays open when it scrolls out of the table's reach and back (#106): its state lives in
+    /// `TranscriptRowState`, not in the recycled cell.
+    func testAnExpandedToolRowStaysExpandedAfterScrollingAwayAndBack() async throws {
+        try installToolFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("run it")
+        element("composer-send").click()
+        let transcript = app.scrollViews["transcript"].firstMatch
+        let end = transcript.staticTexts["THE-END-MARKER"].firstMatch
+        XCTAssertTrue(end.waitForExistence(timeout: 30), "the turn never finished")
+        let tool = transcript.descendants(matching: .any).matching(identifier: "tool-line-toolu_bash").firstMatch
+        func isVisible(_ element: XCUIElement) -> Bool {
+            guard element.exists else { return false }
+            let overlap = element.frame.intersection(transcript.frame)
+            return !overlap.isNull && overlap.height > 0
+        }
+
+        // Which way is the top? From the bottom, scrolling toward it moves the end marker down (or out of view).
+        let before = end.frame.minY
+        transcript.scroll(byDeltaX: 0, deltaY: 600)
+        let up: CGFloat = !isVisible(end) || end.frame.minY > before + 1 ? 1 : -1
+        for _ in 0 ..< 30 where !isVisible(tool) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        XCTAssertTrue(isVisible(tool), "the tool row never came into view")
+        XCTAssertEqual(tool.value as? String, "Collapsed")
+        tool.click()
+        XCTAssertEqual(tool.value as? String, "Expanded")
+
+        // Away: back to the bottom, far enough that the row is outside the table's live rows (or at least the viewport).
+        for _ in 0 ..< 30 where isVisible(tool) { transcript.scroll(byDeltaX: 0, deltaY: -up * 1200) }
+        XCTAssertFalse(isVisible(tool), "the tool row never left the viewport")
+        for _ in 0 ..< 30 where !isVisible(tool) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        XCTAssertTrue(isVisible(tool), "the tool row never came back into view")
+        XCTAssertEqual(tool.value as? String, "Expanded", "the row's expansion was lost when it scrolled away and back")
+    }
+
     func testAFreshAgentInvitesTheFirstPromptAndGoesAwayOnceSent() async throws {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])

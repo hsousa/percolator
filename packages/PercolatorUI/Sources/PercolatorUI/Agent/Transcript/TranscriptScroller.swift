@@ -1,0 +1,63 @@
+/// What stays in place while the transcript's row heights change: the bottom when the person is following the newest
+/// output, else the first visible item. Pure logic over a top-down axis (offset 0 = top of the content, growing
+/// downward); the table host reads item tops before a height change, applies it, and asks where to scroll after.
+/// Wraps `TranscriptPin`, which keeps deciding whether the view is pinned.
+struct TranscriptScroller {
+    var pin = TranscriptPin()
+
+    /// The first visible item, its former top and its distance below the viewport top (negative when it starts above it).
+    struct Anchor: Equatable {
+        var id: String
+        /// Distance from the viewport top to the item's top, when the anchor was taken.
+        var offsetFromTop: Double
+        /// The item's top in the content at that time (the viewport top was `top - offsetFromTop`).
+        var top: Double
+    }
+
+    /// Before heights change: what to keep in place. nil when pinned (keep the bottom), and nil when there are no
+    /// items even if unpinned (no first visible row to keep, so `offset(restoring:)` goes to the bottom).
+    /// `itemTops` is in display order; the anchor is the last item starting at or above `visibleTop` (the one
+    /// straddling the viewport top, or the one starting exactly there), the first item when the viewport starts
+    /// above all of them. Items with a non-finite top are ignored; a non-finite `visibleTop` counts as 0.
+    func anchor(visibleTop: Double, itemTops: [(id: String, top: Double)]) -> Anchor? {
+        guard !pin.isPinned else { return nil }
+        let items = itemTops.filter { $0.top.isFinite }
+        guard !items.isEmpty else { return nil }
+        let viewTop = visibleTop.isFinite ? visibleTop : 0
+        let item = items.last { $0.top <= viewTop } ?? items[0]
+        return Anchor(id: item.id, offsetFromTop: item.top - viewTop, top: item.top)
+    }
+
+    /// After heights change: the new scroll offset (top of the viewport), clamped to [0, contentHeight - viewport].
+    /// `itemTops` is the new tops in display order. Without an anchor that is the bottom (pinned, or nothing was
+    /// visible to keep). With one, its item keeps its distance below the viewport top. When it is gone, the first
+    /// item (in the new order) whose top is at or below the anchor's former top takes its place at the viewport
+    /// top, and when there is none, the viewport returns to where it was. Non-finite or negative sizes count as 0.
+    func offset(restoring anchor: Anchor?, itemTops: [(id: String, top: Double)], contentHeight: Double, viewportHeight: Double) -> Double {
+        let content = contentHeight.isFinite ? max(0, contentHeight) : 0
+        let viewport = viewportHeight.isFinite ? max(0, viewportHeight) : 0
+        let maxOffset = max(0, content - viewport)
+        guard let anchor else { return maxOffset }
+        let distance = anchor.offsetFromTop.isFinite ? anchor.offsetFromTop : 0
+        let former = anchor.top.isFinite ? anchor.top : 0
+        let items = itemTops.filter { $0.top.isFinite }
+        let target: Double
+        if let kept = items.first(where: { $0.id == anchor.id }) {
+            target = kept.top - distance
+        } else if let next = items.first(where: { $0.top >= former }) {
+            target = next.top
+        } else {
+            target = former - distance
+        }
+        return min(max(0, target), maxOffset)
+    }
+
+    /// Takes the scroll view's new geometry; true when the view should scroll to the bottom to keep following.
+    mutating func observe(_ geometry: TranscriptPin.Geometry) -> Bool { pin.observe(geometry) }
+
+    /// Follow again from now on (the person sent a prompt or asked for the latest); the caller scrolls to the bottom.
+    mutating func follow() { pin.repin() }
+
+    /// Stop following (the person asked for older items above).
+    mutating func release() { pin.release() }
+}

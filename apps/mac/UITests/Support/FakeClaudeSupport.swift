@@ -5,6 +5,19 @@ extension PercolatorUITestCase {
     /// catalog and settings before the prompt; a scripted `claude` leaves them unanswered), exiting at EOF.
     static let awaitPrompt = #"while IFS= read -r input || exit 0; [[ $input == *'"type":"control_request"'* ]]; do :; done"#
 
+    /// Points the daemon at the fake `claude` (`claude.binaryPath` is global-only, so it goes in the daemon home's
+    /// `config.json`). With `isolatingClaudeConfig`, `env.CLAUDE_CONFIG_DIR` is `<home>/claude-config`, so a script that
+    /// writes Claude's transcript, and the daemon reading it back, never touch the real `~/.claude` (the agent's `HOME` is
+    /// the real one).
+    func writeConfig(binary script: URL, isolatingClaudeConfig: Bool = false) throws {
+        let env = isolatingClaudeConfig ? #","env":{"CLAUDE_CONFIG_DIR":"\#(claudeConfigDirectory.path)"}"# : ""
+        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(env)}"#
+            .write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+    }
+
+    /// The Claude config dir `writeConfig(binary:isolatingClaudeConfig:)` sets: inside the test's throwaway home.
+    var claudeConfigDirectory: URL { daemon.home.appending(path: "claude-config", directoryHint: .isDirectory) }
+
     /// The recorded text turn (`Hello from Claude.`) replayed by a fake `claude` (reads the prompt, past the daemon's
     /// unanswered control requests, prints the turn, idles).
     /// `claude.binaryPath` is global-only, so it goes in the daemon home's `config.json`.
@@ -177,8 +190,8 @@ extension PercolatorUITestCase {
     }
 
     /// A fake `claude` that records every launch's arguments, one line each, in `<home>/launches.log` and answers its prompt
-    /// with `First turn.` when started with `--session-id` and with `Resumed turn.` when started with `--resume`.
-    /// `claude.binaryPath` is global-only, so it goes in `config.json`.
+    /// with `First turn.` when started with `--session-id` and with `Resumed turn.` when started with `--resume`. Its
+    /// transcript goes under `claudeConfigDirectory`.
     func installResumeFakeClaude() throws {
         for (name, text) in [("first", "First turn."), ("resumed", "Resumed turn.")] {
             try """
@@ -208,7 +221,7 @@ extension PercolatorUITestCase {
 
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        try writeConfig(binary: script, isolatingClaudeConfig: true)
     }
 
     /// The arguments of each launch of the resume fake `claude`, oldest first.
@@ -238,8 +251,210 @@ extension PercolatorUITestCase {
         try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
+    /// A fake `claude` whose first turn runs one Bash call (collapsed by default, id `toolu_bash`, so its row is
+    /// `tool-line-toolu_bash`), then a long answer and `THE-END-MARKER`: the tool row sits above a transcript that
+    /// overflows its pane, so it can be scrolled out of view and back.
+    func installToolFakeClaude() throws {
+        let filler = (1...40).map { "Paragraph \($0) of the answer." }.joined(separator: "\\n\\n")
+        let turn = daemon.home.appending(path: "tool-turn.jsonl")
+        try #"""
+        {"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
+        {"type":"assistant","message":{"id":"msg_tool","role":"assistant","content":[{"type":"tool_use","id":"toolu_bash","name":"Bash","input":{"command":"echo tool-output-line"}}]},"parent_tool_use_id":null}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bash","content":"tool-output-line\nsecond line\nthird line","is_error":false}]},"parent_tool_use_id":null}
+        {"type":"assistant","message":{"id":"msg_long","role":"assistant","content":[{"type":"text","text":"\#(filler)"}]},"parent_tool_use_id":null}
+        {"type":"assistant","message":{"id":"msg_end","role":"assistant","content":[{"type":"text","text":"THE-END-MARKER"}]},"parent_tool_use_id":null}
+        {"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":1,"total_cost_usd":0}
+
+        """#.write(to: turn, atomically: true, encoding: .utf8)
+        let script = daemon.home.appending(path: "fake-claude-tool")
+        try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try writeConfig(binary: script)
+    }
+
     /// The browser finishes the sign-in: the fake `claude auth login` exits 0.
     func finishBrowserLogin() throws {
         try Data().write(to: daemon.home.appending(path: "login-callback"))
+    }
+
+    /// A fake `claude` whose first prompt writes `LargeTranscript` as the session's Claude transcript (the template in the
+    /// daemon's home, `@ID@` replaced by the `--session-id` it was started with, at `<config dir>/projects/<working
+    /// directory, non-alphanumerics as ->/<id>.jsonl` like the real CLI) and answers with `LargeTranscript.writtenReply`.
+    /// The daemon shows that conversation only once it rebuilds it from the transcript (a restart). The config dir is
+    /// `claudeConfigDirectory` (through `env.CLAUDE_CONFIG_DIR`, which the daemon reads too), and the script refuses any
+    /// other place, so the real `~/.claude` is never written. Returns the template.
+    @discardableResult
+    func installLargeTranscriptFakeClaude() throws -> URL {
+        let template = daemon.home.appending(path: "large-transcript.jsonl")
+        try (LargeTranscript.lines().joined(separator: "\n") + "\n").write(to: template, atomically: true, encoding: .utf8)
+        let turn = daemon.home.appending(path: "large-transcript-turn.jsonl")
+        try #"""
+        {"type":"system","subtype":"init","cwd":"/work/project","session_id":"@ID@","tools":[],"mcp_servers":[],"model":"claude-sonnet-5-5","permissionMode":"auto"}
+        {"type":"assistant","message":{"id":"msg_written","role":"assistant","content":[{"type":"text","text":"\#(LargeTranscript.writtenReply)"}]},"parent_tool_use_id":null}
+        {"type":"result","subtype":"success","is_error":false,"result":"\#(LargeTranscript.writtenReply)","duration_ms":1,"total_cost_usd":0}
+
+        """#.write(to: turn, atomically: true, encoding: .utf8)
+        let home = daemon.home.path
+        let script = daemon.home.appending(path: "fake-claude-large")
+        try """
+        #!/bin/zsh -f
+        \(Self.awaitPrompt)
+        args=("$@")
+        for i in {1..$#args}; do
+          if [[ $args[i] == --session-id || $args[i] == --resume ]]; then id=$args[i+1]; fi
+        done
+        dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+        # Only ever inside the test's throwaway home: the real ~/.claude stays untouched.
+        case $dir in
+          (\(home)/*|/private\(home)/*) ;;
+          (*) print -r -- "fake claude: refusing to write a transcript under $dir" >&2; exit 1 ;;
+        esac
+        cwd=${PWD:A}
+        folder=$dir/projects/${cwd//[^A-Za-z0-9]/-}
+        mkdir -p $folder
+        sed "s/@ID@/$id/g" \(template.path) > $folder/$id.jsonl
+        sed "s/@ID@/$id/g" \(turn.path)
+        while IFS= read -r input; do :; done
+
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try writeConfig(binary: script, isolatingClaudeConfig: true)
+        return template
+    }
+}
+
+/// A large Claude conversation in Claude's transcript format, generated in code (not a recorded fixture), for
+/// `TranscriptScrollPerfUITests` (#106): `exchangeCount` prompt/answer exchanges mixing headings, paragraphs, bullet
+/// lists, fenced code (swift/json/bash), Read/Bash/Grep/Edit tool calls with their results, and, at `contextExchanges`,
+/// `/context`-style answers of five 40-row markdown tables each (inline code, bold, a right-aligned number column).
+/// The first prompt contains `firstMarker`, the last answer is `lastMarker`. Lines carry `@ID@` for the session id.
+///
+/// Sizing: the daemon cuts a subscribe snapshot to `ConversationWindow.byteBudget` (4 MiB of encoded items plus their
+/// tool results; there is no item cap), and the app fetches older items (`agent.history`, a page is at most 200 items
+/// and 4 MiB) only when the snapshot says `hasMore`, through the transcript's `load-earlier` button. Nothing on the
+/// client caps rows, so bytes alone trigger paging. Four MiB of rendered markdown would be far too tall to scroll through
+/// in a UI test, so most of the bytes are tool results, which a collapsed tool line shows as one row: each exchange
+/// carries three results of `resultLength` characters (just under `ToolResult.maxContentLength`, 32,768, so none is
+/// cut). The transcript is ~6.0 MB and rebuilds into 241 items: the snapshot starts at item 74 (all the `/context`
+/// answers but the first), and the oldest 18 exchanges, with the first marker, arrive only after one `load-earlier`
+/// click (one page of 74 items, under the 200-item page limit).
+/// Kept in step by hand with `TranscriptLargeConversation` (its newest rows, for PercolatorUI's tests) and
+/// `TranscriptScrollBenchmark.contextMessage` in `packages/PercolatorUI/Tests/PercolatorUITests`: a change to the shape of
+/// one goes to the others.
+enum LargeTranscript {
+    static let firstMarker = "TRANSCRIPT-FIRST-MARKER"
+    static let lastMarker = "TRANSCRIPT-LAST-MARKER"
+    /// What the fake `claude` answers to the prompt that writes the transcript.
+    static let writtenReply = "Large transcript written."
+    static let exchangeCount = 60
+    /// Exchanges (0-based) whose closing answer is a `/context`-style table report: one in the paged-in part, four near
+    /// the bottom, where `TranscriptScrollPerfUITests` measures.
+    static let contextExchanges: Set<Int> = [4, 46, 50, 54, 58]
+    static let resultLength = 32_000
+
+    private static let topics = [
+        "the module layout", "the frame codec", "the session store", "error handling", "the diff watcher",
+        "terminal scrollback", "remote pairing", "agent settings", "the task book", "transcript paging",
+    ]
+
+    /// The transcript's lines, oldest first.
+    static func lines() throws -> [String] {
+        var lines: [String] = []
+        for exchange in 0 ..< exchangeCount {
+            let number = exchange + 1
+            let topic = topics[exchange % topics.count]
+            let prompt = exchange == 0 ? "\(firstMarker) Walk me through \(topic)." : "Exchange \(number): now look at \(topic)."
+            lines.append(try user(id: "u-\(number)", content: prompt))
+            let file = "/work/project/Sources/Module\(number).swift"
+            lines.append(try assistant(id: "msg_\(number)_a", content: [
+                ["type": "text", "text": markdown(exchange: exchange, topic: topic)],
+                ["type": "tool_use", "id": "toolu_\(number)_read", "name": "Read", "input": ["file_path": file]],
+                ["type": "tool_use", "id": "toolu_\(number)_bash", "name": "Bash", "input": ["command": "swift build --package-path packages/Module\(number)"]],
+                ["type": "tool_use", "id": "toolu_\(number)_grep", "name": "Grep", "input": ["pattern": "func handle\(number)"]],
+            ]))
+            lines.append(try user(id: "u-\(number)-results", content: [
+                result("toolu_\(number)_read", filler(number) { "\($0)\tlet value\($0) = try await store.load(id: \(number), index: \($0)) // keeps the cache warm" }),
+                result("toolu_\(number)_bash", filler(number) { "[\($0)/400] Compiling Module\(number) File\($0).swift (debug, arm64) in 0.0\($0 % 10)s" }),
+                result("toolu_\(number)_grep", filler(number) { "Sources/Module\(number)/File\($0).swift:\($0 * 3):    func handle\(number)(_ event: Event\($0)) async throws {" }),
+            ]))
+            lines.append(try assistant(id: "msg_\(number)_b", content: [
+                ["type": "tool_use", "id": "toolu_\(number)_edit", "name": "Edit", "input": [
+                    "file_path": file, "old_string": "let retries = 3", "new_string": "let retries = 5\nlet backoff = Duration.seconds(\(number))",
+                ]],
+            ]))
+            lines.append(try user(id: "u-\(number)-edit", content: [result("toolu_\(number)_edit", "The file \(file) has been updated.")]))
+            let closing = contextExchanges.contains(exchange)
+                ? contextMessage(exchange: number)
+                : "That covers \(topic). The change keeps **\(number)** call sites unchanged and moves the retry policy next to `Module\(number)`."
+            lines.append(try assistant(id: "msg_\(number)_c", content: [["type": "text", "text": closing]]))
+        }
+        lines.append(try assistant(id: "msg_last", content: [["type": "text", "text": lastMarker]]))
+        return lines
+    }
+
+    /// Claude's `/context` report as markdown tables (like `TranscriptScrollBenchmark.contextMessage(tables: true)`).
+    static func contextMessage(exchange: Int) -> String {
+        var text = "## Context Usage (exchange \(exchange))\n\n**Model:** claude-sonnet-5-5  \n**Tokens:** 52.1k / 200k (26%)\n\n"
+        for section in ["Estimated usage by category", "MCP Tools", "Custom Agents", "Memory Files", "Skills"] {
+            text += "### \(section)\n\n| Name | Source | Tokens |\n|------|--------|-------:|\n"
+            for index in 0 ..< 40 {
+                text += "| `item-\(index)-\(section.prefix(3))` | **plugin** | \(index * 37 + exchange) |\n"
+            }
+            text += "\n"
+        }
+        return text
+    }
+
+    /// A heading, a paragraph, and (rotating, so the answers aren't all equally tall) a bullet list and a fenced code block.
+    private static func markdown(exchange: Int, topic: String) -> String {
+        var text = "## Step \(exchange + 1): \(topic)\n\n"
+        text += "Here is how **\(topic)** fits together. The entry point is `Module\(exchange + 1)`, which owns its state and "
+            + "hands work to a *single* actor, so nothing races. I'll read the file, build it and look for the handlers.\n\n"
+        if exchange.isMultiple(of: 2) {
+            text += "- The public surface is `start()` and `stop()`.\n- Errors are typed: `ModuleError.timedOut`.\n"
+                + "- **Retries** back off exponentially.\n- Tests use a fake clock.\n\n"
+        }
+        switch exchange % 3 {
+        case 0:
+            text += "```swift\nactor Module\(exchange + 1) {\n    private var retries = 3\n\n    func start() async throws {\n"
+                + "        for attempt in 0 ..< retries {\n            try await connect(attempt: attempt)\n        }\n    }\n}\n```\n"
+        case 1:
+            text += "```json\n{\n  \"module\": \"Module\(exchange + 1)\",\n  \"retries\": 3,\n  \"backoff\": [1, 2, 4],\n  \"enabled\": true\n}\n```\n"
+        default:
+            text += "```bash\nswift build --package-path packages/Module\(exchange + 1)\nswift test --filter Module\(exchange + 1)Tests\n```\n"
+        }
+        return text
+    }
+
+    /// `resultLength` characters at most: a header, then `line(1)`, `line(2)`, … while they fit (all ASCII).
+    private static func filler(_ exchange: Int, line: (Int) -> String) -> String {
+        var text = "Output for exchange \(exchange)\n"
+        var index = 1
+        while true {
+            let next = line(index) + "\n"
+            if text.utf8.count + next.utf8.count > resultLength { return text }
+            text += next
+            index += 1
+        }
+    }
+
+    private static func result(_ toolUseID: String, _ content: String) -> [String: Any] {
+        ["type": "tool_result", "tool_use_id": toolUseID, "content": content, "is_error": false]
+    }
+
+    private static func user(id: String, content: Any) throws -> String {
+        try line(["type": "user", "uuid": id, "sessionId": "@ID@", "message": ["role": "user", "content": content]])
+    }
+
+    private static func assistant(id: String, content: [[String: Any]]) throws -> String {
+        try line([
+            "type": "assistant", "uuid": "line-\(id)", "sessionId": "@ID@",
+            "message": ["id": id, "type": "message", "role": "assistant", "model": "claude-sonnet-5-5", "content": content],
+        ])
+    }
+
+    private static func line(_ object: [String: Any]) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]), as: UTF8.self)
     }
 }

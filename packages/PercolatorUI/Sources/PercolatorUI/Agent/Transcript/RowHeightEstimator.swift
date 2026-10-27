@@ -1,0 +1,110 @@
+import Foundation
+import PercolatorProtocol
+
+/// A cheap height guess for a row that has not been measured yet, so the table's scroll bar and offsets are close
+/// before cells are laid out. Shared code has no font metrics, so these are tuned constants for the body font.
+enum RowHeightEstimator {
+    /// Body text line height, points.
+    static let lineHeight = 20.0
+    /// Average glyph advance of proportional body text, points.
+    static let averageCharWidth = 7.5
+    /// Monospaced code advance, points.
+    static let codeCharWidth = 7.8
+    static let codeLineHeight = 17.0
+    /// One markdown table row (cell padding included).
+    static let tableRowHeight = 26.0
+    /// Vertical insets every row gets (top and bottom together).
+    static let rowInsets = 12.0
+    /// Gap between paragraphs.
+    static let paragraphSpacing = 8.0
+    /// Extra space a fenced code block adds around its lines.
+    static let codeBlockPadding = 16.0
+    /// A collapsed tool line, a turn footer, and similar single-line rows (insets included).
+    static let toolLineHeight = 30.0
+    static let turnFooterHeight = 28.0
+    static let loadEarlierHeight = 44.0
+    static let bottomHeight = 1.0
+    static let thinkingLineHeight = 30.0
+    static let noticeHeight = 44.0
+    /// Extra height of a prompt bubble over plain text (its own padding).
+    static let promptPadding = 16.0
+    /// Horizontal padding a row's content loses to its container and bubble, points.
+    static let horizontalPadding = 40.0
+    static let minimumWidth = 120.0
+    /// Stands in for a width that is NaN or infinite.
+    static let defaultWidth = 700.0
+    /// Cap on estimated lines for one expanded body, mirroring a bounded code block.
+    static let maxBodyLines = 40
+
+    static func height(for item: TranscriptItem, width: Double) -> Double {
+        let usable = width.isFinite ? width : defaultWidth
+        let content = max(usable - horizontalPadding, minimumWidth)
+        switch item {
+        case .loadEarlier: return loadEarlierHeight
+        case .bottom: return bottomHeight
+        case .row(let row): return height(for: row, contentWidth: content)
+        }
+    }
+
+    private static func height(for row: TranscriptRow, contentWidth: Double) -> Double {
+        switch row {
+        case .prompt(let message):
+            return rowInsets + promptPadding + markdown(message.text, width: contentWidth - 24)
+        case .text(_, let text, _):
+            return rowInsets + markdown(text, width: contentWidth)
+        case .thinking:
+            return thinkingLineHeight
+        case .tool(let tool):
+            var height = toolLineHeight
+            if ToolSummary(tool).expandsByDefault { height += toolBody(tool) }
+            return height
+        case .turn:
+            return turnFooterHeight
+        case .exit(_, let exit):
+            return rowInsets + lineHeight + (exit.message.map { codeBlock($0, width: contentWidth) } ?? 0)
+        case .agentExit:
+            return rowInsets + lineHeight * 2
+        case .notice:
+            return noticeHeight
+        }
+    }
+
+    private static func toolBody(_ tool: ToolRow) -> Double {
+        let lines = EditDiff.lines(for: tool)?.count ?? 0
+        return Double(min(lines, maxBodyLines)) * codeLineHeight + codeBlockPadding
+    }
+
+    /// Markdown text: paragraphs wrap by character count, table rows and fenced code count by line.
+    static func markdown(_ text: String, width: Double) -> Double {
+        let usable = max(width, minimumWidth)
+        let charsPerLine = max((usable / averageCharWidth).rounded(.down), 1)
+        let codeCharsPerLine = max((usable / codeCharWidth).rounded(.down), 1)
+        var height = 0.0
+        var inFence = false
+        var paragraphs = 0
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                if !inFence { height += codeBlockPadding }
+                inFence.toggle()
+                continue
+            }
+            if inFence {
+                height += max((Double(line.count) / codeCharsPerLine).rounded(.up), 1) * codeLineHeight
+            } else if trimmed.hasPrefix("|") {
+                height += tableRowHeight
+            } else if !trimmed.isEmpty {
+                height += (Double(trimmed.count) / charsPerLine).rounded(.up) * lineHeight
+                paragraphs += 1
+            }
+        }
+        return height + Double(max(paragraphs - 1, 0)) * paragraphSpacing
+    }
+
+    private static func codeBlock(_ text: String, width: Double) -> Double {
+        let charsPerLine = max((max(width, minimumWidth) / codeCharWidth).rounded(.down), 1)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .reduce(0.0) { $0 + max((Double($1.count) / charsPerLine).rounded(.up), 1) }
+        return min(lines, Double(maxBodyLines)) * codeLineHeight + codeBlockPadding
+    }
+}

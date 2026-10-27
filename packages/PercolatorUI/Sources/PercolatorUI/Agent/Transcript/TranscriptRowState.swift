@@ -1,0 +1,72 @@
+import Observation
+import SwiftUI
+
+/// Expanded flags of transcript rows, by row id. A table reuses its cells, so a row's view can't own this state;
+/// rows read it from the environment when a store is there and keep a local flag otherwise.
+@MainActor @Observable
+public final class TranscriptRowState {
+    /// Suffix of the key a subagent block uses beside its tool call's own (`ToolLine`) key.
+    static let subagentSuffix = "#subagent"
+
+    private var flags: [String: Bool] = [:]
+    /// Called with the id of a row whose expansion changed, so its height may have too.
+    @ObservationIgnored public var onChange: ((String) -> Void)?
+
+    public init() {}
+
+    public func isExpanded(_ id: String, default defaultValue: Bool) -> Bool {
+        flags[id] ?? defaultValue
+    }
+
+    public func setExpanded(_ id: String, _ expanded: Bool) {
+        guard flags[id] != expanded else { return }
+        flags[id] = expanded
+        onChange?(id)
+    }
+
+    /// Flips the row's flag (from `default` when unset); what a disclosure button calls.
+    public func toggle(_ id: String, default defaultValue: Bool) {
+        setExpanded(id, !isExpanded(id, default: defaultValue))
+    }
+
+    /// A binding to the row's flag for a `DisclosureGroup`; its setter writes through `setExpanded`.
+    public func binding(_ id: String, default defaultValue: Bool) -> Binding<Bool> {
+        Binding(get: { self.isExpanded(id, default: defaultValue) }, set: { self.setExpanded(id, $0) })
+    }
+
+    /// Forgets rows not in `ids`. Pass nested rows' ids too (`ids(in:)`); a `<id>#subagent` key lives as long as `<id>`.
+    public func prune(keeping ids: Set<String>) {
+        let stale = flags.keys.filter { key in
+            let owner = key.hasSuffix(Self.subagentSuffix) ? String(key.dropLast(Self.subagentSuffix.count)) : key
+            return !ids.contains(key) && !ids.contains(owner)
+        }
+        for key in stale { flags[key] = nil }
+    }
+
+    /// The ids of `rows` and of the rows nested in their subagents.
+    public static func ids(in rows: [TranscriptRow]) -> Set<String> {
+        var result: Set<String> = []
+        func visit(_ rows: [TranscriptRow]) {
+            for row in rows {
+                result.insert(row.id)
+                if case .tool(let tool) = row { visit(tool.children) }
+            }
+        }
+        visit(rows)
+        return result
+    }
+}
+
+/// A plain key rather than `@Entry`: the default is an optional main-actor class, which strict concurrency rejects as a
+/// static default of a nonisolated entry.
+private struct TranscriptRowStateKey: EnvironmentKey {
+    static var defaultValue: TranscriptRowState? { nil }
+}
+
+extension EnvironmentValues {
+    /// The shared expansion store, or nil where rows keep their own state (previews, other hosts).
+    var transcriptRowState: TranscriptRowState? {
+        get { self[TranscriptRowStateKey.self] }
+        set { self[TranscriptRowStateKey.self] = newValue }
+    }
+}

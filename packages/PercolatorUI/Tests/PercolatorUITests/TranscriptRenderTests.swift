@@ -1,0 +1,329 @@
+import AppKit
+import Foundation
+import Observation
+import PercolatorProtocol
+import SwiftUI
+import Testing
+@testable import PercolatorUI
+
+/// The transcript must draw its rows, pinned to the newest one, however tall they are: on a fresh open with tall
+/// `/context` tables early in the conversation, when a resubscribe (after a reconnect or a daemon restart) replaces a short
+/// conversation with a long window that has older items to load, and after Load earlier prepends the last page (#106).
+/// Hosts `TranscriptView` on screen and reads the list's table view and pixels.
+@MainActor
+@Suite(.serialized) struct TranscriptRenderTests {
+    // MARK: Fixtures
+
+    static func paragraph(_ index: Int) -> String {
+        "## Step \(index)\n\nHere is how **step \(index)** fits together, with `code` and *emphasis*.\n\n- one\n- two\n"
+    }
+
+    /// `count` text rows, a `/context`-style table report at each index in `tables`.
+    static func rows(_ count: Int, tables: Set<Int>, from start: Int = 0) -> [TranscriptRow] {
+        (start ..< count).map { index in
+            let text = tables.contains(index) ? TranscriptScrollBenchmark.contextMessage(tables: true) : paragraph(index)
+            return .text(id: "row-\(index)", text: text, isStreaming: false)
+        }
+    }
+
+    /// A long conversation: paragraphs, and a table report every tenth row.
+    static func longRows() -> [TranscriptRow] { rows(240, tables: Set(stride(from: 0, to: 240, by: 10))) }
+
+    /// Shaped like the app's large conversation: prompts, tool calls and answers, the `/context` answers near the end.
+    static func appShapedRows(from start: Int = 0) -> [TranscriptRow] {
+        let tables: Set<Int> = [140, 148, 156, 163]
+        return (start ..< 167).map { index in
+            if tables.contains(index) { return .text(id: "row-\(index)", text: TranscriptScrollBenchmark.contextMessage(tables: true), isStreaming: false) }
+            switch index % 4 {
+            case 0: return .prompt(UserMessage(id: "row-\(index)", text: "Prompt \(index): what next?", parentToolUseID: nil))
+            case 1:
+                let result = ToolResult(toolUseID: "row-\(index)", content: String(repeating: "output line\n", count: 40), isError: false, truncated: false)
+                return .tool(ToolRow(id: "row-\(index)", name: "Bash", input: .object(["command": .string("ls -la")]), result: result, children: []))
+            default: return .text(id: "row-\(index)", text: paragraph(index), isStreaming: false)
+            }
+        }
+    }
+
+    static let shortRows: [TranscriptRow] = [
+        .text(id: "short-0", text: "load", isStreaming: false),
+        .text(id: "short-1", text: "Large transcript written.", isStreaming: false)
+    ]
+
+    // MARK: Cases
+
+    @Test func aShortConversationReplacedByALongWindowWithOlderItemsStillDrawsItsRows() {
+        let probe = Probe(Model(Self.shortRows, hasMore: false))
+        probe.model.replace(Self.longRows(), hasMore: true)
+        probe.expectPinnedAndDrawn()
+    }
+
+    @Test func aLongWindowThatLosesItsOlderItemsStillDrawsItsRows() {
+        let probe = Probe(Model(Self.longRows(), hasMore: true))
+        probe.model.replace(Self.longRows(), hasMore: false)
+        probe.expectPinnedAndDrawn()
+    }
+
+    @Test(arguments: [false, true])
+    func aFreshOpenWithTallTablesEarlyDrawsItsNewestRows(hasMore: Bool) {
+        Probe(Model(Self.rows(60, tables: [0, 10, 20]), hasMore: hasMore)).expectPinnedAndDrawn()
+    }
+
+    @Test func aFreshOpenOfAnAppShapedConversationDrawsItsNewestRows() {
+        Probe(Model(Self.appShapedRows(), hasMore: true)).expectPinnedAndDrawn()
+    }
+
+    @Test func anAppShapedWindowReplacingAShortConversationDrawsItsNewestRows() {
+        let probe = Probe(Model(Self.shortRows, hasMore: false))
+        probe.model.replace(Self.appShapedRows(from: 60), hasMore: true)
+        probe.expectPinnedAndDrawn()
+    }
+
+    /// Load earlier at the top prepends the last page (no more after it) and the row that was first ends up on top, with
+    /// rows drawn. The test calls the button's action (a synthetic click never reaches a SwiftUI button in a test process,
+    /// which is never the active app); the UI tests click the real button.
+    @Test func loadingTheLastEarlierPageKeepsTheReadingPosition() async throws {
+        let model = Model(Self.appShapedRows(from: 60), hasMore: true)
+        model.loadOlder = { [model] in
+            model.replace(Self.appShapedRows(), hasMore: false)
+            return true
+        }
+        let probe = Probe(model)
+        probe.scrollToTop()
+        let table = try #require(probe.table)
+        #expect(table.rows(in: table.visibleRect).location == 0, "the Load earlier row is not on top")
+
+        // The button's action runs the load in a task; a sync test never yields the main actor to it.
+        try await #require(probe.coordinator).loadEarlier()?.value
+        probe.settle()
+        #expect(model.rows.count == 167)
+        let anchor = try #require(probe.coordinator?.tableRow(forID: "row-60"))
+        let top = table.rect(ofRow: anchor).minY - table.visibleRect.minY
+        #expect(abs(top) <= Spacing.m, "the row that was on top is \(top) points from the top")
+        let ink = probe.ink()
+        #expect(ink > 1000, "the transcript drew \(ink) sampled pixels: blank after loading")
+        #expect(probe.coordinator?.scroller.pin.isPinned == false, "loading earlier rows must not follow the bottom")
+    }
+
+    /// A tool row expanded, scrolled out of view and back, is still expanded (its flag lives in `TranscriptRowState`,
+    /// not in the reused cell) and keeps its expanded height.
+    @Test func anExpandedToolRowScrolledAwayAndBackStaysExpanded() throws {
+        let probe = Probe(Model(Self.appShapedRows(), hasMore: false))
+        probe.scrollToTop()
+        let coordinator = try #require(probe.coordinator)
+        let table = try #require(probe.table)
+        let row = try #require(coordinator.tableRow(forID: "row-1"))
+        let collapsed = table.rect(ofRow: row).height
+        coordinator.rowState.toggle("row-1", default: false)
+        probe.settle()
+        let expanded = table.rect(ofRow: row).height
+        #expect(expanded > collapsed + 100, "expanding grew the row from \(collapsed) to \(expanded)")
+
+        probe.scrollToBottom()
+        #expect(!table.visibleRect.intersects(table.rect(ofRow: row)), "the tool row is still in view")
+        probe.scrollToTop()
+        #expect(coordinator.rowState.isExpanded("row-1", default: false))
+        #expect(abs(table.rect(ofRow: row).height - expanded) < 1, "the row came back \(table.rect(ofRow: row).height) high, not \(expanded)")
+        let cell = try #require(table.view(atColumn: 0, row: row, makeIfNecessary: false))
+        #expect(Probe.find(NSScrollView.self, in: cell) != nil, "the tool row came back without its expanded output")
+    }
+
+    /// The last row growing as it streams, while pinned, keeps the bottom in view.
+    /// Async: the streaming reader parses in tasks of its own, which a test holding the main actor would starve.
+    @Test func streamingGrowthOfTheLastRowKeepsTheBottom() async {
+        var rows = Self.appShapedRows(from: 100)
+        let probe = Probe(Model(rows, hasMore: false))
+        var text = ""
+        var heights: [CGFloat] = []
+        for step in 0 ..< 6 {
+            text += Self.paragraph(step) + String(repeating: "More streamed words. ", count: 30) + "\n\n"
+            rows[rows.count - 1] = .text(id: "streaming", text: text, isStreaming: true)
+            probe.model.replace(rows, hasMore: false)
+            await probe.settleYielding()
+            probe.expectPinnedAndDrawn()
+            if let table = probe.table { heights.append(table.rect(ofRow: table.numberOfRows - 2).height) }
+        }
+        #expect(heights == heights.sorted() && heights.first ?? 0 < heights.last ?? 0, "the streaming row did not grow: \(heights)")
+    }
+
+    /// While reading back (not pinned), a width change keeps the first visible row where it was.
+    @Test func aWidthChangeKeepsTheAnchorRow() throws {
+        let model = Model(Self.appShapedRows(), hasMore: false)
+        let probe = Probe(model)
+        let table = try #require(probe.table)
+        probe.scroll(to: table.bounds.height / 2)
+        #expect(probe.coordinator?.scroller.pin.isPinned == false)
+        let row = table.row(at: NSPoint(x: 0, y: table.visibleRect.minY + 1))
+        let before = table.rect(ofRow: row).minY - table.visibleRect.minY
+        model.width = 600
+        probe.settle()
+        let after = table.rect(ofRow: row).minY - table.visibleRect.minY
+        #expect(abs(after - before) <= Spacing.m, "the anchor row moved from \(before) to \(after) points below the top")
+        #expect(probe.ink() > 1000)
+    }
+
+    /// The estimator is close enough that unmeasured rows place the scroller sensibly: within 2x of the measured heights.
+    @Test func estimatesAreWithinTwiceTheMeasuredHeights() throws {
+        let fixture = Self.appShapedRows()
+        let probe = Probe(Model(Self.shortRows, hasMore: false))
+        let coordinator = try #require(probe.coordinator)
+        for row in fixture {
+            let measured = try #require(coordinator.measuredHeight(of: row, width: 764), "\(row.id) did not measure")
+            let estimate = RowHeightEstimator.height(for: .row(row), width: 764)
+            #expect(estimate <= measured * 2 && measured <= estimate * 2, "\(row.id): estimated \(estimate), measured \(measured)")
+        }
+    }
+
+    /// In the AppKit view tree, `transcript` is on the table's scroll view and no other view. What SwiftUI's own
+    /// accessibility elements carry (the modifier's element, the Jump to latest pill) can't be seen here: in process
+    /// SwiftUI builds no accessibility tree, since no client asks. The UI tests cover that.
+    @Test func amongTheViewsOnlyTheScrollViewCarriesTheTranscriptIdentifier() throws {
+        let probe = Probe(Model(Self.appShapedRows(), hasMore: false))
+        probe.scrollToTop()
+        // Views, plus any accessibility children that do exist.
+        var matches: [String] = []
+        var seen = Set<ObjectIdentifier>()
+        func visit(_ element: Any) {
+            guard let object = element as? NSObject, seen.insert(ObjectIdentifier(object)).inserted, seen.count < 20_000,
+                  let element = element as? NSAccessibilityProtocol else { return }
+            if element.accessibilityIdentifier() == "transcript" { matches.append(String(describing: type(of: element))) }
+            if let view = element as? NSView { view.subviews.forEach(visit) }
+            (element.accessibilityChildren() ?? []).forEach(visit)
+        }
+        visit(probe.host)
+        #expect(matches == ["NSScrollView"], "transcript names \(matches)")
+    }
+
+    // MARK: Harness
+
+    @Observable @MainActor final class Model {
+        var rows: [TranscriptRow]
+        var hasMore: Bool
+        var width: CGFloat = 764
+        /// The transcript's height (the room a growing strip below it leaves).
+        var height: CGFloat = 502
+        var loadOlder: (@MainActor @Sendable () async -> Bool) = { false }
+        var followRequest = 0
+        var isTurnActive = false
+        var offersRetry = true
+
+        init(_ rows: [TranscriptRow], hasMore: Bool) {
+            self.rows = rows
+            self.hasMore = hasMore
+        }
+
+        func replace(_ rows: [TranscriptRow], hasMore: Bool) {
+            self.rows = rows
+            self.hasMore = hasMore
+        }
+    }
+
+    struct Harness: View {
+        let model: Model
+
+        var body: some View {
+            TranscriptView(
+                rows: model.rows, isTurnActive: model.isTurnActive, retry: model.offersRetry ? {} : nil, hasMore: model.hasMore,
+                loadOlder: model.loadOlder, followRequest: model.followRequest
+            )
+                .frame(width: model.width, height: model.height)
+                .frame(width: 764, height: 502, alignment: .top)
+        }
+    }
+
+    /// A window hosting the transcript; settles after every change it makes.
+    @MainActor final class Probe {
+        let model: Model
+        let host: NSHostingView<Harness>
+        let window: NSWindow
+
+        init(_ model: Model) {
+            self.model = model
+            host = NSHostingView(rootView: Harness(model: model))
+            window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 764, height: 502), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFrontRegardless()
+            settle()
+        }
+
+        isolated deinit { window.close() }
+
+        var table: NSTableView? { Self.find(NSTableView.self, in: host) }
+        var scrollView: NSScrollView? { Self.find(NSScrollView.self, in: host) }
+        var coordinator: TranscriptTableCoordinator? { (table as? TranscriptTableView)?.coordinator }
+
+        /// Runs the run loop until `condition` holds and the list's scroll position and size have held still for several
+        /// passes (an update can take a few: SwiftUI's transaction, the table's reload, the bottom anchor's scroll), or a
+        /// generous cap.
+        func settle(until condition: () -> Bool = { true }) {
+            var last: [CGFloat] = []
+            var stable = 0
+            for _ in 0 ..< 100 {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+                let visible = scrollView?.documentVisibleRect ?? .zero
+                let now = [visible.minY, visible.height, scrollView?.documentView?.frame.height ?? 0, CGFloat(table?.numberOfRows ?? 0)]
+                stable = now == last && condition() ? stable + 1 : 0
+                last = now
+                if stable >= 8 { return }
+            }
+        }
+
+        /// `settle()`, but suspending between passes so work queued on the main actor (tasks, the main queue) runs too.
+        func settleYielding() async {
+            var last: [CGFloat] = []
+            var stable = 0
+            for _ in 0 ..< 100 {
+                host.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(30))
+                let visible = scrollView?.documentVisibleRect ?? .zero
+                let now = [visible.minY, visible.height, scrollView?.documentView?.frame.height ?? 0, CGFloat(table?.numberOfRows ?? 0)]
+                stable = now == last ? stable + 1 : 0
+                last = now
+                if stable >= 8 { return }
+            }
+        }
+
+        func scrollToTop() { scroll(to: 0) }
+
+        func scrollToBottom() { scroll(to: (scrollView?.documentView?.frame.height ?? 0) - (scrollView?.contentView.bounds.height ?? 0)) }
+
+        func scroll(to offset: CGFloat) {
+            guard let scrollView else { return }
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: max(0, offset)))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            settle()
+        }
+
+        /// The sampled pixels that differ from the background: a blank viewport has none.
+        func ink() -> Int {
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 0 }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let background = rep.colorAt(x: 2, y: 2)
+            var ink = 0
+            for row in stride(from: 0, to: rep.pixelsHigh, by: 4) {
+                for column in stride(from: 0, to: rep.pixelsWide, by: 4) where rep.colorAt(x: column, y: row) != background { ink += 1 }
+            }
+            return ink
+        }
+
+        /// Settled at the bottom, with the newest row in view and drawn.
+        func expectPinnedAndDrawn(sourceLocation: SourceLocation = #_sourceLocation) {
+            settle()
+            let ink = ink()
+            #expect(ink > 1000, "the transcript drew \(ink) sampled pixels: blank", sourceLocation: sourceLocation)
+            guard let table = table else {
+                Issue.record("no table view in the transcript", sourceLocation: sourceLocation)
+                return
+            }
+            let visible = table.visibleRect
+            let newest = table.numberOfRows - 2  // the last row is the bottom sentinel
+            #expect(newest >= 0 && table.rect(ofRow: newest).intersects(visible), "the newest row is not in view", sourceLocation: sourceLocation)
+            #expect(visible.maxY >= table.bounds.maxY - TranscriptPin.tolerance, "not at the bottom: \(visible) of \(table.bounds)", sourceLocation: sourceLocation)
+        }
+
+        static func find<View: NSView>(_ type: View.Type, in view: NSView) -> View? {
+            view as? View ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
+        }
+    }
+}

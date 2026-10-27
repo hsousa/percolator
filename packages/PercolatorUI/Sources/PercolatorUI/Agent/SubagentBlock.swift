@@ -15,13 +15,25 @@ enum SubagentSummary {
 /// `◇ Subagent code-reviewer · 3 tools · done`, expanding into an indented nested transcript.
 struct SubagentBlock: View {
     let tool: ToolRow
-    @State private var expanded = false
+    @State private var localExpanded = false
+    @Environment(\.transcriptRowState) private var rowState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openTask) private var openTask
     @Environment(\.taskKeysByToolUse) private var taskKeys
 
+    private var stateKey: String { tool.id + TranscriptRowState.subagentSuffix }
+
+    private var expanded: Bool { rowState?.isExpanded(stateKey, default: false) ?? localExpanded }
+
+    private func toggle() {
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
+            if let rowState { rowState.toggle(stateKey, default: false) } else { localExpanded.toggle() }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            Button { expanded.toggle() } label: {
+            Button { toggle() } label: {
                 HStack(spacing: Spacing.m) {
                     Image(systemName: "diamond").font(.caption).foregroundStyle(.secondary)
                     Text("Subagent", bundle: .module).font(.callout)

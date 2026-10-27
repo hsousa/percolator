@@ -103,7 +103,7 @@ final class TestDaemon: @unchecked Sendable {
         return UInt16(bigEndian: address.sin_port)
     }
 
-    private func logText() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
+    func logText() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
 
     /// Starts the daemon (again, after `kill`) and waits until it accepts a connection.
     func start() async throws {

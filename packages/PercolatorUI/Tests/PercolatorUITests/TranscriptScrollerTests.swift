@@ -1,0 +1,178 @@
+import Testing
+@testable import PercolatorUI
+
+@Suite struct TranscriptScrollerTests {
+    typealias Tops = [(id: String, top: Double)]
+
+    func unpinned() -> TranscriptScroller {
+        var scroller = TranscriptScroller()
+        scroller.release()
+        return scroller
+    }
+
+    /// Items stacked from 0 with the given heights, named `a`, `b`, ... (then `i26`, ...) unless `ids` says otherwise.
+    func stack(_ heights: [Double], ids: [String]? = nil) -> Tops {
+        var top = 0.0
+        var result: Tops = []
+        for (index, height) in heights.enumerated() {
+            let name = index < 26 ? String(UnicodeScalar(UInt8(97 + index))) : "i\(index)"
+            result.append((id: ids?[index] ?? name, top: top))
+            top += height
+        }
+        return result
+    }
+
+    @Test func pinnedHasNoAnchorAndFollowsTheBottom() {
+        let scroller = TranscriptScroller()
+        #expect(scroller.anchor(visibleTop: 300, itemTops: stack([100, 100, 100, 100])) == nil)
+        let offset = scroller.offset(restoring: nil, itemTops: [], contentHeight: 900, viewportHeight: 200)
+        #expect(offset == 700)
+    }
+
+    @Test func unpinnedAnchorIsTheItemAtTheViewportTop() {
+        let anchor = unpinned().anchor(visibleTop: 130, itemTops: stack([100, 100, 100, 100]))
+        #expect(anchor == TranscriptScroller.Anchor(id: "b", offsetFromTop: -30, top: 100))
+    }
+
+    @Test func anchorExactlyAtABoundaryIsTheItemStartingThere() {
+        let anchor = unpinned().anchor(visibleTop: 200, itemTops: stack([100, 100, 100, 100]))
+        #expect(anchor == TranscriptScroller.Anchor(id: "c", offsetFromTop: 0, top: 200))
+    }
+
+    @Test func viewportAboveTheFirstItemAnchorsToIt() {
+        let anchor = unpinned().anchor(visibleTop: -20, itemTops: stack([100, 100]))
+        #expect(anchor == TranscriptScroller.Anchor(id: "a", offsetFromTop: 20, top: 0))
+    }
+
+    @Test func unpinnedWithNoItemsHasNoAnchorAndRestoresToTheBottom() {
+        let scroller = unpinned()
+        let anchor = scroller.anchor(visibleTop: 0, itemTops: [])
+        #expect(anchor == nil)
+        // No first visible row to keep, so the bottom (which is the top when the content fits).
+        #expect(scroller.offset(restoring: anchor, itemTops: stack([100, 100]), contentHeight: 600, viewportHeight: 200) == 400)
+        #expect(scroller.offset(restoring: anchor, itemTops: stack([100]), contentHeight: 100, viewportHeight: 200) == 0)
+    }
+
+    @Test func restoringNoAnchorIsTheClampedBottom() {
+        let scroller = unpinned()
+        #expect(scroller.offset(restoring: nil, itemTops: [], contentHeight: 900, viewportHeight: 200) == 700)
+        #expect(scroller.offset(restoring: nil, itemTops: [], contentHeight: 150, viewportHeight: 200) == 0)
+    }
+
+    @Test func prependingAboveMovesTheOffsetDown() {
+        let scroller = unpinned()
+        let anchor = scroller.anchor(visibleTop: 130, itemTops: stack([100, 100, 100, 100]))
+        let after = stack([500, 100, 100, 100, 100], ids: ["new", "a", "b", "c", "d"])
+        let offset = scroller.offset(restoring: anchor, itemTops: after, contentHeight: 900, viewportHeight: 150)
+        #expect(offset == 630)
+    }
+
+    @Test func remeasureAboveTheAnchorMovesTheOffsetUp() {
+        let scroller = unpinned()
+        let anchor = scroller.anchor(visibleTop: 350, itemTops: stack([300, 100, 100, 100]))
+        #expect(anchor?.id == "b")
+        // The first item measured 120 against its 300 estimate: everything below moves up 180.
+        let offset = scroller.offset(restoring: anchor, itemTops: stack([120, 100, 100, 100]), contentHeight: 420, viewportHeight: 100)
+        #expect(offset == 350 - 180)
+    }
+
+    @Test func changesBelowTheAnchorLeaveTheOffset() {
+        let scroller = unpinned()
+        let anchor = scroller.anchor(visibleTop: 130, itemTops: stack([100, 100, 100, 100]))
+        let offset = scroller.offset(restoring: anchor, itemTops: stack([100, 100, 400, 50]), contentHeight: 650, viewportHeight: 150)
+        #expect(offset == 130)
+    }
+
+    @Test func removedAnchorFallsBackToTheNearestFollowingItem() {
+        let scroller = unpinned()
+        let anchor = scroller.anchor(visibleTop: 130, itemTops: stack([100, 100, 100, 100]))
+        #expect(anchor?.id == "b")
+        // b is gone; c (the first item at or below b's former top of 100) now starts at 100 and takes the viewport top.
+        let after = stack([100, 100, 100], ids: ["a", "c", "d"])
+        let offset = scroller.offset(restoring: anchor, itemTops: after, contentHeight: 300, viewportHeight: 100)
+        #expect(offset == 100)
+    }
+
+    @Test func removedAnchorWithManyFollowersGoneStillFindsTheNextSurvivor() {
+        let scroller = unpinned()
+        let before = stack(Array(repeating: 10, count: 60), ids: (0..<60).map { "i\($0)" })
+        let anchor = scroller.anchor(visibleTop: 100, itemTops: before)
+        #expect(anchor?.id == "i10")
+        // The anchor and the 40 items after it are gone; the survivor after them lands where the anchor was.
+        let kept = before.filter { item in
+            let number = Int(item.id.dropFirst()) ?? 0
+            return number < 10 || number > 50
+        }
+        var top = 0.0
+        var after: Tops = []
+        for item in kept {
+            after.append((id: item.id, top: top))
+            top += 10
+        }
+        let offset = scroller.offset(restoring: anchor, itemTops: after, contentHeight: top, viewportHeight: 50)
+        let survivor = after.first { $0.id == "i51" }
+        #expect(survivor != nil)
+        #expect(offset == survivor?.top)
+    }
+
+    @Test func everythingGoneReturnsToWhereTheViewportWas() {
+        let scroller = unpinned()
+        let anchor = scroller.anchor(visibleTop: 130, itemTops: stack([100, 100, 100]))
+        let offset = scroller.offset(restoring: anchor, itemTops: [(id: "x", top: 0)], contentHeight: 500, viewportHeight: 100)
+        #expect(offset == 130)
+    }
+
+    @Test func offsetClampsAtZeroAndAtTheEnd() {
+        let scroller = unpinned()
+        let high = TranscriptScroller.Anchor(id: "a", offsetFromTop: 80, top: 0)
+        #expect(scroller.offset(restoring: high, itemTops: [(id: "a", top: 10)], contentHeight: 500, viewportHeight: 100) == 0)
+        let low = TranscriptScroller.Anchor(id: "a", offsetFromTop: -80, top: 0)
+        #expect(scroller.offset(restoring: low, itemTops: [(id: "a", top: 900)], contentHeight: 500, viewportHeight: 100) == 400)
+    }
+
+    @Test func contentShorterThanTheViewportIsZero() {
+        let scroller = unpinned()
+        let anchor = TranscriptScroller.Anchor(id: "a", offsetFromTop: -50, top: 0)
+        #expect(scroller.offset(restoring: anchor, itemTops: [(id: "a", top: 60)], contentHeight: 80, viewportHeight: 300) == 0)
+        #expect(TranscriptScroller().offset(restoring: nil, itemTops: [], contentHeight: 80, viewportHeight: 300) == 0)
+    }
+
+    @Test func viewportTallerThanContentWhileUnpinnedClampsToZero() {
+        let scroller = unpinned()
+        // Scrolled 30 into a 80-point list in a 600-point viewport (elastic overscroll, say), then content grows by 50.
+        let anchor = scroller.anchor(visibleTop: 30, itemTops: stack([40, 40]))
+        #expect(anchor == TranscriptScroller.Anchor(id: "a", offsetFromTop: -30, top: 0))
+        let offset = scroller.offset(restoring: anchor, itemTops: stack([90, 40]), contentHeight: 130, viewportHeight: 600)
+        #expect(offset == 0)
+    }
+
+    @Test func nonFiniteAndNegativeInputsNeverProduceNaN() {
+        let scroller = unpinned()
+        let anchor = TranscriptScroller.Anchor(id: "a", offsetFromTop: .nan, top: .nan)
+        let fromNaN = scroller.offset(restoring: anchor, itemTops: [(id: "a", top: .nan)], contentHeight: .nan, viewportHeight: .nan)
+        #expect(fromNaN == 0)
+        let finite = TranscriptScroller.Anchor(id: "a", offsetFromTop: 0, top: 0)
+        let infinite = scroller.offset(restoring: finite, itemTops: [(id: "a", top: 50)], contentHeight: .infinity, viewportHeight: -5)
+        #expect(infinite == 0)
+        let negative = TranscriptScroller().offset(restoring: nil, itemTops: [], contentHeight: -10, viewportHeight: -20)
+        #expect(negative == 0)
+        let made = scroller.anchor(visibleTop: .nan, itemTops: [(id: "a", top: .nan), (id: "b", top: 0)])
+        // The NaN top is ignored and a NaN viewport top counts as 0.
+        #expect(made == TranscriptScroller.Anchor(id: "b", offsetFromTop: 0, top: 0))
+        let restored = scroller.offset(restoring: made, itemTops: [(id: "b", top: 0)], contentHeight: 100, viewportHeight: 50)
+        #expect(restored == 0)
+    }
+
+    @Test func observeFollowAndReleaseForwardToThePin() {
+        var scroller = TranscriptScroller()
+        let bottom = TranscriptPin.Geometry(offset: 400, contentHeight: 500, containerHeight: 100)
+        let atBottom = scroller.observe(bottom)
+        let grew = scroller.observe(TranscriptPin.Geometry(offset: 400, contentHeight: 620, containerHeight: 100))
+        #expect(!atBottom)
+        #expect(grew)
+        scroller.release()
+        #expect(!scroller.pin.isPinned)
+        scroller.follow()
+        #expect(scroller.pin.isPinned)
+    }
+}

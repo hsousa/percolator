@@ -80,6 +80,22 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func anAppendedUserLinePublishesItsTimestampAsSentAt() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = temp.url.appending(path: "t.jsonl")
+        try Data().write(to: url)
+        let seen = Mutex<[AgentEvent]>([])
+        let tail = TranscriptTail(locate: { url }, interval: .milliseconds(10), publish: { event in seen.withLock { $0.append(event) } })
+        await tail.start()
+        try append(#"{"type":"user","uuid":"u1","timestamp":"2026-10-19T13:38:02.226Z","message":{"role":"user","content":"hi"}}"# + "\n", to: url)
+        for _ in 0 ..< 500 where seen.withLock({ $0.isEmpty }) { try? await Task.sleep(for: .milliseconds(10)) }
+        await tail.stop()
+        let expected = try #require(ClaudeAdapter.timestamp("2026-10-19T13:38:02.226Z"))
+        #expect(seen.withLock { $0 } == [.userMessage(UserMessage(id: "u1", text: "hi", parentToolUseID: nil, sentAt: expected))])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func stopReadsOnceMoreSoNothingWrittenJustBeforeIsLost() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

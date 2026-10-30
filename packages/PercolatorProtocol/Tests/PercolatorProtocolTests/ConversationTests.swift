@@ -46,6 +46,33 @@ import Testing
         ])
     }
 
+    @Test func assistantBlocksSetSentAtOnceFromTheFirstThatHasOne() {
+        let first = Date(timeIntervalSince1970: 1_800_000_000), later = first.addingTimeInterval(5)
+        var conversation = Conversation()
+        conversation.apply(.messageStarted(MessageStart(messageID: "m", parentToolUseID: nil)))
+        conversation.apply(.assistantBlocks(AssistantBlocks(messageID: "m", parentToolUseID: nil, startIndex: 0, blocks: [.text("a")])))
+        conversation.apply(.assistantBlocks(AssistantBlocks(messageID: "m", parentToolUseID: nil, startIndex: 1, blocks: [.text("b")], sentAt: first)))
+        conversation.apply(.assistantBlocks(AssistantBlocks(messageID: "m", parentToolUseID: nil, startIndex: 2, blocks: [.text("c")], sentAt: later)))
+        guard case let .assistant(message) = conversation.items.last else { Issue.record("no assistant item"); return }
+        #expect(message.sentAt == first)
+        #expect(message.blocks.count == 3)
+    }
+
+    @Test func assistantBlocksWithoutSentAtLeaveItNil() {
+        let conversation = folded([
+            .assistantBlocks(AssistantBlocks(messageID: "m", parentToolUseID: nil, startIndex: 0, blocks: [.text("a")])),
+        ])
+        guard case let .assistant(message) = conversation.items.last else { Issue.record("no assistant item"); return }
+        #expect(message.sentAt == nil)
+    }
+
+    @Test func conversationDecodesAnAssistantItemWithoutSentAt() throws {
+        let json = #"{"items":[{"type":"assistant","value":{"id":"m","blocks":[]}}]}"#
+        let conversation = try PercolatorJSON.decoder().decode(Conversation.self, from: Data(json.utf8))
+        guard case let .assistant(message) = conversation.items.last else { Issue.record("no assistant item"); return }
+        #expect(message.sentAt == nil)
+    }
+
     @Test func toolResultsAreKeyedByToolUse() {
         let result = ToolResult(toolUseID: "t1", content: "ok", isError: false, truncated: false)
         #expect(folded([.toolResult(result)]).toolResults == ["t1": result])

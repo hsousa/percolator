@@ -22,6 +22,8 @@ import Testing
         .sessionStarted(AgentSessionInfo(claudeSessionID: "s1", model: "opus", cwd: "/w", permissionMode: "default", slashCommands: ["compact"], agentVersion: "2.1.296")),
         .sessionStarted(AgentSessionInfo(claudeSessionID: "s1", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "medium")),
         .userMessage(UserMessage(id: "u1", text: "hi", parentToolUseID: nil)),
+        .userMessage(UserMessage(id: "u", text: "hi", parentToolUseID: nil, sentAt: Date(timeIntervalSince1970: 1_800_000_000))),
+        .assistantBlocks(AssistantBlocks(messageID: "m", parentToolUseID: nil, startIndex: 0, blocks: [.text("a")], sentAt: Date(timeIntervalSince1970: 1_800_000_000))),
         .messageStarted(MessageStart(messageID: "m1", parentToolUseID: "t0")),
         .blockStarted(BlockStart(messageID: "m1", index: 0, block: .toolUse(ToolUse(id: "t1", name: "Bash", input: .object(["command": .string("ls")]))))),
         .blockDelta(BlockDelta(messageID: "m1", index: 1, kind: .thinking, text: "hmm")),
@@ -90,6 +92,28 @@ import Testing
         let conversation = try Self.decode(Conversation.self, #"{"items":[]}"#)
         #expect(conversation == Conversation())
         #expect(try Self.decode(Conversation.self, "{}") == Conversation())
+    }
+
+    @Test func userMessageDecodesWithoutSentAt() throws {
+        let event = try Self.decode(AgentEvent.self, #"{"type":"userMessage","value":{"id":"u","text":"hi"}}"#)
+        guard case let .userMessage(message) = event else { Issue.record("expected userMessage, got \(event)"); return }
+        #expect(message.sentAt == nil)
+    }
+
+    @Test func assistantBlocksDecodeWithoutSentAt() throws {
+        let blocks = try Self.decode(AssistantBlocks.self, #"{"messageID":"m","startIndex":0,"blocks":[]}"#)
+        #expect(blocks.sentAt == nil)
+    }
+
+    @Test func nilSentAtIsNotEncoded() throws {
+        #expect(try !Self.encode(UserMessage(id: "u", text: "hi", parentToolUseID: nil)).contains("sentAt"))
+        #expect(try !Self.encode(AssistantMessage(id: "m", parentToolUseID: nil, blocks: [])).contains("sentAt"))
+        #expect(try !Self.encode(AssistantBlocks(messageID: "m", parentToolUseID: nil, startIndex: 0, blocks: [])).contains("sentAt"))
+    }
+
+    @Test func sentAtIsEncodedAsISO8601() throws {
+        let message = UserMessage(id: "u", text: "hi", parentToolUseID: nil, sentAt: Date(timeIntervalSince1970: 0))
+        #expect(try Self.encode(message).contains(#""sentAt":"1970-01-01T00:00:00Z""#))
     }
 
     @Test func permissionDecisionHasAPinnedShape() throws {

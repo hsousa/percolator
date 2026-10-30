@@ -383,6 +383,37 @@ import PercolatorProtocol
         #expect(Self.turnResults(conversation) == [2: Self.result("late"), 5: Self.result("last")])
     }
 
+    /// The date as the adapter parses it back from the line (whole milliseconds).
+    static func parsed(_ date: Date) -> Date? { ClaudeAdapter.timestamp(stamp(date)) }
+
+    @Test(arguments: [false, true])
+    func rebuiltMessagesCarryTheirLinesTimestampWithOrWithoutTurnResults(_ timed: Bool) throws {
+        let transcript = Self.transcript([
+            Self.user("hi", at: Self.t0),
+            Self.assistant("a", id: "m", at: Self.t0 + 2),
+            Self.assistant("b", id: "m", at: Self.t0 + 3),
+        ])
+        let turns = timed ? [TurnLog.Entry(at: Self.t0 + 4, result: Self.result("done"))] : []
+        let conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: turns)
+        guard case let .user(user)? = conversation.items.first, case let .assistant(assistant)? = conversation.items.dropFirst().first else {
+            Issue.record("unexpected items \(conversation.items)"); return
+        }
+        #expect(user.sentAt == Self.parsed(Self.t0))
+        #expect(user.sentAt != nil)
+        // A message streamed over several lines is stamped with the first line's time.
+        #expect(assistant.sentAt == Self.parsed(Self.t0 + 2))
+        #expect(assistant.blocks.count == 2)
+    }
+
+    @Test func rebuiltMessagesWithoutATimestampHaveNoSentAt() {
+        let transcript = Self.transcript([Self.user("hi", at: nil), Self.assistant("a", id: "m", at: nil)])
+        let conversation = AgentSupervisor.rebuildConversation(transcript: transcript, turns: [])
+        guard case let .user(user)? = conversation.items.first, case let .assistant(assistant)? = conversation.items.dropFirst().first else {
+            Issue.record("unexpected items \(conversation.items)"); return
+        }
+        #expect(user.sentAt == nil && assistant.sentAt == nil)
+    }
+
     @Test func resultsAtTheSamePositionKeepFileOrder() {
         let transcript = Self.transcript([Self.user("hi", at: Self.t0 + 1), Self.assistant("Hello", id: "msg_1", at: Self.t0 + 2)])
         let first = Self.result("first"), second = Self.result("second"), third = Self.result("third")

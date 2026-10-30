@@ -243,6 +243,81 @@ import PercolatorProtocol
         #expect(adapter.decode(Data(FakeLine.limitResult(text: hostile, status: nil).utf8)).count == 1)
     }
 
+    // MARK: Message timestamps
+
+    private func timestamped(_ type: String, _ stamp: String?, body: String) -> Data {
+        let field = stamp.map { #","timestamp":"\#($0)""# } ?? ""
+        return Data(#"{"type":"\#(type)","uuid":"u1"\#(field),\#(body)}"#.utf8)
+    }
+
+    private func sentAts(_ outputs: [ClaudeOutput]) -> [Date?] {
+        events(outputs).compactMap {
+            switch $0 {
+            case let .userMessage(message): .some(message.sentAt)
+            case let .assistantBlocks(blocks): .some(blocks.sentAt)
+            default: nil
+            }
+        }
+    }
+
+    @Test(arguments: [ClaudeAdapter.Mode.stream, .transcript])
+    func aUserLinesTimestampBecomesItsSentAt(_ mode: ClaudeAdapter.Mode) throws {
+        let body = #""message":{"role":"user","content":"hi"}"#
+        var adapter = ClaudeAdapter(mode: mode)
+        let fractional = try #require(ClaudeAdapter.timestamp("2026-10-19T13:38:02.226Z"))
+        #expect(sentAts(adapter.decode(timestamped("user", "2026-10-19T13:38:02.226Z", body: body))) == [fractional])
+        let whole = try #require(ClaudeAdapter.timestamp("2026-10-19T13:38:02Z"))
+        #expect(whole == Date(timeIntervalSince1970: 1_792_417_082))
+        #expect(sentAts(adapter.decode(timestamped("user", "2026-10-19T13:38:02Z", body: body))) == [whole])
+        #expect(sentAts(adapter.decode(timestamped("user", nil, body: body))) == [nil])
+        #expect(sentAts(adapter.decode(timestamped("user", "yesterday", body: body))) == [nil])
+        // A non-string timestamp is as good as none.
+        #expect(sentAts(adapter.decode(Data(#"{"type":"user","uuid":"u1","timestamp":12,"message":{"role":"user","content":"hi"}}"#.utf8))) == [nil])
+    }
+
+    @Test(arguments: [ClaudeAdapter.Mode.stream, .transcript])
+    func anAssistantLinesTimestampBecomesItsBlocksSentAt(_ mode: ClaudeAdapter.Mode) throws {
+        let body = #""message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"a"}]}"#
+        var adapter = ClaudeAdapter(mode: mode)
+        let stamp = try #require(ClaudeAdapter.timestamp("2026-10-19T13:38:04.500Z"))
+        #expect(sentAts(adapter.decode(timestamped("assistant", "2026-10-19T13:38:04.500Z", body: body))) == [stamp])
+        let next = #""message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"b"}]}"#
+        #expect(sentAts(adapter.decode(timestamped("assistant", nil, body: next))) == [nil])
+        let third = #""message":{"id":"msg_3","role":"assistant","content":[{"type":"text","text":"c"}]}"#
+        #expect(sentAts(adapter.decode(timestamped("assistant", "yesterday", body: third))) == [nil])
+    }
+
+    @Test(arguments: [ClaudeAdapter.Mode.stream, .transcript])
+    func aUserLineWithTextAndToolResultsStampsItsMessage(_ mode: ClaudeAdapter.Mode) throws {
+        var adapter = ClaudeAdapter(mode: mode)
+        let line = timestamped("user", "2026-10-19T13:38:02.226Z", body:
+            #""message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"},{"type":"text","text":"also"}]}"#)
+        let stamp = try #require(ClaudeAdapter.timestamp("2026-10-19T13:38:02.226Z"))
+        let decoded = events(adapter.decode(line))
+        #expect(decoded.count == 2)
+        guard case let .userMessage(message)? = decoded.first else { Issue.record("no user message in \(decoded)"); return }
+        #expect(message.text == "also" && message.sentAt == stamp)
+    }
+
+    @Test func aTranscriptSlashCommandSystemLineIsStampedAndOthersAreNot() throws {
+        var transcript = ClaudeAdapter(mode: .transcript)
+        let stamp = try #require(ClaudeAdapter.timestamp("2026-10-19T13:38:02.226Z"))
+        let body = #""subtype":"local_command","content":"/plugin""#
+        #expect(sentAts(transcript.decode(timestamped("system", "2026-10-19T13:38:02.226Z", body: body))) == [stamp])
+        #expect(sentAts(transcript.decode(timestamped("system", nil, body: body))) == [nil])
+        #expect(sentAts(transcript.decode(timestamped("system", "yesterday", body: body))) == [nil])
+    }
+
+    @Test func decodeTranscriptLineStillReturnsTheTimestampAndStampsTheMessage() throws {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        let stamp = try #require(ClaudeAdapter.timestamp("2026-10-19T13:38:02.226Z"))
+        let line = timestamped("user", "2026-10-19T13:38:02.226Z", body: #""message":{"role":"user","content":"hi"}"#)
+        let decoded = adapter.decodeTranscriptLine(line)
+        #expect(decoded.timestamp == stamp)
+        #expect(sentAts(decoded.outputs) == [stamp])
+        #expect(adapter.decodeTranscriptLine(timestamped("user", "yesterday", body: #""message":{"role":"user","content":"hi"}"#)).timestamp == nil)
+    }
+
     @Test func transcriptSkipsSidechainAndMetaLines() {
         var adapter = ClaudeAdapter(mode: .transcript)
         #expect(adapter.decode(Data(#"{"type":"user","isSidechain":true,"message":{"role":"user","content":"sub"}}"#.utf8)).isEmpty)

@@ -58,6 +58,11 @@ extension PercolatorUITestCase {
         strip.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'message-action-copy-'")).firstMatch
     }
 
+    /// The sent-time label in a toolbar strip (the row id is daemon-made, so match by prefix).
+    func timestamp(in strip: XCUIElement) -> XCUIElement {
+        strip.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'message-time-'")).firstMatch
+    }
+
     /// A hidden (transparent) toolbar's buttons leave the accessibility tree; a shown one's Copy is there and hittable.
     func waitForToolbar(_ strip: XCUIElement, shown: Bool, timeout: TimeInterval = 5) -> Bool {
         let predicate = NSPredicate(format: shown ? "exists == true AND hittable == true" : "exists == false")

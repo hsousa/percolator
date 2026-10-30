@@ -48,6 +48,14 @@ import Testing
         }
     }
 
+    @Test func theSendTimeNeverChangesTheRowHeight() throws {
+        let sent = Date(timeIntervalSince1970: 1_800_000_000)
+        let timedReply = TranscriptRow.text(id: "m#0", text: "Hello from Claude.", isStreaming: false, sentAt: sent)
+        let timedPrompt = TranscriptRow.prompt(UserMessage(id: "p", text: "hello", parentToolUseID: nil, sentAt: sent))
+        #expect(abs(try cellHeight(timedReply) - cellHeight(reply)) < 0.5)
+        #expect(abs(try cellHeight(timedPrompt) - cellHeight(prompt)) < 0.5)
+    }
+
     @Test func otherRowsNeverGetTheStrip() throws {
         let thinking = TranscriptRow.thinking(id: "th", text: "hmm", isStreaming: false)
         #expect(abs(try cellHeight(thinking) - baselineHeight(thinking)) < 0.5)

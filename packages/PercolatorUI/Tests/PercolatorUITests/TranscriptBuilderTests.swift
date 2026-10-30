@@ -1,3 +1,4 @@
+import Foundation
 import PercolatorClient
 import PercolatorProtocol
 import Testing
@@ -11,6 +12,17 @@ import Testing
         .user(UserMessage(id: id, text: text, parentToolUseID: parent))
     }
     static let done = ConversationItem.turnResult(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1000, costUSD: nil))
+
+    @Test func everyTextBlockOfAMessageCarriesItsSendTime() {
+        let sent = Date(timeIntervalSince1970: 1_800_000_000)
+        let use = ToolUse(id: "tu", name: "Bash", input: .object([:]))
+        let timed = AssistantMessage(id: "m", parentToolUseID: nil, blocks: [.text("a"), .toolUse(use), .text("b")], sentAt: sent)
+        let untimed = AssistantMessage(id: "n", parentToolUseID: nil, blocks: [.text("c")])
+        let rows = TranscriptBuilder.rows(from: Conversation(items: [.assistant(timed), .assistant(untimed), Self.done]))
+        #expect(rows[0] == .text(id: "m#0", text: "a", isStreaming: false, sentAt: sent))
+        #expect(rows[2] == .text(id: "m#2", text: "b", isStreaming: false, sentAt: sent))
+        #expect(rows[3] == .text(id: "n#0", text: "c", isStreaming: false, sentAt: nil))
+    }
 
     @Test func flattensPromptsAndBlocksWithStableIDs() {
         let conversation = Conversation(items: [
@@ -112,7 +124,7 @@ import Testing
         ])
         let rows = TranscriptBuilder.subagentRows(from: conversation, toolUseID: "toolu_sub")
         #expect(rows.count == 1)
-        guard case let .text(_, text, _)? = rows.first else { Issue.record("expected the subagent's text"); return }
+        guard case let .text(_, text, _, _)? = rows.first else { Issue.record("expected the subagent's text"); return }
         #expect(text == "Looking at the diff.")
         #expect(TranscriptBuilder.subagentRows(from: conversation, toolUseID: "toolu_unknown").isEmpty)
     }

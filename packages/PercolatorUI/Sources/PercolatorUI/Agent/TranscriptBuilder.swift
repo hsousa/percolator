@@ -98,7 +98,7 @@ public enum TranscriptBuilder {
                     let id = "\(message.id)#\(index)"
                     let streaming = context.streamingOffset == offset && index == message.blocks.count - 1
                     switch block {
-                    case .text(let text): rows.append(.text(id: id, text: text, isStreaming: streaming))
+                    case .text(let text): rows.append(.text(id: id, text: text, isStreaming: streaming, sentAt: message.sentAt))
                     case .thinking(let text): rows.append(.thinking(id: id, text: text, isStreaming: streaming))
                     case .toolUse(let use):
                         let nested = visited.insert(use.id).inserted

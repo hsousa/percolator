@@ -21,6 +21,7 @@ struct MessageChrome<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             // VoiceOver reaches the actions on the message itself, without hover.
             content.accessibilityActions { accessibilityActions(actions) }
+                .modifier(SentAccessibility(sentAt: target.sentAt))
             strip(actions)
         }
         .contentShape(.rect)
@@ -54,7 +55,9 @@ struct MessageChrome<Content: View>: View {
         Color.clear
             .frame(maxWidth: .infinity, minHeight: MessageActions.stripHeight, maxHeight: MessageActions.stripHeight)
             .overlay(alignment: .leading) {
-                MessageToolbar(target: target, actions: actions, focusedAction: $focusedAction) { EmptyView() }
+                MessageToolbar(target: target, actions: actions, focusedAction: $focusedAction) {
+                    if let sentAt = target.sentAt { MessageToolbarTimestamp(sentAt: sentAt, rowID: target.rowID) }
+                }
                     .padding(.leading, leadingInset)
                     .opacity(isShown ? 1 : 0)
                     // Hidden: clicks in the strip do nothing; the buttons stay focusable so keyboard navigation reveals them.
@@ -67,3 +70,24 @@ struct MessageChrome<Content: View>: View {
     }
     #endif
 }
+
+#if os(macOS)
+/// The full send date as custom accessibility content on the row, so VoiceOver reads it without the toolbar showing.
+/// Custom content leaves the row's label, value and height alone.
+private struct SentAccessibility: ViewModifier {
+    let sentAt: Date?
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
+
+    func body(content: Content) -> some View {
+        if let sentAt {
+            content.accessibilityCustomContent(
+                Text("Sent", bundle: #bundle),
+                Text(verbatim: MessageTimestamp.detail(sentAt, locale: locale, timeZone: timeZone))
+            )
+        } else {
+            content
+        }
+    }
+}
+#endif

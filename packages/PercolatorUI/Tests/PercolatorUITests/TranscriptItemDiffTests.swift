@@ -151,6 +151,14 @@ import Testing
         #expect(TranscriptItemDiff.between(dup, list(["a", "b"])).isFullReplace)
     }
 
+    @Test func theSendTimeChangesVersion() {
+        let plain = TranscriptItem.row(.text(id: "t", text: "x", isStreaming: false))
+        let timed = TranscriptItem.row(.text(id: "t", text: "x", isStreaming: false, sentAt: Date(timeIntervalSince1970: 1)))
+        let later = TranscriptItem.row(.text(id: "t", text: "x", isStreaming: false, sentAt: Date(timeIntervalSince1970: 2)))
+        #expect(plain.contentVersion != timed.contentVersion)
+        #expect(timed.contentVersion != later.contentVersion)
+    }
+
     @Test func toolResultAndChildrenChangeVersion() {
         let running = ToolRow(id: "t", name: "Bash", input: .object([:]), result: nil, children: [])
         let done = ToolRow(id: "t", name: "Bash", input: .object([:]),

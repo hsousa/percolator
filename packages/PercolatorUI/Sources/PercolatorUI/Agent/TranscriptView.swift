@@ -94,7 +94,7 @@ struct TranscriptRowView: View {
     @ViewBuilder private var rowContent: some View {
         switch row {
         case .prompt(let message): PromptBlock(message: message)
-        case .text(_, let text, let streaming): MarkdownBlock(text: text, isStreaming: streaming)
+        case .text(_, let text, let streaming, _): MarkdownBlock(text: text, isStreaming: streaming)
         case .thinking(let id, let text, let streaming): ThinkingLine(text: text, isStreaming: streaming, id: id)
         case .tool(let tool):
             if tool.name == "Task" || tool.name == "Agent" { SubagentBlock(tool: tool) } else { ToolLine(tool: tool) }

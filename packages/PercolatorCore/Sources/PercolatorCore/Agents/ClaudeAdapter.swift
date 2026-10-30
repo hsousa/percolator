@@ -126,13 +126,19 @@ struct ClaudeAdapter {
     }
 
     mutating func decode(_ line: Data) -> [ClaudeOutput] {
-        decode(line, json: try? JSONDecoder().decode(JSONValue.self, from: line))
+        let json = try? JSONDecoder().decode(JSONValue.self, from: line)
+        return decode(line, json: json, sentAt: Self.sentAt(json))
     }
 
     /// A transcript line's outputs and its `timestamp` (nil when the line has none or it isn't ISO 8601), parsing it once.
     mutating func decodeTranscriptLine(_ line: Data) -> (outputs: [ClaudeOutput], timestamp: Date?) {
         let json = try? JSONDecoder().decode(JSONValue.self, from: line)
-        return (decode(line, json: json), json?["timestamp"]?.stringValue.flatMap(Self.timestamp))
+        let timestamp = Self.sentAt(json)
+        return (decode(line, json: json, sentAt: timestamp), timestamp)
+    }
+
+    private static func sentAt(_ json: JSONValue?) -> Date? {
+        json?["timestamp"]?.stringValue.flatMap(timestamp)
     }
 
     private static let fractionalTimestamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
@@ -143,7 +149,9 @@ struct ClaudeAdapter {
         (try? fractionalTimestamp.parse(text)) ?? (try? wholeSecondTimestamp.parse(text))
     }
 
-    private mutating func decode(_ line: Data, json: JSONValue?) -> [ClaudeOutput] {
+    /// `sentAt` is the line's parsed `timestamp`; it is read only by the `user`, `assistant` and bare slash-command paths,
+    /// so other lines never pay for the parse.
+    private mutating func decode(_ line: Data, json: JSONValue?, sentAt: @autoclosure () -> Date?) -> [ClaudeOutput] {
         guard let json, let type = json["type"]?.stringValue else {
             if mode == .transcript { return [] }
             return [.event(.unrecognized(.string(String(decoding: line.prefix(4096), as: UTF8.self))))]
@@ -155,7 +163,7 @@ struct ClaudeAdapter {
                 guard json["subtype"]?.stringValue == "local_command", json["isSidechain"]?.boolValue != true,
                       let command = json["content"]?.stringValue.flatMap(Self.bareSlashCommand) else { return [] }
                 let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
-                return [.event(.userMessage(UserMessage(id: id, text: command, parentToolUseID: nil)))]
+                return [.event(.userMessage(UserMessage(id: id, text: command, parentToolUseID: nil, sentAt: sentAt())))]
             }
             // Transcripts also hold subagent (sidechain) and injected (meta) lines that aren't part of the thread.
             guard type == "user" || type == "assistant", json["isSidechain"]?.boolValue != true, json["isMeta"]?.boolValue != true else {
@@ -173,7 +181,7 @@ struct ClaudeAdapter {
         case "stream_event":
             return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
         case "assistant":
-            var outputs: [ClaudeOutput] = assistant(json["message"] ?? .null, parent: parent).map { .event($0) }
+            var outputs: [ClaudeOutput] = assistant(json["message"] ?? .null, parent: parent, sentAt: sentAt()).map { .event($0) }
             // Only the main thread's last message says how full the context is; a subagent has a context of its own.
             if mode == .stream, parent == nil {
                 if let model = json["message"]?["model"]?.stringValue, model != "<synthetic>" { lastAssistantModel = model }
@@ -181,7 +189,7 @@ struct ClaudeAdapter {
             }
             return outputs
         case "user":
-            return (mode == .stream ? Self.backgroundOutput(json) : []) + user(json, parent: parent).map { .event($0) }
+            return (mode == .stream ? Self.backgroundOutput(json) : []) + user(json, parent: parent, sentAt: sentAt()).map { .event($0) }
         case "result":
             let result = TurnResult(
                 isError: json["is_error"]?.boolValue ?? false,
@@ -287,7 +295,7 @@ struct ClaudeAdapter {
         }
     }
 
-    private mutating func assistant(_ message: JSONValue, parent: String?) -> [AgentEvent] {
+    private mutating func assistant(_ message: JSONValue, parent: String?, sentAt: Date?) -> [AgentEvent] {
         guard let id = message["id"]?.stringValue, let content = message["content"]?.arrayValue else { return [] }
         let start = finalBlockCounts[id, default: 0]
         if finalBlockCounts[id] == nil {
@@ -297,15 +305,15 @@ struct ClaudeAdapter {
             }
         }
         finalBlockCounts[id] = start + content.count
-        return [.assistantBlocks(AssistantBlocks(messageID: id, parentToolUseID: parent, startIndex: start, blocks: content.map(Self.contentBlock)))]
+        return [.assistantBlocks(AssistantBlocks(messageID: id, parentToolUseID: parent, startIndex: start, blocks: content.map(Self.contentBlock), sentAt: sentAt))]
     }
 
-    private func user(_ json: JSONValue, parent: String?) -> [AgentEvent] {
+    private func user(_ json: JSONValue, parent: String?, sentAt: Date?) -> [AgentEvent] {
         let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
         switch json["message"]?["content"] {
         case .string(let text):
             guard let text = userText(text) else { return [] }
-            return [.userMessage(UserMessage(id: id, text: text, parentToolUseID: parent))]
+            return [.userMessage(UserMessage(id: id, text: text, parentToolUseID: parent, sentAt: sentAt))]
         case .array(let blocks):
             var events: [AgentEvent] = []
             var texts: [String] = []
@@ -324,7 +332,7 @@ struct ClaudeAdapter {
                 }
             }
             if !texts.isEmpty {
-                events.insert(.userMessage(UserMessage(id: id, text: texts.joined(separator: "\n"), parentToolUseID: parent)), at: 0)
+                events.insert(.userMessage(UserMessage(id: id, text: texts.joined(separator: "\n"), parentToolUseID: parent, sentAt: sentAt)), at: 0)
             }
             return events
         default:

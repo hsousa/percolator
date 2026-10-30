@@ -60,7 +60,7 @@ enum RowHeightEstimator {
         switch row {
         case .prompt(let message):
             return rowInsets + promptPadding + markdown(message.text, width: contentWidth - 24) + messageStrip
-        case .text(_, let text, _):
+        case .text(_, let text, _, _):
             return rowInsets + markdown(text, width: contentWidth) + messageStrip
         case .thinking:
             return thinkingLineHeight

@@ -1021,8 +1021,8 @@ actor AgentSupervisor {
         var previous: Date?
         let timed = !turns.isEmpty
         for line in transcript.split(separator: 0x0A) {
-            // Without a log (the common case) there is nothing to place, so skip the timestamp parse.
-            let (outputs, timestamp) = timed ? adapter.decodeTranscriptLine(Data(line)) : (adapter.decode(Data(line)), nil)
+            // `decode` parses the timestamp anyway (it feeds `sentAt`), so there is no cheaper untimed path.
+            let (outputs, timestamp) = adapter.decodeTranscriptLine(Data(line))
             for case let .event(event) in outputs {
                 conversation.apply(event)
             }

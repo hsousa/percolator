@@ -23,6 +23,16 @@ import Testing
         #expect(MessageTarget(row: text) == MessageTarget(rowID: "m#0", kind: .reply, text: reply, isStreaming: true))
     }
 
+    @Test func theSendTimeReachesTheTarget() {
+        let sent = Date(timeIntervalSince1970: 1_800_000_000)
+        let prompt = TranscriptRow.prompt(UserMessage(id: "p1", text: "hello", parentToolUseID: nil, sentAt: sent))
+        #expect(MessageTarget(row: prompt)?.sentAt == sent)
+        let reply = TranscriptRow.text(id: "m#0", text: "x", isStreaming: false, sentAt: sent)
+        #expect(MessageTarget(row: reply)?.sentAt == sent)
+        #expect(MessageTarget(row: .text(id: "m#1", text: "x", isStreaming: false))?.sentAt == nil)
+        #expect(MessageTarget(row: .prompt(UserMessage(id: "p2", text: "hi", parentToolUseID: nil)))?.sentAt == nil)
+    }
+
     @Test func otherRowsAreNotTargets() {
         let result = TurnResult(isError: false, subtype: "success", text: nil, durationMs: nil, costUSD: nil)
         let rows: [TranscriptRow] = [

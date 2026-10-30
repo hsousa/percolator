@@ -28,6 +28,7 @@
 /// 29: event remote.status; Device.connected, RemoteStatus.hostKey (#182)
 /// 30: `agent.clear` (answers the `agent` result), agent event `conversationCleared` (#122)
 /// 31: Agent.runningTasks (#137)
+/// 32: `sentAt` on `UserMessage`, `AssistantBlocks` and `AssistantMessage` (#146)
 public enum ProtocolVersion {
-    public static let current = 31
+    public static let current = 32
 }

@@ -261,7 +261,7 @@ actor AgentRunner {
             throw ProtocolError(code: .launchFailed, message: "Claude exited before the prompt was sent")
         }
         // Queued, and delivered, before writing, so nothing Claude says in reply can be reported ahead of it.
-        hub.publish(.userMessage(UserMessage(id: UUID().uuidString.lowercased(), text: text, parentToolUseID: nil)), for: agentID)
+        hub.publish(.userMessage(UserMessage(id: UUID().uuidString.lowercased(), text: text, parentToolUseID: nil, sentAt: now())), for: agentID)
         enqueue(.turnStarted)
         await flushReports()
         // A stop or crash during the flush has already ended the turn and queued the exit.

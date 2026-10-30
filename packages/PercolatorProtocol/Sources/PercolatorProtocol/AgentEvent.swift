@@ -110,11 +110,15 @@ public struct UserMessage: Codable, Hashable, Sendable {
     public var text: String
     /// Set when the message belongs to a subagent spawned by this tool call.
     public var parentToolUseID: String?
+    /// When the daemon sent the prompt, or when Claude wrote the line (its `timestamp`); nil from older peers or a line
+    /// without one.
+    public var sentAt: Date?
 
-    public init(id: String, text: String, parentToolUseID: String?) {
+    public init(id: String, text: String, parentToolUseID: String?, sentAt: Date? = nil) {
         self.id = id
         self.text = text
         self.parentToolUseID = parentToolUseID
+        self.sentAt = sentAt
     }
 }
 
@@ -170,12 +174,16 @@ public struct AssistantBlocks: Codable, Hashable, Sendable {
     /// Index of `blocks[0]` within the message.
     public var startIndex: Int
     public var blocks: [ContentBlock]
+    /// When Claude wrote the message (its transcript line's `timestamp`), or when the daemon sent a prompt; nil from older
+    /// peers and while a reply streams.
+    public var sentAt: Date?
 
-    public init(messageID: String, parentToolUseID: String?, startIndex: Int, blocks: [ContentBlock]) {
+    public init(messageID: String, parentToolUseID: String?, startIndex: Int, blocks: [ContentBlock], sentAt: Date? = nil) {
         self.messageID = messageID
         self.parentToolUseID = parentToolUseID
         self.startIndex = startIndex
         self.blocks = blocks
+        self.sentAt = sentAt
     }
 }
 

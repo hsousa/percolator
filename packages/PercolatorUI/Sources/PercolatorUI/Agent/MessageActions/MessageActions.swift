@@ -9,26 +9,30 @@ public enum MessageKind: Hashable, Sendable {
     case queued
 }
 
-/// The message an action acts on. Later actions add fields here (#146: when it was sent).
+/// The message an action acts on. Later actions add fields here.
 public struct MessageTarget: Hashable, Sendable {
     public var rowID: String
     public var kind: MessageKind
     /// The prompt's text, or the reply's markdown source as Claude wrote it.
     public var text: String
     public var isStreaming: Bool
+    /// When the message was sent; nil for old transcripts and while a reply streams. The toolbar shows it.
+    public var sentAt: Date?
 
-    public init(rowID: String, kind: MessageKind, text: String, isStreaming: Bool) {
+    public init(rowID: String, kind: MessageKind, text: String, isStreaming: Bool, sentAt: Date? = nil) {
         self.rowID = rowID
         self.kind = kind
         self.text = text
         self.isStreaming = isStreaming
+        self.sentAt = sentAt
     }
 
     /// Nil for rows that aren't a prompt or a reply.
     public init?(row: TranscriptRow) {
         switch row {
-        case .prompt(let message): self.init(rowID: message.id, kind: .prompt, text: message.text, isStreaming: false)
-        case .text(let id, let text, let streaming): self.init(rowID: id, kind: .reply, text: text, isStreaming: streaming)
+        case .prompt(let message): self.init(rowID: message.id, kind: .prompt, text: message.text, isStreaming: false, sentAt: message.sentAt)
+        case .text(let id, let text, let streaming, let sentAt):
+            self.init(rowID: id, kind: .reply, text: text, isStreaming: streaming, sentAt: sentAt)
         case .thinking, .tool, .turn, .exit, .agentExit, .notice: return nil
         }
     }

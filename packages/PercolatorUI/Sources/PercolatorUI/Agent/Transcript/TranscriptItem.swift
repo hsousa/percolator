@@ -42,12 +42,13 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
         case .prompt(let message):
             hasher.combine(0)
             hasher.combine(message)
-        case .text(let id, let text, let isStreaming):
+        case .text(let id, let text, let isStreaming, let sentAt):
             hasher.combine(1)
             hasher.combine(id)
             hasher.combine(text.utf8.count)
             hasher.combine(text)
             hasher.combine(isStreaming)
+            hasher.combine(sentAt)
         case .thinking(let id, let text, let isStreaming):
             hasher.combine(2)
             hasher.combine(id)

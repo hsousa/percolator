@@ -75,6 +75,9 @@ public struct Conversation: Codable, Hashable, Sendable {
             for (offset, block) in final.blocks.enumerated() {
                 setBlock(block, at: final.startIndex + offset, inItemAt: index)
             }
+            if let sentAt = final.sentAt {
+                modifyAssistant(at: index) { if $0.sentAt == nil { $0.sentAt = sentAt } }
+            }
         case .toolResult(let result):
             toolResults[result.toolUseID] = result
         case .permissionRequested(let request):
@@ -198,11 +201,15 @@ public struct AssistantMessage: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var parentToolUseID: String?
     public var blocks: [ContentBlock]
+    /// When Claude wrote the message (its transcript line's `timestamp`), or when the daemon sent a prompt; nil from older
+    /// peers and while a reply streams.
+    public var sentAt: Date?
 
-    public init(id: String, parentToolUseID: String?, blocks: [ContentBlock]) {
+    public init(id: String, parentToolUseID: String?, blocks: [ContentBlock], sentAt: Date? = nil) {
         self.id = id
         self.parentToolUseID = parentToolUseID
         self.blocks = blocks
+        self.sentAt = sentAt
     }
 }
 

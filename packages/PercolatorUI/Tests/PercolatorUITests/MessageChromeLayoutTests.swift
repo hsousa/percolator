@@ -15,7 +15,7 @@ import Testing
     private func cellHeight(_ row: TranscriptRow, rowState: TranscriptRowState? = nil) throws -> Double {
         let content = TranscriptCellContent(
             item: .row(row), version: 0, isLoadingOlder: false, rowState: rowState, retry: nil, loadEarlier: {},
-            openTask: nil, taskKeys: [:], report: nil
+            openTask: nil, taskKeys: [:], messageActionContext: MessageActionContext(), report: nil
         )
         return try #require(TranscriptCell(rootView: content).fittingHeight(width: Self.width))
     }

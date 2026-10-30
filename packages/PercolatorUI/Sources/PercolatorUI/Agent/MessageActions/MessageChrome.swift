@@ -44,6 +44,7 @@ struct MessageChrome<Content: View>: View {
 
     private var isShown: Bool {
         isHovered || focusedAction != nil || MessageActions.toolbarAlwaysVisible(for: target.kind)
+            || MessageActions.toolbarForcedVisible(for: target, context: context)
     }
 
     /// An always-present base carries the id, so the strip stays in the accessibility tree while the toolbar on it is

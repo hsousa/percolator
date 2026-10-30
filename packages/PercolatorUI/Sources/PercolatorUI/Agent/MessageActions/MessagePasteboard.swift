@@ -33,8 +33,13 @@ public struct MessagePasteboard: Sendable {
 /// hosting root of its own, so a field without a usable default must then be passed on in `TranscriptCellContent`.
 public struct MessageActionContext: Sendable {
     public var pasteboard: MessagePasteboard
+    /// Read Aloud's speaker; nil hides the action.
+    public var reader: MessageReader?
 
-    public init(pasteboard: MessagePasteboard = .system) { self.pasteboard = pasteboard }
+    public init(pasteboard: MessagePasteboard = .system, reader: MessageReader? = nil) {
+        self.pasteboard = pasteboard
+        self.reader = reader
+    }
 }
 
 /// Plain keys rather than `@Entry` (see `TaskEnvironment.swift`).

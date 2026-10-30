@@ -205,6 +205,8 @@ import Testing
         var followRequest = 0
         var isTurnActive = false
         var offersRetry = true
+        var reader: MessageReader?
+        var showsTranscript = true
 
         init(_ rows: [TranscriptRow], hasMore: Bool) {
             self.rows = rows
@@ -221,10 +223,15 @@ import Testing
         let model: Model
 
         var body: some View {
-            TranscriptView(
-                rows: model.rows, isTurnActive: model.isTurnActive, retry: model.offersRetry ? {} : nil, hasMore: model.hasMore,
-                loadOlder: model.loadOlder, followRequest: model.followRequest
-            )
+            Group {
+                if model.showsTranscript {
+                    TranscriptView(
+                        rows: model.rows, isTurnActive: model.isTurnActive, retry: model.offersRetry ? {} : nil, hasMore: model.hasMore,
+                        loadOlder: model.loadOlder, followRequest: model.followRequest
+                    )
+                }
+            }
+                .environment(\.messageActionContext, MessageActionContext(reader: model.reader))
                 .frame(width: model.width, height: model.height)
                 .frame(width: 764, height: 502, alignment: .top)
         }

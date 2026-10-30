@@ -3,33 +3,10 @@ import PercolatorProtocol
 import XCTest
 
 final class AgentSurfaceUITests: PercolatorUITestCase {
-    /// The recorded text turn (`Hello from Claude.`), replayed by a fake `claude` so no tokens are spent.
-    private static let fixture = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appending(path: "packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/text-turn.jsonl")
-
-    /// Writes the fake `claude` (reads the prompt, past the daemon's control requests, prints `turn` — the recorded text turn by default — then idles until
-    /// stdin closes) into the daemon's home and points the global config at it. `claude` is global-only: a repo's
-    /// `.percolator.json` can't set it.
-    private func installFakeClaude(turn: String? = nil) throws {
-        let file = daemon.home.appending(path: "turn.jsonl")
-        if let turn {
-            try turn.write(to: file, atomically: true, encoding: .utf8)
-        } else {
-            try FileManager.default.copyItem(at: Self.fixture, to: file)
-        }
-        let script = daemon.home.appending(path: "fake-claude")
-        try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(file.path)\nwhile IFS= read -r input; do :; done\n"
-            .write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        let config = #"{"claude":{"binaryPath":"\#(script.path)"}}"#
-        try config.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
-    }
-
     /// The recorded text turn with `bulk` assistant messages of ~1 MB thinking each inserted before its result line:
     /// far over the daemon's 4 MiB snapshot budget. Generated here; the recorded fixture is never edited.
     private static func longTurn(bulk: Int = 6) throws -> String {
-        var lines = try String(contentsOf: fixture, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        var lines = try String(contentsOf: textTurnFixture, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         let result = lines.removeLast()
         let filler = String(repeating: "x", count: 1_000_000)
         for index in 0 ..< bulk {
@@ -196,49 +173,6 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
     }
 
     // MARK: Message toolbar (#145)
-
-    /// Sends `hello` and waits for the reply; returns the transcript, the prompt and the reply text elements.
-    private func sendHelloAndWait(extraArguments: [String] = []) async throws -> (XCUIElement, XCUIElement, XCUIElement) {
-        try installFakeClaude()
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        launchApp(extraArguments: extraArguments)
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
-        let field = element("composer-field")
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
-        field.click()
-        field.typeText("hello")
-        element("composer-send").click()
-        let transcript = app.scrollViews["transcript"].firstMatch
-        let prompt = transcript.staticTexts["hello"].firstMatch
-        let reply = transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch
-        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
-        XCTAssertTrue(reply.waitForExistence(timeout: 20))
-        return (transcript, prompt, reply)
-    }
-
-    /// The toolbar strip right under `message` (row ids are daemon-made, so match by position); fails when there is none.
-    private func toolbar(under message: XCUIElement, in transcript: XCUIElement) throws -> XCUIElement {
-        let strips = transcript.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'message-toolbar-'"))
-        XCTAssertTrue(strips.firstMatch.waitForExistence(timeout: 10), "no message toolbar strips in the transcript")
-        let below = strips.allElementsBoundByIndex.filter { $0.frame.minY >= message.frame.maxY - 2 }
-        return try XCTUnwrap(below.min { $0.frame.minY < $1.frame.minY }, "no toolbar strip under the message")
-    }
-
-    private func copyButton(in strip: XCUIElement) -> XCUIElement {
-        strip.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'message-action-copy-'")).firstMatch
-    }
-
-    /// A hidden (transparent) toolbar's buttons leave the accessibility tree; a shown one's Copy is there and hittable.
-    private func waitForToolbar(_ strip: XCUIElement, shown: Bool, timeout: TimeInterval = 5) -> Bool {
-        let predicate = NSPredicate(format: shown ? "exists == true AND hittable == true" : "exists == false")
-        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: copyButton(in: strip))], timeout: timeout) == .completed
-    }
-
-    private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 5) -> Bool {
-        let predicate = NSPredicate(format: "value == %@", value)
-        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
-    }
 
     /// Pastes the clipboard into the (cleared) composer and waits for it to contain `expected`.
     private func assertClipboardPastes(_ expected: String, file: StaticString = #filePath, line: UInt = #line) {

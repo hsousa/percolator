@@ -53,12 +53,13 @@ struct TranscriptCellContent: View {
     let loadEarlier: () -> Void
     let openTask: ((String) -> Void)?
     let taskKeys: [String: String]
+    let messageActionContext: MessageActionContext
     /// Where the laid-out size goes (nil for a cell measured once, off the table).
     let report: ((CGSize) -> Void)?
 
     static let empty = TranscriptCellContent(
         item: .bottom, version: 0, isLoadingOlder: false, rowState: nil, retry: nil, loadEarlier: {}, openTask: nil, taskKeys: [:],
-        report: nil
+        messageActionContext: MessageActionContext(), report: nil
     )
 
     var body: some View {
@@ -69,6 +70,7 @@ struct TranscriptCellContent: View {
             .environment(\.transcriptRowState, rowState)
             .environment(\.openTask, openTask)
             .environment(\.taskKeysByToolUse, taskKeys)
+            .environment(\.messageActionContext, messageActionContext)
             // A cell holds one top-level item, so its prompt or reply gets the action strip.
             .environment(\.messageActionsEnabled, true)
     }

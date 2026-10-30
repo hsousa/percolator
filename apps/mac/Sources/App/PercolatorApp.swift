@@ -21,6 +21,7 @@ struct PercolatorApp: App {
         WindowGroup(id: "main") {
             RootView()
                 .environment(model)
+                .environment(\.messageActionContext, MessageActionContext(reader: model.messageReader))
                 .task {
                     model.start()
                     // Invitation links (`CFBundleURLTypes`) come through the delegate, never opening a window; the

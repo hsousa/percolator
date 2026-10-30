@@ -74,12 +74,13 @@ public enum MessageActions {
     /// The strip reserved under every top-level prompt and reply, points.
     public static let stripHeight = 24.0
 
+    @MainActor
     public static func actions(for target: MessageTarget, context: MessageActionContext) -> [MessageAction] {
         // A streaming reply keeps its (empty) strip: copying half a message is never useful.
         guard !target.isStreaming else { return [] }
         let pasteboard = context.pasteboard
         let text = target.text
-        return [
+        var actions = [
             MessageAction(
                 id: "copy",
                 title: String(localized: "Copy", bundle: #bundle),
@@ -90,6 +91,43 @@ public enum MessageActions {
                 perform: { pasteboard.setString(text) }
             )
         ]
+        if target.kind == .reply, let reader = context.reader {
+            actions.append(readAloud(for: target, reader: reader))
+        }
+        return actions
+    }
+
+    /// Toggles with the reader's state; reading `speakingRowID` while the row's body builds its actions is what
+    /// re-renders the row when speech starts or ends.
+    @MainActor
+    private static func readAloud(for target: MessageTarget, reader: MessageReader) -> MessageAction {
+        let rowID = target.rowID
+        let markdown = target.text
+        let isSpeaking = reader.speakingRowID == rowID
+        let hasProse = SpokenProseCache.shared.hasProse(rowID: rowID, markdown: markdown)
+        let detail: String
+        if isSpeaking {
+            detail = String(localized: "Stops reading this message aloud.", bundle: #bundle)
+        } else if hasProse {
+            detail = String(localized: "Reads this message aloud.", bundle: #bundle)
+        } else {
+            detail = String(localized: "This message has no prose to read aloud.", bundle: #bundle)
+        }
+        return MessageAction(
+            id: "read-aloud",
+            title: isSpeaking ? String(localized: "Stop Reading", bundle: #bundle) : String(localized: "Read Aloud", bundle: #bundle),
+            detail: detail,
+            symbol: isSpeaking ? "stop.fill" : "speaker.wave.2",
+            isEnabled: isSpeaking || hasProse,
+            perform: { if reader.speakingRowID == rowID { reader.stop() } else { reader.read(rowID: rowID, markdown: markdown) } }
+        )
+    }
+
+    /// Whether this message's toolbar stays shown without hover or focus: while it is being read aloud, so Stop Reading
+    /// stays in reach.
+    @MainActor
+    public static func toolbarForcedVisible(for target: MessageTarget, context: MessageActionContext) -> Bool {
+        context.reader?.speakingRowID == target.rowID
     }
 
     /// Whether a kind's toolbar shows without hover or focus (#148 decides for queued rows).

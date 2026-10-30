@@ -33,6 +33,76 @@ import Testing
         #expect(probe.coordinator?.scroller.pin.isPinned == true, "not pinned", sourceLocation: sourceLocation)
     }
 
+    // MARK: Message actions
+
+    private static func firstCell(_ probe: Probe) -> TranscriptCell? {
+        // Pinned at the bottom, so the top rows have no cell: take one that shows.
+        guard let table = probe.table else { return nil }
+        let shown = table.rows(in: table.visibleRect)
+        return (shown.location ..< shown.location + shown.length).lazy
+            .compactMap { table.view(atColumn: 0, row: $0, makeIfNecessary: false) as? TranscriptCell }.first
+    }
+
+    @Test func cellsCarryTheEnvironmentsReader() throws {
+        let reader = MessageReader(synthesizer: SilentSpeechSynthesizer())
+        let model = Model(Self.rows(), hasMore: false)
+        model.reader = reader
+        let probe = Probe(model)
+        let cell = try #require(Self.firstCell(probe))
+        #expect(cell.rootView.messageActionContext.reader === reader)
+    }
+
+    @Test func changingTheReaderRefreshesExistingCells() throws {
+        let first = MessageReader(synthesizer: SilentSpeechSynthesizer())
+        let second = MessageReader(synthesizer: SilentSpeechSynthesizer())
+        let model = Model(Self.rows(), hasMore: false)
+        model.reader = first
+        let probe = Probe(model)
+        try #require(Self.firstCell(probe)?.rootView.messageActionContext.reader === first)
+        model.reader = second
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.messageActionContext.reader === second)
+        model.reader = nil
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.messageActionContext.reader == nil)
+    }
+
+    @Test func removingTheSpeakingRowStopsReading() throws {
+        let reader = MessageReader(synthesizer: SilentSpeechSynthesizer())
+        let rows = Self.rows()
+        let model = Model(rows, hasMore: false)
+        model.reader = reader
+        let probe = Probe(model)
+        reader.read(rowID: rows[0].id, markdown: "Hello there.")
+        probe.settle()
+        model.replace(Array(rows.dropFirst()), hasMore: false)
+        probe.settle()
+        #expect(reader.speakingRowID == nil)
+    }
+
+    @Test func hidingTheTranscriptThatHoldsTheSpeakingRowStopsReading() throws {
+        let reader = MessageReader(synthesizer: SilentSpeechSynthesizer())
+        let rows = Self.rows()
+        let model = Model(rows, hasMore: false)
+        model.reader = reader
+        let probe = Probe(model)
+        reader.read(rowID: rows[0].id, markdown: "Hello there.")
+        model.showsTranscript = false
+        probe.settle()
+        #expect(reader.speakingRowID == nil)
+    }
+
+    @Test func hidingATranscriptWithoutTheSpeakingRowLeavesItSpeaking() throws {
+        let reader = MessageReader(synthesizer: SilentSpeechSynthesizer())
+        let model = Model(Self.rows(), hasMore: false)
+        model.reader = reader
+        let probe = Probe(model)
+        reader.read(rowID: "elsewhere", markdown: "Hello there.")
+        model.showsTranscript = false
+        probe.settle()
+        #expect(reader.speakingRowID == "elsewhere")
+    }
+
     // MARK: Following
 
     @Test func aFollowRequestWhileReadingBackGoesToTheBottom() throws {

@@ -16,6 +16,7 @@ public struct TranscriptView: View {
     let followRequest: Int
     @State private var showsJumpToLatest = false
     @State private var jumpRequest = 0
+    @Environment(\.messageActionContext) private var messageActionContext
 
     public init(
         rows: [TranscriptRow], isTurnActive: Bool, retry: (() -> Void)?,
@@ -40,6 +41,13 @@ public struct TranscriptView: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
+            // Reading stops with its row: when a rewind, a clear or a replaced page drops it, or the transcript goes away.
+            // The ids are only worth computing while something is being read; reading `speakingRowID` here on purpose
+            // (the transcript re-renders when reading starts or ends, which is cheap).
+            .onChange(of: messageActionContext.reader?.speakingRowID == nil ? [] : rows.map(\.id)) { old, new in
+                messageActionContext.reader?.rowsChanged(from: old, to: new)
+            }
+            .onDisappear { messageActionContext.reader?.stopIfReading(any: rows.map(\.id)) }
     }
 
     @ViewBuilder private var container: some View {

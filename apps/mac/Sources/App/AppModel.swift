@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import SwiftUI
 
 /// App-wide state shared by every window: the launch options, every host (`HostsStore`) and each host's `HostScope`
@@ -56,6 +57,8 @@ final class AppModel {
     @ObservationIgnored var isAppActive: @MainActor () -> Bool = { NSApp.isActive }
     /// Brings the app and a window forward after a notification click; nil: `bringWindowToFront` (tests replace it).
     @ObservationIgnored var bringForward: (@MainActor () -> Void)?
+    /// Reads replies aloud, app-wide (one at a time across windows); passed to the transcript through `MessageActionContext`.
+    let messageReader: MessageReader
     /// nil under `-SkipDaemonRegistration`.
     let launcher: DaemonLauncher?
     /// What replaces This Mac's daemon: the launcher, or under UI tests with no launcher a stand-in that only records
@@ -82,6 +85,7 @@ final class AppModel {
         kickstarter: (@Sendable (String) async -> Int32)? = nil
     ) {
         self.options = options
+        messageReader = Self.makeMessageReader(options: options)
         let launcher: DaemonLauncher? = if options.registersDaemon {
             switch (service, kickstarter) {
             case let (service?, kickstarter?): DaemonLauncher(service: service, kickstarter: kickstarter)
@@ -120,7 +124,42 @@ final class AppModel {
         followPairing()
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.isTerminating = true } }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.willTerminate() } }
+    }
+
+    /// The app is quitting: windows that disappear now keep their state copies, and reading aloud goes silent at once
+    /// rather than when the process happens to exit.
+    func willTerminate() {
+        isTerminating = true
+        messageReader.stop()
+    }
+
+    /// Which synthesizer reads aloud.
+    enum SpeechChoice: Equatable {
+        case system
+        /// No sound; "speaking" lasts until stopped, or `finishAfter` when given.
+        case silent(finishAfter: Duration?)
+    }
+
+    /// Real speech normally; silence under UI tests (`-PercolatorSpeechSeconds <n>` ends each reading after n seconds)
+    /// and hosted unit tests, so a test run never makes sound.
+    static func speechChoice(options: LaunchOptions, defaults: UserDefaults = .standard) -> SpeechChoice {
+        if options.isUITesting {
+            let seconds = defaults.double(forKey: "PercolatorSpeechSeconds")
+            return .silent(finishAfter: seconds > 0 ? .seconds(seconds) : nil)
+        }
+        return options.isUnitTesting ? .silent(finishAfter: nil) : .system
+    }
+
+    static func makeSynthesizer(for choice: SpeechChoice) -> any SpeechSynthesizing {
+        switch choice {
+        case .system: SystemSpeechSynthesizer()
+        case let .silent(finishAfter): SilentSpeechSynthesizer(finishAfter: finishAfter)
+        }
+    }
+
+    static func makeMessageReader(options: LaunchOptions, defaults: UserDefaults = .standard) -> MessageReader {
+        MessageReader(synthesizer: makeSynthesizer(for: speechChoice(options: options, defaults: defaults)))
     }
 
     /// Set once `start()` has registered and connected; every window asks, only the first one acts.

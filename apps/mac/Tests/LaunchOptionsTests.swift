@@ -1,3 +1,5 @@
+import Foundation
+import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
@@ -38,5 +40,67 @@ import Testing
         #expect(options.connectsToDaemon)
         #expect(!options.registersDaemon)
         #endif
+    }
+}
+
+@MainActor @Suite struct SpeechChoiceTests {
+    /// Runs `body` with a throwaway defaults suite, removed afterwards.
+    private func withDefaults<T>(seconds: Double?, _ body: (UserDefaults) -> T) -> T {
+        let name = "SpeechChoiceTests-\(UUID().uuidString)"
+        let suite = UserDefaults(suiteName: name)!
+        defer { suite.removePersistentDomain(forName: name) }
+        if let seconds { suite.set(seconds, forKey: "PercolatorSpeechSeconds") }
+        return body(suite)
+    }
+
+    private func choice(_ options: LaunchOptions, seconds: Double?) -> AppModel.SpeechChoice {
+        withDefaults(seconds: seconds) { AppModel.speechChoice(options: options, defaults: $0) }
+    }
+
+    private let uiTesting = LaunchOptions(arguments: ["Percolator", "-UITesting"], environment: [:])
+
+    @Test func uiTestingIsSilentAndNeverFinishesByDefault() {
+        #if DEBUG
+        #expect(choice(uiTesting, seconds: nil) == .silent(finishAfter: nil))
+        #endif
+    }
+
+    @Test func uiTestingReadsTheSpeechSecondsDefault() {
+        #if DEBUG
+        #expect(choice(uiTesting, seconds: 2) == .silent(finishAfter: .seconds(2)))
+        #expect(choice(uiTesting, seconds: 0) == .silent(finishAfter: nil))
+        #endif
+    }
+
+    @Test func aHostedUnitTestRunIsSilent() {
+        #if DEBUG
+        let options = LaunchOptions(arguments: ["Percolator"], environment: ["XCTestConfigurationFilePath": "/tmp/x.xctestconfiguration"])
+        #expect(choice(options, seconds: nil) == .silent(finishAfter: nil))
+        #endif
+    }
+
+    @Test func aNormalLaunchSpeaksThroughTheSystem() {
+        let options = LaunchOptions(arguments: ["Percolator"], environment: [:])
+        #expect(choice(options, seconds: 3) == .system)
+    }
+
+    @Test func theSynthesizerFollowsTheChoice() {
+        #expect(AppModel.makeSynthesizer(for: .silent(finishAfter: nil)) is SilentSpeechSynthesizer)
+        #expect(AppModel.makeSynthesizer(for: .silent(finishAfter: .seconds(1))) is SilentSpeechSynthesizer)
+        #expect(AppModel.makeSynthesizer(for: .system) is SystemSpeechSynthesizer)
+    }
+
+    @Test func theModelOwnsOneReader() {
+        let model = AppModel()
+        #expect(model.messageReader.speakingRowID == nil)
+    }
+
+    @Test func quittingStopsReadingAloud() {
+        let model = AppModel()
+        model.messageReader.read(rowID: "m#0", markdown: "Hello there.")
+        #expect(model.messageReader.speakingRowID == "m#0")
+        model.willTerminate()
+        #expect(model.messageReader.speakingRowID == nil)
+        #expect(model.isTerminating)
     }
 }

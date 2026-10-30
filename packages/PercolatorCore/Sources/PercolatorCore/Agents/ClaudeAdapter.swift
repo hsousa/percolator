@@ -601,6 +601,13 @@ struct ClaudeAdapter {
         }
     }
 
+    /// The slash command names an `initialize` answer lists (`commands[].name`, without a leading slash; plugin ones are
+    /// namespaced like `ptr:issue`): entries without a string name are skipped, and the list goes through
+    /// `SlashCommandList.sanitized`. Empty when `commands` is missing or not an array.
+    static func commands(fromInitialize payload: JSONValue) -> [String] {
+        SlashCommandList.sanitized((payload["commands"]?.arrayValue ?? []).compactMap { $0["name"]?.stringValue })
+    }
+
     /// The account's plan an `initialize` answer reports (`account.subscriptionType`, kept raw, e.g. `"Claude Pro"`,
     /// after `AccountUsage.sanitizedPlan`); nil when it is missing, not a string, or nothing usable is left.
     static func plan(fromInitialize payload: JSONValue) -> String? {

@@ -208,6 +208,24 @@ import PercolatorProtocol
         #expect(ClaudeAdapter.catalog(fromInitialize: .object(["models": .string("x")])).isEmpty)
     }
 
+    @Test func slashCommandNamesAreReadFromTheCommandsList() {
+        let payload: JSONValue = .object(["commands": .array([
+            .object(["name": .string("compact"), "description": .string("Compact"), "argumentHint": .string("")]),
+            .object(["name": .string("ptr:issue"), "description": .string(""), "argumentHint": .string("<n>")]),
+            .object(["description": .string("no name")]),
+            .object(["name": .number(7)]),
+            .string("bare"),
+            .object(["name": .string("compact")]),
+        ])])
+        #expect(ClaudeAdapter.commands(fromInitialize: payload) == ["compact", "ptr:issue"])
+    }
+
+    @Test func slashCommandsAreEmptyWithoutAUsableList() {
+        #expect(ClaudeAdapter.commands(fromInitialize: .object([:])).isEmpty)
+        #expect(ClaudeAdapter.commands(fromInitialize: .null).isEmpty)
+        #expect(ClaudeAdapter.commands(fromInitialize: .object(["commands": .string("x")])).isEmpty)
+    }
+
     @Test func appliedSettingsAndModesAreRead() {
         let settings: JSONValue = .object(["applied": .object(["model": .string("opus"), "effort": .string("xhigh")]), "effective": .object([:])])
         let applied = ClaudeAdapter.applied(fromGetSettings: settings)

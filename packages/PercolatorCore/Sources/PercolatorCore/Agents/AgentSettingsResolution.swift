@@ -29,12 +29,16 @@ struct SettingsChange: Equatable, Sendable {
     var isNone: Bool { send.isEmpty && !cleared }
 }
 
-/// The host-level cache of what Claude reports beyond one agent: each account's usage windows and plan, and the model catalog.
+/// The host-level cache of what Claude reports beyond one agent: each account's usage windows and plan, the model catalog and the slash command names.
 protocol HostCaching: Sendable {
     func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async
     func recordCatalog(_ models: [ClaudeModel]) async
     /// Whether a catalog is stored (a stored account's probe records one only then).
     func hasCatalog() async -> Bool
+    /// The host's slash command names (sanitized; an empty or equal list changes nothing).
+    func recordSlashCommands(_ names: [String]) async
+    /// Whether a slash command list is stored (a stored account's probe records one only then).
+    func hasSlashCommands() async -> Bool
     /// Nil: Claude answered `initialize` without a plan, so a stored one is cleared.
     func recordPlan(_ plan: String?, account: AccountID, at date: Date) async
     /// Remembers a model's context window (daemon-only), so a reopened session can show a percentage before its first turn.
@@ -48,6 +52,8 @@ struct NoHostCache: HostCaching {
     func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async {}
     func recordCatalog(_ models: [ClaudeModel]) async {}
     func hasCatalog() async -> Bool { false }
+    func recordSlashCommands(_ names: [String]) async {}
+    func hasSlashCommands() async -> Bool { false }
     func recordPlan(_ plan: String?, account: AccountID, at date: Date) async {}
     func recordContextWindow(_ window: Int, model: String) async {}
     func contextWindow(for model: String) async -> Int? { nil }

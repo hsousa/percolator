@@ -21,6 +21,14 @@ actor LateHostCache: HostCaching {
         await inner?.hasCatalog() ?? false
     }
 
+    func recordSlashCommands(_ names: [String]) async {
+        await inner?.recordSlashCommands(names)
+    }
+
+    func hasSlashCommands() async -> Bool {
+        await inner?.hasSlashCommands() ?? false
+    }
+
     func recordPlan(_ plan: String?, account: AccountID, at date: Date) async {
         await inner?.recordPlan(plan, account: account, at: date)
     }
@@ -303,6 +311,80 @@ actor LateHostCache: HostCaching {
         #expect(r.hub.lastSeq == seq)
         await r.cache.recordCatalog(models(3))
         #expect(r.hub.lastSeq == seq + 1)
+    }
+
+    // MARK: Slash commands (#197)
+
+    @Test func slashCommandsPersistPublishOnceAndRestoreWithoutAnEvent() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        await r.cache.load()
+        var events = r.hub.subscribe().makeAsyncIterator()
+        await r.cache.recordSlashCommands(["compact"])
+        #expect(await events.next()?.event == .slashCommandsUpdated(["compact"]))
+        #expect(await r.cache.hasSlashCommands())
+        let seq = r.hub.lastSeq
+        await r.cache.recordSlashCommands(["compact"])
+        await r.cache.recordSlashCommands(["/compact"])
+        #expect(r.hub.lastSeq == seq)
+        #expect(await r.state.snapshot.slashCommands == ["compact"])
+
+        let (state, cache, hub) = restarted(r)
+        await cache.load()
+        #expect(await state.snapshot.slashCommands == ["compact"])
+        #expect(await cache.hasSlashCommands())
+        #expect(hub.lastSeq == 0)
+    }
+
+    @Test func anEmptySlashCommandRecordChangesNothing() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        await r.cache.load()
+        await r.cache.recordSlashCommands([])
+        #expect(!(await r.cache.hasSlashCommands()))
+        #expect(r.hub.lastSeq == 0)
+        #expect(!FileManager.default.fileExists(atPath: r.file.path))
+        await r.cache.recordSlashCommands(["compact"])
+        let seq = r.hub.lastSeq
+        await r.cache.recordSlashCommands([])
+        await r.cache.recordSlashCommands(["", "/"])
+        #expect(r.hub.lastSeq == seq)
+        #expect(await r.state.snapshot.slashCommands == ["compact"])
+    }
+
+    @Test func aFileWrittenBeforeSlashCommandsLoadsWithNoneAndKeepsUsageAndCatalog() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        try Data(#"{"version":1,"usage":{},"modelCatalog":[{"value":"m","displayName":"M"}]}"#.utf8).write(to: r.file)
+        let issues = await r.cache.load()
+        #expect(issues.isEmpty)
+        #expect(!(await r.cache.hasSlashCommands()))
+        #expect(await r.state.snapshot.slashCommands.isEmpty)
+        #expect(await r.cache.hasCatalog())
+    }
+
+    @Test func aWrongTypedSlashCommandsFieldLosesOnlyTheCommands() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        try Data(#"{"version":1,"usage":{},"modelCatalog":[{"value":"m","displayName":"M"}],"slashCommands":"x"}"#.utf8).write(to: r.file)
+        let issues = await r.cache.load()
+        #expect(issues.isEmpty)
+        #expect(!(await r.cache.hasSlashCommands()))
+        #expect(await r.state.snapshot.modelCatalog.map(\.value) == ["m"])
+    }
+
+    @Test func aHostileSlashCommandListLoadsSanitized() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let names = ["/compact", "compact", "bad\nname"] + (0..<600).map { "c\($0)" }
+        let list = try String(decoding: JSONEncoder().encode(names), as: UTF8.self)
+        try Data(#"{"version":1,"usage":{},"modelCatalog":[],"slashCommands":\#(list)}"#.utf8).write(to: r.file)
+        await r.cache.load()
+        let loaded = await r.state.snapshot.slashCommands
+        #expect(loaded.count == SlashCommandList.maxCount)
+        #expect(loaded.first == "compact" && loaded[1] == "c0")
+        #expect(Set(loaded).count == loaded.count)
+        #expect(!loaded.contains { $0.hasPrefix("/") || $0.contains("\n") })
     }
 
     @Test func usageForAnUnknownAccountIsIgnoredButDefaultIsAlwaysAllowed() async throws {

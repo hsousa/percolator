@@ -87,9 +87,9 @@ import Testing
     func aProbeReturnsTheModelsAndPlanAndLeavesNoProcess() async throws {
         let r = try Rig()
         defer { r.temp.remove() }
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro", commands: ["compact", "ptr:issue"])])
         let result = await r.probe().run(r.configuration)
-        #expect(result == CatalogProbeResult(models: [Self.opus], plan: "Claude Pro"))
+        #expect(result == CatalogProbeResult(models: [Self.opus], plan: "Claude Pro", commands: ["compact", "ptr:issue"]))
         #expect(r.fake.stdinLines() == [Self.initializeLine])
         #expect(r.fake.launches() == [ClaudeLaunch.streamArguments])
         #expect(r.fake.launchDirectories() == [r.temp.url.canonicalized.path])
@@ -274,6 +274,52 @@ import Testing
         try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
         #expect(await prober(r, accounts: accounts, cache: stocked).probe(Account.defaultID))
         #expect(await stocked.catalogs == [[Self.opus]])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theDefaultAccountsCommandsAreRecordedAndAStoredAccountsOnlyWhileNoneIsStored() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let work = try await accounts.create(label: "Work")
+        let cache = RecordingHostCache()
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["compact"])])
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"])])
+        await prober(r, accounts: accounts, cache: cache).probeAll()
+        // Default recorded its list; the stored account's was ignored because one was stored by then.
+        #expect(await cache.commandLists == [["compact"]])
+
+        // A stored account's probe with none stored records its list; with one stored it does not.
+        let empty = RecordingHostCache()
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"])])
+        #expect(await prober(r, accounts: accounts, cache: empty).probe(work.id))
+        #expect(await empty.commandLists == [["review"]])
+        let stocked = RecordingHostCache()
+        await stocked.setStoredCommands(true)
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"])])
+        #expect(await prober(r, accounts: accounts, cache: stocked).probe(work.id))
+        #expect(await stocked.commandLists.isEmpty)
+        // The default account's list always replaces.
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["init"])])
+        #expect(await prober(r, accounts: accounts, cache: stocked).probe(Account.defaultID))
+        #expect(await stocked.commandLists == [["init"]])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anEmptyCommandListRecordsNothingInTheRealCache() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let paths = PercolatorPaths(root: r.temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createDirectories()
+        let hub = EventHub()
+        let state = StateStore(paths: paths, hub: hub)
+        let cache = HostCacheStore(url: paths.claudeCacheFile, state: state)
+        await cache.load()
+        await cache.recordSlashCommands(["compact"])
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
+        #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
+        #expect(await state.snapshot.slashCommands == ["compact"])
     }
 
     @Test(.timeLimit(.minutes(1)))

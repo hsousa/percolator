@@ -3,8 +3,8 @@ import XCTest
 /// Slash commands in the composer (#122): `/clear`, `/model`, `/effort`, `/permissions`, an unknown command, `/terminal` and the
 /// popover, over the recorded text turn (`installRecordedFakeClaude`), the control-answering fake (`installControlFakeClaude`,
 /// for the status bar's catalog; it replays the turn for every prompt) and a turn that never ends. The recorded turn's `init`
-/// lists `compact`, `context` and `review`, so once a turn has run claude's command list is known. Text lookups are scoped to
-/// the transcript (a whole-app `staticTexts` query is slow).
+/// lists `compact`, `context` and `review`, so once a turn has run claude's command list is known (to that agent, and to
+/// its project's other sessions, #197). Text lookups are scoped to the transcript (a whole-app `staticTexts` query is slow).
 final class SlashCommandsUITests: PercolatorUITestCase {
     private static let fixture = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -175,6 +175,36 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("composer-unknown-command").waitForExistence(timeout: 10))
         XCTAssertTrue(element("composer-open-terminal").exists)
         XCTAssertTrue(transcript().staticTexts["/nonsense hi"].waitForExistence(timeout: 20), "the text is sent as a prompt")
+        typeInComposer("x")
+        waitUntilGone("composer-unknown-command")
+    }
+
+    func testAFreshSessionKnowsItsProjectsCommands() async throws {
+        // A turn in main reports claude's command list (compact, context, review), which the daemon keeps on the project
+        // (#197). A new session's agent has listed nothing yet, so its composer falls back to the project's list: `/nonsense`
+        // as its very first message already gets the notice (the test daemon runs no catalog probe, so no host list).
+        try installControlFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openMain()
+        submit("hello")
+        XCTAssertTrue(reply().waitForExistence(timeout: 20))
+
+        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
+        element("new-session-demo").click()
+        let name = element("new-session-name")
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.click()
+        name.typeText("fresh")
+        element("new-session-create").click()
+        XCTAssertTrue(element("session-row-fresh").waitForExistence(timeout: 20))
+        waitForWindowTitle("fresh")
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("composer-field").waitForExistence(timeout: 10))
+
+        submit("/nonsense")
+        XCTAssertTrue(element("composer-unknown-command").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("composer-open-terminal").exists)
+        XCTAssertTrue(transcript().staticTexts["/nonsense"].waitForExistence(timeout: 20), "the text is sent as a prompt")
         typeInComposer("x")
         waitUntilGone("composer-unknown-command")
     }

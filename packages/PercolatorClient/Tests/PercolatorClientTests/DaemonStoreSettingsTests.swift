@@ -32,6 +32,29 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func welcomeFillsTheHostsSlashCommandsAndTheEventReplacesThem() async {
+        let (store, link) = await connected(Fixtures.welcome(slashCommands: ["compact"]))
+        #expect(store.slashCommands == ["compact"])
+        link.emit(1, .slashCommandsUpdated(["compact", "review"]))
+        await waitUntil { store.lastSeq == 1 }
+        #expect(store.slashCommands == ["compact", "review"])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aProjectUpsertCarriesItsSlashCommands() async {
+        let project = Fixtures.project()
+        let (store, link) = await connected(Fixtures.welcome(projects: [project]))
+        #expect(store.projects.first?.slashCommands == nil)
+        var updated = project
+        updated.slashCommands = ["deploy", "compact"]
+        link.emit(1, .projectUpserted(updated))
+        await waitUntil { store.lastSeq == 1 }
+        #expect(store.projects.first?.slashCommands == ["deploy", "compact"])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aWelcomeWithoutTheFieldsLeavesBothEmpty() async throws {
         let json = #"{"projects":[],"sessions":[]}"#
         let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))

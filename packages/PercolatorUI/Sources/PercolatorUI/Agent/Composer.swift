@@ -40,8 +40,9 @@ struct ComposerInsertion: Equatable {
 /// and mode live in the `StatusBar` below it.
 ///
 /// A `/word` first goes through `SlashCommandPlan`: `/model`, `/effort`, `/permissions` (validated against `statusBar`, sent to
-/// `onPick`), `/terminal` (`onOpenTerminal`) and `/clear` (`onClear`) run here; a command claude lists is a prompt; any other
-/// `/word` is sent after an inline notice. A capability whose hook is nil sends its command as a prompt.
+/// `onPick`), `/terminal` (`onOpenTerminal`) and `/clear` (`onClear`) run here; a command claude lists — the agent's united
+/// with the caller's `projectCommands`, else its `hostCommands` — is a prompt; any other `/word` is sent after an inline notice. A capability whose hook
+/// is nil sends its command as a prompt.
 struct Composer: View {
     let session: AgentSession
     /// From the daemon (`AgentActivity`): Interrupt shows while a turn runs (Send beside it only with text).
@@ -65,6 +66,10 @@ struct Composer: View {
     var insertion: ComposerInsertion?
     /// Whether the field is empty (`ComposerState.isEmpty`), at once on every change and on appear.
     var onEmptyChange: (Bool) -> Void = { _ in }
+    /// The project's last known commands, united with the agent's own (#197).
+    var projectCommands: [String]?
+    /// The host's commands, known only while the agent's and the project's lists are both empty (#197).
+    var hostCommands: [String] = []
     @State private var text: String
     @State private var draftTask: Task<Void, Never>?
     @State private var isSending = false
@@ -76,7 +81,8 @@ struct Composer: View {
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
-        insertion: ComposerInsertion? = nil, onEmptyChange: @escaping (Bool) -> Void = { _ in }
+        insertion: ComposerInsertion? = nil, onEmptyChange: @escaping (Bool) -> Void = { _ in },
+        projectCommands: [String]? = nil, hostCommands: [String] = []
     ) {
         self.session = session
         self.isTurnActive = isTurnActive
@@ -90,16 +96,22 @@ struct Composer: View {
         self.onClear = onClear
         self.insertion = insertion
         self.onEmptyChange = onEmptyChange
+        self.projectCommands = projectCommands
+        self.hostCommands = hostCommands
         _text = State(initialValue: initialText)
     }
 
     private var hasSettingsCommands: Bool { statusBar != nil && onPick != nil }
 
+    private var knownCommands: [String] {
+        SlashCommandSource.known(live: session.slashCommands, project: projectCommands, host: hostCommands)
+    }
+
     /// The popover's entries while it shows: a `/word` is being typed, something matches and no answering notice is up.
     private var slashMatches: [SlashCommandEntry]? {
         guard !ComposerNotice.hidesSlashPopover(notice), let query = SlashCommands.query(in: text) else { return nil }
         let matches = SlashCommands.entries(
-            for: query, claude: session.slashCommands,
+            for: query, claude: knownCommands,
             native: SlashCommandRouter.availableNames(
                 hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil))
         return matches.isEmpty ? nil : matches
@@ -211,7 +223,7 @@ struct Composer: View {
         guard ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled) else { return }
         let prompt = text
         let action = SlashCommandPlan.action(
-            for: prompt, known: session.slashCommands,
+            for: prompt, known: knownCommands,
             status: hasSettingsCommands ? statusBar.map { StatusBarModel($0, now: .now) } : nil,
             canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil)
         switch action {

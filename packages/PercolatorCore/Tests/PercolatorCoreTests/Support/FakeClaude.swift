@@ -222,8 +222,10 @@ enum FakeLine {
     /// What `claude auth login --claudeai` prints before it waits for the browser.
     static let loginOpening = ["Opening your browser to sign in...", "If the browser didn't open, visit: \(loginURL)"]
 
-    static func initialize(sessionID: String = "@SESSION@") -> String {
-        #"{"type":"system","subtype":"init","session_id":"\#(sessionID)","model":"claude-test","cwd":"/work","permissionMode":"default","slash_commands":["compact"],"claude_code_version":"9.9.9"}"#
+    /// The `system/init` line; `slashCommands` is its `slash_commands` list (names need no JSON escaping).
+    static func initialize(sessionID: String = "@SESSION@", slashCommands: [String] = ["compact"]) -> String {
+        let commands = slashCommands.map { #""\#($0)""# }.joined(separator: ",")
+        return #"{"type":"system","subtype":"init","session_id":"\#(sessionID)","model":"claude-test","cwd":"/work","permissionMode":"default","slash_commands":[\#(commands)],"claude_code_version":"9.9.9"}"#
     }
 
     static func text(_ text: String, messageID: String = "msg_1") -> String {
@@ -291,8 +293,8 @@ enum FakeLine {
     }
 
     /// The payload of an `initialize` answer (give it to `#control`): the model catalog, the current permission mode and,
-    /// with `plan`, the account's `subscriptionType`.
-    static func initializeResponse(models: [ClaudeModel], mode: String, plan: String? = nil) -> String {
+    /// with `plan`, the account's `subscriptionType`, and with `commands` the slash command list (nil leaves it out).
+    static func initializeResponse(models: [ClaudeModel], mode: String, plan: String? = nil, commands: [String]? = nil) -> String {
         let list: [JSONValue] = models.map { model in
             var object: [String: JSONValue] = ["value": .string(model.value), "displayName": .string(model.displayName)]
             if let resolved = model.resolvedModel { object["resolvedModel"] = .string(resolved) }
@@ -301,6 +303,9 @@ enum FakeLine {
             return .object(object)
         }
         var payload: [String: JSONValue] = ["models": .array(list), "current_permission_mode": .string(mode)]
+        if let commands {
+            payload["commands"] = .array(commands.map { .object(["name": .string($0), "description": .string(""), "argumentHint": .string("")]) })
+        }
         if let plan { payload["account"] = .object(["email": .string("a@example.com"), "subscriptionType": .string(plan)]) }
         return json(.object(payload))
     }

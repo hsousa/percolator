@@ -174,8 +174,8 @@ enum Fixtures {
         )
     }
 
-    static func welcome(projects: [Project] = [], sessions: [Session] = [], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:], modelCatalog: [ClaudeModel] = [], seq: UInt64 = 0, epoch: String? = nil, projectGrouping: ProjectGrouping? = nil) -> Welcome {
-        Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host, snapshot: Snapshot(projects: projects, sessions: sessions, accounts: accounts, usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping), seq: seq, epoch: epoch)
+    static func welcome(projects: [Project] = [], sessions: [Session] = [], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:], modelCatalog: [ClaudeModel] = [], seq: UInt64 = 0, epoch: String? = nil, projectGrouping: ProjectGrouping? = nil, slashCommands: [String] = []) -> Welcome {
+        Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host, snapshot: Snapshot(projects: projects, sessions: sessions, accounts: accounts, usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping, slashCommands: slashCommands), seq: seq, epoch: epoch)
     }
 }
 

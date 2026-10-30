@@ -1,3 +1,4 @@
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -36,6 +37,19 @@ import Testing
     @Test func noNoticeWhileClaudeHasListedNoCommands() {
         let action = SlashCommandPlan.action(for: "/plugin", known: [], status: nil, canOpenTerminal: true, canClear: true)
         #expect(action == .send)
+    }
+
+    @Test func theHostsCommandsStandInWhileTheAgentAndProjectHaveNone() {
+        let known = SlashCommandSource.known(live: [], project: nil, host: ["compact"])
+        let action = SlashCommandPlan.action(for: "/plugin", known: known, status: nil, canOpenTerminal: true, canClear: true)
+        #expect(action == .sendWithNotice("plugin"))
+        #expect(SlashCommandPlan.action(for: "/compact", known: known, status: nil, canOpenTerminal: true, canClear: true) == .send)
+    }
+
+    @Test func aProjectCommandTheAgentsListOmitsGetsNoNotice() {
+        let known = SlashCommandSource.known(live: ["compact"], project: ["deploy"], host: [])
+        #expect(SlashCommandPlan.action(for: "/deploy", known: known, status: nil, canOpenTerminal: true, canClear: true) == .send)
+        #expect(SlashCommandPlan.action(for: "/compact", known: known, status: nil, canOpenTerminal: true, canClear: true) == .send)
     }
 
     @Test func terminalAndClearNeedTheirHooksElseTheyAreSentAsPrompts() {

@@ -53,6 +53,8 @@ public actor StateStore {
     /// Mirrors `HostCacheStore` for snapshots; persisted there, not here.
     public private(set) var usage: [AccountID: AccountUsage] = [:]
     public private(set) var modelCatalog: [ClaudeModel] = []
+    /// The host's slash command names (`HostCacheStore` owns and persists them; #197).
+    public private(set) var slashCommands: [String] = []
     /// The `DeviceStore` revision last published (`setDevices`).
     private var devicesRevision = 0
     /// Whether projects are grouped by parent folder (`project-grouping.json`); `projects` and snapshots follow it.
@@ -86,7 +88,9 @@ public actor StateStore {
             guard fileManager.fileExists(atPath: projectURL.path),
                   case let .loaded(projectFile) = read(projectURL, as: ProjectFile.self, issues: &issues) else { continue }
             // A project.json that couldn't be moved aside is not .loaded, so it never reaches here.
-            let project = projectFile.project
+            var project = projectFile.project
+            // A hand-edited list goes out to clients: hold it to what a launch's report would store (#197).
+            project.slashCommands = project.slashCommands.map(SlashCommandList.sanitized).flatMap { $0.isEmpty ? nil : $0 }
             guard PercolatorPaths.isSafeFileName(project.id.local) else {
                 // Its ID would name directories under the root; a hand-edited one could point anywhere.
                 issues.append(StateIssue(file: projectURL.path, message: "Skipped: project id \(project.id) is not a safe file name"))
@@ -218,7 +222,8 @@ public actor StateStore {
     public var snapshot: Snapshot {
         Snapshot(
             projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts,
-            usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping, defaultAccountID: defaultAccountID
+            usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping, defaultAccountID: defaultAccountID,
+            slashCommands: slashCommands
         )
     }
 
@@ -319,9 +324,10 @@ public actor StateStore {
     }
 
     /// Seeds the host cache's mirror at startup, without events (`HostCacheStore.load`).
-    func restoreHostCache(usage: [AccountID: AccountUsage], modelCatalog: [ClaudeModel]) {
+    func restoreHostCache(usage: [AccountID: AccountUsage], modelCatalog: [ClaudeModel], slashCommands: [String]) {
         self.usage = usage
         self.modelCatalog = modelCatalog
+        self.slashCommands = slashCommands
     }
 
     /// Sets one account's usage and publishes the whole map (`HostCacheStore` owns and persists it).
@@ -341,6 +347,13 @@ public actor StateStore {
         guard models != modelCatalog else { return }
         modelCatalog = models
         hub.publish(.modelCatalogUpdated(models))
+    }
+
+    /// Replaces the host's slash commands and publishes them, only when they changed.
+    func setSlashCommands(_ names: [String]) {
+        guard names != slashCommands else { return }
+        slashCommands = names
+        hub.publish(.slashCommandsUpdated(names))
     }
 
     /// Publishes the paired-device list (`DeviceStore` owns it; it is not in snapshots, clients ask with `device.list`).

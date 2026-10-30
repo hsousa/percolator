@@ -397,4 +397,56 @@ import PercolatorProtocol
         await store.setAccounts(older, defaultAccountID: nil, revision: 6)
         #expect(await store.welcomeState().snapshot.accounts == older)
     }
+
+    /// Rewrites the stored project.json with `slashCommands` set to `names` (removed when nil), as a hand edit would.
+    func writeSlashCommands(_ names: [String]?, of project: Project, paths: PercolatorPaths) throws {
+        let url = paths.projectDirectory(project.id).appending(path: "project.json")
+        var file = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        var stored = file["project"] as! [String: Any]
+        stored["slashCommands"] = names
+        file["project"] = stored
+        try JSONSerialization.data(withJSONObject: file).write(to: url)
+    }
+
+    @Test func aHandEditedSlashCommandListLoadsSanitized() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let filler = (0..<600).map { "cmd\($0)" }
+        try writeSlashCommands(["/deploy", "deploy", "bad\u{07}name", "review", "/review"] + filler, of: project, paths: paths)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        let names = try #require(await reloaded.projects.first?.slashCommands)
+        #expect(names.count == SlashCommandList.maxCount)
+        #expect(Array(names.prefix(3)) == ["deploy", "review", "cmd0"])
+        #expect(!names.contains { $0.hasPrefix("/") || $0.contains("\u{07}") })
+        #expect(Set(names).count == names.count)
+    }
+
+    @Test func aStoredListWithNothingValidLoadsAsNoList() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        try writeSlashCommands(["/", "", "a\u{202E}b"], of: project, paths: paths)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.projects.first?.slashCommands == nil)
+    }
+
+    @Test func aProjectFileWithoutASlashCommandListLoadsWithNone() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        try writeSlashCommands(nil, of: project, paths: paths)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.projects == [project])
+        #expect(await reloaded.projects.first?.slashCommands == nil)
+    }
 }

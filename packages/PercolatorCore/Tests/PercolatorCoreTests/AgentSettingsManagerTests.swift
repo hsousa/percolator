@@ -42,6 +42,16 @@ actor RecordingHostCache: HostCaching {
     func setStoredCatalog(_ stored: Bool) { storedCatalog = stored }
 
     func hasCatalog() -> Bool { storedCatalog || !catalogs.isEmpty }
+
+    private(set) var commandLists: [[String]] = []
+    /// Set by a test to say a slash command list is already stored.
+    var storedCommands = false
+
+    func setStoredCommands(_ stored: Bool) { storedCommands = stored }
+
+    func recordSlashCommands(_ names: [String]) { commandLists.append(names) }
+
+    func hasSlashCommands() -> Bool { storedCommands || commandLists.contains { !$0.isEmpty } }
 }
 
 /// `agent.setSettings` and `project.setAgentDefaults`: validation, storage, and the live, launch and terminal paths.

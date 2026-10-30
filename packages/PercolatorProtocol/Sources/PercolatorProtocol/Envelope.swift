@@ -412,6 +412,8 @@ public enum Event: Sendable, Equatable {
     case usageUpdated([AccountID: AccountUsage])
     /// The models the host's Claude offers. Carries no state.
     case modelCatalogUpdated([ClaudeModel])
+    /// The host's slash commands. Carries no state. Added in 35.
+    case slashCommandsUpdated([String])
     /// A browser sign-in asked for the code from the sign-in page to be pasted (`account.loginSubmitCode`). Carries no state.
     case accountLoginNeedsCode(AccountTarget)
     /// A browser sign-in that handed out its link ended (see `AccountLoginResult`). Carries no state.
@@ -437,6 +439,7 @@ public enum Event: Sendable, Equatable {
         case .accountsUpdated: "accounts"
         case .usageUpdated: "usage"
         case .modelCatalogUpdated: "modelCatalog"
+        case .slashCommandsUpdated: "slashCommands"
         case .accountLoginNeedsCode: "account.loginNeedsCode"
         case .accountLoginResult: "account.loginResult"
         case .pairingRequested: "pairing.requested"
@@ -456,6 +459,7 @@ public enum Event: Sendable, Equatable {
         case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
         case .usageUpdated(let usage): try container.encode(usage, forKey: key)
         case .modelCatalogUpdated(let models): try container.encode(models, forKey: key)
+        case .slashCommandsUpdated(let names): try container.encode(names, forKey: key)
         case .accountLoginNeedsCode(let target): try container.encode(target, forKey: key)
         case .accountLoginResult(let result): try container.encode(result, forKey: key)
         case .pairingRequested(let info): try container.encode(info, forKey: key)
@@ -475,6 +479,7 @@ public enum Event: Sendable, Equatable {
         case "accounts": .accountsUpdated(try container.decode([Account].self, forKey: key))
         case "usage": .usageUpdated(try container.decode([AccountID: AccountUsage].self, forKey: key))
         case "modelCatalog": .modelCatalogUpdated(try container.decode([ClaudeModel].self, forKey: key))
+        case "slashCommands": .slashCommandsUpdated(try container.decode([String].self, forKey: key))
         case "account.loginNeedsCode": .accountLoginNeedsCode(try container.decode(AccountTarget.self, forKey: key))
         case "account.loginResult": .accountLoginResult(try container.decode(AccountLoginResult.self, forKey: key))
         case "pairing.requested": .pairingRequested(try container.decode(PairingInfo.self, forKey: key))

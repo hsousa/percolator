@@ -587,7 +587,7 @@ actor AgentSupervisor {
                     session.status = Self.status(of: session.agents)
                 case .runningTasks(let count):
                     session.agents[index].runningTasks = count > 0 ? count : nil
-                case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .plan, .effective:
+                case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .plan, .effective:
                     break
                 }
             }
@@ -596,66 +596,6 @@ actor AgentSupervisor {
         } catch {
             Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
-    }
-
-    // MARK: Status line
-
-    /// Context and effective settings go on the agent (published by the store only when they changed, so at most once per
-    /// message); usage windows and the catalog go to the host cache. None touches the session's lifecycle fields.
-    private func recordStatus(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
-        switch update {
-        case .catalog(let models):
-            await hostCache.recordCatalog(models)
-        case let .usageWindows(fiveHour, sevenDay):
-            let account = await store.session(sessionID)?.accountID ?? Account.defaultID
-            await hostCache.recordUsage(fiveHour, sevenDay, account: account, at: now())
-        case .plan(let plan):
-            let account = await store.session(sessionID)?.accountID ?? Account.defaultID
-            await hostCache.recordPlan(plan, account: account, at: now())
-        case .contextUsage, .contextWindow, .effective:
-            if case let .contextWindow(window, model) = update {
-                // Under what was launched (the agent's effective model, e.g. with a `[1m]` suffix), else the assistant's model.
-                let launched = await store.session(sessionID)?.agents.first { $0.id == agentID }?.effective?.model
-                if let key = launched ?? model { await hostCache.recordContextWindow(window, model: key) }
-            }
-            let cached = await cachedWindow(for: update, agent: agentID, session: sessionID)
-            // Read after the awaits above, so a window set meanwhile is not replaced by the cached one.
-            let pendingWindow = pendingWindows[agentID] ?? cached
-            do {
-                let stored = try await store.updateSession(sessionID) { session in
-                    guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
-                    let context = session.agents[index].context
-                    switch update {
-                    case .contextUsage(let used):
-                        session.agents[index].context = ContextUsage(usedTokens: used, windowTokens: context?.windowTokens ?? pendingWindow)
-                    case let .contextWindow(window, _):
-                        // No usage yet: the gauge shows nothing rather than 0%, and the next usage report takes the window.
-                        guard let context else { return }
-                        session.agents[index].context = ContextUsage(usedTokens: context.usedTokens, windowTokens: window)
-                    case .effective(let reported): session.agents[index].effective = reported.over(session.agents[index].effective)
-                    default: break
-                    }
-                }
-                if case let .contextWindow(window, _) = update {
-                    let hasContext = stored.agents.first { $0.id == agentID }?.context != nil
-                    pendingWindows[agentID] = hasContext || stored.status == .archived ? nil : window
-                } else if case .contextUsage = update {
-                    pendingWindows[agentID] = nil
-                }
-            } catch {
-                Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            }
-        default:
-            break
-        }
-    }
-
-    /// The window remembered for the agent's effective model (exact match), for a usage report whose agent has none stored.
-    private func cachedWindow(for update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async -> Int? {
-        guard case .contextUsage = update else { return nil }
-        let agent = await store.session(sessionID)?.agents.first { $0.id == agentID }
-        guard agent?.context?.windowTokens == nil, let model = agent?.effective?.model else { return nil }
-        return await hostCache.contextWindow(for: model)
     }
 
     /// Queues "bring this agent in line with its stored settings" behind any reconcile still in flight for it, and
@@ -1047,4 +987,75 @@ extension AgentSupervisor {
     }
     /// Usage limit timers armed (for tests).
     var limitTimerCount: Int { limitTimers.count }
+}
+
+extension AgentSupervisor {
+    // MARK: Status line
+
+    /// Context and effective settings go on the agent (published by the store only when they changed, so at most once per
+    /// message); usage windows and the catalog go to the host cache, slash commands to the project. None touches the
+    /// session's lifecycle fields.
+    private func recordStatus(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
+        switch update {
+        case .catalog(let models):
+            await hostCache.recordCatalog(models)
+        case .commands(let names):
+            // The list describes the agent's folder, so it goes on the project (an archived session's agent still counts).
+            guard let projectID = await store.session(sessionID)?.projectID else { return }
+            do {
+                _ = try await store.updateProject(projectID) { $0.slashCommands = names }
+            } catch {
+                Self.logger.error("Couldn't record slash commands for \(projectID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        case let .usageWindows(fiveHour, sevenDay):
+            let account = await store.session(sessionID)?.accountID ?? Account.defaultID
+            await hostCache.recordUsage(fiveHour, sevenDay, account: account, at: now())
+        case .plan(let plan):
+            let account = await store.session(sessionID)?.accountID ?? Account.defaultID
+            await hostCache.recordPlan(plan, account: account, at: now())
+        case .contextUsage, .contextWindow, .effective:
+            if case let .contextWindow(window, model) = update {
+                // Under what was launched (the agent's effective model, e.g. with a `[1m]` suffix), else the assistant's model.
+                let launched = await store.session(sessionID)?.agents.first { $0.id == agentID }?.effective?.model
+                if let key = launched ?? model { await hostCache.recordContextWindow(window, model: key) }
+            }
+            let cached = await cachedWindow(for: update, agent: agentID, session: sessionID)
+            // Read after the awaits above, so a window set meanwhile is not replaced by the cached one.
+            let pendingWindow = pendingWindows[agentID] ?? cached
+            do {
+                let stored = try await store.updateSession(sessionID) { session in
+                    guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                    let context = session.agents[index].context
+                    switch update {
+                    case .contextUsage(let used):
+                        session.agents[index].context = ContextUsage(usedTokens: used, windowTokens: context?.windowTokens ?? pendingWindow)
+                    case let .contextWindow(window, _):
+                        // No usage yet: the gauge shows nothing rather than 0%, and the next usage report takes the window.
+                        guard let context else { return }
+                        session.agents[index].context = ContextUsage(usedTokens: context.usedTokens, windowTokens: window)
+                    case .effective(let reported): session.agents[index].effective = reported.over(session.agents[index].effective)
+                    default: break
+                    }
+                }
+                if case let .contextWindow(window, _) = update {
+                    let hasContext = stored.agents.first { $0.id == agentID }?.context != nil
+                    pendingWindows[agentID] = hasContext || stored.status == .archived ? nil : window
+                } else if case .contextUsage = update {
+                    pendingWindows[agentID] = nil
+                }
+            } catch {
+                Self.logger.error("Couldn't record \(String(describing: update), privacy: .public) for \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        default:
+            break
+        }
+    }
+
+    /// The window remembered for the agent's effective model (exact match), for a usage report whose agent has none stored.
+    private func cachedWindow(for update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async -> Int? {
+        guard case .contextUsage = update else { return nil }
+        let agent = await store.session(sessionID)?.agents.first { $0.id == agentID }
+        guard agent?.context?.windowTokens == nil, let model = agent?.effective?.model else { return nil }
+        return await hostCache.contextWindow(for: model)
+    }
 }

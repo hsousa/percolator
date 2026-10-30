@@ -15,10 +15,13 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var defaultAccountID: AccountID?
     /// Default model/effort/mode for new agents in this project; nil when none. Added in 24.
     public var agentDefaults: AgentSettings?
+    /// The slash commands claude last listed for an agent of this project (its `initialize` answer or init line); nil until one ran. Added in 35.
+    public var slashCommands: [String]?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
-        defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil
+        defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil,
+        slashCommands: [String]? = nil
     ) {
         self.id = id
         self.name = name
@@ -28,6 +31,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.tint = tint
         self.defaultAccountID = defaultAccountID
         self.agentDefaults = agentDefaults
+        self.slashCommands = slashCommands
     }
 
     /// The folder holding the project: the path without its last component (`/` for a root-level path; trailing slashes ignored). Paths are absolute (validated when a project is added); an empty or relative path is read as rooted, so `""` maps to `/`. Added in 26.

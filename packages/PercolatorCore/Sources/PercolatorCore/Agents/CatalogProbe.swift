@@ -2,10 +2,11 @@ import Foundation
 import os
 import PercolatorProtocol
 
-/// What a probe's `initialize` answer offered: the model catalog and the account's plan.
+/// What a probe's `initialize` answer offered: the model catalog, the account's plan and the slash command names.
 struct CatalogProbeResult: Equatable, Sendable {
     var models: [ClaudeModel]
     var plan: String?
+    var commands: [String] = []
 }
 
 /// A token-free look at what Claude offers: starts `claude -p` the way an agent's launch does (binary, environment with
@@ -73,7 +74,10 @@ struct CatalogProbe: Sendable {
         reader.cancel()
         switch outcome {
         case .success(let payload):
-            return CatalogProbeResult(models: ClaudeAdapter.catalog(fromInitialize: payload), plan: ClaudeAdapter.plan(fromInitialize: payload))
+            return CatalogProbeResult(
+                models: ClaudeAdapter.catalog(fromInitialize: payload), plan: ClaudeAdapter.plan(fromInitialize: payload),
+                commands: ClaudeAdapter.commands(fromInitialize: payload)
+            )
         case .failure(let failure):
             Self.logger.info("initialize probe got no answer: \(failure.message, privacy: .public)")
             return nil
@@ -168,8 +172,8 @@ actor CatalogProber {
         Self.logger.info("startup probe: \(probed) account(s) probed, \(answered) answered")
     }
 
-    /// Probes one account and records its plan (nil clears a stored one) and the catalog: the default account's always,
-    /// a stored account's only while the cache has none (the host-wide catalog is the default account's). False when
+    /// Probes one account and records its plan (nil clears a stored one), the catalog and the slash commands: the default
+    /// account's always, a stored account's only while the cache has none (the host-wide ones are the default account's). False when
     /// Claude gave no answer.
     @discardableResult
     func probe(_ account: AccountID) async -> Bool {
@@ -181,8 +185,12 @@ actor CatalogProber {
         let configuration = CatalogProbe.configuration(binary: binary, config: config, baseEnvironment: base, accountOverlay: overlay, home: home)
         guard let result = await runner.run(configuration) else { return false }
         let hasCatalog = await hostCache.hasCatalog()
+        let hasCommands = await hostCache.hasSlashCommands()
         if account == Account.defaultID || !hasCatalog {
             await hostCache.recordCatalog(result.models)
+        }
+        if account == Account.defaultID || !hasCommands {
+            await hostCache.recordSlashCommands(result.commands)
         }
         await hostCache.recordPlan(result.plan, account: account, at: now())
         return true

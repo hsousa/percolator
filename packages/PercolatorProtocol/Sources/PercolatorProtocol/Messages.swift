@@ -35,10 +35,13 @@ public struct Snapshot: Codable, Hashable, Sendable {
     public var projectGrouping: ProjectGrouping?
     /// The host-wide default account; nil is the Default account (and what a daemon that predates it sends). Added in 33.
     public var defaultAccountID: AccountID?
+    /// The host's slash commands (the startup probe's, without any project's own); empty until known. Added in 35.
+    public var slashCommands: [String]
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
-        modelCatalog: [ClaudeModel] = [], projectGrouping: ProjectGrouping? = nil, defaultAccountID: AccountID? = nil
+        modelCatalog: [ClaudeModel] = [], projectGrouping: ProjectGrouping? = nil, defaultAccountID: AccountID? = nil,
+        slashCommands: [String] = []
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -47,9 +50,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.modelCatalog = modelCatalog
         self.projectGrouping = projectGrouping
         self.defaultAccountID = defaultAccountID
+        self.slashCommands = slashCommands
     }
 
-    private enum CodingKeys: String, CodingKey { case projects, sessions, accounts, usage, modelCatalog, projectGrouping, defaultAccountID }
+    private enum CodingKeys: String, CodingKey {
+        case projects, sessions, accounts, usage, modelCatalog, projectGrouping, defaultAccountID, slashCommands
+    }
 
     /// Tolerant: a daemon that predates accounts sends none.
     public init(from decoder: any Decoder) throws {
@@ -61,6 +67,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         modelCatalog = try container.decodeIfPresent([ClaudeModel].self, forKey: .modelCatalog) ?? []
         projectGrouping = try container.decodeIfPresent(ProjectGrouping.self, forKey: .projectGrouping)
         defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
+        slashCommands = try container.decodeIfPresent([String].self, forKey: .slashCommands) ?? []
     }
 }
 

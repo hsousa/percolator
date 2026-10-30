@@ -105,7 +105,9 @@ private struct AgentTab: View {
                     onClear: { [store = host.store, agentID] in
                         // A refusal (`turnActive`, `inTerminal`, …) throws into the composer, which shows it inline.
                         try await store.clearAgent(agentID)
-                    }
+                    },
+                    projectCommands: host.store.projects.first { $0.id == session.projectID }?.slashCommands,
+                    hostCommands: host.store.slashCommands
                 )
                 .id(agentID)
             }

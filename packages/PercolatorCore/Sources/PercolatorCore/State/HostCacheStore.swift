@@ -3,8 +3,9 @@ import os
 import PercolatorProtocol
 
 /// What Claude reports beyond one agent, kept per host in `<home>/claude-cache.json`: each account's usage windows and plan,
-/// and the model catalog. It is a cache: losing it costs nothing but the numbers until the next turn. The store owns the data and
-/// the file; `StateStore` mirrors it for snapshots and is the only publisher of its events.
+/// the model catalog and the slash command names. It is a cache: losing it costs nothing but the numbers until the next
+/// turn. The store owns the data and the file; `StateStore` mirrors it for snapshots and is the only publisher of its
+/// events.
 actor HostCacheStore: HostCaching {
     static let fileVersion = 1
     /// A catalog or usage map larger than this is truncated on load and on record (the file is hand-editable).
@@ -16,12 +17,14 @@ actor HostCacheStore: HostCaching {
         var usage: [AccountID: AccountUsage]
         var modelCatalog: [ClaudeModel]
         var contextWindows: [String: Int]?
+        var slashCommands: [String]?
 
-        init(version: Int, usage: [AccountID: AccountUsage], modelCatalog: [ClaudeModel], contextWindows: [String: Int]?) {
+        init(version: Int, usage: [AccountID: AccountUsage], modelCatalog: [ClaudeModel], contextWindows: [String: Int]?, slashCommands: [String]?) {
             self.version = version
             self.usage = usage
             self.modelCatalog = modelCatalog
             self.contextWindows = contextWindows
+            self.slashCommands = slashCommands
         }
 
         init(from decoder: any Decoder) throws {
@@ -31,6 +34,7 @@ actor HostCacheStore: HostCaching {
             modelCatalog = try container.decode([ClaudeModel].self, forKey: .modelCatalog)
             // Lenient: a wrong-typed map costs the windows, not the usage and catalog.
             contextWindows = (try? container.decodeIfPresent([String: Int].self, forKey: .contextWindows)) ?? nil
+            slashCommands = (try? container.decodeIfPresent([String].self, forKey: .slashCommands)) ?? nil
         }
     }
 
@@ -44,6 +48,7 @@ actor HostCacheStore: HostCaching {
     private let state: StateStore
     private var usage: [AccountID: AccountUsage] = [:]
     private var catalog: [ClaudeModel] = []
+    private var slashCommands: [String] = []
     /// Each model's context window, by the model name Claude reported it under (daemon-only, not on the wire).
     private var contextWindows: [String: Int] = [:]
     static let maxContextWindowModels = 64
@@ -139,6 +144,7 @@ actor HostCacheStore: HostCaching {
                 usage = Dictionary(uniqueKeysWithValues: file.usage.sorted { $0.key < $1.key }.prefix(Self.maxAccounts).map { ($0.key, Self.sanitized($0.value)) })
                 catalog = Self.sanitized(file.modelCatalog)
                 contextWindows = Self.sanitized(windows: file.contextWindows ?? [:])
+                slashCommands = SlashCommandList.sanitized(file.slashCommands ?? [])
             } else {
                 corruptOnDisk = true
                 issues.append(StateIssue(file: url.path, message: "Unreadable; starting empty and leaving the file in place"))
@@ -147,7 +153,7 @@ actor HostCacheStore: HostCaching {
         for issue in issues {
             Self.logger.warning("\(issue.file, privacy: .public): \(issue.message, privacy: .public)")
         }
-        await state.restoreHostCache(usage: usage, modelCatalog: catalog)
+        await state.restoreHostCache(usage: usage, modelCatalog: catalog, slashCommands: slashCommands)
         return issues
     }
 
@@ -217,6 +223,21 @@ actor HostCacheStore: HostCaching {
         await state.setModelCatalog(capped)
     }
 
+    /// Whether a slash command list is stored (a stored account's probe records one only then).
+    func hasSlashCommands() -> Bool {
+        !slashCommands.isEmpty
+    }
+
+    /// The host's slash commands (a probe's `initialize` answer, run in the daemon home): sanitized; an empty or equal
+    /// list changes nothing.
+    func recordSlashCommands(_ names: [String]) async {
+        let names = SlashCommandList.sanitized(names)
+        guard !names.isEmpty, names != slashCommands else { return }
+        slashCommands = names
+        persist()
+        await state.setSlashCommands(names)
+    }
+
     func recordContextWindow(_ window: Int, model: String) {
         guard Self.validWindow(window, model: model), contextWindows[model] != window else { return }
         guard contextWindows[model] != nil || contextWindows.count < Self.maxContextWindowModels else { return }
@@ -239,7 +260,10 @@ actor HostCacheStore: HostCaching {
                 corruptOnDisk = false
             }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try PercolatorJSON.encoder().encode(File(version: Self.fileVersion, usage: usage, modelCatalog: catalog, contextWindows: contextWindows)).write(to: url, options: .atomic)
+            let file = File(
+                version: Self.fileVersion, usage: usage, modelCatalog: catalog, contextWindows: contextWindows, slashCommands: slashCommands
+            )
+            try PercolatorJSON.encoder().encode(file).write(to: url, options: .atomic)
         } catch {
             Self.logger.error("Couldn't write \(self.url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }

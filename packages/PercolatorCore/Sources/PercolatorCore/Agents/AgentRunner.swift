@@ -28,6 +28,10 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case usageWindows(fiveHour: UsageWindow?, sevenDay: UsageWindow?)
     /// The models an `initialize` answer offered.
     case catalog([ClaudeModel])
+    /// The slash commands Claude listed for the agent's folder: the union, so far, of the running launch's `initialize`
+    /// answer's `commands` and its init lines' `slash_commands` (either can come first); never empty. Each launch starts
+    /// a new union, so the latest launch's replaces the stored list.
+    case commands([String])
     /// The account's plan a successful `initialize` answer reported (`ClaudeAdapter.plan(fromInitialize:)`); nil: none.
     case plan(String?)
     /// What Claude says it runs with. Partial: only the fields Claude reported are set.
@@ -35,10 +39,10 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     /// How many of the agent's tasks are running, sent when it changes (`TaskBook`).
     case runningTasks(Int)
 
-    /// Whether this reports status (usage, context, catalog, plan, settings) rather than the turn's lifecycle.
+    /// Whether this reports status (usage, context, catalog, commands, plan, settings) rather than the turn's lifecycle.
     var isStatus: Bool {
         switch self {
-        case .contextUsage, .contextWindow, .usageWindows, .catalog, .plan, .effective: true
+        case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .plan, .effective: true
         case .turnStarted, .waitingForUser, .resumed, .turnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks: false
         }
     }
@@ -183,6 +187,9 @@ actor AgentRunner {
     private var reportedRunning = 0
     /// The resolved settings last launched or reconciled, kept across exits (what `effective` was last made from).
     private var lastSettings: AgentSettings?
+    /// The slash commands the running process has reported so far (its `initialize` answer and init lines, merged in
+    /// arrival order); reset with each spawn, so a later launch's lists replace an earlier one's.
+    private var processCommands: [String] = []
 
     init(
         agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
@@ -441,9 +448,21 @@ actor AgentRunner {
         guard source === process, case .success(let payload) = outcome else { return }
         let models = ClaudeAdapter.catalog(fromInitialize: payload)
         if !models.isEmpty { enqueue(.catalog(models)) }
+        mergeCommands(ClaudeAdapter.commands(fromInitialize: payload), from: source)
         // Every successful answer: one without a plan clears the stored one.
         enqueue(.plan(ClaudeAdapter.plan(fromInitialize: payload)))
         if let mode = ClaudeAdapter.mode(fromInitialize: payload) { enqueue(.effective(AgentSettings(permissionMode: mode))) }
+    }
+
+    /// Adds a report's commands to the running process's list (existing order kept, new names appended) and reports
+    /// the list when it changed. The `initialize` answer and the init line can arrive in either order; the project gets
+    /// their union either way.
+    private func mergeCommands(_ reported: [String], from source: ManagedProcess) {
+        guard source === process else { return }
+        let union = SlashCommandList.sanitized(processCommands + reported)
+        guard union != processCommands else { return }
+        processCommands = union
+        enqueue(.commands(union))
     }
 
     private func received(settings outcome: Result<JSONValue, ControlFailure>, from source: ManagedProcess) {
@@ -514,6 +533,7 @@ actor AgentRunner {
         self.process = process
         processSettings = settings
         lastSettings = settings
+        processCommands = []
         adapter = ClaudeAdapter()
         expectingExit = false
         let channel = ControlChannel(timeout: controlTimeout)
@@ -573,6 +593,7 @@ actor AgentRunner {
                 if ClaudeLaunch.isValidSessionID(info.claudeSessionID) { enqueue(.sessionIdentified(info.claudeSessionID)) }
                 let reported = AgentSettings(model: info.model, permissionMode: info.permissionMode)
                 if !reported.isEmpty { enqueue(.effective(reported)) }
+                mergeCommands(info.slashCommands, from: source)
             case .limitReached(let limit):
                 enqueue(.limitReached(limit))
             case .turnCompleted(let result):

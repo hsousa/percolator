@@ -32,6 +32,8 @@ public final class DaemonStore {
     public private(set) var usage: [AccountID: AccountUsage] = [:]
     /// The models this host's Claude offers (empty until known, or for an older daemon).
     public private(set) var modelCatalog: [ClaudeModel] = []
+    /// The host's slash commands (the catalog probe's, without any project's own; empty until known) (#197).
+    public private(set) var slashCommands: [String] = []
     /// Browser sign-ins by account, from `startAccountLogin`'s answer and the `account.loginNeedsCode`/`account.loginResult`
     /// events. Cleared on every (re)connect: a sign-in doesn't survive the daemon, and its events may have been missed.
     public private(set) var accountLogins: [AccountID: AccountLoginState] = [:]
@@ -399,6 +401,7 @@ public final class DaemonStore {
         defaultAccountID = welcome.snapshot.defaultAccountID
         usage = welcome.snapshot.usage
         modelCatalog = welcome.snapshot.modelCatalog
+        slashCommands = welcome.snapshot.slashCommands
         accountLogins = [:]
         pendingPairing = nil
         devices = []
@@ -425,6 +428,7 @@ public final class DaemonStore {
         case .sessionUpserted(let session): setSession(session)
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let models): modelCatalog = models
+        case .slashCommandsUpdated(let names): slashCommands = names
         case .accountsUpdated(let accounts):
             self.accounts = accounts
             // A finished sign-in of an account the daemon removed (a new account whose sign-in failed) has nothing to show.

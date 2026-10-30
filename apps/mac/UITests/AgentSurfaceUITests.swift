@@ -209,7 +209,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         assertClipboardPastes("Hello from Claude.")
     }
 
-    /// The toolbar's trailing label says when a message was sent: "just now" for the prompt just typed, and the recorded
+    /// The toolbar's trailing label says when a message was sent: "This minute" for the prompt just typed, and the recorded
     /// `timestamp` (an old date) for the replayed reply; both carry the full date as the accessibility value.
     func testHoveringShowsWhenTheMessageWasSent() async throws {
         let (transcript, prompt, reply) = try await sendHelloAndWait()
@@ -219,7 +219,8 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertFalse(promptTime.exists && promptTime.isHittable, "the time shows before any hover")
         prompt.hover()
         XCTAssertTrue(promptTime.waitForExistence(timeout: 5))
-        XCTAssertEqual(promptTime.label, "just now")
+        // The system's relative style rounds: under 30 s "This minute", then "1 minute ago" on a slow run.
+        XCTAssertTrue(["This minute", "1 minute ago"].contains(promptTime.label), "prompt time reads \(promptTime.label)")
         XCTAssertFalse((promptTime.value as? String ?? "").isEmpty, "no full date on the prompt's time")
         let replyStrip = try toolbar(under: reply, in: transcript)
         reply.hover()

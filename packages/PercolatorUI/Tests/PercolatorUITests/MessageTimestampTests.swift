@@ -2,8 +2,11 @@ import Foundation
 import Testing
 @testable import PercolatorUI
 
+/// The strings are the system's (`Date.AnchoredRelativeFormatStyle`, `DateFormatter`), pinned as the SDK renders them.
 @Suite struct MessageTimestampTests {
     static let locale = Locale(identifier: "en_US")
+    static let british = Locale(identifier: "en_GB")
+    static let portuguese = Locale(identifier: "pt_PT")
     static let zone = TimeZone(identifier: "Europe/Lisbon")!
 
     static func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0, _ second: Int = 0, in zone: TimeZone = zone) -> Date {
@@ -24,28 +27,70 @@ import Testing
         MessageTimestamp.detail(date, locale: locale, timeZone: zone).replacing("\u{202F}", with: " ")
     }
 
-    @Test func underAMinuteIsJustNow() {
-        #expect(Self.label(Self.now) == "just now")
-        #expect(Self.label(Self.now.addingTimeInterval(-59)) == "just now")
+    /// The system's named form; it rounds, so under 30 s is still "this minute".
+    @Test func underHalfAMinuteIsThisMinute() {
+        #expect(Self.label(Self.now) == "This minute")
+        #expect(Self.label(Self.now.addingTimeInterval(-29)) == "This minute")
+        #expect(Self.label(Self.now, locale: Self.portuguese) == "Este minuto")
     }
 
-    @Test func aFutureDateCountsAsZeroSeconds() {
-        #expect(Self.label(Self.now.addingTimeInterval(120)) == "just now")
+    @Test func aFutureDateReadsAsNow() {
+        #expect(Self.label(Self.now.addingTimeInterval(120)) == "This minute")
+        #expect(Self.label(Self.now.addingTimeInterval(86400 * 3)) == "This minute")
     }
 
-    @Test func minutesAreFlooredUpToAnHour() {
-        #expect(Self.label(Self.now.addingTimeInterval(-60)) == "1 minute ago")
+    /// The system rounds to the nearest minute.
+    @Test func minutesAreRoundedUpToAnHour() {
+        #expect(Self.label(Self.now.addingTimeInterval(-30)) == "1 minute ago")
+        #expect(Self.label(Self.now.addingTimeInterval(-59)) == "1 minute ago")
+        #expect(Self.label(Self.now.addingTimeInterval(-90)) == "2 minutes ago")
         #expect(Self.label(Self.now.addingTimeInterval(-18 * 60)) == "18 minutes ago")
-        #expect(Self.label(Self.now.addingTimeInterval(-(59 * 60 + 59))) == "59 minutes ago")
+        #expect(Self.label(Self.now.addingTimeInterval(-(59 * 60 + 59))) == "1 hour ago")
     }
 
-    @Test func hoursAreFlooredUpToADay() {
+    @Test func minutesInOtherLocales() {
+        let date = Self.now.addingTimeInterval(-18 * 60)
+        #expect(Self.label(date, locale: Self.british) == "18 minutes ago")
+        #expect(Self.label(date, locale: Self.portuguese) == "Há 18 minutos")
+    }
+
+    @Test func hoursAreRoundedUpToADay() {
         #expect(Self.label(Self.now.addingTimeInterval(-3600)) == "1 hour ago")
-        #expect(Self.label(Self.now.addingTimeInterval(-(23 * 3600 + 59 * 60))) == "23 hours ago")
+        #expect(Self.label(Self.now.addingTimeInterval(-3 * 3600)) == "3 hours ago")
+        #expect(Self.label(Self.now.addingTimeInterval(-(23 * 3600 + 59 * 60))) == "24 hours ago")
     }
 
     @Test func yesterdayShowsTheTimeOnceADayHasPassed() {
-        #expect(Self.label(Self.date(2026, 10, 29, 14, 5)) == "Yesterday 2:05 PM")
+        #expect(Self.label(Self.date(2026, 10, 29, 14, 5)) == "Yesterday at 2:05 PM")
+    }
+
+    @Test func yesterdayInOtherLocales() {
+        let date = Self.date(2026, 10, 29, 14, 5)
+        #expect(Self.label(date, locale: Self.british) == "Yesterday at 14:05")
+        #expect(Self.label(date, locale: Self.portuguese) == "Ontem, 14:05")
+        #expect(Self.label(date, locale: Locale(identifier: "fr_FR")) == "Hier à 14:05")
+        #expect(Self.label(date, locale: Locale(identifier: "es_ES")) == "Ayer, 14:05")
+    }
+
+    /// Quarter- and half-hour zones keep the message's wall clock.
+    @Test func yesterdayInAFractionalHourZone() {
+        for identifier in ["Asia/Kathmandu", "America/St_Johns"] {
+            let zone = TimeZone(identifier: identifier)!
+            let date = Self.date(2026, 10, 29, 14, 5, in: zone)
+            let now = Self.date(2026, 10, 30, 15, in: zone)
+            #expect(Self.label(date, now: now, zone: zone) == "Yesterday at 2:05 PM", "\(identifier)")
+        }
+    }
+
+    /// Local mean times were not whole minutes (Monrovia -0:44:30, Helsinki +1:39:49); the minute shown is still the
+    /// message's own.
+    @Test func yesterdayInAZoneWithASecondsOffset() {
+        for (identifier, year) in [("Africa/Monrovia", 1960), ("Europe/Helsinki", 1920)] {
+            let zone = TimeZone(identifier: identifier)!
+            let date = Self.date(year, 3, 9, 14, 5, in: zone)
+            let now = Self.date(year, 3, 10, 15, in: zone)
+            #expect(Self.label(date, now: now, zone: zone) == "Yesterday at 2:05 PM", "\(identifier)")
+        }
     }
 
     @Test func underADayIsRelativeEvenAcrossMidnight() {
@@ -53,7 +98,7 @@ import Testing
     }
 
     @Test func exactlyADayBackIsYesterday() {
-        #expect(Self.label(Self.now.addingTimeInterval(-86400)) == "Yesterday 3:00 PM")
+        #expect(Self.label(Self.now.addingTimeInterval(-86400)) == "Yesterday at 3:00 PM")
     }
 
     /// Lisbon's clocks go back from 02:00 to 01:00 on 2026-10-25, so that calendar day lasts 25 hours.
@@ -62,31 +107,80 @@ import Testing
         #expect(Self.label(date, now: date.addingTimeInterval(86400)) == "24 hours ago")
     }
 
-    @Test func twoToSixDaysBackShowTheWeekday() {
-        #expect(Self.label(Self.date(2026, 10, 26, 14, 5)) == "Monday 2:05 PM")
-        #expect(Self.label(Self.date(2026, 10, 24, 9, 30)) == "Saturday 9:30 AM")
+    /// Both 01:30s of the fall-back day (summer time, then an hour later in winter time) read as their own wall clock.
+    @Test func yesterdayOnAFallBackDayKeepsItsWallClock() {
+        let summer = Self.date(2026, 10, 25, 1, 30)
+        let winter = summer.addingTimeInterval(3600)
+        let now = Self.date(2026, 10, 26, 10)
+        #expect(Self.label(summer, now: now) == "Yesterday at 1:30 AM")
+        #expect(Self.label(winter, now: now) == "Yesterday at 1:30 AM")
     }
 
-    @Test func theWeekdayBandIsNotSkewedByTheDSTChange() {
-        #expect(Self.label(Self.date(2026, 10, 24, 14, 5), now: Self.date(2026, 10, 27, 15)) == "Saturday 2:05 PM")
+    /// `DateFormatter`'s relative words follow the real clock; the label must follow the injected `now` only.
+    @Test func yesterdayDoesNotDependOnTheRealClock() {
+        let now = Self.date(2020, 3, 10, 15)
+        #expect(Self.label(Self.date(2020, 3, 9, 14, 5), now: now) == "Yesterday at 2:05 PM")
+        #expect(Self.label(Self.date(2020, 3, 8, 14, 5), now: now) == "Mar 8, 2020 at 2:05 PM")
+        // An hour ago by the real clock is today for it, but yesterday for a `now` a day later. The zone puts the
+        // message near noon, so the two are one calendar day apart there at any real time of day.
+        let date = Date().addingTimeInterval(-3600)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let zone = TimeZone(secondsFromGMT: (12 - utc.component(.hour, from: date)) * 3600)!
+        #expect(Self.label(date, now: date.addingTimeInterval(86400 + 3600), zone: zone).hasPrefix("Yesterday at "))
+    }
+
+    /// The real clock reads a day behind first, then the real time: the day turned over mid-format, so it formats again.
+    @Test func yesterdayRetriesWhenTheRealDayTurnsOver() {
+        final class Clock {
+            var reads = 0
+            func read() -> Date {
+                reads += 1
+                return reads == 1 ? Date().addingTimeInterval(-86400) : Date()
+            }
+        }
+        let clock = Clock()
+        let label = MessageTimestamp.label(
+            Self.date(2026, 10, 29, 14, 5), now: Self.now, locale: Self.locale, timeZone: Self.zone, clock: clock.read
+        ).replacing("\u{202F}", with: " ")
+        #expect(label == "Yesterday at 2:05 PM")
+        #expect(clock.reads > 2)
+    }
+
+    @Test func twoOrMoreDaysBackShowTheDateAndTime() {
+        #expect(Self.label(Self.date(2026, 10, 28, 14, 5)) == "Oct 28, 2026 at 2:05 PM")
+        #expect(Self.label(Self.date(2026, 10, 27, 14, 5)) == "Oct 27, 2026 at 2:05 PM")
+        #expect(Self.label(Self.date(2026, 10, 24, 9, 30)) == "Oct 24, 2026 at 9:30 AM")
+    }
+
+    @Test func threeDaysBackInOtherLocales() {
+        let date = Self.date(2026, 10, 27, 14, 5)
+        #expect(Self.label(date, locale: Self.british) == "27 Oct 2026 at 14:05")
+        #expect(Self.label(date, locale: Self.portuguese) == "27/10/2026, 14:05")
+    }
+
+    @Test func theDayCountIsNotSkewedByTheDSTChange() {
+        #expect(Self.label(Self.date(2026, 10, 24, 14, 5), now: Self.date(2026, 10, 27, 15)) == "Oct 24, 2026 at 2:05 PM")
     }
 
     @Test func sevenDaysBackShowsTheDate() {
-        #expect(Self.label(Self.date(2026, 10, 23, 14, 5)) == "Oct 23")
+        #expect(Self.label(Self.date(2026, 10, 23, 14, 5)) == "Oct 23, 2026 at 2:05 PM")
     }
 
-    @Test func olderInTheSameYearShowsMonthAndDay() {
-        #expect(Self.label(Self.date(2026, 1, 2, 8)) == "Jan 2")
+    @Test func olderInTheSameYearKeepsTheYear() {
+        #expect(Self.label(Self.date(2026, 1, 2, 8)) == "Jan 2, 2026 at 8:00 AM")
     }
 
-    @Test func aPreviousYearAddsTheYear() {
-        #expect(Self.label(Self.date(2025, 10, 12, 8)) == "Oct 12, 2025")
+    @Test func aPreviousYear() {
+        let date = Self.date(2025, 10, 12, 8)
+        #expect(Self.label(date) == "Oct 12, 2025 at 8:00 AM")
+        #expect(Self.label(date, locale: Self.british) == "12 Oct 2025 at 08:00")
+        #expect(Self.label(date, locale: Self.portuguese) == "12/10/2025, 08:00")
     }
 
     @Test func aTwentyFourHourLocaleUsesThatClock() {
-        let british = Locale(identifier: "en_GB")
-        #expect(Self.label(Self.date(2026, 10, 29, 14, 5), locale: british) == "Yesterday 14:05")
-        #expect(Self.label(Self.date(2026, 10, 26, 14, 5), locale: british) == "Monday 14:05")
+        #expect(Self.label(Self.date(2026, 10, 29, 14, 5), locale: Self.british) == "Yesterday at 14:05")
+        #expect(Self.label(Self.date(2026, 10, 26, 14, 5), locale: Self.british) == "26 Oct 2026 at 14:05")
     }
 
     @Test func theDayBoundaryFollowsTheTimeZone() {
@@ -94,8 +188,8 @@ import Testing
         let newYork = TimeZone(identifier: "America/New_York")!
         let date = Self.date(2026, 10, 29, 23, 30, in: utc)
         let now = Self.date(2026, 10, 31, 0, 30, in: utc)
-        #expect(Self.label(date, now: now, zone: utc) == "Thursday 11:30 PM")
-        #expect(Self.label(date, now: now, zone: newYork) == "Yesterday 7:30 PM")
+        #expect(Self.label(date, now: now, zone: utc) == "Oct 29, 2026 at 11:30 PM")
+        #expect(Self.label(date, now: now, zone: newYork) == "Yesterday at 7:30 PM")
     }
 
     @Test func detailIsTheFullDateAndTime() {
@@ -107,13 +201,13 @@ import Testing
         #expect(Self.detail(instant, zone: TimeZone(identifier: "Asia/Tokyo")!).contains("Friday"))
     }
 
-    /// Instant is Dec 31 2025 in New York but Jan 1 2026 in UTC; the year is only shown when it differs from now's year in that zone.
+    /// Instant is Dec 31 2025 in New York but Jan 1 2026 in UTC.
     @Test func theYearAndDayFollowTheTimeZone() {
         let utc = TimeZone(identifier: "UTC")!
         let newYork = TimeZone(identifier: "America/New_York")!
         let date = Self.date(2026, 1, 1, 2, in: utc)
         let now = Self.date(2026, 1, 15, 12, in: utc)
-        #expect(Self.label(date, now: now, zone: newYork) == "Dec 31, 2025")
-        #expect(Self.label(date, now: now, zone: utc) == "Jan 1")
+        #expect(Self.label(date, now: now, zone: newYork) == "Dec 31, 2025 at 9:00 PM")
+        #expect(Self.label(date, now: now, zone: utc) == "Jan 1, 2026 at 2:00 AM")
     }
 }

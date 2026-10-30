@@ -18,11 +18,14 @@ actor AccountStore {
         /// Ids of removed accounts, never handed out again: sessions and projects may still pin them. Optional on disk
         /// (files written before it existed decode as empty).
         var retiredIDs: [AccountID]
+        /// The host-wide default account (#142); absent is the Default account, never stored as `"default"`.
+        var defaultAccountID: AccountID?
 
-        init(version: Int, accounts: [Account], retiredIDs: [AccountID]) {
+        init(version: Int, accounts: [Account], retiredIDs: [AccountID], defaultAccountID: AccountID?) {
             self.version = version
             self.accounts = accounts
             self.retiredIDs = retiredIDs
+            self.defaultAccountID = defaultAccountID
         }
 
         init(from decoder: any Decoder) throws {
@@ -30,6 +33,7 @@ actor AccountStore {
             version = try container.decode(Int.self, forKey: .version)
             accounts = try container.decode([Account].self, forKey: .accounts)
             retiredIDs = try container.decodeIfPresent([AccountID].self, forKey: .retiredIDs) ?? []
+            defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
         }
     }
 
@@ -39,7 +43,12 @@ actor AccountStore {
     private let now: @Sendable () -> Date
     private var accounts: [Account] = []
     private var retiredIDs: Set<AccountID> = []
-    /// Bumped by every change to `accounts` (load, create, rename, update, remove); see `listing()`.
+    /// The account new sessions use when neither the request nor the project names one; nil is the Default account.
+    /// Loaded as stored even when it names no loaded account: that dangling value fails `session.create` with
+    /// `accountUnavailable` (never falls back) until it is changed.
+    private(set) var defaultAccountID: AccountID?
+    /// Bumped by every change to `accounts` or `defaultAccountID` (load, create, rename, update, remove, setDefault); see
+    /// `listing()`.
     private var revision: UInt64 = 0
 
     init(root: URL, sharedClaudeDirectory: URL, sharedClaudeJSON: URL, now: @Sendable @escaping () -> Date = Date.init) {
@@ -55,6 +64,7 @@ actor AccountStore {
     func load() throws {
         accounts = []
         retiredIDs = []
+        defaultAccountID = nil
         revision += 1
         guard let data = try? Data(contentsOf: file) else { return }
         do {
@@ -65,6 +75,7 @@ actor AccountStore {
             }
             accounts = decoded.accounts.filter { PercolatorPaths.isSafeFileName($0.id) && $0.id != Account.defaultID }
             retiredIDs = Set(decoded.retiredIDs)
+            defaultAccountID = decoded.defaultAccountID == Account.defaultID ? nil : decoded.defaultAccountID
         } catch {
             Self.logger.error("accounts.json is unreadable: \(String(describing: error), privacy: .public)")
         }
@@ -72,9 +83,31 @@ actor AccountStore {
 
     func list() -> [Account] { accounts }
 
-    /// The list with its revision, read in one actor turn: publish through this (`StateStore.setAccounts`) so a list
-    /// read before a later change can't overwrite the newer one when it arrives late.
-    func listing() -> (accounts: [Account], revision: UInt64) { (accounts, revision) }
+    /// The list and default with their revision, read in one actor turn: publish through this (`StateStore.setAccounts`)
+    /// so a list read before a later change can't overwrite the newer one when it arrives late.
+    func listing() -> (accounts: [Account], defaultAccountID: AccountID?, revision: UInt64) {
+        (accounts, defaultAccountID, revision)
+    }
+
+    /// Sets the host-wide default and returns what is stored: nil or `"default"` clear it (the Default account), any
+    /// other id must be registered (`accountUnavailable` otherwise, leaving the stored value). Setting the stored value
+    /// again writes nothing and keeps the revision.
+    @discardableResult
+    func setDefault(_ id: AccountID?) throws -> AccountID? {
+        let value = id == Account.defaultID ? nil : id
+        if let value, !accounts.contains(where: { $0.id == value }) {
+            throw ProtocolError(code: .accountUnavailable, message: "Account \(value) doesn't exist.")
+        }
+        let before = defaultAccountID
+        guard value != before else { return value }  // Unchanged: no write, no new revision.
+        defaultAccountID = value
+        do { try save() } catch {
+            defaultAccountID = before
+            throw error
+        }
+        revision += 1
+        return value
+    }
 
     func account(_ id: AccountID) -> Account? { accounts.first { $0.id == id } }
 
@@ -111,7 +144,7 @@ actor AccountStore {
         return try update(id) { $0.label = label }
     }
 
-    /// Retires the id for good (see `File.retiredIDs`).
+    /// Retires the id for good (see `File.retiredIDs`). The host-wide default goes back to Default if it was this account.
     func remove(_ id: AccountID) throws {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { throw Self.notFound(id) }
         // Directory first: if it can't be deleted the account stays registered (and repairable), never orphaned.
@@ -119,9 +152,12 @@ actor AccountStore {
         if Self.exists(directory) { try FileManager.default.removeItem(at: directory) }
         let removed = accounts.remove(at: index)
         let newlyRetired = retiredIDs.insert(id).inserted
+        let previousDefault = defaultAccountID
+        if defaultAccountID == id { defaultAccountID = nil }
         do { try save() } catch {
             accounts.insert(removed, at: index)
             if newlyRetired { retiredIDs.remove(id) }
+            defaultAccountID = previousDefault
             throw error
         }
         revision += 1
@@ -212,7 +248,9 @@ actor AccountStore {
 
     private func save() throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let data = try PercolatorJSON.encoder().encode(File(version: Self.schemaVersion, accounts: accounts, retiredIDs: retiredIDs.sorted()))
+        let data = try PercolatorJSON.encoder().encode(File(
+            version: Self.schemaVersion, accounts: accounts, retiredIDs: retiredIDs.sorted(), defaultAccountID: defaultAccountID
+        ))
         try data.write(to: file, options: .atomic)
     }
 }

@@ -46,6 +46,35 @@ import Testing
         #expect(await f.store.accounts.first { $0.id == work.id }?.needsReauth == true)
     }
 
+    /// The needs-reauth republish carries the default along unchanged (#142): no `accounts.default`, same snapshot value.
+    @Test(.timeLimit(.minutes(1)))
+    func flaggingAnAccountLeavesTheGlobalDefaultAlone() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        try writeConfig(f)
+        let work = try await f.accounts.create(label: "Work")
+        _ = try await f.accounts.setDefault(work.id)
+        let listing = await f.accounts.listing()
+        await f.store.setAccounts(listing.accounts, defaultAccountID: listing.defaultAccountID, revision: listing.revision)
+        let session = try await pinnedSession(f, to: work.id)
+        try f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.text(Self.expired), FakeLine.errorResult(Self.expired)])
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await run(f, session, until: .idle)
+
+        #expect(await f.accounts.account(work.id)?.needsReauth == true)
+        // Everything published up to now: the flagged list, never a default change.
+        let last = f.hub.lastSeq
+        var published: [Event] = []
+        while let event = await events.next() {
+            published.append(event.event)
+            if event.seq >= last { break }
+        }
+        #expect(published.contains { if case let .accountsUpdated(list) = $0 { list.first?.needsReauth == true } else { false } })
+        #expect(!published.contains { if case .accountsDefault = $0 { true } else { false } })
+        #expect(await f.store.snapshot.defaultAccountID == work.id)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anAuthFailureOnStderrFlagsThePinnedAccount() async throws {
         let f = try await ManagerFixture.make()

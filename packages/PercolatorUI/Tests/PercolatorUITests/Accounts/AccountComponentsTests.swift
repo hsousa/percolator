@@ -51,6 +51,82 @@ import Testing
         }
     }
 
+    @Test func projectEntriesStartWithInheritThenDefaultThenAccounts() {
+        let accounts = [Self.account("work", label: "Work"), Self.account("home", label: "Home")]
+        let entries = AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: "work")
+        #expect(entries.map(\.accountID) == [nil, "default", "work", "home"])
+        #expect(entries.map(\.isInherit) == [true, false, false, false])
+        #expect(entries[0].title == "Use Global Default (Work)")
+        #expect(entries[1].title == "Default")
+        #expect(Set(entries.map(\.id)).count == entries.count)
+        #expect(entries.map(\.id) == ["inherit", "default", "work", "home"])
+    }
+
+    @Test func theInheritTitleNamesTheGlobalDefault() {
+        let accounts = [Self.account("work", label: "Work")]
+        #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: nil)[0].title == "Use Global Default (Default)")
+        #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: "gone")[0].title == "Use Global Default (Unavailable account)")
+        #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: "default")[0].title == "Use Global Default (Default)")
+    }
+
+    @Test func projectEntriesAddAnUnavailableEntryOnlyForADanglingSelection() {
+        let accounts = [Self.account("work", label: "Work")]
+        for selection: AccountID? in [nil, Account.defaultID, "work"] {
+            #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: selection, global: nil).count == 3)
+        }
+        let entries = AccountPickerModel.projectEntries(accounts: accounts, selection: "gone", global: nil)
+        #expect(entries.map(\.accountID) == [nil, "default", "work", "gone"])
+        #expect(entries[3].isUnavailable)
+        #expect(entries[3].title == "Unavailable account")
+    }
+
+    @Test func projectEntriesDoNotDuplicateAListedDefaultAccount() {
+        let accounts = [Self.account("default", label: "Default"), Self.account("work", label: "Work")]
+        let entries = AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: nil)
+        #expect(entries.map(\.id) == ["inherit", "default", "work"])
+    }
+
+    @Test func sessionEntriesKeepTheirIDsAndOrder() {
+        let accounts = [Self.account("work", label: "Work")]
+        let entries = AccountPickerModel.entries(accounts: accounts, selection: "gone")
+        #expect(entries.map(\.id) == ["default", "work", "gone"])
+        #expect(entries.map(\.isInherit) == [false, false, false])
+    }
+
+    @Test func newSessionStartsOnTheProjectDefaultElseTheGlobalDefault() {
+        let accounts = [Self.account("work", label: "Work"), Self.account("home", label: "Home")]
+        func pick(_ project: AccountID?, _ global: AccountID?) -> AccountID? {
+            AccountPickerModel.newSessionSelection(projectDefault: project, globalDefault: global, accounts: accounts)
+        }
+        #expect(pick(nil, nil) == nil)
+        #expect(pick(nil, "work") == "work")
+        #expect(pick("home", "work") == "home")
+        // An explicit Default on the project wins over the global account.
+        #expect(pick(Account.defaultID, "work") == nil)
+        #expect(pick(nil, Account.defaultID) == nil)
+    }
+
+    @Test func newSessionStartsOnDefaultWhenTheDefaultAccountIsGone() {
+        let accounts = [Self.account("work", label: "Work")]
+        #expect(AccountPickerModel.newSessionSelection(projectDefault: nil, globalDefault: "gone", accounts: accounts) == nil)
+        #expect(AccountPickerModel.newSessionSelection(projectDefault: "gone", globalDefault: "work", accounts: accounts) == nil)
+    }
+
+    @Test func theChoiceIsOfferedWithAccountsOrAnyDefault() {
+        let work = [Self.account("work", label: "Work")]
+        #expect(!AccountPickerModel.offersChoice(accounts: [], projectDefault: nil, globalDefault: nil))
+        #expect(AccountPickerModel.offersChoice(accounts: work, projectDefault: nil, globalDefault: nil))
+        #expect(AccountPickerModel.offersChoice(accounts: [], projectDefault: Account.defaultID, globalDefault: nil))
+        #expect(AccountPickerModel.offersChoice(accounts: [], projectDefault: nil, globalDefault: "gone"))
+    }
+
+    @MainActor @Test func anEntryRowAddsTheEmailOnlyWhenAsked() {
+        let entry = AccountPickerModel.entries(accounts: [Self.account("w", label: "Work", email: "w@x.com")])[1]
+        #expect(AccountPickerEntryRow(entry: entry).text == "Work (w@x.com)")
+        #expect(AccountPickerEntryRow(entry: entry, showsSubtitle: false).text == "Work")
+        #expect(AccountPickerEntryRow(entry: AccountPickerModel.entries(accounts: [])[0]).text == "Default")
+    }
+
     @Test func theDefaultAccountsTagIsNil() {
         #expect(AccountPickerModel.tag(for: Account.defaultID) == nil)
         #expect(AccountPickerModel.tag(for: nil) == nil)

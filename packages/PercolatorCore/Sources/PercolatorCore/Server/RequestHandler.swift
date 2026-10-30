@@ -163,7 +163,8 @@ public struct RequestHandler: RequestHandling {
                 if let remote, let response = await remote.handle(request) { return response }
                 if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)) }
                 return .failure(ProtocolError(code: .invalidRequest, message: "remote access is not available"))
-            case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel:
+            case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,
+                .accountSetDefault:
                 guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }
                 return try await handle(request, accounts: accounts, connection: connection)
             }
@@ -195,6 +196,8 @@ public struct RequestHandler: RequestHandling {
         case .accountLoginCancel(let target):
             await accounts.cancelLogin(target.accountID)
             return .accepted
+        case .accountSetDefault(let params):
+            return .defaultAccount(try await accounts.setDefault(params))
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't an account request"))
         }

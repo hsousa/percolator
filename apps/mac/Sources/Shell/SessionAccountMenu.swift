@@ -17,12 +17,7 @@ struct SessionAccountMenu: View {
         Menu("Account") {
             Picker("Account", selection: selection) {
                 ForEach(AccountPickerModel.entries(accounts: store.accounts, selection: session.accountID)) { entry in
-                    let title = entry.subtitle.map { "\(entry.title) (\($0))" } ?? entry.title
-                    if entry.isUnavailable || entry.needsReauth {
-                        Label(title, systemImage: "exclamationmark.triangle.fill").tag(entry.accountID)
-                    } else {
-                        Text(verbatim: title).tag(entry.accountID)
-                    }
+                    AccountPickerEntryRow(entry: entry).tag(entry.accountID)
                 }
             }
             .pickerStyle(.inline)

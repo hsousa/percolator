@@ -33,10 +33,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
     public var modelCatalog: [ClaudeModel]
     /// The host's project grouping; nil from a daemon that predates it. Added in 26.
     public var projectGrouping: ProjectGrouping?
+    /// The host-wide default account; nil is the Default account (and what a daemon that predates it sends). Added in 33.
+    public var defaultAccountID: AccountID?
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
-        modelCatalog: [ClaudeModel] = [], projectGrouping: ProjectGrouping? = nil
+        modelCatalog: [ClaudeModel] = [], projectGrouping: ProjectGrouping? = nil, defaultAccountID: AccountID? = nil
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -44,9 +46,10 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.usage = usage
         self.modelCatalog = modelCatalog
         self.projectGrouping = projectGrouping
+        self.defaultAccountID = defaultAccountID
     }
 
-    private enum CodingKeys: String, CodingKey { case projects, sessions, accounts, usage, modelCatalog, projectGrouping }
+    private enum CodingKeys: String, CodingKey { case projects, sessions, accounts, usage, modelCatalog, projectGrouping, defaultAccountID }
 
     /// Tolerant: a daemon that predates accounts sends none.
     public init(from decoder: any Decoder) throws {
@@ -57,6 +60,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         usage = try container.decodeIfPresent([AccountID: AccountUsage].self, forKey: .usage) ?? [:]
         modelCatalog = try container.decodeIfPresent([ClaudeModel].self, forKey: .modelCatalog) ?? []
         projectGrouping = try container.decodeIfPresent(ProjectGrouping.self, forKey: .projectGrouping)
+        defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
     }
 }
 
@@ -511,6 +515,25 @@ public struct SetProjectAccountParams: Codable, Hashable, Sendable {
 
     public init(projectID: ProjectID, accountID: AccountID?) {
         self.projectID = projectID
+        self.accountID = accountID
+    }
+}
+
+/// `account.setDefault`: the host-wide default account; nil is the Default account. Answers `DefaultAccount`. Added in 33.
+public struct SetDefaultAccountParams: Codable, Hashable, Sendable {
+    public var accountID: AccountID?
+
+    public init(accountID: AccountID?) {
+        self.accountID = accountID
+    }
+}
+
+/// The host-wide default account (the `defaultAccount` result and the `accounts.default` event). Added in 33.
+public struct DefaultAccount: Codable, Hashable, Sendable {
+    /// nil is the Default account.
+    public var accountID: AccountID?
+
+    public init(accountID: AccountID?) {
         self.accountID = accountID
     }
 }

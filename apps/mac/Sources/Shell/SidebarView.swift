@@ -21,7 +21,7 @@ private struct SidebarSessionRow: View {
     private func accountBadge(for session: Session?) -> SessionRow.AccountBadge? {
         guard let session else { return nil }
         let projectDefault = store.projects.first { $0.id == session.projectID }?.defaultAccountID
-        guard AccountDisplay.showsBadge(for: session.accountID, projectDefault: projectDefault, in: store.accounts)
+        guard AccountDisplay.showsBadge(for: session.accountID, projectDefault: projectDefault, globalDefault: store.defaultAccountID, in: store.accounts)
         else { return nil }
         return SessionRow.AccountBadge(
             label: AccountDisplay.label(for: session.accountID, in: store.accounts),
@@ -144,7 +144,9 @@ struct SidebarView: View {
             addProject(result)
         }
         .sheet(item: newSessionProjectBinding(in: store)) { project in
-            NewSessionSheet(project: project, host: host, accounts: store.accounts) { created in
+            NewSessionSheet(
+                project: project, host: host, accounts: store.accounts, globalDefault: store.defaultAccountID
+            ) { created in
                 scene.selectedSessionID = created.id
             }
         }
@@ -254,7 +256,8 @@ struct SidebarView: View {
             if showsArchiveToggle(section) {
                 Button(archiveToggleTitle(section)) { toggleArchived(section.id) }
             }
-            if let project, !store.accounts.isEmpty || project.defaultAccountID != nil {
+            if let project, AccountPickerModel.offersChoice(
+                accounts: store.accounts, projectDefault: project.defaultAccountID, globalDefault: store.defaultAccountID) {
                 defaultAccountPicker(project, store: store)
             }
             if host.trust.needsReview(section.id), let status = host.trust.status(for: section.id) {
@@ -292,10 +295,11 @@ struct SidebarView: View {
             .accessibilityIdentifier("show-archived-\(section.name)")
     }
 
-    /// The account new sessions in the project start with (nil is Default).
+    /// The account new sessions in the project start with: nil inherits the global default, `default` is an explicit
+    /// Default. The selection is the raw value (no tag normalization), so the two stay distinct.
     private func defaultAccountPicker(_ project: Project, store: DaemonStore) -> some View {
         let selection = Binding<AccountID?>(
-            get: { AccountPickerModel.tag(for: project.defaultAccountID) },
+            get: { project.defaultAccountID },
             set: { id in
                 Task {
                     do { try await store.setProjectDefaultAccount(project.id, accountID: id) } catch {
@@ -306,13 +310,10 @@ struct SidebarView: View {
         )
         return Picker("Default Account", selection: selection) {
             // A default whose account is gone still has a tag (an "Unavailable account" entry) until another is picked.
-            let entries = AccountPickerModel.entries(accounts: store.accounts, selection: project.defaultAccountID)
+            let entries = AccountPickerModel.projectEntries(
+                accounts: store.accounts, selection: project.defaultAccountID, global: store.defaultAccountID)
             ForEach(entries) { entry in
-                if entry.isUnavailable {
-                    Label(entry.title, systemImage: "exclamationmark.triangle.fill").tag(entry.accountID)
-                } else {
-                    Text(verbatim: entry.title).tag(entry.accountID)
-                }
+                AccountPickerEntryRow(entry: entry, showsSubtitle: false).tag(entry.accountID)
             }
         }
         .accessibilityIdentifier("project-default-account")

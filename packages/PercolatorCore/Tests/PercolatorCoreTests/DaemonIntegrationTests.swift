@@ -107,6 +107,30 @@ import PercolatorClient
         #expect(welcome.snapshot.projects.map(\.name) == ["notes"])
     }
 
+    /// `start` mirrors the stored global default account into the Welcome snapshot (#142).
+    @Test(.timeLimit(.minutes(1)))
+    func startRestoresTheGlobalDefaultAccount() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createRoot()
+        let accounts = AccountStore(
+            root: paths.accountsRoot, sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            sharedClaudeJSON: temp.url.appending(path: "claude.json")
+        )
+        try await accounts.load()
+        let work = try await accounts.create(label: "Work")
+        _ = try await accounts.setDefault(work.id)
+
+        let daemon = try await Daemon(paths: paths, version: "test")
+        try await daemon.start()
+        defer { await daemon.stop() }
+        let (client, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        #expect(welcome.snapshot.defaultAccountID == work.id)
+        #expect(welcome.snapshot.accounts.map(\.id) == [work.id])
+    }
+
     /// `start` restores usage limits (#138): one that reset while the daemon was down is gone at the next start.
     @Test(.timeLimit(.minutes(1)))
     func startClearsALimitThatResetWhileTheDaemonWasDown() async throws {

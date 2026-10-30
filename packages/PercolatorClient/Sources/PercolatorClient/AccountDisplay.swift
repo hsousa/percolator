@@ -22,10 +22,20 @@ public enum AccountDisplay {
         return id == nil || id == Account.defaultID ? .ok : .unavailable
     }
 
+    /// The account new sessions in a project start on: the project's default, else the global default; the Default account
+    /// (explicit `default`, or nothing) is nil.
+    public static func effectiveDefault(project: AccountID?, global: AccountID?) -> AccountID? {
+        let id = project ?? global
+        return id == Account.defaultID ? nil : id
+    }
+
     /// Whether a session row names its account: only when it deviates from what the person chose as the default (the
-    /// project's default account, else Default), or when the account needs attention (signed out, or gone).
-    public static func showsBadge(for id: AccountID?, projectDefault: AccountID?, in accounts: [Account]) -> Bool {
-        normalized(id) != normalized(projectDefault) || status(for: id, in: accounts) != .ok
+    /// project's default, else the global default, else Default), or when the account needs attention (signed out, or gone).
+    public static func showsBadge(
+        for id: AccountID?, projectDefault: AccountID?, globalDefault: AccountID?, in accounts: [Account]
+    ) -> Bool {
+        normalized(id) != normalized(effectiveDefault(project: projectDefault, global: globalDefault))
+            || status(for: id, in: accounts) != .ok
     }
 
     private static func normalized(_ id: AccountID?) -> AccountID { id ?? Account.defaultID }

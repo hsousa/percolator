@@ -195,7 +195,10 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         _ = try await reloaded.load()
         #expect(await reloaded.project(project.id)?.defaultAccountID == work.id)
 
-        let cleared = try await f.manager.setProjectDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: Account.defaultID))
+        // "default" is an explicit Default (#142), stored as such; nil inherits the global default.
+        let explicit = try await f.manager.setProjectDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: Account.defaultID))
+        #expect(explicit.defaultAccountID == Account.defaultID)
+        let cleared = try await f.manager.setProjectDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil))
         #expect(cleared.defaultAccountID == nil)
     }
 }

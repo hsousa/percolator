@@ -103,4 +103,15 @@ class PercolatorUITestCase: XCTestCase {
         button.click()
         XCTAssertTrue(element(pane).waitForExistence(timeout: 10))
     }
+
+    /// Closes the Settings window showing `pane` by its close button (⌘W doesn't reach it reliably) and waits for the
+    /// pane to go.
+    func closeSettings(pane: String) {
+        let window = app.windows.containing(.any, identifier: pane).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5), "no window shows \(pane)")
+        let close = window.buttons[XCUIIdentifierCloseWindow]
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the Settings window has no close button")
+        close.click()
+        waitUntilGone(pane)
+    }
 }

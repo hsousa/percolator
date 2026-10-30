@@ -50,6 +50,8 @@ public enum Request: Sendable, Equatable {
     case accountLoginCancel(AccountTarget)
     case sessionSetAccount(SetAccountParams)
     case projectSetDefaultAccount(SetProjectAccountParams)
+    /// `account.setDefault`: set the host-wide default account (nil is the Default account); answered with `.defaultAccount`. Added in 33.
+    case accountSetDefault(SetDefaultAccountParams)
     case agentSetSettings(SetAgentSettingsParams)
     case projectSetAgentDefaults(SetProjectAgentDefaultsParams)
     case pairingApprove(id: String)
@@ -110,6 +112,7 @@ public enum Request: Sendable, Equatable {
         case .accountLoginCancel: "account.loginCancel"
         case .sessionSetAccount: "session.setAccount"
         case .projectSetDefaultAccount: "project.setDefaultAccount"
+        case .accountSetDefault: "account.setDefault"
         case .agentSetSettings: "agent.setSettings"
         case .projectSetAgentDefaults: "project.setAgentDefaults"
         case .pairingApprove: "pairing.approve"
@@ -172,6 +175,7 @@ public enum Request: Sendable, Equatable {
         case .accountLoginCancel(let params): try container.encode(params, forKey: key)
         case .sessionSetAccount(let params): try container.encode(params, forKey: key)
         case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
+        case .accountSetDefault(let params): try container.encode(params, forKey: key)
         case .agentSetSettings(let params): try container.encode(params, forKey: key)
         case .projectSetAgentDefaults(let params): try container.encode(params, forKey: key)
         case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id), .invitationCancel(let id): try container.encode(id, forKey: key)
@@ -227,6 +231,7 @@ public enum Request: Sendable, Equatable {
         case "account.loginCancel": .accountLoginCancel(try container.decode(AccountTarget.self, forKey: key))
         case "session.setAccount": .sessionSetAccount(try container.decode(SetAccountParams.self, forKey: key))
         case "project.setDefaultAccount": .projectSetDefaultAccount(try container.decode(SetProjectAccountParams.self, forKey: key))
+        case "account.setDefault": .accountSetDefault(try container.decode(SetDefaultAccountParams.self, forKey: key))
         case "agent.setSettings": .agentSetSettings(try container.decode(SetAgentSettingsParams.self, forKey: key))
         case "project.setAgentDefaults": .projectSetAgentDefaults(try container.decode(SetProjectAgentDefaultsParams.self, forKey: key))
         case "pairing.approve": .pairingApprove(id: try container.decode(String.self, forKey: key))
@@ -250,6 +255,8 @@ public enum Response: Sendable, Equatable {
     case project(Project)
     /// `projects.setGrouping`'s answer: the grouping now in force. Added in 26.
     case projectGrouping(ProjectGrouping)
+    /// `account.setDefault`'s answer: the default account now in force. Added in 33.
+    case defaultAccount(DefaultAccount)
     case projectTrust(ProjectTrustStatus)
     case session(Session)
     /// `agent.setSettings`'s answer: the agent with its new settings (and what it runs with once they were applied). Added in 24.
@@ -289,6 +296,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .projectGrouping(let value):
             try container.encode("projectGrouping", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .defaultAccount(let value):
+            try container.encode("defaultAccount", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .projectTrust(let value):
             try container.encode("projectTrust", forKey: kindKey)
@@ -362,6 +372,7 @@ public enum Response: Sendable, Equatable {
         case "welcome": .welcome(try container.decode(Welcome.self, forKey: key))
         case "project": .project(try container.decode(Project.self, forKey: key))
         case "projectGrouping": .projectGrouping(try container.decode(ProjectGrouping.self, forKey: key))
+        case "defaultAccount": .defaultAccount(try container.decode(DefaultAccount.self, forKey: key))
         case "projectTrust": .projectTrust(try container.decode(ProjectTrustStatus.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
         case "agent": .agent(try container.decode(Agent.self, forKey: key))
@@ -392,6 +403,8 @@ public enum Event: Sendable, Equatable {
     case projectUpserted(Project)
     /// The project order and the grouping behind it, sent whenever either changes. Added in 26.
     case projectsOrder(ProjectOrder)
+    /// The host-wide default account (nil is the Default account), sent whenever it changes. Added in 33.
+    case accountsDefault(DefaultAccount)
     case sessionUpserted(Session)
     /// The full account list, sent whenever any account changes.
     case accountsUpdated([Account])
@@ -419,6 +432,7 @@ public enum Event: Sendable, Equatable {
         switch self {
         case .projectUpserted: "project.upserted"
         case .projectsOrder: "projects.order"
+        case .accountsDefault: "accounts.default"
         case .sessionUpserted: "session.upserted"
         case .accountsUpdated: "accounts"
         case .usageUpdated: "usage"
@@ -437,6 +451,7 @@ public enum Event: Sendable, Equatable {
         switch self {
         case .projectUpserted(let project): try container.encode(project, forKey: key)
         case .projectsOrder(let order): try container.encode(order, forKey: key)
+        case .accountsDefault(let value): try container.encode(value, forKey: key)
         case .sessionUpserted(let session): try container.encode(session, forKey: key)
         case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
         case .usageUpdated(let usage): try container.encode(usage, forKey: key)
@@ -455,6 +470,7 @@ public enum Event: Sendable, Equatable {
         switch name {
         case "project.upserted": .projectUpserted(try container.decode(Project.self, forKey: key))
         case "projects.order": .projectsOrder(try container.decode(ProjectOrder.self, forKey: key))
+        case "accounts.default": .accountsDefault(try container.decode(DefaultAccount.self, forKey: key))
         case "session.upserted": .sessionUpserted(try container.decode(Session.self, forKey: key))
         case "accounts": .accountsUpdated(try container.decode([Account].self, forKey: key))
         case "usage": .usageUpdated(try container.decode([AccountID: AccountUsage].self, forKey: key))

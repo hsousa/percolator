@@ -14,19 +14,28 @@ struct NewSessionSheet: View {
     @State private var name = ""
     @State private var choice = WorkspaceChoice.projectDefault
     @State private var branch = ""
-    /// nil is Default. Starts at the project's default account.
+    /// nil is Default. Starts at the project's default account, else the global default.
     @State private var accountID: AccountID?
     @State private var isCreating = false
     @State private var errorMessage: String?
     @State private var hints: NewSessionHints
+    private let globalDefault: AccountID?
 
-    /// `accounts` is the daemon's list when the sheet opens: a default whose account is gone starts on Default instead.
-    init(project: Project, host: HostScope, accounts: [Account], onCreated: @escaping (Session) -> Void) {
+    /// `accounts` and `globalDefault` are the daemon's when the sheet opens: a default whose account is gone starts on
+    /// Default instead.
+    init(
+        project: Project, host: HostScope, accounts: [Account], globalDefault: AccountID?,
+        onCreated: @escaping (Session) -> Void
+    ) {
         self.project = project
         self.host = host
+        self.globalDefault = globalDefault
         self.onCreated = onCreated
         self._hints = State(initialValue: NewSessionHints(isGitRepository: project.isGitRepository))
-        self.accountID = project.defaultAccountID.flatMap { id in accounts.contains { $0.id == id } ? id : nil }
+        // Through `State(initialValue:)`: an optional `@State` has an implicit nil initial value, and assigning the
+        // property itself in init doesn't replace it (SDK 27's `@State` macro), so the sheet would always open on Default.
+        self._accountID = State(initialValue: AccountPickerModel.newSessionSelection(
+            projectDefault: project.defaultAccountID, globalDefault: globalDefault, accounts: accounts))
     }
 
     var body: some View {
@@ -56,7 +65,8 @@ struct NewSessionSheet: View {
                         .accessibilityIdentifier("new-session-branch-error")
                 }
             }
-            if !host.store.accounts.isEmpty || project.defaultAccountID != nil {
+            if AccountPickerModel.offersChoice(
+                accounts: host.store.accounts, projectDefault: project.defaultAccountID, globalDefault: globalDefault) {
                 AccountPicker(accounts: host.store.accounts, selection: $accountID)
                     .accessibilityIdentifier("account-picker")
             }

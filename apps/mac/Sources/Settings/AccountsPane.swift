@@ -25,6 +25,15 @@ struct AccountsPane: View {
         VStack(alignment: .leading, spacing: 0) {
             Form {
                 Section {
+                    defaultAccountPicker
+                } header: {
+                    Text("Default for New Sessions")
+                } footer: {
+                    Text("Projects can choose their own default from their sidebar menu.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Section {
                     AccountRow(account: nil, onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
                         .accessibilityIdentifier("account-row-default")
                     ForEach(app.store.accounts) { account in
@@ -80,6 +89,30 @@ struct AccountsPane: View {
             Button("OK") {}
         } message: { message in
             Text(message)
+        }
+    }
+
+    /// The host-wide default (nil is Default): what new sessions start on in a project without its own default. The
+    /// selection follows the daemon's `accounts.default` event, not the answer.
+    private var defaultAccountPicker: some View {
+        let selection = Binding<AccountID?>(
+            get: { AccountPickerModel.tag(for: app.store.defaultAccountID) },
+            set: { id in setDefault(id) }
+        )
+        return Picker("Account", selection: selection) {
+            // A default whose account is gone still has a tag (an "Unavailable account" entry) until another is picked.
+            ForEach(AccountPickerModel.entries(accounts: app.store.accounts, selection: app.store.defaultAccountID)) { entry in
+                AccountPickerEntryRow(entry: entry, showsSubtitle: false).tag(entry.accountID)
+            }
+        }
+        .accessibilityIdentifier("accounts-default-picker")
+    }
+
+    private func setDefault(_ id: AccountID?) {
+        Task {
+            do { try await app.store.setDefaultAccount(id) } catch {
+                errorMessage = UserMessage.text(for: error)
+            }
         }
     }
 

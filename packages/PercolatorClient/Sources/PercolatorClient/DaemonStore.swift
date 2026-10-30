@@ -26,6 +26,8 @@ public final class DaemonStore {
     public private(set) var projects: [Project] = []
     public private(set) var projectGrouping: ProjectGrouping = .default
     public private(set) var accounts: [Account] = []
+    /// The account new sessions start on when their project names none (nil: Default). Changes only from Welcome or the `accounts.default` event.
+    public private(set) var defaultAccountID: AccountID?
     /// Claude usage windows per account (empty until the daemon reports them, or for an older daemon).
     public private(set) var usage: [AccountID: AccountUsage] = [:]
     /// The models this host's Claude offers (empty until known, or for an older daemon).
@@ -394,6 +396,7 @@ public final class DaemonStore {
         projects = welcome.snapshot.projects
         projectGrouping = welcome.snapshot.projectGrouping ?? .default
         accounts = welcome.snapshot.accounts
+        defaultAccountID = welcome.snapshot.defaultAccountID
         usage = welcome.snapshot.usage
         modelCatalog = welcome.snapshot.modelCatalog
         accountLogins = [:]
@@ -418,6 +421,7 @@ public final class DaemonStore {
         switch sequenced.event {
         case .projectUpserted(let project): upsert(project)
         case .projectsOrder(let order): reorder(order)
+        case .accountsDefault(let value): defaultAccountID = value.accountID
         case .sessionUpserted(let session): setSession(session)
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let models): modelCatalog = models
@@ -748,6 +752,11 @@ public final class DaemonStore {
     public func setProjectDefaultAccount(_ projectID: ProjectID, accountID: AccountID?) async throws {
         guard case .project(let project) = try await send(.projectSetDefaultAccount(SetProjectAccountParams(projectID: projectID, accountID: accountID))) else { throw ClientError.unexpectedResponse }
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
+    }
+
+    /// Sets the global default account (nil: Default). The mirror follows the daemon's `accounts.default` event.
+    public func setDefaultAccount(_ id: AccountID?) async throws {
+        guard case .defaultAccount = try await send(.accountSetDefault(SetDefaultAccountParams(accountID: id))) else { throw ClientError.unexpectedResponse }
     }
 
     // MARK: Agent settings (model, effort, permission mode)

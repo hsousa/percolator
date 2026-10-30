@@ -46,7 +46,9 @@ public actor StateStore {
     private var sessionsByID: [SessionID: Session] = [:]
     /// Mirrors `AccountStore`'s registry for snapshots; persisted there, not here.
     public private(set) var accounts: [Account] = []
-    /// The `AccountStore` revision `accounts` came from (`setAccounts`).
+    /// Mirrors `AccountStore.defaultAccountID` (the host-wide default; nil is the Default account) for snapshots.
+    public private(set) var defaultAccountID: AccountID?
+    /// The `AccountStore` revision `accounts` and `defaultAccountID` came from (`setAccounts`).
     private var accountsRevision: UInt64 = 0
     /// Mirrors `HostCacheStore` for snapshots; persisted there, not here.
     public private(set) var usage: [AccountID: AccountUsage] = [:]
@@ -216,7 +218,7 @@ public actor StateStore {
     public var snapshot: Snapshot {
         Snapshot(
             projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts,
-            usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping
+            usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping, defaultAccountID: defaultAccountID
         )
     }
 
@@ -298,15 +300,22 @@ public actor StateStore {
         try applyLayout([op], to: id)
     }
 
-    /// Replaces the account list mirrored for clients (`AccountStore` owns it) and publishes it unless nothing changed.
-    /// `revision` is `AccountStore.listing()`'s: a list older than the last one applied is dropped, since publishers read
-    /// the list on the store's actor and apply it here, and two of them can arrive out of order.
-    public func setAccounts(_ accounts: [Account], revision: UInt64) async {
+    /// Replaces the account list and the host-wide default mirrored for clients (`AccountStore` owns them), publishing
+    /// `accounts.default` when the default changed and `accounts` when the list did, in that order, so removing the
+    /// default account never leaves clients with a list that lacks the account their global still names.
+    /// `revision` is `AccountStore.listing()`'s: a listing older than the last one applied is dropped, since publishers
+    /// read it on the store's actor and apply it here, and two of them can arrive out of order.
+    public func setAccounts(_ accounts: [Account], defaultAccountID: AccountID?, revision: UInt64) async {
         guard revision >= accountsRevision else { return }
         accountsRevision = revision
-        guard accounts != self.accounts else { return }
-        self.accounts = accounts
-        hub.publish(.accountsUpdated(accounts))
+        if defaultAccountID != self.defaultAccountID {
+            self.defaultAccountID = defaultAccountID
+            hub.publish(.accountsDefault(DefaultAccount(accountID: defaultAccountID)))
+        }
+        if accounts != self.accounts {
+            self.accounts = accounts
+            hub.publish(.accountsUpdated(accounts))
+        }
     }
 
     /// Seeds the host cache's mirror at startup, without events (`HostCacheStore.load`).

@@ -77,18 +77,93 @@ import PercolatorProtocol
 
     @Test func theBadgeShowsOnlyWhenTheAccountDeviatesFromTheDefault() {
         let work = Self.account("work", "Work")
-        #expect(!AccountDisplay.showsBadge(for: nil, projectDefault: nil, in: []))
-        #expect(!AccountDisplay.showsBadge(for: "default", projectDefault: nil, in: [work]))
-        #expect(!AccountDisplay.showsBadge(for: "work", projectDefault: "work", in: [work]))
-        #expect(AccountDisplay.showsBadge(for: "work", projectDefault: nil, in: [work]))
-        #expect(AccountDisplay.showsBadge(for: nil, projectDefault: "work", in: [work]))
-        #expect(AccountDisplay.showsBadge(for: "gone", projectDefault: "gone", in: []))
+        #expect(!AccountDisplay.showsBadge(for: nil, projectDefault: nil, globalDefault: nil, in: []))
+        #expect(!AccountDisplay.showsBadge(for: "default", projectDefault: nil, globalDefault: nil, in: [work]))
+        #expect(!AccountDisplay.showsBadge(for: "work", projectDefault: "work", globalDefault: nil, in: [work]))
+        #expect(AccountDisplay.showsBadge(for: "work", projectDefault: nil, globalDefault: nil, in: [work]))
+        #expect(AccountDisplay.showsBadge(for: nil, projectDefault: "work", globalDefault: nil, in: [work]))
+        #expect(AccountDisplay.showsBadge(for: "gone", projectDefault: "gone", globalDefault: nil, in: []))
     }
 
     @Test func theBadgeShowsForAnAccountThatNeedsSigningInAgainEvenAsTheDefault() {
         var work = Self.account("work", "Work")
         work.needsReauth = true
-        #expect(AccountDisplay.showsBadge(for: "work", projectDefault: "work", in: [work]))
+        #expect(AccountDisplay.showsBadge(for: "work", projectDefault: "work", globalDefault: nil, in: [work]))
+    }
+
+    @Test func theBadgeFollowsTheGlobalDefault() {
+        let work = Self.account("work", "Work")
+        #expect(!AccountDisplay.showsBadge(for: "work", projectDefault: nil, globalDefault: "work", in: [work]))
+        #expect(AccountDisplay.showsBadge(for: nil, projectDefault: nil, globalDefault: "work", in: [work]))
+        #expect(!AccountDisplay.showsBadge(for: nil, projectDefault: "default", globalDefault: "work", in: [work]))
+        #expect(AccountDisplay.showsBadge(for: "work", projectDefault: "default", globalDefault: "work", in: [work]))
+        #expect(!AccountDisplay.showsBadge(for: "work", projectDefault: "work", globalDefault: nil, in: [work]))
+        var reauth = work
+        reauth.needsReauth = true
+        #expect(AccountDisplay.showsBadge(for: "work", projectDefault: nil, globalDefault: "work", in: [reauth]))
+    }
+
+    @Test func effectiveDefaultPrefersTheProjectThenTheGlobal() {
+        #expect(AccountDisplay.effectiveDefault(project: nil, global: nil) == nil)
+        #expect(AccountDisplay.effectiveDefault(project: nil, global: "work") == "work")
+        #expect(AccountDisplay.effectiveDefault(project: "default", global: "work") == nil)
+        #expect(AccountDisplay.effectiveDefault(project: "other", global: "work") == "other")
+        #expect(AccountDisplay.effectiveDefault(project: nil, global: "default") == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theGlobalDefaultComesFromTheWelcomeAndTheEventAndResetsOnReconnect() async {
+        let connector = ScriptedConnector()
+        var welcome = Fixtures.welcome(accounts: [Self.account("work")])
+        welcome.snapshot.defaultAccountID = "work"
+        let first = ScriptedLink(welcome: welcome, responder: { _ in .accepted })
+        let second = ScriptedLink(welcome: Fixtures.welcome(accounts: [Self.account("work")]), responder: { _ in .accepted })
+        connector.enqueue(first)
+        connector.enqueue(second)
+        let gate = SleepGate()
+        let store = DaemonStore(connector: connector, sleep: gate.sleeper)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        #expect(store.defaultAccountID == "work")
+        first.emit(1, .accountsDefault(DefaultAccount(accountID: nil)))
+        await waitUntil { store.defaultAccountID == nil }
+        first.emit(2, .accountsDefault(DefaultAccount(accountID: "work")))
+        await waitUntil { store.defaultAccountID == "work" }
+
+        first.drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        #expect(store.defaultAccountID == "work")
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") && store.defaultAccountID == nil }
+        #expect(store.defaultAccountID == nil)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func setDefaultAccountSendsTheRequestAndLeavesTheMirrorToTheEvent() async throws {
+        let (store, link) = await connected(Fixtures.welcome(accounts: [Self.account("work")])) { request in
+            if case .accountSetDefault = request { return .defaultAccount(DefaultAccount(accountID: "work")) }
+            return .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
+        }
+        try await store.setDefaultAccount("work")
+        #expect(link.intents == [.accountSetDefault(SetDefaultAccountParams(accountID: "work"))])
+        #expect(store.defaultAccountID == nil)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func setDefaultAccountThrowsOnAnUnexpectedAnswer() async {
+        let (store, _) = await connected(Fixtures.welcome()) { _ in .accepted }
+        await #expect(throws: ClientError.unexpectedResponse) { try await store.setDefaultAccount(nil) }
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func setDefaultAccountPropagatesTheDaemonsRefusal() async {
+        let refusal = ProtocolError(code: .accountUnavailable, message: "gone")
+        let (store, _) = await connected(Fixtures.welcome()) { _ in .failure(refusal) }
+        await #expect(throws: refusal) { try await store.setDefaultAccount("gone") }
+        await store.stop()
     }
 
     @Test func aSessionIsLockedOnceAnAgentHasAClaudeSession() {

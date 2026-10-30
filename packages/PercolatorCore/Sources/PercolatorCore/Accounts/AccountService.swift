@@ -56,9 +56,18 @@ actor AccountService {
         return account
     }
 
+    /// Sets the host-wide default account new sessions use when neither the request nor the project names one; nil or
+    /// `"default"` is the Default account, an unregistered id is `accountUnavailable`. Publishes `accounts.default`.
+    func setDefault(_ params: SetDefaultAccountParams) async throws -> DefaultAccount {
+        let stored = try await store.setDefault(params.accountID)
+        await publish()
+        return DefaultAccount(accountID: stored)
+    }
+
     /// Refused with `accountInUse` while non-archived sessions pin the account, unless `force`: those pins then dangle
     /// (their prompts fail with `accountUnavailable` until re-pinned) and their agents are stopped. Either way, projects
-    /// defaulting to it fall back to Default (`SessionManager.releaseAccount`) and its sign-in stops.
+    /// defaulting to it go back to inheriting the global default (`SessionManager.releaseAccount`), the global default
+    /// goes back to Default if it was this account (`AccountStore.remove`), and its sign-in stops.
     func remove(_ id: AccountID, force: Bool) async throws {
         if !force {
             let pinned = await state.snapshot.sessions.filter { $0.status != .archived && $0.accountID == id }.count
@@ -126,7 +135,7 @@ actor AccountService {
 
     private func publish() async {
         let listing = await store.listing()
-        await state.setAccounts(listing.accounts, revision: listing.revision)
+        await state.setAccounts(listing.accounts, defaultAccountID: listing.defaultAccountID, revision: listing.revision)
     }
 
     // MARK: Browser sign-in

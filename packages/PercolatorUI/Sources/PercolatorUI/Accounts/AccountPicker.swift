@@ -12,7 +12,9 @@ public struct AccountPickerEntry: Hashable, Sendable, Identifiable {
     /// The selection names an account that is gone (removed, or not listed yet): offered so the picker still has a tag
     /// for it, with a warning.
     public var isUnavailable = false
-    public var id: String { accountID ?? Account.defaultID }
+    /// The project picker's "Use Global Default" choice (`accountID` nil); the session picker never has one.
+    public var isInherit = false
+    public var id: String { isInherit ? "inherit" : (accountID ?? Account.defaultID) }
 }
 
 public enum AccountPickerModel {
@@ -34,6 +36,44 @@ public enum AccountPickerModel {
                     isUnavailable: true))
         }
         return entries
+    }
+
+    /// The project default picker: "Use Global Default (<name>)" first (nil = inherit), then Default (`default`, an explicit
+    /// choice), then each account. A selection naming no account (neither nil, `default` nor listed) gets an extra
+    /// "Unavailable account" entry last.
+    public static func projectEntries(accounts: [Account], selection: AccountID?, global: AccountID?) -> [AccountPickerEntry] {
+        let label = AccountDisplay.label(for: global, in: accounts)
+        var entries = [
+            AccountPickerEntry(
+                accountID: nil, title: String(localized: "Use Global Default (\(label))", bundle: #bundle),
+                subtitle: nil, needsReauth: false, isInherit: true),
+            AccountPickerEntry(
+                accountID: Account.defaultID, title: String(localized: "Default", bundle: #bundle), subtitle: nil,
+                needsReauth: false),
+        ]
+        entries += accounts.filter { $0.id != Account.defaultID }.map {
+            AccountPickerEntry(accountID: $0.id, title: $0.label, subtitle: $0.email, needsReauth: $0.needsReauth)
+        }
+        if let selection, selection != Account.defaultID, !accounts.contains(where: { $0.id == selection }) {
+            entries.append(
+                AccountPickerEntry(
+                    accountID: selection, title: AccountDisplay.unavailableLabel, subtitle: nil, needsReauth: false,
+                    isUnavailable: true))
+        }
+        return entries
+    }
+
+    /// The New Session sheet's first pick: the project's default, else the global default (`AccountDisplay.effectiveDefault`),
+    /// as an entry tag; an account that isn't listed (removed, or not known yet) starts on Default (nil) instead.
+    public static func newSessionSelection(projectDefault: AccountID?, globalDefault: AccountID?, accounts: [Account]) -> AccountID? {
+        let id = tag(for: AccountDisplay.effectiveDefault(project: projectDefault, global: globalDefault))
+        return id.flatMap { id in accounts.contains { $0.id == id } ? id : nil }
+    }
+
+    /// Whether the New Session sheet and the project menu offer an account picker: there are accounts, or a default (the
+    /// project's or the global one) is set.
+    public static func offersChoice(accounts: [Account], projectDefault: AccountID?, globalDefault: AccountID?) -> Bool {
+        !accounts.isEmpty || projectDefault != nil || globalDefault != nil
     }
 
     /// The entry tag for an account reference: the Default account (nil or `default`) is nil.
@@ -64,7 +104,7 @@ public struct AccountPicker: View {
         HStack(spacing: Spacing.s) {
             Picker(selection: normalizedSelection) {
                 ForEach(entries) { entry in
-                    label(for: entry).tag(entry.accountID)
+                    AccountPickerEntryRow(entry: entry).tag(entry.accountID)
                 }
             } label: {
                 Text("Account", bundle: #bundle)
@@ -83,26 +123,39 @@ public struct AccountPicker: View {
     private var normalizedSelection: Binding<AccountID?> {
         Binding(get: { AccountPickerModel.tag(for: selection) }, set: { selection = $0 })
     }
+}
 
-    @ViewBuilder
-    private func label(for entry: AccountPickerEntry) -> some View {
-        let text = entry.subtitle.map { "\(entry.title) (\($0))" } ?? entry.title
+/// One account picker entry's label, for any picker over `AccountPickerEntry`s (the caller adds `.tag(entry.accountID)`):
+/// an unavailable or signed-out account gets the warning glyph and a hint saying why. `showsSubtitle` adds the email.
+public struct AccountPickerEntryRow: View {
+    private let entry: AccountPickerEntry
+    private let showsSubtitle: Bool
+
+    public init(entry: AccountPickerEntry, showsSubtitle: Bool = true) {
+        self.entry = entry
+        self.showsSubtitle = showsSubtitle
+    }
+
+    var text: String {
+        guard showsSubtitle, let subtitle = entry.subtitle else { return entry.title }
+        return "\(entry.title) (\(subtitle))"
+    }
+
+    public var body: some View {
         if entry.isUnavailable {
-            Label {
-                Text(verbatim: text)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-            }
-            .accessibilityHint(Text("The account was removed", bundle: #bundle))
+            warning.accessibilityHint(Text("The account was removed", bundle: #bundle))
         } else if entry.needsReauth {
-            Label {
-                Text(verbatim: text)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-            }
-            .accessibilityHint(Text("Needs sign-in again", bundle: #bundle))
+            warning.accessibilityHint(Text("Needs sign-in again", bundle: #bundle))
         } else {
             Text(verbatim: text)
+        }
+    }
+
+    private var warning: some View {
+        Label {
+            Text(verbatim: text)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
         }
     }
 }

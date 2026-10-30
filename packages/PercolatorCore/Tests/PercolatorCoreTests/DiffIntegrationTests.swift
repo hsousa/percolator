@@ -24,11 +24,20 @@ import PercolatorClient
 
         let (summary, events) = try await client.subscribe(diff: session.id)
         #expect(summary.files.isEmpty)
-        try await Task.sleep(for: .milliseconds(300)) // the watcher's stream is running
-        try GitFixture.write("changed\n", to: "README.md", in: repo)
-
+        // The watcher's stream starts asynchronously and misses changes made before it runs, so a single write after a fixed
+        // pause is lost when the start is slow, and a busy machine delivers late (#188): rewrite until an update is pushed.
+        let writer = Task {
+            var attempt = 0
+            while !Task.isCancelled {
+                try GitFixture.write("changed \(attempt)\n", to: "README.md", in: repo)
+                attempt += 1
+                try await Task.sleep(for: .milliseconds(200))
+            }
+        }
         var iterator = events.makeAsyncIterator()
         let update = try #require(await iterator.next())
+        writer.cancel()
+        _ = await writer.result
         #expect(update.revision > summary.revision)
         #expect(update.files.map(\.path) == ["README.md"])
 
@@ -36,6 +45,7 @@ import PercolatorClient
         #expect(file.hunks.count == 1)
 
         try await client.unsubscribe(diff: session.id)
-        #expect(await iterator.next() == nil)
+        // The stream ends; an update for one of the last rewrites may still be queued ahead of the end.
+        while await iterator.next() != nil {}
     }
 }

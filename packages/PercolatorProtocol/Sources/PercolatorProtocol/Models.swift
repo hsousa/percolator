@@ -181,11 +181,13 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var effective: AgentSettings?
     /// How full the agent's context window is, from its last turn. Added in 24.
     public var context: ContextUsage?
+    /// How many of the agent's tasks (subagents, background commands) are running; nil when none. Added in 31.
+    public var runningTasks: Int?
 
     public init(
         id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered,
         turn: AgentTurnState? = nil, limit: AgentLimit? = nil,
-        settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil
+        settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil, runningTasks: Int? = nil
     ) {
         self.id = id
         self.claudeSessionID = claudeSessionID
@@ -197,10 +199,11 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         self.settings = settings
         self.effective = effective
         self.context = context
+        self.runningTasks = runningTasks
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode, turn, limit, settings, effective, context
+        case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode, turn, limit, settings, effective, context, runningTasks
     }
 
     /// Tolerant: state files and peers that predate `mode` decode it as `.rendered`, and ones that predate `turn` as between turns.
@@ -218,6 +221,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         settings = (try? container.decodeIfPresent(AgentSettings.self, forKey: .settings)) ?? nil
         effective = (try? container.decodeIfPresent(AgentSettings.self, forKey: .effective)) ?? nil
         context = (try? container.decodeIfPresent(ContextUsage.self, forKey: .context)) ?? nil
+        runningTasks = (try? container.decodeIfPresent(Int.self, forKey: .runningTasks)) ?? nil
     }
 }
 

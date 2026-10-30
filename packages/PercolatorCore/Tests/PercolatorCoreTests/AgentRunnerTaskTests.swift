@@ -131,7 +131,9 @@ import PercolatorProtocol
             FakeLine.taskUpdated(id: "b1", status: "completed", endMs: 1_792_000_005_000),
         ])
         try await f.start(idleTimeout: .milliseconds(100))
-        try await Task.sleep(for: .milliseconds(400))
+        // From the task's start (a loaded machine can take a while to get the fake that far), not from the prompt.
+        #expect(await TerminalProbe.eventually { f.tasks.first?.status == .running })
+        try await Task.sleep(for: .milliseconds(300))
         // Several idle timeouts have passed with the task running: the process is still there.
         #expect(await f.runner.isProcessRunning)
         #expect(f.tasks.first?.status == .running)
@@ -161,6 +163,85 @@ import PercolatorProtocol
         // Not optimistic: still running right after the request.
         #expect(f.tasks.first?.status == .running)
         #expect(await TerminalProbe.eventually { f.tasks.first?.status == .stopped })
+        await f.runner.stop()
+    }
+
+    // MARK: Running count (#137)
+
+    private static func counts(_ updates: [AgentRunnerUpdate]) -> [Int] {
+        updates.compactMap { if case let .runningTasks(count) = $0 { count } else { nil } }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theRunningCountIsReportedWhenItChanges() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: Self.session),
+            FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
+            FakeLine.taskStarted(id: "b2", toolUseID: "toolu_2", title: "Sleep more"),
+            FakeLine.taskUpdated(id: "b1", status: "completed", endMs: 1_792_000_005_000),
+            FakeLine.result("ok"),
+            "#hang",
+        ])
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start()
+        let seen = await updates.collect { $0 == .turnEnded }
+        #expect(Self.counts(seen) == [1, 2, 1])
+        #expect(!AgentRunnerUpdate.runningTasks(1).isStatus)
+        await f.runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func progressAloneReportsNoCount() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: Self.session),
+            FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
+            FakeLine.taskProgress(id: "b1", toolUseID: "toolu_1", tokens: 5, toolUses: 1, lastTool: "Bash"),
+            FakeLine.taskProgress(id: "b1", toolUseID: "toolu_1", tokens: 9, toolUses: 2, lastTool: "Read"),
+            FakeLine.result("ok"),
+            "#hang",
+        ])
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start()
+        let seen = await updates.collect { $0 == .turnEnded }
+        #expect(f.tasks.first?.lastTool == "Read")
+        #expect(Self.counts(seen) == [1])
+        await f.runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCrashReportsZero() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: Self.session), FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"), "#exit 3"])
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start()
+        let seen = await updates.collect { if case .exited = $0 { true } else { false } }
+        #expect(Self.counts(seen) == [1, 0])
+        // The zero is reported with the task stop, before the exit.
+        let zero = try #require(seen.firstIndex(of: .runningTasks(0)))
+        let exit = try #require(seen.firstIndex { if case .exited = $0 { true } else { false } })
+        #expect(zero < exit)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aListOmittingABackgroundTaskReportsTheLowerCount() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: Self.session),
+            FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
+            FakeLine.liveTasks([]),
+            FakeLine.result("ok"),
+            "#hang",
+        ])
+        var updates = f.log.stream.makeAsyncIterator()
+        try await f.start()
+        let seen = await updates.collect { $0 == .turnEnded }
+        #expect(Self.counts(seen) == [1, 0])
         await f.runner.stop()
     }
 

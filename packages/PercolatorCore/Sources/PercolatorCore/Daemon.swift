@@ -286,6 +286,8 @@ public final class Daemon: Sendable {
             try await manager.reconcile()
             // Usage limits that reset while the daemon was down go; the rest get their reset timers again.
             await agents.restoreLimits()
+            // No task survives a restart, so no stored running count does either.
+            await agents.restoreRunningTasks()
             // Hand-offs: mirrors first (a relaunched TUI may write at once), then the TUIs, then whatever didn't come back ends.
             await manager.prepareHandoffs()
             await terminals.restoreAll()

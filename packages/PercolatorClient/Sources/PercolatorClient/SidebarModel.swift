@@ -15,6 +15,8 @@ public struct SidebarModel: Equatable, Sendable {
         /// Another live session of the same project uses this session's folder.
         public let sharedWorkspace: Bool
         public let isArchived: Bool
+        /// Tasks the session's agents are running; 0 for an archived session.
+        public let runningTasks: Int
         fileprivate let lastActivityAt: Date
 
         /// The activity time only orders rows, and the order is the rows' position: two models with the same rows in
@@ -22,6 +24,7 @@ public struct SidebarModel: Equatable, Sendable {
         public static func == (lhs: Row, rhs: Row) -> Bool {
             lhs.id == rhs.id && lhs.name == rhs.name && lhs.kind == rhs.kind && lhs.badge == rhs.badge
                 && lhs.sharedWorkspace == rhs.sharedWorkspace && lhs.isArchived == rhs.isArchived
+                && lhs.runningTasks == rhs.runningTasks
         }
     }
 
@@ -140,6 +143,7 @@ extension SidebarModel.Row {
         name = session.name
         badge = SidebarModel.badge(for: session.status, unread: session.unread, limit: session.activeLimit(at: now), now: now)
         isArchived = session.status == .archived
+        runningTasks = session.status == .archived ? 0 : session.runningTasks
         sharedWorkspace = shared
         lastActivityAt = session.lastActivityAt
         switch session.workspace {

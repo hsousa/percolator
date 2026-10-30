@@ -563,6 +563,8 @@ actor AgentSupervisor {
                     guard session.agents[index].turn != nil else { return }
                     session.agents[index].turn = nil
                     session.status = Self.status(of: session.agents)
+                case .runningTasks(let count):
+                    session.agents[index].runningTasks = count > 0 ? count : nil
                 case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .plan, .effective:
                     break
                 }
@@ -836,6 +838,21 @@ actor AgentSupervisor {
                 } else {
                     await expireLimit(limit, agent: agent.id, session: session.id)
                 }
+            }
+        }
+    }
+
+    /// At startup: no task survives a restart (`TaskBook` loads running ones as stopped), so no stored count does either.
+    /// Archived sessions are left as they are.
+    func restoreRunningTasks() async {
+        for session in await store.snapshot.sessions where session.status != .archived
+            && session.agents.contains(where: { $0.runningTasks != nil }) {
+            do {
+                try await store.updateSession(session.id) { session in
+                    for index in session.agents.indices { session.agents[index].runningTasks = nil }
+                }
+            } catch {
+                Self.logger.error("Couldn't clear running tasks of \(session.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
     }

@@ -598,7 +598,11 @@ public actor SessionManager {
             $0.lastActivityAt = timestamp
             $0.unread = false
             // A hand-off ends with the archive: its terminal goes below and `forget` stops its mirror.
-            for index in $0.agents.indices { $0.agents[index].mode = .rendered }
+            // Its tasks ended with its agents, and the archived session is never updated again to say so.
+            for index in $0.agents.indices {
+                $0.agents[index].mode = .rendered
+                $0.agents[index].runningTasks = nil
+            }
         }
         // Only now that the archive is committed do the terminals go: a refusal or failure above leaves them listed.
         await stopTerminals(of: session.id)

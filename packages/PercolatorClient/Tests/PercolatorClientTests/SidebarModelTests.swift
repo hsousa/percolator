@@ -73,6 +73,42 @@ import PercolatorProtocol
         #expect(later.sections[0].rows[0].badge == SidebarModel.Badge.none)
     }
 
+    static func session(_ name: String, status: SessionStatus = .idle, runningTasks: [Int?]) -> Session {
+        var session = Fixtures.session(name, in: Self.alpha, status: status)
+        let template = session.agents[0]
+        session.agents = runningTasks.enumerated().map { offset, count in
+            var agent = template
+            agent.id = AgentID(host: template.id.host, local: "\(name)-\(offset)")
+            agent.runningTasks = count
+            return agent
+        }
+        return session
+    }
+
+    @Test func aRowSumsItsAgentsRunningTasks() {
+        let session = Self.session("t", runningTasks: [2, nil])
+        #expect(session.runningTasks == 2)
+        let model = SidebarModel(projects: [Self.alpha], sessions: [session])
+        #expect(model.sections[0].rows[0].runningTasks == 2)
+        let none = SidebarModel(projects: [Self.alpha], sessions: [Self.session("n", runningTasks: [nil])])
+        #expect(none.sections[0].rows[0].runningTasks == 0)
+    }
+
+    @Test func anArchivedRowShowsNoRunningTasks() {
+        let archived = Self.session("gone", status: .archived, runningTasks: [1])
+        let model = SidebarModel(projects: [Self.alpha], sessions: [archived], showArchived: [Self.alpha.id])
+        #expect(model.sections[0].rows[0].isArchived)
+        #expect(model.sections[0].rows[0].runningTasks == 0)
+    }
+
+    @Test func theRunningCountTakesPartInEquality() {
+        let one = SidebarModel(projects: [Self.alpha], sessions: [Self.session("t", runningTasks: [1])])
+        let two = SidebarModel(projects: [Self.alpha], sessions: [Self.session("t", runningTasks: [2])])
+        let again = SidebarModel(projects: [Self.alpha], sessions: [Self.session("t", runningTasks: [1])])
+        #expect(one != two)
+        #expect(one == again)
+    }
+
     @Test func archivedSessionsAreHiddenUnlessTheProjectAsksForThem() {
         let live = Fixtures.session("live", in: Self.alpha)
         let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)

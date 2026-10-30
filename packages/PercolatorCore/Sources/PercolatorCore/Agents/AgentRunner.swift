@@ -31,12 +31,14 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case plan(String?)
     /// What Claude says it runs with. Partial: only the fields Claude reported are set.
     case effective(AgentSettings)
+    /// How many of the agent's tasks are running, sent when it changes (`TaskBook`).
+    case runningTasks(Int)
 
     /// Whether this reports status (usage, context, catalog, plan, settings) rather than the turn's lifecycle.
     var isStatus: Bool {
         switch self {
         case .contextUsage, .contextWindow, .usageWindows, .catalog, .plan, .effective: true
-        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .sessionIdentified, .exited, .authFailed, .limitReached: false
+        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks: false
         }
     }
 }
@@ -176,6 +178,8 @@ actor AgentRunner {
     private var retireWhenIdle = false
     /// The resolved settings the running process has: its launch flags, then each `reconcile` target. nil with no process.
     private var processSettings: AgentSettings?
+    /// The running task count last sent to the owner (`publishTasks`).
+    private var reportedRunning = 0
     /// The resolved settings last launched or reconciled, kept across exits (what `effective` was last made from).
     private var lastSettings: AgentSettings?
 
@@ -614,9 +618,14 @@ actor AgentRunner {
         }
     }
 
-    /// Every task the book says changed goes to the conversation's followers.
+    /// Every task the book says changed goes to the conversation's followers; a changed running count goes to the owner.
     private func publishTasks(_ changed: [AgentTask]) {
         for task in changed { hub.publish(.taskUpdated(task), for: agentID) }
+        guard !changed.isEmpty else { return }
+        let running = tasks.tasks.count(where: \.isRunning)
+        guard running != reportedRunning else { return }
+        reportedRunning = running
+        enqueue(.runningTasks(running))
     }
 
     /// Asks Claude to stop a task (`ClaudeAdapter.stopTask`). The task is `stopped` only when Claude's `task_updated` says so.

@@ -14,7 +14,7 @@ private struct SidebarSessionRow: View {
         SessionRow(
             name: row.name, kind: row.kind, badge: row.badge,
             sharedWorkspace: row.sharedWorkspace, isArchived: row.isArchived,
-            account: accountBadge(for: store.session(row.id))
+            account: accountBadge(for: store.session(row.id)), runningTasks: row.runningTasks
         )
     }
 

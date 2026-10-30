@@ -27,6 +27,7 @@
 /// 28: error code invalidBranchName (#117)
 /// 29: event remote.status; Device.connected, RemoteStatus.hostKey (#182)
 /// 30: `agent.clear` (answers the `agent` result), agent event `conversationCleared` (#122)
+/// 31: Agent.runningTasks (#137)
 public enum ProtocolVersion {
-    public static let current = 30
+    public static let current = 31
 }

@@ -95,6 +95,27 @@ private actor Once {
     /// The limit belongs to the account, not to the conversation: a clear leaves it, and its reset timer, alone (so no false
     /// `limitReset` notification fires and the `LimitBanner` stays).
     @Test(.timeLimit(.minutes(1)))
+    func clearingWithABackgroundCommandStillRunningDropsItsCount() async throws {
+        let f = try await ManagerFixture.make(recordTurns: true)
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        // The turn ends with its background command still running.
+        _ = try await Self.answeredTurn(f, session, steps: [
+            "#await", FakeLine.initialize(),
+            FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
+            FakeLine.text("Hi"), FakeLine.result("Hi"),
+            "#hang",
+        ])
+        #expect(await TerminalProbe.eventually { await f.store.session(session.id)?.agents[0].runningTasks == 1 })
+
+        let cleared = try await f.manager.clearAgent(AgentTarget(agentID: agent))
+        // The book and its tasks are gone with the conversation, and nothing reports them after the clear.
+        #expect(cleared.runningTasks == nil)
+        #expect(await f.store.session(session.id)?.agents[0].runningTasks == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aUsageLimitAndItsTimerSurviveAClear() async throws {
         let clock = ManualClock()
         let f = try await ManagerFixture.make(recordTurns: true, agentClock: clock)

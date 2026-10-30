@@ -58,6 +58,36 @@ final class TasksUITests: PercolatorUITestCase {
         XCTAssertTrue(chip.label.contains("View tasks"), "got \(chip.label)")
     }
 
+    /// The row is one combined element: the capsule's label ("1 running task") joins the row's label ("main, 1 running
+    /// task"; the status badges land in its value instead), so the capsule's own `session-running-tasks` id isn't exposed
+    /// and the query reads the row.
+    func testTheSidebarRowCountsARunningBackgroundCommand() async throws {
+        _ = try await startTasks()
+        XCTAssertTrue(element("tasks-chip").waitForExistence(timeout: 20))
+        // The daemon holds the count (so a failure below is the row's, not the daemon's).
+        var stored: Int?
+        for _ in 0..<20 {
+            stored = try await daemon.withConnection { _, welcome in welcome.snapshot.sessions.first { $0.name == "main" }?.agents[0].runningTasks }
+            if stored == 1 { break }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        XCTAssertEqual(stored, 1, "the daemon counts the running command")
+        let counted = NSPredicate(format: "label CONTAINS %@", "1 running task")
+        let row = element("session-row-main")
+        let shown = XCTNSPredicateExpectation(predicate: counted, object: row)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [shown], timeout: 10), .completed,
+            "the row counts the running command, got label \(row.label) value \(String(describing: row.value))")
+
+        element("tasks-chip").click()
+        XCTAssertTrue(element("task-stop-cmd1").waitForExistence(timeout: 10))
+        element("task-stop-cmd1").click()
+        waitUntilGone("task-stop-cmd1", timeout: 20)
+        let none = NSCompoundPredicate(notPredicateWithSubpredicate: NSPredicate(format: "label CONTAINS %@", "running task"))
+        let gone = XCTNSPredicateExpectation(predicate: none, object: element("session-row-main"))
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed, "the capsule leaves once nothing runs")
+    }
+
     func testOpenInTasksFromTheSubagentBlockSelectsThatTask() async throws {
         _ = try await startTasks()
         XCTAssertTrue(element("tool-line-toolu_sub").waitForExistence(timeout: 20))

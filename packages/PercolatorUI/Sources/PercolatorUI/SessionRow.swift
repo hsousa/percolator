@@ -1,7 +1,7 @@
 import PercolatorClient
 import SwiftUI
 
-/// A sidebar session row: workspace-kind icon, name, shared-workspace marker and status badge.
+/// A sidebar session row: workspace-kind icon, name, shared-workspace marker, account, running tasks and status badge.
 public struct SessionRow: View {
     private let name: String
     private let kind: SidebarModel.Kind
@@ -9,6 +9,8 @@ public struct SessionRow: View {
     private let sharedWorkspace: Bool
     private let isArchived: Bool
     private let account: AccountBadge?
+    private let runningTasks: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The account badge: its label, and whether the pin needs attention (signed out or the account is gone).
     public struct AccountBadge: Equatable, Sendable {
@@ -22,9 +24,10 @@ public struct SessionRow: View {
 
     public init(
         name: String, kind: SidebarModel.Kind, badge: SidebarModel.Badge, sharedWorkspace: Bool, isArchived: Bool,
-        account: AccountBadge? = nil
+        account: AccountBadge? = nil, runningTasks: Int = 0
     ) {
         self.account = account
+        self.runningTasks = runningTasks
         self.name = name
         self.kind = kind
         self.badge = badge
@@ -61,10 +64,15 @@ public struct SessionRow: View {
                         : Text("Claude account: \(account.label)", bundle: #bundle)
                 )
             }
+            if let tasks = RunningTasksPresentation(count: runningTasks) {
+                RunningTasksCapsule(presentation: tasks)
+                    .transition(.opacity.combined(with: .scale))
+            }
             if let presentation = StatusPresentation(badge) {
                 StatusBadge(presentation)
             }
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: runningTasks)
         .accessibilityElement(children: .combine)
     }
 }

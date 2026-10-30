@@ -41,6 +41,9 @@ extension Session {
     public func activeLimit(at date: Date) -> AgentLimit? {
         agents.lazy.compactMap(\.limit).first { $0.isActive(at: date) }
     }
+
+    /// How many tasks the session's agents are running.
+    public var runningTasks: Int { agents.reduce(0) { $0 + ($1.runningTasks ?? 0) } }
 }
 
 extension Conversation {

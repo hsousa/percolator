@@ -98,4 +98,14 @@ import Testing
         }
         #expect(estimate(body, .nan) == estimate(body, RowHeightEstimator.defaultWidth))
     }
+
+    @Test func topLevelMessagesIncludeTheActionStrip() {
+        let prompt = TranscriptItem.row(.prompt(UserMessage(id: "p", text: "hi", parentToolUseID: nil)))
+        #expect(estimate(prompt) == RowHeightEstimator.rowInsets + RowHeightEstimator.promptPadding
+            + RowHeightEstimator.markdown("hi", width: 700 - RowHeightEstimator.horizontalPadding - 24) + MessageActions.stripHeight)
+        #expect(estimate(text("hello")) == RowHeightEstimator.rowInsets
+            + RowHeightEstimator.markdown("hello", width: 700 - RowHeightEstimator.horizontalPadding) + MessageActions.stripHeight)
+        let thinking = TranscriptItem.row(.thinking(id: "th", text: "hmm", isStreaming: false))
+        #expect(estimate(thinking) == RowHeightEstimator.thinkingLineHeight)
+    }
 }

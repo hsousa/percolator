@@ -8,6 +8,7 @@ public struct PromptBlock: View {
     public init(message: UserMessage) { self.message = message }
 
     public var body: some View {
+        // The rule's width and the gap after it are `TranscriptRowView.promptTextInset`: change them together.
         HStack(alignment: .top, spacing: Spacing.l) {
             RoundedRectangle(cornerRadius: 1.5).fill(.tint).frame(width: 3)
             VStack(alignment: .leading, spacing: Spacing.xs) {

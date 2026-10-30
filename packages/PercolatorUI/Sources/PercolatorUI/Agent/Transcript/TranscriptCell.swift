@@ -69,6 +69,8 @@ struct TranscriptCellContent: View {
             .environment(\.transcriptRowState, rowState)
             .environment(\.openTask, openTask)
             .environment(\.taskKeysByToolUse, taskKeys)
+            // A cell holds one top-level item, so its prompt or reply gets the action strip.
+            .environment(\.messageActionsEnabled, true)
     }
 
     private var padded: some View {

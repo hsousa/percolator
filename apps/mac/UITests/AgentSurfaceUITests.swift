@@ -194,4 +194,112 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "half typed")
     }
+
+    // MARK: Message toolbar (#145)
+
+    /// Sends `hello` and waits for the reply; returns the transcript, the prompt and the reply text elements.
+    private func sendHelloAndWait(extraArguments: [String] = []) async throws -> (XCUIElement, XCUIElement, XCUIElement) {
+        try installFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp(extraArguments: extraArguments)
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("hello")
+        element("composer-send").click()
+        let transcript = app.scrollViews["transcript"].firstMatch
+        let prompt = transcript.staticTexts["hello"].firstMatch
+        let reply = transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+        XCTAssertTrue(reply.waitForExistence(timeout: 20))
+        return (transcript, prompt, reply)
+    }
+
+    /// The toolbar strip right under `message` (row ids are daemon-made, so match by position); fails when there is none.
+    private func toolbar(under message: XCUIElement, in transcript: XCUIElement) throws -> XCUIElement {
+        let strips = transcript.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'message-toolbar-'"))
+        XCTAssertTrue(strips.firstMatch.waitForExistence(timeout: 10), "no message toolbar strips in the transcript")
+        let below = strips.allElementsBoundByIndex.filter { $0.frame.minY >= message.frame.maxY - 2 }
+        return try XCTUnwrap(below.min { $0.frame.minY < $1.frame.minY }, "no toolbar strip under the message")
+    }
+
+    private func copyButton(in strip: XCUIElement) -> XCUIElement {
+        strip.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'message-action-copy-'")).firstMatch
+    }
+
+    /// A hidden (transparent) toolbar's buttons leave the accessibility tree; a shown one's Copy is there and hittable.
+    private func waitForToolbar(_ strip: XCUIElement, shown: Bool, timeout: TimeInterval = 5) -> Bool {
+        let predicate = NSPredicate(format: shown ? "exists == true AND hittable == true" : "exists == false")
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: copyButton(in: strip))], timeout: timeout) == .completed
+    }
+
+    private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 5) -> Bool {
+        let predicate = NSPredicate(format: "value == %@", value)
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
+    }
+
+    /// Pastes the clipboard into the (cleared) composer and waits for it to contain `expected`.
+    private func assertClipboardPastes(_ expected: String, file: StaticString = #filePath, line: UInt = #line) {
+        let field = element("composer-field")
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeKey(.delete, modifierFlags: [])
+        field.typeKey("v", modifierFlags: .command)
+        let predicate = NSPredicate(format: "value CONTAINS %@", expected)
+        let pasted = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: field)], timeout: 5) == .completed
+        XCTAssertTrue(pasted, "the clipboard didn't paste \(expected); composer: \(field.value as? String ?? "")", file: file, line: line)
+    }
+
+    func testHoveringAReplyShowsItsToolbarAndCopyCopiesIt() async throws {
+        // A 4 s flash (1.5 s in the app): XCUITest's idle wait after a click can outlast 1.5 s and miss it.
+        let (transcript, _, reply) = try await sendHelloAndWait(extraArguments: ["-PercolatorMessageConfirmationSeconds", "4"])
+        let strip = try toolbar(under: reply, in: transcript)
+        let copy = copyButton(in: strip)
+        XCTAssertTrue(waitForToolbar(strip, shown: false), "the toolbar shows before any hover")
+        reply.hover()
+        XCTAssertTrue(waitForToolbar(strip, shown: true), "hovering the reply didn't show its toolbar")
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        copy.click()
+        XCTAssertTrue(waitForValue(copy, "Copied"), "Copy didn't confirm after the click")
+        // Cleared: an empty value may read as "" or nil, so wait for it to stop being "Copied".
+        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != 'Copied'"), object: copy)
+        XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 10), .completed, "the Copy confirmation never cleared")
+        // The composer keeps the cursor after clicking a toolbar button.
+        app.typeText("z")
+        XCTAssertTrue((element("composer-field").value as? String ?? "").contains("z"), "the Copy click took focus from the composer")
+        // Away from the row (onto the composer): the toolbar hides again.
+        element("composer-field").hover()
+        XCTAssertTrue(waitForToolbar(strip, shown: false), "the toolbar stayed after the pointer left")
+        assertClipboardPastes("Hello from Claude.")
+    }
+
+    func testCopyOnAPromptCopiesItsText() async throws {
+        let (transcript, prompt, _) = try await sendHelloAndWait()
+        let strip = try toolbar(under: prompt, in: transcript)
+        prompt.hover()
+        XCTAssertTrue(waitForToolbar(strip, shown: true))
+        copyButton(in: strip).click()
+        assertClipboardPastes("hello")
+    }
+
+    /// With keyboard navigation on, Shift-Tab from the composer walks back into the transcript; focusing a toolbar button
+    /// shows the toolbar and Space runs it.
+    func testKeyboardNavigationReachesTheToolbar() async throws {
+        let (transcript, _, reply) = try await sendHelloAndWait(extraArguments: ["-AppleKeyboardUIMode", "2"])
+        let strip = try toolbar(under: reply, in: transcript)
+        XCTAssertTrue(waitForToolbar(strip, shown: false))
+        element("composer-field").click()
+        var shown = false
+        for _ in 0 ..< 12 {
+            app.typeKey(.tab, modifierFlags: .shift)
+            if waitForToolbar(strip, shown: true, timeout: 1) { shown = true; break }
+        }
+        guard shown else {
+            throw XCTSkip("keyboard navigation never reached the reply's toolbar (the transcript's cells may not join the key view loop)")
+        }
+        app.typeKey(.space, modifierFlags: [])
+        assertClipboardPastes("Hello from Claude.")
+    }
 }

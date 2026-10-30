@@ -61,6 +61,8 @@ struct SubagentBlock: View {
                             .accessibilityIdentifier("open-in-tasks")
                     }
                     ForEach(tool.children) { child in TranscriptRowView(row: child, retry: nil) }
+                        // Nested messages get no action strip.
+                        .environment(\.messageActionsEnabled, false)
                 }
                 .padding(.leading, Spacing.xl)
                 .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 1) }

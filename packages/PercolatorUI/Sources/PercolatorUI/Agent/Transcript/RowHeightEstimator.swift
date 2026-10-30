@@ -36,6 +36,16 @@ enum RowHeightEstimator {
     /// Cap on estimated lines for one expanded body, mirroring a bounded code block.
     static let maxBodyLines = 40
 
+    /// The action strip under a top-level prompt or reply: macOS only (elsewhere the actions are a context menu).
+    static var messageStrip: Double {
+        #if os(macOS)
+        MessageActions.stripHeight
+        #else
+        0
+        #endif
+    }
+
+    /// Top-level prompts and replies include the action strip (`messageStrip`): the estimator only sees top-level items.
     static func height(for item: TranscriptItem, width: Double) -> Double {
         let usable = width.isFinite ? width : defaultWidth
         let content = max(usable - horizontalPadding, minimumWidth)
@@ -49,9 +59,9 @@ enum RowHeightEstimator {
     private static func height(for row: TranscriptRow, contentWidth: Double) -> Double {
         switch row {
         case .prompt(let message):
-            return rowInsets + promptPadding + markdown(message.text, width: contentWidth - 24)
+            return rowInsets + promptPadding + markdown(message.text, width: contentWidth - 24) + messageStrip
         case .text(_, let text, _):
-            return rowInsets + markdown(text, width: contentWidth)
+            return rowInsets + markdown(text, width: contentWidth) + messageStrip
         case .thinking:
             return thinkingLineHeight
         case .tool(let tool):

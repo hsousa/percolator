@@ -1,0 +1,101 @@
+import Foundation
+import PercolatorProtocol
+
+/// Which kind of transcript message a toolbar belongs to; `MessageActions` declares the actions per kind.
+public enum MessageKind: Hashable, Sendable {
+    case prompt
+    case reply
+    /// A prompt waiting for the running turn to end (#148 adds the rows).
+    case queued
+}
+
+/// The message an action acts on. Later actions add fields here (#146: when it was sent).
+public struct MessageTarget: Hashable, Sendable {
+    public var rowID: String
+    public var kind: MessageKind
+    /// The prompt's text, or the reply's markdown source as Claude wrote it.
+    public var text: String
+    public var isStreaming: Bool
+
+    public init(rowID: String, kind: MessageKind, text: String, isStreaming: Bool) {
+        self.rowID = rowID
+        self.kind = kind
+        self.text = text
+        self.isStreaming = isStreaming
+    }
+
+    /// Nil for rows that aren't a prompt or a reply.
+    public init?(row: TranscriptRow) {
+        switch row {
+        case .prompt(let message): self.init(rowID: message.id, kind: .prompt, text: message.text, isStreaming: false)
+        case .text(let id, let text, let streaming): self.init(rowID: id, kind: .reply, text: text, isStreaming: streaming)
+        case .thinking, .tool, .turn, .exit, .agentExit, .notice: return nil
+        }
+    }
+}
+
+/// One toolbar button (or context-menu item). Built on every render, so a toggle changes its symbol and title from state.
+public struct MessageAction: Identifiable {
+    public enum Style: Sendable { case icon, labeled }
+
+    /// Stable, used in accessibility ids (`message-action-<id>-<rowID>`).
+    public let id: String
+    public let title: String
+    /// The tooltip's second line and the accessibility hint.
+    public let detail: String
+    public let symbol: String
+    /// Shown in place of `symbol` briefly after `perform`.
+    public let confirmationSymbol: String?
+    /// Announced to assistive technologies after `perform`.
+    public let confirmation: String?
+    public let style: Style
+    public let isEnabled: Bool
+    public let perform: @MainActor () -> Void
+
+    public init(
+        id: String, title: String, detail: String, symbol: String, confirmationSymbol: String? = nil,
+        confirmation: String? = nil, style: Style = .icon, isEnabled: Bool = true, perform: @escaping @MainActor () -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.symbol = symbol
+        self.confirmationSymbol = confirmationSymbol
+        self.confirmation = confirmation
+        self.style = style
+        self.isEnabled = isEnabled
+        self.perform = perform
+    }
+}
+
+/// The one place that says which actions each message kind gets, in toolbar order. Later actions go here, matching
+/// Claude Desktop's order: copy, rewind, fork, cancel, send now, pin, read aloud.
+public enum MessageActions {
+    /// The strip reserved under every top-level prompt and reply, points.
+    public static let stripHeight = 24.0
+
+    public static func actions(for target: MessageTarget, context: MessageActionContext) -> [MessageAction] {
+        // A streaming reply keeps its (empty) strip: copying half a message is never useful.
+        guard !target.isStreaming else { return [] }
+        let pasteboard = context.pasteboard
+        let text = target.text
+        return [
+            MessageAction(
+                id: "copy",
+                title: String(localized: "Copy", bundle: #bundle),
+                detail: String(localized: "Copies this message's text.", bundle: #bundle),
+                symbol: "doc.on.doc",
+                confirmationSymbol: "checkmark",
+                confirmation: String(localized: "Copied", bundle: #bundle),
+                perform: { pasteboard.setString(text) }
+            )
+        ]
+    }
+
+    /// Whether a kind's toolbar shows without hover or focus (#148 decides for queued rows).
+    public static func toolbarAlwaysVisible(for kind: MessageKind) -> Bool {
+        switch kind {
+        case .prompt, .reply, .queued: false
+        }
+    }
+}

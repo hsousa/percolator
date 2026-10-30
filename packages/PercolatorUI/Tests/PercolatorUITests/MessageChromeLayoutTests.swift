@@ -1,0 +1,72 @@
+#if os(macOS)
+import AppKit
+import PercolatorProtocol
+import SwiftUI
+import Testing
+@testable import PercolatorUI
+
+/// The strip is reserved under top-level prompts and replies only (streaming included), measured the way the table
+/// measures a cell, and never for a subagent's nested messages.
+@MainActor
+@Suite struct MessageChromeLayoutTests {
+    private static let width = 700.0
+
+    /// A row as the table measures it: through `TranscriptCellContent`, which enables actions for its row.
+    private func cellHeight(_ row: TranscriptRow, rowState: TranscriptRowState? = nil) throws -> Double {
+        let content = TranscriptCellContent(
+            item: .row(row), version: 0, isLoadingOlder: false, rowState: rowState, retry: nil, loadEarlier: {},
+            openTask: nil, taskKeys: [:], report: nil
+        )
+        return try #require(TranscriptCell(rootView: content).fittingHeight(width: Self.width))
+    }
+
+    /// The same row content with actions off, measured the same way (cell insets and `fixedSize` included).
+    private func baselineHeight(_ row: TranscriptRow, rowState: TranscriptRowState? = nil) -> Double {
+        let view = TranscriptRowView(row: row, retry: nil)
+            .environment(\.messageActionsEnabled, false)
+            .environment(\.transcriptRowState, rowState)
+            .padding(.horizontal, Spacing.xxl)
+            .padding(.vertical, Spacing.l / 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        let controller = NSHostingController(rootView: view)
+        controller.sizingOptions = []
+        return Double(controller.sizeThatFits(in: CGSize(width: Self.width, height: 0)).height)
+    }
+
+    private let prompt = TranscriptRow.prompt(UserMessage(id: "p", text: "hello", parentToolUseID: nil))
+    private let reply = TranscriptRow.text(id: "m#0", text: "Hello from Claude.", isStreaming: false)
+    private let streaming = TranscriptRow.text(id: "m#1", text: "Hello", isStreaming: true)
+
+    @Test func topLevelMessagesReserveTheStrip() throws {
+        for row in [prompt, reply, streaming] {
+            let baseline = baselineHeight(row)
+            // A streaming reply's reader gets its text on appear, which an offscreen measurement never does, so only its
+            // insets show; the strip must still be reserved under it.
+            if row != streaming { #expect(baseline > 20, "\(row.id): the content collapsed (\(baseline))") }
+            #expect(abs(try cellHeight(row) - baseline - MessageActions.stripHeight) < 0.5, "\(row.id)")
+        }
+    }
+
+    @Test func otherRowsNeverGetTheStrip() throws {
+        let thinking = TranscriptRow.thinking(id: "th", text: "hmm", isStreaming: false)
+        #expect(abs(try cellHeight(thinking) - baselineHeight(thinking)) < 0.5)
+    }
+
+    @Test func aSubagentsNestedMessagesGetNoStrip() throws {
+        let nestedPrompt = TranscriptRow.prompt(UserMessage(id: "np", text: "do the thing", parentToolUseID: "task-1"))
+        let nestedReply = TranscriptRow.text(id: "nm#0", text: "Done the thing.", isStreaming: false)
+        let task = TranscriptRow.tool(ToolRow(
+            id: "task-1", name: "Task", input: .object(["description": .string("Sub")]), result: nil,
+            children: [nestedPrompt, nestedReply]
+        ))
+        let rowState = TranscriptRowState()
+        // Expanded, so the nested rows render (`SubagentBlock`'s key: the tool id plus the subagent suffix).
+        rowState.setExpanded("task-1" + TranscriptRowState.subagentSuffix, true)
+        let baseline = baselineHeight(task, rowState: rowState)
+        let collapsed = baselineHeight(task)
+        #expect(baseline > collapsed, "the subagent block didn't expand, so the nested rows weren't measured")
+        #expect(abs(try cellHeight(task, rowState: rowState) - baseline) < 0.5)
+    }
+}
+#endif

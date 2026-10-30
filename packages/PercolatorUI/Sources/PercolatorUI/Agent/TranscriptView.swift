@@ -57,6 +57,7 @@ public struct TranscriptView: View {
             LazyVStack(alignment: .leading, spacing: Spacing.l) {
                 ForEach(rows) { row in TranscriptRowView(row: row, retry: retry).id(row.id) }
             }
+            .environment(\.messageActionsEnabled, true)
             .padding(.horizontal, Spacing.xxl)
             .padding(.vertical, Spacing.xl)
         }
@@ -69,8 +70,20 @@ public struct TranscriptView: View {
 struct TranscriptRowView: View {
     let row: TranscriptRow
     let retry: (() -> Void)?
+    @Environment(\.messageActionsEnabled) private var messageActionsEnabled
 
     var body: some View {
+        if messageActionsEnabled, let target = MessageTarget(row: row) {
+            MessageChrome(target: target, leadingInset: target.kind == .prompt ? Self.promptTextInset : 0) { rowContent }
+        } else {
+            rowContent
+        }
+    }
+
+    /// Where a prompt's text starts: its accent rule (3pt) plus the gap after it (`PromptBlock`).
+    static let promptTextInset: CGFloat = 3 + Spacing.l
+
+    @ViewBuilder private var rowContent: some View {
         switch row {
         case .prompt(let message): PromptBlock(message: message)
         case .text(_, let text, let streaming): MarkdownBlock(text: text, isStreaming: streaming)

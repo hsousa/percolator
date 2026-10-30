@@ -66,6 +66,48 @@ import Testing
         #expect(TranscriptBuilder.rows(from: crashed, activity: AgentActivity(lastExit: exit)).map(\.id) == ["u", "item-1"])
     }
 
+    // MARK: Queued prompts
+
+    static func queued(_ id: String, _ text: String) -> QueuedPrompt {
+        QueuedPrompt(id: id, text: text, queuedAt: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    @Test func queuedPromptsFollowAStreamingReplyInQueueOrder() {
+        let first = Self.queued("a", "first"), second = Self.queued("b", "second")
+        var conversation = Conversation(items: [Self.user("u", "go"), Self.assistant("m", [.text("par")])])
+        conversation.queue = PromptQueue(items: [first, second], paused: false)
+        let rows = TranscriptBuilder.rows(from: conversation, activity: AgentActivity(isTurnActive: true))
+        #expect(rows.map(\.id) == ["u", "m#0", "queued-a", "queued-b"])
+        #expect(rows[1] == .text(id: "m#0", text: "par", isStreaming: true))
+        #expect(rows[2] == .queued(first, paused: false))
+        #expect(rows[3] == .queued(second, paused: false))
+    }
+
+    @Test func aPausedQueueMarksEveryQueuedRow() {
+        var conversation = Conversation(items: [Self.user("u", "go")])
+        conversation.queue = PromptQueue(items: [Self.queued("a", "x"), Self.queued("b", "y")], paused: true)
+        let rows = TranscriptBuilder.rows(from: conversation)
+        #expect(rows.suffix(2) == [.queued(Self.queued("a", "x"), paused: true), .queued(Self.queued("b", "y"), paused: true)])
+    }
+
+    @Test func queuedPromptsComeBeforeTheDaemonsLastExit() {
+        let exit = AgentExit(reason: .daemonRestart, message: nil, at: .distantPast)
+        var conversation = Conversation(items: [Self.user("u", "go"), Self.assistant("m", [.text("par")])])
+        conversation.queue = PromptQueue(items: [Self.queued("a", "x")], paused: true)
+        let rows = TranscriptBuilder.rows(from: conversation, activity: AgentActivity(lastExit: exit))
+        #expect(rows.map(\.id) == ["u", "m#0", "queued-a", "agent-exit"])
+    }
+
+    @Test func noQueueMeansNoQueuedRows() {
+        let conversation = Conversation(items: [Self.user("u", "go"), Self.assistant("m", [.text("par")])])
+        let rows = TranscriptBuilder.rows(from: conversation, activity: AgentActivity(isTurnActive: true))
+        #expect(rows.map(\.id) == ["u", "m#0"])
+    }
+
+    @Test func aQueuedRowsIDIsPrefixed() {
+        #expect(TranscriptRow.queued(Self.queued("abc", "x"), paused: false).id == "queued-abc")
+    }
+
     @Test func aToolNestedUnderItselfIsExpandedOnce() {
         let task = ToolUse(id: "t1", name: "Task", input: .object([:]))
         let conversation = Conversation(items: [

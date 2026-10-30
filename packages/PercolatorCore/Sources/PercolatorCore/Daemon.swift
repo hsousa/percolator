@@ -183,6 +183,8 @@ public final class Daemon: Sendable {
         )
         // Before any terminal is restored: an agent's TUI comes back with its command built again, and ends its hand-off on exit.
         await manager.installTerminalHooks()
+        // Before any prompt: a turn's end starts the agent's next queued prompt.
+        await manager.installQueueHooks()
         let loader = ConfigLoader(paths: paths)
         let claudeBinary: AccountService.BinaryResolver = {
             ClaudeLaunch.resolveBinary(configured: loader.load(repositoryRoot: nil).config.claudeBinaryPath, environment: await base())

@@ -224,6 +224,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         let contextChanged = input.isLoadingOlder != isLoadingOlder || (input.retry == nil) != (retry == nil)
             || (input.openTask == nil) != (openTask == nil) || input.taskKeys != taskKeys
             || input.messageActionContext.reader !== messageActionContext.reader
+            || input.messageActionContext.queue?.revision != messageActionContext.queue?.revision
         retry = input.retry
         loadOlder = input.loadOlder
         openTask = input.openTask

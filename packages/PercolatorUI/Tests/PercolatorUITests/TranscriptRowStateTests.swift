@@ -34,6 +34,21 @@ struct TranscriptRowStateTests {
         #expect(state.isExpanded("orphan#subagent", default: false) == false)
     }
 
+    @Test func aRowEntersOnceUntilPruned() {
+        let state = TranscriptRowState()
+        var fired: [String] = []
+        state.onChange = { fired.append($0) }
+        #expect(!state.hasEntered("queued-q1"))
+        #expect(state.markEntered("queued-q1"))
+        // A recreated or reused cell asks again: no second fade-in.
+        #expect(state.hasEntered("queued-q1"))
+        #expect(!state.markEntered("queued-q1"))
+        // Not an expansion: no height change to report.
+        #expect(fired.isEmpty)
+        state.prune(keeping: ["other"])
+        #expect(!state.hasEntered("queued-q1"))
+    }
+
     @Test func idsIncludeNestedChildren() {
         let inner = ToolRow(id: "inner", name: "Read", input: .null, result: nil, children: [])
         let outer = ToolRow(id: "outer", name: "Task", input: .null, result: nil, children: [.tool(inner)])

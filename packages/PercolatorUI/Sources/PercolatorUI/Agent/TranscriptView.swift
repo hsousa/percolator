@@ -82,7 +82,8 @@ struct TranscriptRowView: View {
 
     var body: some View {
         if messageActionsEnabled, let target = MessageTarget(row: row) {
-            MessageChrome(target: target, toolbarAlignment: target.kind == .prompt ? .trailing : .leading) { rowContent }
+            // A prompt's and a queued prompt's toolbar sits under its right-aligned bubble, a reply's at the leading edge.
+            MessageChrome(target: target, toolbarAlignment: target.kind == .reply ? .leading : .trailing) { rowContent }
         } else {
             rowContent
         }
@@ -102,6 +103,7 @@ struct TranscriptRowView: View {
         case .agentExit(let exit): ExitRow(exit: exit, retry: retry)
         case .notice(_, let value):
             RawJSONTile(value: value, caption: "Unrecognized output")
+        case .queued(let prompt, let paused): QueuedPromptView(prompt: prompt, paused: paused, rowID: row.id)
         }
     }
 }

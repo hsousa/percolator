@@ -67,6 +67,23 @@ import Testing
         #expect(Self.firstCell(probe)?.rootView.messageActionContext.reader == nil)
     }
 
+    private static func queueActions(canEdit: Bool, revision: Int) -> QueueActions {
+        QueueActions(sendNow: { _ in }, cancel: { _ in }, edit: { _ in }, canEdit: canEdit, revision: revision)
+    }
+
+    @Test func changingTheQueueActionsRevisionRefreshesExistingCells() throws {
+        let model = Model(Self.rows(), hasMore: false)
+        model.queue = Self.queueActions(canEdit: true, revision: 1)
+        let probe = Probe(model)
+        try #require(Self.firstCell(probe)?.rootView.messageActionContext.queue?.canEdit == true)
+        model.queue = Self.queueActions(canEdit: false, revision: 2)
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.messageActionContext.queue?.canEdit == false)
+        model.queue = nil
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.messageActionContext.queue == nil)
+    }
+
     @Test func removingTheSpeakingRowStopsReading() throws {
         let reader = MessageReader(synthesizer: SilentSpeechSynthesizer())
         let rows = Self.rows()
@@ -124,6 +141,16 @@ import Testing
         probe.model.isTurnActive = true
         probe.settle()
         Self.expectFollowing(probe)
+    }
+
+    /// A queued prompt is not a sent prompt: queueing one while reading back doesn't jump to the bottom.
+    @Test func aQueuedPromptWhileReadingBackKeepsTheReadingPosition() throws {
+        let probe = try Self.unpinnedProbe()
+        let queued = QueuedPrompt(id: "q1", text: "And then?", queuedAt: .now)
+        probe.model.replace(Self.rows() + [.queued(queued, paused: false)], hasMore: false)
+        probe.settle()
+        #expect(!Self.isAtBottom(probe))
+        #expect(probe.coordinator?.scroller.pin.isPinned == false)
     }
 
     @Test func newOutputWhileReadingBackKeepsTheReadingPosition() throws {

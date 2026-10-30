@@ -15,21 +15,24 @@ public struct Conversation: Codable, Hashable, Sendable {
     /// Subagents and background commands, ordered by start. Added in 24.
     public var tasks: [AgentTask]
     public static let maxTasks = 200
+    /// Prompts waiting for the agent's next turn; nil when none. Added in 33.
+    public var queue: PromptQueue?
 
     public init(
         info: AgentSessionInfo? = nil, items: [ConversationItem] = [], toolResults: [String: ToolResult] = [:],
-        pendingRequests: [PermissionRequest] = [], tasks: [AgentTask] = [], baseIndex: Int = 0
+        pendingRequests: [PermissionRequest] = [], tasks: [AgentTask] = [], queue: PromptQueue? = nil, baseIndex: Int = 0
     ) {
         self.info = info
         self.items = items
         self.toolResults = toolResults
         self.pendingRequests = pendingRequests
         self.tasks = tasks
+        self.queue = queue
         self.baseIndex = baseIndex
     }
 
     private enum CodingKeys: String, CodingKey {
-        case info, items, toolResults, pendingRequests, tasks
+        case info, items, toolResults, pendingRequests, tasks, queue
     }
 
     /// Tolerant: an older peer's snapshot may lack the maps and lists added since.
@@ -40,6 +43,7 @@ public struct Conversation: Codable, Hashable, Sendable {
         toolResults = try container.decodeIfPresent([String: ToolResult].self, forKey: .toolResults) ?? [:]
         pendingRequests = try container.decodeIfPresent([PermissionRequest].self, forKey: .pendingRequests) ?? []
         tasks = (try? container.decodeIfPresent([LossyTask].self, forKey: .tasks))?.compactMap(\.task) ?? []
+        queue = (try? container.decodeIfPresent(PromptQueue.self, forKey: .queue)).flatMap { $0.isEmpty ? nil : $0 }
         baseIndex = 0
     }
 
@@ -107,6 +111,8 @@ public struct Conversation: Codable, Hashable, Sendable {
             break
         case .taskUpdated(let task):
             upsert(task)
+        case .queueChanged(let queue):
+            self.queue = queue.isEmpty ? nil : queue
         case .conversationCleared:
             // A new Claude session in the same tab: nothing of the old conversation stays (`info` included; clients that
             // want the command list keep their own copy, see `AgentSession.slashCommands`).

@@ -23,6 +23,12 @@ public enum Request: Sendable, Equatable {
     case agentReturnToRendered(AgentTarget)
     /// `agent.clear`: the agent starts a fresh Claude session in the same tab; answered with `.agent`. Added in 30.
     case agentClear(AgentTarget)
+    /// `agent.queueSendNow`: send a queued prompt now, interrupting the running turn. Added in 33.
+    case agentQueueSendNow(QueuedPromptTarget)
+    /// `agent.queueCancel`: drop a queued prompt. Added in 33.
+    case agentQueueCancel(QueuedPromptTarget)
+    /// `agent.queueTake`: remove a queued prompt and return its text (`.queueTaken`). Added in 33.
+    case agentQueueTake(QueuedPromptTarget)
     case taskOutput(TaskOutputParams)
     case taskStop(TaskStopParams)
     case terminalOpen(TerminalOpenParams)
@@ -80,6 +86,9 @@ public enum Request: Sendable, Equatable {
         case .agentOpenInTerminal: "agent.openInTerminal"
         case .agentReturnToRendered: "agent.returnToRendered"
         case .agentClear: "agent.clear"
+        case .agentQueueSendNow: "agent.queueSendNow"
+        case .agentQueueCancel: "agent.queueCancel"
+        case .agentQueueTake: "agent.queueTake"
         case .taskOutput: "task.output"
         case .taskStop: "task.stop"
         case .terminalOpen: "terminal.open"
@@ -139,6 +148,9 @@ public enum Request: Sendable, Equatable {
         case .agentOpenInTerminal(let params): try container.encode(params, forKey: key)
         case .agentReturnToRendered(let params): try container.encode(params, forKey: key)
         case .agentClear(let params): try container.encode(params, forKey: key)
+        case .agentQueueSendNow(let params): try container.encode(params, forKey: key)
+        case .agentQueueCancel(let params): try container.encode(params, forKey: key)
+        case .agentQueueTake(let params): try container.encode(params, forKey: key)
         case .taskOutput(let params): try container.encode(params, forKey: key)
         case .taskStop(let params): try container.encode(params, forKey: key)
         case .terminalOpen(let params): try container.encode(params, forKey: key)
@@ -191,6 +203,9 @@ public enum Request: Sendable, Equatable {
         case "agent.openInTerminal": .agentOpenInTerminal(try container.decode(OpenInTerminalParams.self, forKey: key))
         case "agent.returnToRendered": .agentReturnToRendered(try container.decode(AgentTarget.self, forKey: key))
         case "agent.clear": .agentClear(try container.decode(AgentTarget.self, forKey: key))
+        case "agent.queueSendNow": .agentQueueSendNow(try container.decode(QueuedPromptTarget.self, forKey: key))
+        case "agent.queueCancel": .agentQueueCancel(try container.decode(QueuedPromptTarget.self, forKey: key))
+        case "agent.queueTake": .agentQueueTake(try container.decode(QueuedPromptTarget.self, forKey: key))
         case "task.output": .taskOutput(try container.decode(TaskOutputParams.self, forKey: key))
         case "task.stop": .taskStop(try container.decode(TaskStopParams.self, forKey: key))
         case "terminal.open": .terminalOpen(try container.decode(TerminalOpenParams.self, forKey: key))
@@ -245,6 +260,8 @@ public enum Response: Sendable, Equatable {
     case conversation(ConversationSnapshot)
     case history(AgentHistoryPage)
     case taskOutput(TaskOutput)
+    /// `agent.queueTake`'s answer: the text of the prompt taken out of the queue. Added in 33.
+    case queueTaken(QueueTaken)
     case terminal(TerminalInfo)
     case terminalStream(TerminalSubscription)
     case diffSummary(DiffSummary)
@@ -295,6 +312,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .taskOutput(let value):
             try container.encode("taskOutput", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .queueTaken(let value):
+            try container.encode("queueTaken", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .terminal(let value):
             try container.encode("terminal", forKey: kindKey)
@@ -350,6 +370,7 @@ public enum Response: Sendable, Equatable {
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
         case "taskOutput": .taskOutput(try container.decode(TaskOutput.self, forKey: key))
+        case "queueTaken": .queueTaken(try container.decode(QueueTaken.self, forKey: key))
         case "terminal": .terminal(try container.decode(TerminalInfo.self, forKey: key))
         case "terminalStream": .terminalStream(try container.decode(TerminalSubscription.self, forKey: key))
         case "diffSummary": .diffSummary(try container.decode(DiffSummary.self, forKey: key))

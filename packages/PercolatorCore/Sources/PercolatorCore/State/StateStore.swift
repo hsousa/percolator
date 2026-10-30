@@ -214,7 +214,10 @@ public actor StateStore {
     }
 
     public var snapshot: Snapshot {
-        Snapshot(projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts, usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping)
+        Snapshot(
+            projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts,
+            usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping
+        )
     }
 
     private func save(_ project: Project) throws {

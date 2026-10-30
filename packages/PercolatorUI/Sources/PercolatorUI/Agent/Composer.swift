@@ -13,17 +13,38 @@ enum ComposerState {
     /// What the field becomes once a command run with `ranWith` finishes: emptied only while it still holds that text; nil
     /// keeps whatever the person typed (or deleted) meanwhile.
     static func draftAfterCommand(current: String, ranWith: String) -> String? { current == ranWith ? "" : nil }
+
+    /// While a turn runs, Send shows beside Interrupt once there is something to send: the daemon queues it, so the mouse
+    /// can queue as Return does.
+    static func showsSendWhileBusy(text: String, isTurnActive: Bool) -> Bool { isTurnActive && !isEmpty(text) }
+
+    /// Nothing but whitespace: nothing a queued message's Edit would overwrite.
+    static func isEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The field once a queued message's text is taken back into it: the text alone in an empty field; after whatever
+    /// was typed while the take was answered, with a blank line between, so nothing is lost.
+    static func text(afterTaking taken: String, current: String) -> String {
+        isEmpty(current) ? taken : current + "\n\n" + taken
+    }
 }
 
-/// The glass capsule pinned under the transcript: multiline field, send (return; shift-return for a newline) or interrupt
-/// while a turn runs. Model, effort and mode live in the `StatusBar` below it.
+/// Text the host puts into the composer (a queued message's Edit): `serial` changes for each one, so the same text
+/// taken twice still applies.
+struct ComposerInsertion: Equatable {
+    var serial: Int
+    var text: String
+}
+
+/// The glass capsule pinned under the transcript: multiline field, send (return; shift-return for a newline) and, while a
+/// turn runs, interrupt (with send beside it once there is text: the daemon queues what is sent meanwhile). Model, effort
+/// and mode live in the `StatusBar` below it.
 ///
 /// A `/word` first goes through `SlashCommandPlan`: `/model`, `/effort`, `/permissions` (validated against `statusBar`, sent to
 /// `onPick`), `/terminal` (`onOpenTerminal`) and `/clear` (`onClear`) run here; a command claude lists is a prompt; any other
 /// `/word` is sent after an inline notice. A capability whose hook is nil sends its command as a prompt.
 struct Composer: View {
     let session: AgentSession
-    /// From the daemon (`AgentActivity`): Interrupt replaces Send while a turn runs.
+    /// From the daemon (`AgentActivity`): Interrupt shows while a turn runs (Send beside it only with text).
     let isTurnActive: Bool
     let focus: FocusState<Bool>.Binding
     /// The conversation runs in a terminal: nothing can be sent from here.
@@ -40,6 +61,10 @@ struct Composer: View {
     var onOpenTerminal: (() -> Void)?
     /// `/clear`; a throw is shown inline.
     var onClear: (() async throws -> Void)?
+    /// Text the host puts in (a queued message's Edit), after anything typed meanwhile.
+    var insertion: ComposerInsertion?
+    /// Whether the field is empty (`ComposerState.isEmpty`), at once on every change and on appear.
+    var onEmptyChange: (Bool) -> Void = { _ in }
     @State private var text: String
     @State private var draftTask: Task<Void, Never>?
     @State private var isSending = false
@@ -50,7 +75,8 @@ struct Composer: View {
         session: AgentSession, isTurnActive: Bool, focus: FocusState<Bool>.Binding, isDisabled: Bool = false,
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
-        onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil
+        onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
+        insertion: ComposerInsertion? = nil, onEmptyChange: @escaping (Bool) -> Void = { _ in }
     ) {
         self.session = session
         self.isTurnActive = isTurnActive
@@ -62,6 +88,8 @@ struct Composer: View {
         self.onPick = onPick
         self.onOpenTerminal = onOpenTerminal
         self.onClear = onClear
+        self.insertion = insertion
+        self.onEmptyChange = onEmptyChange
         _text = State(initialValue: initialText)
     }
 
@@ -105,7 +133,10 @@ struct Composer: View {
                 .disabled(isDisabled)
                 .focused(focus)
                 .accessibilityIdentifier("composer-field")
-                if ComposerState.showsInterrupt(isTurnActive: isTurnActive, isDisabled: isDisabled) {
+                if showsInterrupt {
+                    if showsSendWhileBusy {
+                        sendButton.transition(.opacity.combined(with: .scale))
+                    }
                     Button {
                         Task { await session.interrupt() }
                     } label: {
@@ -115,17 +146,13 @@ struct Composer: View {
                     .keyboardShortcut(".", modifiers: .command)
                     .accessibilityIdentifier("composer-interrupt")
                 } else {
-                    Button(action: send) {
-                        Label { Text("Send", bundle: .module) } icon: { Image(systemName: "arrow.up.circle.fill") }
-                    }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2)
-                    .disabled(!ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled))
-                    .accessibilityIdentifier("composer-send")
+                    sendButton
                 }
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: slashMatches != nil)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsInterrupt && showsSendWhileBusy)
         .padding(Spacing.l)
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
         .padding(Spacing.l)
@@ -134,7 +161,25 @@ struct Composer: View {
             if !new.isEmpty { notice = nil }
             scheduleDraft(new)
         }
+        .onChange(of: ComposerState.isEmpty(text), initial: true) { _, empty in onEmptyChange(empty) }
+        .onChange(of: insertion) { _, new in
+            guard let new else { return }
+            text = ComposerState.text(afterTaking: new.text, current: text)
+        }
         .onDisappear { flushDraft() }
+    }
+
+    private var showsInterrupt: Bool { ComposerState.showsInterrupt(isTurnActive: isTurnActive, isDisabled: isDisabled) }
+    private var showsSendWhileBusy: Bool { ComposerState.showsSendWhileBusy(text: text, isTurnActive: isTurnActive) }
+
+    /// Send, alone while idle; beside Interrupt while a turn runs and there is text (the daemon queues it).
+    private var sendButton: some View {
+        Button(action: send) {
+            Label { Text("Send", bundle: .module) } icon: { Image(systemName: "arrow.up.circle.fill") }
+        }
+        .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2)
+        .disabled(!ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled))
+        .accessibilityIdentifier("composer-send")
     }
 
     private func scheduleDraft(_ value: String) {

@@ -1,3 +1,4 @@
+import Foundation
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -179,6 +180,14 @@ import Testing
                 #expect(height > 0)
             }
             #expect(estimate(item, .nan) == estimate(item, RowHeightEstimator.defaultWidth))
+        }
+    }
+
+    @Test func aQueuedRowIsAPromptBubblePlusItsCaption() {
+        for body in [String(repeating: "queued words ", count: 30), lines(200)] {
+            let queued = TranscriptItem.row(.queued(QueuedPrompt(id: "q", text: body, queuedAt: .now), paused: false))
+            #expect(estimate(queued) == estimate(prompt(body)) + RowHeightEstimator.queuedCaptionHeight)
+            #expect(estimate(queued, 0) > 0)
         }
     }
 }

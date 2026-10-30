@@ -10,7 +10,8 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case waitingForUser
     /// No permission requests are pending any more; the turn continues.
     case resumed
-    case turnEnded
+    /// The turn finished; `succeeded` is false for an error result (an interrupt, a failure, a usage limit).
+    case turnEnded(succeeded: Bool)
     /// The Claude session ID the process reported (it changes on /clear and similar).
     case sessionIdentified(String)
     /// The process is gone. Non-nil when it ended abnormally (crash, or mid-turn).
@@ -582,7 +583,7 @@ actor AgentRunner {
                 publishTasks(tasks.endTurn(at: now()))
                 guard inTurn else { return }
                 inTurn = false
-                enqueue(.turnEnded)
+                enqueue(.turnEnded(succeeded: !result.isError))
                 scheduleIdleTimer()
                 // A settings change failed during the turn.
                 if retireWhenIdle { retireNowIfIdle() }

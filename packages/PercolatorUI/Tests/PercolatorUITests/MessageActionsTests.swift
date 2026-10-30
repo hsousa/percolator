@@ -87,8 +87,105 @@ import Testing
         #expect(recorder.strings == [""])
     }
 
-    @Test func noKindKeepsItsToolbarAlwaysVisible() {
-        for kind in [MessageKind.prompt, .reply, .queued] { #expect(!MessageActions.toolbarAlwaysVisible(for: kind)) }
+    @Test func onlyQueuedMessagesKeepTheirToolbarAlwaysVisible() {
+        for kind in [MessageKind.prompt, .reply] { #expect(!MessageActions.toolbarAlwaysVisible(for: kind)) }
+        #expect(MessageActions.toolbarAlwaysVisible(for: .queued))
+    }
+
+    // MARK: Queued messages
+
+    @MainActor final class QueueRecorder {
+        var calls: [String] = []
+    }
+
+    private func queueContext(_ recorder: QueueRecorder, canEdit: Bool = true, inTerminal: Bool = false) -> MessageActionContext {
+        MessageActionContext(
+            pasteboard: MessagePasteboard { recorder.calls.append("copy:\($0)") },
+            queue: QueueActions(
+                sendNow: { recorder.calls.append("send-now:\($0)") },
+                cancel: { recorder.calls.append("cancel:\($0)") },
+                edit: { recorder.calls.append("edit:\($0)") },
+                canEdit: canEdit, inTerminal: inTerminal, revision: 0
+            )
+        )
+    }
+
+    private let queuedPrompt = QueuedPrompt(id: "q1", text: "then run the tests", queuedAt: Date(timeIntervalSince1970: 1_800_000_000))
+
+    @Test func aQueuedRowBecomesAQueuedTarget() throws {
+        let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: true)))
+        #expect(target.rowID == "queued-q1")
+        #expect(target.kind == .queued)
+        #expect(target.text == "then run the tests")
+        #expect(!target.isStreaming)
+        #expect(target.sentAt == nil)
+        #expect(target.queuedID == "q1")
+        // Other kinds carry no queue id.
+        #expect(MessageTarget(row: .prompt(UserMessage(id: "p", text: "x", parentToolUseID: nil)))?.queuedID == nil)
+    }
+
+    @Test func aQueuedMessageGetsCopyEditCancelAndSendNowInOrder() throws {
+        let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: false)))
+        let actions = MessageActions.actions(for: target, context: queueContext(QueueRecorder()))
+        #expect(actions.map(\.id) == ["copy", "edit", "cancel", "send-now"])
+        let edit = try #require(actions.first { $0.id == "edit" })
+        #expect(edit.title == "Edit")
+        #expect(edit.symbol == "pencil")
+        #expect(edit.isEnabled)
+        #expect(edit.style == .icon)
+        let cancel = try #require(actions.first { $0.id == "cancel" })
+        #expect(cancel.title == "Cancel")
+        #expect(cancel.symbol == "xmark")
+        #expect(cancel.style == .icon)
+        let sendNow = try #require(actions.first { $0.id == "send-now" })
+        #expect(sendNow.title == "Send now")
+        #expect(sendNow.style == .labeled)
+        #expect(sendNow.isEnabled)
+        for action in actions { #expect(!action.detail.isEmpty) }
+    }
+
+    @Test func withoutQueueActionsAQueuedMessageOnlyCopies() throws {
+        let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: false)))
+        #expect(MessageActions.actions(for: target, context: context(Recorder())).map(\.id) == ["copy"])
+    }
+
+    @Test func editIsDisabledWhileTheComposerHoldsText() throws {
+        let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: false)))
+        let actions = MessageActions.actions(for: target, context: queueContext(QueueRecorder(), canEdit: false))
+        let edit = try #require(actions.first { $0.id == "edit" })
+        #expect(!edit.isEnabled)
+        #expect(edit.detail == "Clear the composer to edit.")
+        #expect(actions.filter { $0.id != "edit" }.allSatisfy { $0.isEnabled })
+    }
+
+    /// In a terminal nothing can be sent and the composer is disabled: Send now and Edit show disabled with the reason,
+    /// Cancel (and Copy) still work.
+    @Test func inATerminalOnlyCancelAndCopyStayEnabled() throws {
+        let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: true)))
+        for canEdit in [true, false] {
+            let actions = MessageActions.actions(for: target, context: queueContext(QueueRecorder(), canEdit: canEdit, inTerminal: true))
+            #expect(actions.map(\.id) == ["copy", "edit", "cancel", "send-now"])
+            #expect(actions.filter(\.isEnabled).map(\.id) == ["copy", "cancel"])
+            for id in ["edit", "send-now"] {
+                let action = try #require(actions.first { $0.id == id })
+                #expect(action.detail == "The conversation is open in a terminal; return to the rendered view first.")
+            }
+        }
+    }
+
+    @Test func queuedActionsCallTheirClosureWithThePromptID() throws {
+        let recorder = QueueRecorder()
+        let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: false)))
+        for action in MessageActions.actions(for: target, context: queueContext(recorder)) { action.perform() }
+        #expect(recorder.calls == ["copy:then run the tests", "edit:q1", "cancel:q1", "send-now:q1"])
+    }
+
+    /// The queue's actions belong to queued rows only.
+    @Test func promptsAndRepliesNeverGetQueueActions() {
+        for kind in [MessageKind.prompt, .reply] {
+            let target = MessageTarget(rowID: "r", kind: kind, text: "t", isStreaming: false)
+            #expect(MessageActions.actions(for: target, context: queueContext(QueueRecorder())).map(\.id) == ["copy"])
+        }
     }
 
     // MARK: Read Aloud

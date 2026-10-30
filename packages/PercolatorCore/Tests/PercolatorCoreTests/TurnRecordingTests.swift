@@ -29,7 +29,7 @@ import PercolatorProtocol
         try f.fake.enqueue(FakeLine.textTurn(sessionID: Self.session, reply: "Hello"))
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
 
         let entries = log.read(Self.agent)
         #expect(entries.count == 1)
@@ -67,7 +67,7 @@ import PercolatorProtocol
         try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: Self.session), FakeLine.errorResult(text)])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("/foo")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
 
         let entries = log.read(Self.agent)
         #expect(entries.count == 1)
@@ -84,7 +84,7 @@ import PercolatorProtocol
         try f.fake.enqueue(FakeLine.textTurn(sessionID: Self.session, reply: "Hello"))
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
         #expect(lastResult(f) != nil)
         await f.runner.stop()
     }
@@ -103,10 +103,10 @@ import PercolatorProtocol
         var updates = f.log.stream.makeAsyncIterator()
 
         try await f.start("first")
-        #expect(await updates.collect { $0 == .turnEnded }.last == .turnEnded)
+        #expect(await updates.collect { $0.endsTurn }.last == .turnEnded(succeeded: true))
         #expect(lastResult(f) != nil)
         try await f.start("second")
-        #expect(await updates.collect { $0 == .turnEnded }.last == .turnEnded)
+        #expect(await updates.collect { $0.endsTurn }.last == .turnEnded(succeeded: true))
         let results = f.hub.conversation(Self.agent).items.filter { if case .turnResult = $0 { true } else { false } }
         #expect(results.count == 2)
         #expect(log.read(Self.agent).isEmpty)

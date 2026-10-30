@@ -1,14 +1,17 @@
 import Observation
 import SwiftUI
 
-/// Expanded flags of transcript rows, by row id. A table reuses its cells, so a row's view can't own this state;
-/// rows read it from the environment when a store is there and keep a local flag otherwise.
+/// Expanded flags of transcript rows, by row id, and which rows already played their entrance. A table reuses its cells,
+/// so a row's view can't own this state; rows read it from the environment when a store is there and keep a local flag
+/// otherwise.
 @MainActor @Observable
 public final class TranscriptRowState {
     /// Suffix of the key a subagent block uses beside its tool call's own (`ToolLine`) key.
     static let subagentSuffix = "#subagent"
 
     private var flags: [String: Bool] = [:]
+    /// Rows that faded in once (`QueuedPromptView`). Not observed: read when a row's view appears, never to redraw it.
+    @ObservationIgnored private var entered: Set<String> = []
     /// Called with the id of a row whose expansion changed, so its height may have too.
     @ObservationIgnored public var onChange: ((String) -> Void)?
 
@@ -34,6 +37,13 @@ public final class TranscriptRowState {
         Binding(get: { self.isExpanded(id, default: defaultValue) }, set: { self.setExpanded(id, $0) })
     }
 
+    /// Whether the row already played its entrance (a recreated or reused cell then shows it at once).
+    public func hasEntered(_ id: String) -> Bool { entered.contains(id) }
+
+    /// Records that the row played its entrance; true only the first time, so it fades in once.
+    @discardableResult
+    public func markEntered(_ id: String) -> Bool { entered.insert(id).inserted }
+
     /// Forgets rows not in `ids`. Pass nested rows' ids too (`ids(in:)`); a `<id>#subagent` key lives as long as `<id>`.
     public func prune(keeping ids: Set<String>) {
         let stale = flags.keys.filter { key in
@@ -41,6 +51,7 @@ public final class TranscriptRowState {
             return !ids.contains(key) && !ids.contains(owner)
         }
         for key in stale { flags[key] = nil }
+        entered.formIntersection(ids)
     }
 
     /// The ids of `rows` and of the rows nested in their subagents.

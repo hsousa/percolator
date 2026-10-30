@@ -15,6 +15,9 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     case agentExit(AgentExit)
     /// Output this build doesn't render (unrecognized events, unsupported content blocks): shown generically.
     case notice(id: String, JSONValue)
+    /// A prompt waiting for the running turn to end (`Conversation.queue`), after every other row but `agentExit`;
+    /// `paused` is the queue's hold. Never a `.prompt`: it isn't sent yet, so the transcript doesn't follow it.
+    case queued(QueuedPrompt, paused: Bool)
 
     public var id: String {
         switch self {
@@ -22,6 +25,7 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
         case .text(let id, _, _, _), .thinking(let id, _, _), .turn(let id, _, _), .exit(let id, _), .notice(let id, _): id
         case .tool(let tool): tool.id
         case .agentExit: "agent-exit"
+        case .queued(let prompt, _): "queued-\(prompt.id)"
         }
     }
 }

@@ -71,7 +71,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         var updates = f.log.stream.makeAsyncIterator()
 
         try await f.start("hi")
-        #expect(await updates.collect { $0 == .turnEnded } == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded])
+        #expect(await updates.collect { $0.endsTurn } == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded(succeeded: true)])
 
         let conversation = f.hub.conversation(Self.agent)
         guard conversation.items.count == 3, case let .user(prompt) = conversation.items[0] else {
@@ -109,7 +109,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
             try await f.runner.respond(to: "nope", with: .allow)
         }
         try await f.runner.respond(to: "r1", with: .allow)
-        #expect(await updates.collect { $0 == .turnEnded } == [.resumed, .turnEnded])
+        #expect(await updates.collect { $0.endsTurn } == [.resumed, .turnEnded(succeeded: true)])
         #expect(f.hub.conversation(Self.agent).toolResults["t1"]?.content == "a.txt")
         #expect(f.fake.stdinLines().last
             == #"{"response":{"request_id":"r1","response":{"behavior":"allow","updatedInput":{"command":"ls"}},"subtype":"success"},"type":"control_response"}"#)
@@ -155,11 +155,11 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         var updates = f.log.stream.makeAsyncIterator()
 
         try await f.start("first", idleTimeout: .milliseconds(100))
-        #expect(await updates.collect { $0 == .exited(nil) } == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded, .exited(nil)])
+        #expect(await updates.collect { $0 == .exited(nil) } == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded(succeeded: true), .exited(nil)])
         #expect(await !f.runner.isProcessRunning)
 
         try await f.start("second")
-        #expect(await updates.collect { $0 == .turnEnded }.last == .turnEnded)
+        #expect(await updates.collect { $0.endsTurn }.last == .turnEnded(succeeded: true))
         #expect(f.fake.launches().count == 2)
         await f.runner.stop()
     }
@@ -188,7 +188,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         ])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("go")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
         #expect(f.fake.stdinLines().last
             == #"{"response":{"error":"Percolator doesn't handle hook_callback requests","request_id":"c1","subtype":"error"},"type":"control_response"}"#)
         await f.runner.stop()
@@ -233,7 +233,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         try idle.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "ok"))
         var updates = idle.log.stream.makeAsyncIterator()
         try await idle.start("hi")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
         let before = idle.hub.conversation(Self.agent).items.count
         await idle.runner.stop()
         #expect(idle.hub.conversation(Self.agent).items.count == before)
@@ -279,7 +279,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         try f.fake.enqueue(FakeLine.textTurn(sessionID: "--evil", reply: "ok"))
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        #expect(await updates.collect { $0 == .turnEnded } == [.turnStarted, .turnEnded])
+        #expect(await updates.collect { $0.endsTurn } == [.turnStarted, .turnEnded(succeeded: true)])
         await f.runner.stop()
     }
 
@@ -317,7 +317,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         try f.fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "ok"))
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("again")
-        #expect(await updates.collect { $0 == .turnEnded }.last == .turnEnded)
+        #expect(await updates.collect { $0.endsTurn }.last == .turnEnded(succeeded: true))
         await f.runner.stop()
     }
 }
@@ -383,7 +383,7 @@ final class OrderedLog: Sendable {
 
     @Test(.timeLimit(.minutes(1)))
     func aPromptRightAfterTurnEndedIsReportedAfterIt() async throws {
-        let log = OrderedLog(slowOn: { $0 == .turnEnded })
+        let log = OrderedLog(slowOn: { $0.endsTurn })
         let (temp, fake, runner, launch) = try make(log)
         defer { temp.remove() }
         try fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), FakeLine.result("a"), "#await", FakeLine.result("b")])
@@ -391,7 +391,7 @@ final class OrderedLog: Sendable {
         await waitUntil { await !runner.isInTurn }
         try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
         await log.wait(for: 5)
-        #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded, .turnStarted, .turnEnded])
+        #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded(succeeded: true), .turnStarted, .turnEnded(succeeded: true)])
         await runner.stop()
     }
 
@@ -410,7 +410,7 @@ final class OrderedLog: Sendable {
         guard updates.count == 5, case .exited(let exit) = updates[1] else { Issue.record("unexpected \(updates)"); return }
         #expect(exit?.reason == .crashed)
         #expect(updates[0] == .turnStarted)
-        #expect(Array(updates[2...]) == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000002"), .turnEnded])
+        #expect(Array(updates[2...]) == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000002"), .turnEnded(succeeded: true)])
         await runner.stop()
     }
 
@@ -425,7 +425,7 @@ final class OrderedLog: Sendable {
         await waitUntil { await !runner.isProcessRunning }
         try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
         await log.wait(for: 7)
-        #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded, .exited(nil), .turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded])
+        #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded(succeeded: true), .exited(nil), .turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded(succeeded: true)])
         #expect(fake.launches().count == 2)
         await runner.stop()
     }
@@ -485,7 +485,7 @@ final class OrderedLog: Sendable {
         await waitUntil { await !runner.isInTurn }
         try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
         await log.wait(for: 5)
-        #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded, .turnStarted, .turnEnded])
+        #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded(succeeded: true), .turnStarted, .turnEnded(succeeded: true)])
         #expect(await runner.isProcessRunning)
         #expect(fake.launches().count == 1)
         await runner.stop()
@@ -623,7 +623,7 @@ final class ReportGate: Sendable {
 
         await runner.stop()
         #expect(kill(pid, 0) != 0 && errno == ESRCH, "stop returned only once the retirement had ended the process")
-        #expect(log.updates == [.turnStarted, .turnEnded, .exited(nil)])
+        #expect(log.updates == [.turnStarted, .turnEnded(succeeded: true), .exited(nil)])
     }
 }
 
@@ -712,7 +712,7 @@ final class ReportGate: Sendable {
 
     @Test func differentUpdatesKeepTheirOrder() async {
         let queue = DeliveryQueue()
-        let updates: [AgentRunnerUpdate] = [.turnStarted, .sessionIdentified("a"), .waitingForUser, .sessionIdentified("a"), .turnEnded, .exited(nil)]
+        let updates: [AgentRunnerUpdate] = [.turnStarted, .sessionIdentified("a"), .waitingForUser, .sessionIdentified("a"), .turnEnded(succeeded: true), .exited(nil)]
         for update in updates { queue.push(update) }
         #expect(await drain(queue) == updates)
     }
@@ -739,8 +739,8 @@ final class ReportGate: Sendable {
         let queue = DeliveryQueue()
         let waiting = Task { await queue.next() }
         try? await Task.sleep(for: .milliseconds(50))
-        queue.push(.turnEnded)
-        guard case .update(.turnEnded)? = await waiting.value else { Issue.record("expected the pushed update"); return }
+        queue.push(.turnEnded(succeeded: true))
+        guard case .update(.turnEnded(succeeded: true))? = await waiting.value else { Issue.record("expected the pushed update"); return }
         let ending = Task { await queue.next() }
         try? await Task.sleep(for: .milliseconds(50))
         queue.finish()

@@ -29,6 +29,7 @@
 /// 30: `agent.clear` (answers the `agent` result), agent event `conversationCleared` (#122)
 /// 31: Agent.runningTasks (#137)
 /// 32: `sentAt` on `UserMessage`, `AssistantBlocks` and `AssistantMessage` (#146)
+/// 33: agent event `queueChanged`, `PromptQueue`, `Conversation.queue`; `agent.queueSendNow`/`agent.queueCancel`/`agent.queueTake`, the `queueTaken` result (#148)
 public enum ProtocolVersion {
-    public static let current = 32
+    public static let current = 33
 }

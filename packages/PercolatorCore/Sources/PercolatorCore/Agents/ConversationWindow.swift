@@ -25,6 +25,7 @@ enum ConversationWindow {
             toolResults: cut.toolResults,
             pendingRequests: conversation.pendingRequests,
             tasks: newestTasks(conversation.tasks, budget: taskBudget),
+            queue: conversation.queue,
             baseIndex: conversation.baseIndex + cut.start
         )
         return (window, cut.start > 0)

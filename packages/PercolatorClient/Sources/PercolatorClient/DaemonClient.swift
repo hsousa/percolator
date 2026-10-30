@@ -462,6 +462,25 @@ public actor DaemonClient {
         try await expectAccepted(.taskStop(TaskStopParams(agentID: agent, taskID: taskID)))
     }
 
+    /// Starts a queued prompt now.
+    public func queueSendNow(agent: AgentID, id: String) async throws {
+        try await expectAccepted(.agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: id)))
+    }
+
+    /// Drops a queued prompt.
+    public func queueCancel(agent: AgentID, id: String) async throws {
+        try await expectAccepted(.agentQueueCancel(QueuedPromptTarget(agentID: agent, id: id)))
+    }
+
+    /// Removes a queued prompt and returns its text.
+    public func queueTake(agent: AgentID, id: String) async throws -> String {
+        switch try await request(.agentQueueTake(QueuedPromptTarget(agentID: agent, id: id))) {
+        case .queueTaken(let taken): return taken.text
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     /// A background command's output: the tail without an `offset`, else the bytes from there (see `TaskOutput`).
     public func taskOutput(agent: AgentID, taskID: String, offset: Int? = nil) async throws -> TaskOutput {
         switch try await request(.taskOutput(TaskOutputParams(agentID: agent, taskID: taskID, offset: offset))) {

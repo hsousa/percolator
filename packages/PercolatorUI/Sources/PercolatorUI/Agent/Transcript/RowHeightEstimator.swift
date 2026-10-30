@@ -30,6 +30,8 @@ enum RowHeightEstimator {
     static let horizontalPadding = 48.0
     /// One line of plain body text (a prompt), as a transcript cell measures it.
     static let plainLineHeight = 16.0
+    /// The "Queued" caption line under a queued prompt's bubble (`QueuedPromptView`), spacing included.
+    static let queuedCaptionHeight = 17.0
     static let minimumWidth = 120.0
     /// Stands in for a width that is NaN or infinite.
     static let defaultWidth = 700.0
@@ -45,7 +47,7 @@ enum RowHeightEstimator {
         #endif
     }
 
-    /// Top-level prompts and replies include the action strip (`messageStrip`): the estimator only sees top-level items.
+    /// Top-level prompts, replies and queued prompts include the action strip (`messageStrip`): the estimator only sees top-level items.
     static func height(for item: TranscriptItem, width: Double) -> Double {
         let usable = width.isFinite ? width : defaultWidth
         let content = max(usable - horizontalPadding, minimumWidth)
@@ -60,6 +62,8 @@ enum RowHeightEstimator {
         switch row {
         case .prompt(let message):
             return rowInsets + promptBubble(message.text, contentWidth: contentWidth) + messageStrip
+        case .queued(let prompt, _):
+            return rowInsets + promptBubble(prompt.text, contentWidth: contentWidth) + queuedCaptionHeight + messageStrip
         case .text(_, let text, _, _):
             return rowInsets + markdown(text, width: contentWidth) + messageStrip
         case .thinking:

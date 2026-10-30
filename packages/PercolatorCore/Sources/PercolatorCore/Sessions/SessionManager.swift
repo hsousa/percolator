@@ -16,7 +16,14 @@ public actor SessionManager {
     private let hostID: HostID
     private let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
-    private var shuttingDown = false
+    private(set) var shuttingDown = false
+    /// Agents whose Send now interrupted their turn, with the prompt it was for: that turn's end starts it whatever its
+    /// outcome if still queued (`SessionManager+Queue`). Cleared by any dispatch and by the turn settling.
+    var sendNowArmed: [AgentID: String] = [:]
+    /// Sessions whose guard queue work holds (a dispatch, a Send now, a prompt joining the queue): `claimForPrompt` waits.
+    var queueOperations: Set<SessionID> = []
+    /// Test seam: runs in `deliver` once it saw a turn running, before the prompt joins the queue.
+    var afterTurnCheck: (@Sendable () async -> Void)?
     /// Sessions with terminal opens/restarts in flight. These share the session (any number at once) but exclude the
     /// exclusive operations (prompt, archive), which in turn exclude them.
     private var openingTerminals: [SessionID: Int] = [:]
@@ -627,7 +634,8 @@ public actor SessionManager {
 
     func setAfterStopForTesting(_ hook: (@Sendable () async -> Void)?) { afterStop = hook }
 
-    /// Starts a turn on `params.agentID`. Returns once Claude has the prompt; progress arrives as events.
+    /// Starts a turn on `params.agentID`, or queues the prompt while a turn runs or others are queued (`deliver`). Returns once
+    /// Claude has the prompt, or once it is queued; progress arrives as events.
     public func prompt(_ params: AgentPromptParams) async throws {
         guard !params.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ProtocolError(code: .invalidRequest, message: "The prompt is empty")
@@ -635,7 +643,7 @@ public actor SessionManager {
         guard let session = await store.session(containingAgent: params.agentID) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
         }
-        try await beginOperation(on: session.id)
+        try await claimForPrompt(params.agentID, in: session)
         defer { endOperation(on: session.id) }
         // Re-read under the guard: an archive may have completed since the lookup.
         guard let current = await store.session(session.id), let project = await store.project(current.projectID) else {
@@ -652,7 +660,7 @@ public actor SessionManager {
         if current.agents.first(where: { $0.id == params.agentID })?.mode == .terminal {
             throw ProtocolError(code: .inTerminal, message: "\(current.name)'s conversation is open in a terminal; return to the rendered view first.")
         }
-        try await agents.startTurn(params.text, agent: params.agentID, in: current, project: project)
+        try await deliver(params.text, agent: params.agentID, in: current, project: project)
     }
 
     /// Opens a terminal in the session's workspace. Takes the shared terminal guard: concurrent opens in one session are

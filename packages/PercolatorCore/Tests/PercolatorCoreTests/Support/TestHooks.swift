@@ -16,3 +16,10 @@ extension SingleInstanceLock {
         dup(descriptor)
     }
 }
+
+extension AgentRunnerUpdate {
+    /// Whether this is a turn's end, whatever its outcome.
+    var endsTurn: Bool {
+        if case .turnEnded = self { true } else { false }
+    }
+}

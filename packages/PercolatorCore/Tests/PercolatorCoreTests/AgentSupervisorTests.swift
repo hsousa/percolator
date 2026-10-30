@@ -222,7 +222,7 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aPromptMidTurnIsBusyAndAPlainArchiveIsRefusedWithoutStoppingTheAgent() async throws {
+    func aPromptMidTurnIsQueuedAndAPlainArchiveIsRefusedWithoutStoppingTheAgent() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
@@ -232,10 +232,11 @@ import PercolatorProtocol
 
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "long"))
         _ = await events.statuses(of: session.id, from: .idle, until: .running)
-        let busy = await #expect(throws: ProtocolError.self) {
-            try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "again"))
-        }
-        #expect(busy?.code == .sessionBusy)
+        // Queued, not refused (#148); cancelled again so the turn's end below starts nothing.
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "again"))
+        let queued = try #require(await f.agents.queue(of: agent, in: session).items.first)
+        #expect(queued.text == "again")
+        try await f.manager.queueCancel(QueuedPromptTarget(agentID: agent, id: queued.id))
 
         for removeWorktree in [false, true] {
             let refused = await #expect(throws: ProtocolError.self) {

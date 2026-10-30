@@ -54,7 +54,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
         _ = await updates.collect(containing: [
-            .turnEnded,
+            .turnEnded(succeeded: true),
             .catalog([opus]),
             .effective(AgentSettings(permissionMode: "auto")),
             .effective(AgentSettings(model: "opus", effort: "high")),
@@ -76,7 +76,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         ])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        _ = await updates.collect(containing: [.turnEnded, .catalog([opus]), .plan("Claude Pro")])
+        _ = await updates.collect(containing: [.turnEnded(succeeded: true), .catalog([opus]), .plan("Claude Pro")])
         await f.runner.stop()
     }
 
@@ -93,7 +93,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
         // A successful answer without a plan says so (nil), so the account's stored plan is cleared.
-        _ = await updates.collect(containing: [.turnEnded, .catalog([opus]), .plan(nil)])
+        _ = await updates.collect(containing: [.turnEnded(succeeded: true), .catalog([opus]), .plan(nil)])
         await f.runner.stop()
     }
 
@@ -107,7 +107,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         ])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        let seen = await updates.collect { $0 == .turnEnded }
+        let seen = await updates.collect { $0.endsTurn }
         #expect(!seen.contains { if case .catalog = $0 { true } else { false } })
         #expect(await f.runner.isProcessRunning)
         #expect(f.fake.launches().count == 1)
@@ -126,10 +126,10 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         ])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
         #expect(await f.runner.isProcessRunning)
         try await f.start("again")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
         #expect(f.fake.launches().count == 1)
         await f.runner.stop()
     }
@@ -145,7 +145,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         ])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
 
         #expect(await f.runner.apply(AgentSettings(model: "sonnet", effort: "low", permissionMode: "plan")))
         let lines = f.fake.stdinLines()
@@ -173,7 +173,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         try await f.start("hi")
         #expect(await f.runner.isInTurn)
         #expect(await f.runner.apply(AgentSettings(model: "haiku")))
-        _ = await updates.collect(containing: [.effective(AgentSettings(model: "haiku")), .turnEnded])
+        _ = await updates.collect(containing: [.effective(AgentSettings(model: "haiku")), .turnEnded(succeeded: true)])
         #expect(await f.runner.isProcessRunning)
         await f.runner.stop()
     }
@@ -195,13 +195,13 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         try f.fake.enqueue(FakeLine.textTurn(sessionID: Self.sessionID, reply: "again"))
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
 
         #expect(await !f.runner.apply(AgentSettings(model: "nonsense")))
         _ = await updates.collect { $0 == .exited(nil) }
         #expect(await !f.runner.isProcessRunning)
         try await f.start("again")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
         #expect(f.fake.launches().count == 2)
         await f.runner.stop()
     }
@@ -223,11 +223,11 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         #expect(await f.runner.isInTurn)
         try f.fake.touch("release")
         let seen = await updates.collect { $0 == .exited(nil) }
-        let ended = try #require(seen.firstIndex(of: .turnEnded))
+        let ended = try #require(seen.firstIndex { $0.endsTurn })
         #expect(ended < seen.count - 1, "retired after the turn ended")
         #expect(await !f.runner.isProcessRunning)
         try await f.start("again")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
         #expect(f.fake.launches().count == 2)
         await f.runner.stop()
     }
@@ -239,7 +239,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: Self.sessionID), FakeLine.result("ok"), "#control-silent", "#exit 0"])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        _ = await updates.collect { $0 == .turnEnded }
+        _ = await updates.collect { $0.endsTurn }
 
         let started = ContinuousClock.now
         #expect(await !f.runner.apply(AgentSettings(model: "opus")))
@@ -260,7 +260,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         ])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start("hi")
-        let seen = await updates.collect { $0 == .turnEnded }
+        let seen = await updates.collect { $0.endsTurn }
         #expect(seen.contains(.contextUsage(100)))
         #expect(seen.contains(.contextWindow(200_000, model: "claude-test")))
         #expect(seen.contains(.usageWindows(fiveHour: UsageWindow(utilization: 0.25, resetsAt: Date(timeIntervalSince1970: 1_792_191_600)), sevenDay: nil)))

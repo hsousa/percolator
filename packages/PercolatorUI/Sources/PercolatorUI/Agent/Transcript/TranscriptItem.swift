@@ -79,6 +79,10 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
             hasher.combine(7)
             hasher.combine(id)
             hasher.combine(value)
+        case .queued(let prompt, let paused):
+            hasher.combine(8)
+            hasher.combine(prompt)
+            hasher.combine(paused)
         }
     }
 }

@@ -170,6 +170,17 @@ import Testing
         #expect(TranscriptItem.row(.tool(running)).contentVersion == TranscriptItem.row(.tool(running)).contentVersion)
     }
 
+    @Test func pausingAQueuedRowChangesVersion() {
+        let prompt = QueuedPrompt(id: "q", text: "x", queuedAt: Date(timeIntervalSince1970: 1))
+        let running = TranscriptItem.row(.queued(prompt, paused: false))
+        let paused = TranscriptItem.row(.queued(prompt, paused: true))
+        #expect(running.contentVersion != paused.contentVersion)
+        #expect(running.contentVersion == TranscriptItem.row(.queued(prompt, paused: false)).contentVersion)
+        // A queued row never hashes like the prompt it will become.
+        let sent = TranscriptItem.row(.prompt(UserMessage(id: "q", text: "x", parentToolUseID: nil)))
+        #expect(running.contentVersion != sent.contentVersion)
+    }
+
     @Test func turnLimitChangesVersion() {
         let result = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1, costUSD: nil)
         let plain = TranscriptItem.row(.turn(id: "u", result, limit: nil))

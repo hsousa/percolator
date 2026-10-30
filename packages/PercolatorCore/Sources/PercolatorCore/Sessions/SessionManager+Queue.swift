@@ -1,0 +1,182 @@
+import Foundation
+import os
+import PercolatorProtocol
+
+private let queueLogger = Logger(subsystem: "dev.percolator.daemon", category: "prompt-queue")
+
+/// The prompt queue's dispatcher (#148): a prompt sent while the agent works (or while others wait) is queued, and each turn
+/// that ends successfully starts the next one. A turn that ends any other way pauses the queue; a new prompt or Send now
+/// resumes it. Everything that may start a turn holds the session's operation guard, so a dispatch never collides with an
+/// archive, a clear, a hand-off or another prompt, and re-reads the session under it.
+extension SessionManager {
+    /// Makes the supervisor tell this manager of every settled turn. Call once, before any prompt.
+    func installQueueHooks() async {
+        await agents.setTurnSettledHandler { [weak self] agentID, sessionID, succeeded in
+            await self?.turnSettled(agentID, session: sessionID, succeeded: succeeded)
+        }
+    }
+
+    func setAfterTurnCheckForTesting(_ hook: (@Sendable () async -> Void)?) { afterTurnCheck = hook }
+
+    /// `prompt`'s claim on the session's guard: `sessionBusy` while another operation holds it, except while queue work holds
+    /// it or the agent has prompts queued. This prompt would then queue anyway, so it waits for the guard instead.
+    func claimForPrompt(_ agentID: AgentID, in session: Session) async throws {
+        do {
+            try await beginOperation(on: session.id)
+        } catch {
+            let queued = await !agents.queue(of: agentID, in: session).isEmpty
+            guard queued || queueOperations.contains(session.id) else { throw error }
+            await waitForOperation(on: session.id)
+        }
+    }
+
+    /// `prompt`'s last step, under the guard with the session re-read: while a turn runs, or while prompts are queued, the
+    /// text joins the queue (resuming it if it was paused, and starting its head now when no turn runs); otherwise it starts
+    /// the turn. A head that can't start fails this prompt with the start's error: the head goes back (the queue paused) and
+    /// this text leaves the queue again, so the composer that keeps it never sends it twice.
+    func deliver(_ text: String, agent agentID: AgentID, in session: Session, project: Project) async throws {
+        let queue = await agents.queue(of: agentID, in: session)
+        let inTurn = await agents.isInTurn(agentID)
+        guard inTurn || !queue.isEmpty else {
+            try await agents.startTurn(text, agent: agentID, in: session, project: project)
+            return
+        }
+        queueOperations.insert(session.id)
+        defer { queueOperations.remove(session.id) }
+        if inTurn { await afterTurnCheck?() }
+        let queuedID = try await agents.enqueuePrompt(text, agent: agentID, in: session)
+        if inTurn {
+            if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
+            // The turn may have ended while this joined the queue, and its settle, finding nothing queued then, left without
+            // the guard: nothing else would start this prompt, so it starts now (as a new send resumes the queue).
+            guard await !agents.isInTurn(agentID) else { return }
+        }
+        // Idle with prompts queued: the queue was paused, or a turn's settle is about to run (it then finds a turn running and
+        // leaves it). Either way the oldest prompt goes first and this one waits its turn.
+        do {
+            try await dispatchHead(agentID, in: session, project: project)
+        } catch {
+            _ = try? await agents.removeQueued(queuedID, agent: agentID, in: session)
+            throw error
+        }
+    }
+
+    /// Makes queued prompt `target.id` the next turn. While a turn runs it is interrupted, and its end (whatever the outcome)
+    /// starts this prompt if it is still queued then; otherwise the prompt starts now, and a start that fails answers with
+    /// its error (the prompt back at the head, the queue paused). `notFound` if it isn't queued, `inTerminal` during a hand-off.
+    public func queueSendNow(_ target: QueuedPromptTarget) async throws {
+        let session = try await sessionForQueue(target.agentID)
+        try await beginOperation(on: session.id)
+        queueOperations.insert(session.id)
+        defer {
+            queueOperations.remove(session.id)
+            endOperation(on: session.id)
+        }
+        guard let current = await store.session(session.id), let project = await store.project(current.projectID),
+              let agent = current.agents.first(where: { $0.id == target.agentID }) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(target.agentID)")
+        }
+        guard await agents.hasQueued(target.id, agent: agent.id, in: current) else {
+            throw ProtocolError(code: .notFound, message: "No queued prompt \(target.id)")
+        }
+        switch current.status {
+        case .archived: throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
+        case .missing: throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
+        default: break
+        }
+        if agent.mode == .terminal {
+            throw ProtocolError(code: .inTerminal, message: "\(current.name)'s conversation is open in a terminal; return to the rendered view first.")
+        }
+        try await agents.moveQueuedToHead(target.id, agent: agent.id, in: current)
+        if await agents.isInTurn(agent.id) {
+            // Armed before the interrupt: the turn may end at any moment from here on, and its end must find it armed.
+            sendNowArmed[agent.id] = target.id
+            try await agents.interrupt(agent.id)
+        } else {
+            try await dispatchHead(agent.id, in: current, project: project)
+        }
+    }
+
+    /// Removes queued prompt `target.id`; `notFound` if it isn't queued (dispatched or removed meanwhile).
+    public func queueCancel(_ target: QueuedPromptTarget) async throws {
+        let session = try await sessionForQueue(target.agentID)
+        _ = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
+    }
+
+    /// Takes queued prompt `target.id` out of the queue and answers its text, for the composer to edit; `notFound` if it
+    /// isn't queued (dispatched or removed meanwhile).
+    public func queueTake(_ target: QueuedPromptTarget) async throws -> QueueTaken {
+        let session = try await sessionForQueue(target.agentID)
+        return QueueTaken(text: try await agents.removeQueued(target.id, agent: target.agentID, in: session).text)
+    }
+
+    private func sessionForQueue(_ agentID: AgentID) async throws -> Session {
+        guard let session = await store.session(containingAgent: agentID) else {
+            throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
+        }
+        return session
+    }
+
+    /// A turn of `agentID` settled (`AgentSupervisor.setTurnSettledHandler`). With prompts queued: an armed Send now whose
+    /// prompt is still queued starts that prompt (any end); otherwise a successful end of an unpaused queue starts the head,
+    /// and any other end pauses the queue (so a Send now whose prompt was cancelled or taken meanwhile sends nothing else). A session that is gone
+    /// or archived changes nothing; a hand-off or a missing workspace only pauses. Waits for the session's guard rather than
+    /// being refused, but only when there is something to do, so an empty queue never holds a prompt off. (A prompt that joins
+    /// the queue after this found it empty starts the head itself: `deliver` checks the turn again.)
+    func turnSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool) async {
+        guard !shuttingDown, let session = await store.session(sessionID), session.status != .archived else {
+            sendNowArmed.removeValue(forKey: agentID)
+            return
+        }
+        let queued = await !agents.queue(of: agentID, in: session).isEmpty
+        guard queued || sendNowArmed[agentID] != nil else { return }
+        await waitForOperation(on: sessionID)
+        queueOperations.insert(sessionID)
+        defer {
+            queueOperations.remove(sessionID)
+            endOperation(on: sessionID)
+        }
+        guard !shuttingDown, let current = await store.session(sessionID), current.status != .archived,
+              let project = await store.project(current.projectID),
+              let agent = current.agents.first(where: { $0.id == agentID }) else {
+            sendNowArmed.removeValue(forKey: agentID)
+            return
+        }
+        // A turn started while this waited (a prompt dispatched the head): that turn settles on its own, and a Send now
+        // armed during it is its own.
+        guard await !agents.isInTurn(agentID) else { return }
+        let armed = sendNowArmed.removeValue(forKey: agentID)
+        let queue = await agents.queue(of: agentID, in: current)
+        guard !queue.isEmpty else { return }
+        // A hand-off, or a workspace found missing since the turn ended: nothing can start, so the queue waits paused.
+        guard agent.mode == .rendered, current.status != .missing else {
+            await agents.setQueuePaused(true, agent: agentID, in: current)
+            return
+        }
+        if let armed, queue.items.contains(where: { $0.id == armed }) {
+            // Still queued: the head unless a later Send now moved another first (that one is armed now, not this).
+            try? await agents.moveQueuedToHead(armed, agent: agentID, in: current)
+            try? await dispatchHead(agentID, in: current, project: project)
+        } else if succeeded && !queue.paused {
+            try? await dispatchHead(agentID, in: current, project: project)
+        } else {
+            await agents.setQueuePaused(true, agent: agentID, in: current)
+        }
+    }
+
+    /// Starts the queue's head as the next turn, under the guard the caller holds. A turn that can't start (a launch failure,
+    /// an unavailable account) puts the prompt back at the head, pauses the queue and throws the start's error: a request
+    /// that triggered the dispatch answers with it, a settle only logs it (the failure is also recorded on the agent as any
+    /// prompt's is).
+    private func dispatchHead(_ agentID: AgentID, in session: Session, project: Project) async throws {
+        sendNowArmed.removeValue(forKey: agentID)
+        guard let head = await agents.popQueueHead(agent: agentID, in: session) else { return }
+        do {
+            try await agents.startTurn(head.text, agent: agentID, in: session, project: project)
+        } catch {
+            queueLogger.error("Couldn't start a queued prompt of \(agentID.description, privacy: .public): \(String(describing: error), privacy: .public)")
+            await agents.restoreQueueHead(head, agent: agentID, in: session)
+            throw error
+        }
+    }
+}

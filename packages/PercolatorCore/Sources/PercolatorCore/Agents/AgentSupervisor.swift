@@ -16,13 +16,21 @@ actor AgentSupervisor {
     private let accounts: AccountStore
     private let configs: ProjectConfigs
     private let environment: EnvironmentProvider
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
     /// What usage limit timers sleep on (`now` says when a limit resets, this how long that is).
     private let clock: any Clock<Duration>
     private let registry: ProcessGroupRegistry
     /// Where per-project turn logs live; nil records no turn results.
     private let paths: PercolatorPaths?
     private var books: [AgentID: TaskBook] = [:]
+    /// Per agent: its queued prompts, loaded from `PromptQueueLog` on first use and kept through eviction (see `AgentSupervisor+Queue`;
+    /// internal only because an extension in another file can't reach a private property).
+    var queues: [AgentID: PromptQueue] = [:]
+    /// Told when an agent's turn settles (`setTurnSettledHandler`): the queue's dispatcher (`SessionManager+Queue`).
+    var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool) async -> Void)?
+    /// Agents whose `.turnStarted` was recorded and whose turn hasn't ended since, so an `.exited` can tell a turn ending
+    /// (it settles, unsuccessfully) from an idle process going away or a launch failing (nothing settles).
+    var agentsInTurn: Set<AgentID> = []
     private let conversationIdleTimeout: Duration
     private let transcriptPollInterval: Duration
     private var runners: [AgentID: AgentRunner] = [:]
@@ -222,6 +230,9 @@ actor AgentSupervisor {
         try await runner.respond(to: requestID, with: decision)
     }
 
+    /// Whether the agent's runner is in a turn (claimed by a `startTurn`, not yet ended).
+    func isInTurn(_ agentID: AgentID) async -> Bool { await runners[agentID]?.isInTurn ?? false }
+
     /// Whether any of these agents is in a turn or waiting on a permission request.
     func isBusy(_ agentIDs: [AgentID]) async -> Bool {
         for id in agentIDs where await runners[id]?.isBusy == true { return true }
@@ -319,8 +330,10 @@ actor AgentSupervisor {
             pendingWindows[id] = nil
             settingsBaselines[id] = nil
             await runners[id]?.stop()
+            agentsInTurn.remove(id)
             runners[id] = nil
             books[id] = nil
+            if let session = await store.session(containingAgent: id) { dropQueue(id, in: session) } else { queues[id] = nil }
             hub.remove(id)
         }
     }
@@ -413,6 +426,7 @@ actor AgentSupervisor {
         if let book = books[agentID] { book.clear() } else { taskLog(for: session)?.remove(agentID) }
         books[agentID] = nil
         runners[agentID] = nil
+        dropQueue(agentID, in: session)
         hub.publish(.conversationCleared, for: agentID)
         discardConversation(agentID)
     }
@@ -491,6 +505,11 @@ actor AgentSupervisor {
         paths.map { TaskLog(directory: $0.projectDirectory(session.projectID).appending(path: "tasks", directoryHint: .isDirectory)) }
     }
 
+    /// Where `session`'s agents' queued prompts are kept; nil without `paths`.
+    func queueLog(for session: Session) -> PromptQueueLog? {
+        paths.map { PromptQueueLog(directory: $0.projectDirectory(session.projectID).appending(path: "queue", directoryHint: .isDirectory)) }
+    }
+
     /// The agent's task book, loaded from its log on first use (tasks left running by a previous daemon become stopped).
     func book(for agentID: AgentID, in session: Session) -> TaskBook {
         if let book = books[agentID] { return book }
@@ -526,6 +545,9 @@ actor AgentSupervisor {
             await recordLimit(limit, agent: agentID, session: sessionID)
             return
         }
+        // Told to the handler once the store has it.
+        let settled = settlement(of: update, agent: agentID)
+        defer { if let settled { announceSettled(agentID, session: sessionID, succeeded: settled) } }
         let timestamp = now()
         do {
             try await store.updateSession(sessionID) { session in
@@ -906,6 +928,8 @@ actor AgentSupervisor {
             return
         }
         rebuilt.conversation.tasks = book(for: agent.id, in: session).tasks
+        let queued = queue(of: agent.id, in: session)
+        rebuilt.conversation.queue = queued.isEmpty ? nil : queued
         hub.seed(agent.id, with: rebuilt.conversation)
         await seedStatus(
             from: rebuilt, agent: agent.id, session: session.id, claudeSessionID: agent.claudeSessionID, replacingEffective: replacingEffective)
@@ -986,12 +1010,6 @@ actor AgentSupervisor {
         }
     }
 
-    /// A conversation rebuilt from Claude's transcript, with the context its last top-level reply held.
-    struct RebuiltConversation {
-        var conversation: Conversation
-        var contextUsage: Int?
-    }
-
     /// Claude never writes its `result` line to the transcript, so the turn results come from the agent's `TurnLog`.
     @concurrent
     private static func rebuildConversation(
@@ -1001,82 +1019,6 @@ actor AgentSupervisor {
             return RebuiltConversation(conversation: Conversation())
         }
         return rebuild(transcript: readTail(of: url), turns: turnLog?.read(agent) ?? [])
-    }
-
-    static func rebuildConversation(transcript: Data, turns: [TurnLog.Entry]) -> Conversation {
-        rebuild(transcript: transcript, turns: turns).conversation
-    }
-
-    /// Folds the transcript lines and puts each recorded turn result (`turns`, oldest first) right after the last item
-    /// whose line is no newer than it. A line without a timestamp counts as the previous line's time; results older than
-    /// every timed line (a tail-cut transcript, or a conversation before `/clear`) are left out, and results at the same
-    /// position keep their order.
-    static func rebuild(transcript: Data, turns: [TurnLog.Entry]) -> RebuiltConversation {
-        var conversation = Conversation()
-        var adapter = ClaudeAdapter(mode: .transcript)
-        // Per timed line: the item count after it, and the earliest timestamp from it to the end (non-decreasing, so a
-        // binary search finds the last line no newer than a result even if Claude's timestamps aren't monotonic).
-        var counts: [Int] = []
-        var stamps: [Date] = []
-        var previous: Date?
-        let timed = !turns.isEmpty
-        for line in transcript.split(separator: 0x0A) {
-            // `decode` parses the timestamp anyway (it feeds `sentAt`), so there is no cheaper untimed path.
-            let (outputs, timestamp) = adapter.decodeTranscriptLine(Data(line))
-            for case let .event(event) in outputs {
-                conversation.apply(event)
-            }
-            guard timed else { continue }
-            guard let stamp = timestamp ?? previous else { continue }
-            previous = stamp
-            counts.append(conversation.items.count)
-            stamps.append(stamp)
-        }
-        // A transcript has no `system/init`, so the composer's model/mode/effort come from its prompt and reply lines.
-        if conversation.info == nil { conversation.info = adapter.transcriptSessionInfo }
-        let contextUsage = adapter.transcriptContextUsage
-        guard !stamps.isEmpty else { return RebuiltConversation(conversation: conversation, contextUsage: contextUsage) }
-        // Assumes Claude never appends a line with an older timestamp after a later prompt: lines copied in on resume or
-        // compaction would pull a result forward to before them. The rule follows the plan.
-        var earliest = stamps
-        for index in earliest.indices.dropLast().reversed() {
-            earliest[index] = min(earliest[index], earliest[index + 1])
-        }
-        var insertions: [(position: Int, result: TurnResult)] = []
-        for entry in turns {
-            // The number of lines whose suffix minimum is <= the result's time; the last of them is the line it follows.
-            var low = 0, high = earliest.count
-            while low < high {
-                let middle = (low + high) / 2
-                if earliest[middle] <= entry.at { low = middle + 1 } else { high = middle }
-            }
-            guard low > 0 else { continue }
-            insertions.append((counts[low - 1], entry.result))
-        }
-        // Back to front so earlier positions stay valid; at one position, the later result goes in first.
-        for insertion in insertions.enumerated().sorted(by: { ($0.element.position, $0.offset) > ($1.element.position, $1.offset) }) {
-            conversation.items.insert(.turnResult(insertion.element.result), at: insertion.element.position)
-        }
-        return RebuiltConversation(conversation: conversation, contextUsage: contextUsage)
-    }
-
-    /// Transcripts bigger than this are read from the end; older history is left out of the rebuilt view.
-    static let transcriptReadLimit = 32 * 1024 * 1024
-
-    /// The whole lines within the last `limit` bytes of `url` (all of it when it fits): never a fragment of a line cut at
-    /// the start, and a line that starts exactly at the cut is kept.
-    static func readTail(of url: URL, limit: Int = transcriptReadLimit) -> Data {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return Data() }
-        defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd() else { return Data() }
-        guard size > UInt64(limit) else {
-            guard (try? handle.seek(toOffset: 0)) != nil, let data = try? handle.readToEnd() else { return Data() }
-            return data
-        }
-        // One byte before the cut: if it is a newline, the line at the cut is whole.
-        guard (try? handle.seek(toOffset: size - UInt64(limit) - 1)) != nil, let data = try? handle.readToEnd(),
-              let newline = data.firstIndex(of: 0x0A) else { return Data() }
-        return Data(data[data.index(after: newline)...])
     }
 
     static func workspace(of session: Session, in project: Project) -> URL {

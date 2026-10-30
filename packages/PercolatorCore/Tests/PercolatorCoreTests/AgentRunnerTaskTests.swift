@@ -188,7 +188,7 @@ import PercolatorProtocol
         ])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start()
-        let seen = await updates.collect { $0 == .turnEnded }
+        let seen = await updates.collect { $0.endsTurn }
         #expect(Self.counts(seen) == [1, 2, 1])
         #expect(!AgentRunnerUpdate.runningTasks(1).isStatus)
         await f.runner.stop()
@@ -208,7 +208,7 @@ import PercolatorProtocol
         ])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start()
-        let seen = await updates.collect { $0 == .turnEnded }
+        let seen = await updates.collect { $0.endsTurn }
         #expect(f.tasks.first?.lastTool == "Read")
         #expect(Self.counts(seen) == [1])
         await f.runner.stop()
@@ -242,7 +242,7 @@ import PercolatorProtocol
         ])
         var updates = f.log.stream.makeAsyncIterator()
         try await f.start()
-        let seen = await updates.collect { $0 == .turnEnded }
+        let seen = await updates.collect { $0.endsTurn }
         #expect(Self.counts(seen) == [1, 0])
         await f.runner.stop()
     }

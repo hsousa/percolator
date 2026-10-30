@@ -24,6 +24,10 @@ public struct AgentSurfaceView: View {
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
+    /// The composer holds no text (it reports it): a queued message's Edit is offered only then.
+    @State private var composerEmpty = true
+    /// A queued message's text taken back by Edit, for the composer to put in.
+    @State private var composerInsertion: ComposerInsertion?
 
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
     /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
@@ -81,6 +85,7 @@ public struct AgentSurfaceView: View {
                     loadOlder: { [session] in await session.loadOlder() },
                     followRequest: followRequest
                 )
+                .transformEnvironment(\.messageActionContext) { [queue = queueActions] context in context.queue = queue }
             }
             TodoStrip(
                 items: TodoState.current(in: conversation), chip: TasksChipModel(tasks: conversation.tasks),
@@ -105,7 +110,8 @@ public struct AgentSurfaceView: View {
             Composer(
                 session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal,
                 initialText: draft, onSend: { followRequest += 1 }, onDraftChange: onDraftChange,
-                statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear
+                statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
+                insertion: composerInsertion, onEmptyChange: { composerEmpty = $0 }
             )
             // A click in the composer chooses it even when SwiftUI's focus state never left it (another surface took
             // first responder behind its back, e.g. the terminal opened by ⌘T), so `composerFocused` doesn't change.
@@ -143,6 +149,32 @@ public struct AgentSurfaceView: View {
         .accessibilityIdentifier("agent-surface")
     }
 
+    /// A queued message's Edit, Cancel and Send now, on this surface's agent. Edit puts the taken text in the composer
+    /// (after anything typed while it was answered) and focuses it; a message already dispatched is taken as nil and
+    /// changes nothing.
+    private var queueActions: QueueActions {
+        let inTerminal = activity.mode == .terminal
+        let edit = AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, inTerminal: inTerminal)
+        return QueueActions(
+            sendNow: { [session] id in
+                followRequest += 1
+                Task { await session.sendNow(id) }
+            },
+            cancel: { [session] id in Task { await session.cancelQueued(id) } },
+            edit: { [session] id in
+                // Re-checked when clicked: a cell may still show an Edit enabled a frame before the composer had text.
+                guard AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, inTerminal: activity.mode == .terminal).canEdit else { return }
+                Task {
+                    let taken = await session.takeQueued(id)
+                    guard let insertion = AgentSurfaceRules.insertion(taking: taken, after: composerInsertion) else { return }
+                    composerInsertion = insertion
+                    composerFocused = true
+                }
+            },
+            canEdit: edit.canEdit, inTerminal: inTerminal, revision: edit.revision
+        )
+    }
+
     private func retry(for conversation: Conversation) -> (() -> Void)? {
         guard let prompt = conversation.lastPrompt else { return nil }
         return {
@@ -164,6 +196,21 @@ enum AgentSurfaceRules {
 
     /// A terminal-mode conversation is read-only: no Retry on its transcript.
     static func canRetry(mode: AgentMode) -> Bool { mode != .terminal }
+
+    /// A queued message's Edit is offered only on an empty composer (it would overwrite a draft otherwise) and never while
+    /// the conversation is in a terminal (nor is Send now). The revision follows both inputs, so the transcript refreshes its
+    /// cells exactly when Edit or Send now turns on or off.
+    static func queueEditState(composerEmpty: Bool, inTerminal: Bool) -> (canEdit: Bool, revision: Int) {
+        (composerEmpty && !inTerminal, (composerEmpty ? 1 : 0) | (inTerminal ? 2 : 0))
+    }
+
+    /// What a queued message's Edit hands the composer once the daemon answers the take: nil (nothing changes, no focus)
+    /// when the message was already dispatched or gone; otherwise the taken text with the next serial, so the same text
+    /// taken twice still applies (the composer puts it after anything typed meanwhile, `ComposerState.text(afterTaking:)`).
+    static func insertion(taking taken: String?, after previous: ComposerInsertion?) -> ComposerInsertion? {
+        guard let taken else { return nil }
+        return ComposerInsertion(serial: (previous?.serial ?? 0) + 1, text: taken)
+    }
 }
 
 enum PendingShortcuts {

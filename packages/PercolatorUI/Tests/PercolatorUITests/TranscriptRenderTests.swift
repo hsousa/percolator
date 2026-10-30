@@ -206,6 +206,7 @@ import Testing
         var isTurnActive = false
         var offersRetry = true
         var reader: MessageReader?
+        var queue: QueueActions?
         var showsTranscript = true
 
         init(_ rows: [TranscriptRow], hasMore: Bool) {
@@ -231,7 +232,7 @@ import Testing
                     )
                 }
             }
-                .environment(\.messageActionContext, MessageActionContext(reader: model.reader))
+                .environment(\.messageActionContext, MessageActionContext(reader: model.reader, queue: model.queue))
                 .frame(width: model.width, height: model.height)
                 .frame(width: 764, height: 502, alignment: .top)
         }

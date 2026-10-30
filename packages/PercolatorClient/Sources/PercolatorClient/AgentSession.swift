@@ -12,6 +12,9 @@ public protocol AgentConversationSource: Sendable {
     func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage
     func stopTask(agent: AgentID, taskID: String) async throws
     func taskOutput(agent: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput
+    func queueSendNow(agent: AgentID, id: String) async throws
+    func queueCancel(agent: AgentID, id: String) async throws
+    func queueTake(agent: AgentID, id: String) async throws -> String
 }
 
 extension DaemonClient: AgentConversationSource {
@@ -47,6 +50,8 @@ public final class AgentSession {
     public private(set) var respondingTo: Set<String> = []
     /// Subagents and background commands, from the daemon's stream.
     public var tasks: [AgentTask] { conversation.tasks }
+    /// Prompts sent during a turn, held by the daemon until it ends (empty when none).
+    public var queue: PromptQueue { conversation.queue ?? PromptQueue() }
     /// Task keys whose stop was asked for and not yet reported: the UI disables their Stop button. A mark expires after
     /// `stopTimeout`, so Stop comes back if Claude never reports the stop (it drops a refused `stop_task` silently).
     public private(set) var stoppingTasks: Set<String> = []
@@ -116,6 +121,26 @@ public final class AgentSession {
 
     public func interrupt() async {
         _ = await perform { try await $0.interrupt(self.agentID) }
+    }
+
+    /// Starts a queued prompt now (the daemon interrupts the turn). False (with `failure` set) if refused; `notFound` (it
+    /// already left the queue) is false but not a failure.
+    @discardableResult
+    public func sendNow(_ id: String) async -> Bool {
+        await perform(ignoring: .notFound) { try await $0.queueSendNow(agent: self.agentID, id: id) }
+    }
+
+    /// Drops a queued prompt. `notFound` (it already left the queue) is not a failure.
+    public func cancelQueued(_ id: String) async {
+        _ = await perform(ignoring: .notFound) { try await $0.queueCancel(agent: self.agentID, id: id) }
+    }
+
+    /// Removes a queued prompt and returns its text for the composer. Nil if it already left the queue (silent) or the
+    /// call failed (`failure` set).
+    public func takeQueued(_ id: String) async -> String? {
+        var text: String?
+        _ = await perform(ignoring: .notFound) { text = try await $0.queueTake(agent: self.agentID, id: id) }
+        return text
     }
 
     /// Answers a pending request. A second call while one is in flight is dropped, and `notFound` (the request was

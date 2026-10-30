@@ -3,6 +3,7 @@ import PercolatorClient
 import PercolatorProtocol
 
 public enum TranscriptBuilder {
+    /// Queued prompts (`Conversation.queue`) follow the built rows in queue order, before the daemon's exit row.
     /// `activity` comes from the daemon: only a running turn streams, and an abnormal end the transcript doesn't show
     /// (launch failure, daemon restart) gets an exit row with Retry.
     /// Item rows are keyed by absolute index (`Conversation.baseIndex` + offset), so prepending an older page keeps every row's id.
@@ -34,6 +35,9 @@ public enum TranscriptBuilder {
         )
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
+        if let queue = conversation.queue {
+            rows.append(contentsOf: queue.items.map { .queued($0, paused: queue.paused) })
+        }
         if !activity.isTurnActive, let exit = activity.lastExit {
             // A crash already ends the transcript with its process exit row; don't show it twice.
             if let last, case .processExit = last.item {} else { rows.append(.agentExit(exit)) }

@@ -45,6 +45,8 @@ public enum AgentEvent: Hashable, Sendable {
     /// The agent started a fresh Claude session (`/clear`): everything held for the old one is gone. Carries no payload;
     /// `Conversation.apply` resets to an empty `Conversation`. Added in 30.
     case conversationCleared
+    /// The agent's prompt queue changed: carries the whole queue, folded into `Conversation.queue`. Added in 33.
+    case queueChanged(PromptQueue)
 }
 
 /// A usage limit an agent's account has reached. Added in 23. The daemon clears it at `resetsAt`; one without a reset
@@ -358,6 +360,7 @@ extension AgentEvent {
         case .limitReached: "limitReached"
         case .taskUpdated: "taskUpdated"
         case .conversationCleared: "conversationCleared"
+        case .queueChanged: "queueChanged"
         }
     }
 }
@@ -409,6 +412,7 @@ extension AgentEvent: Codable {
         case "limitReached": .limitReached(try container.decode(AgentLimit.self, forKey: .value))
         case "taskUpdated": .taskUpdated(try container.decode(AgentTask.self, forKey: .value))
         case "conversationCleared": .conversationCleared
+        case "queueChanged": .queueChanged(try container.decode(PromptQueue.self, forKey: .value))
         case "unrecognized": .unrecognized(try container.decode(JSONValue.self, forKey: .value))
         default: throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown agent event \(type)")
         }
@@ -435,6 +439,7 @@ extension AgentEvent: Codable {
         case .limitReached(let value): try container.encode(value, forKey: .value)
         case .taskUpdated(let value): try container.encode(value, forKey: .value)
         case .conversationCleared: break
+        case .queueChanged(let value): try container.encode(value, forKey: .value)
         }
     }
 }

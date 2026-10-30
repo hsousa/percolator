@@ -49,3 +49,68 @@ import Testing
         #expect(ComposerState.canSend(text: "hi", isSending: false, isDisabled: false))
     }
 }
+
+@Suite struct ComposerQueueTests {
+    @Test func sendShowsBesideInterruptOnlyWithTextWhileATurnRuns() {
+        #expect(ComposerState.showsSendWhileBusy(text: "second", isTurnActive: true))
+        #expect(!ComposerState.showsSendWhileBusy(text: "", isTurnActive: true))
+        #expect(!ComposerState.showsSendWhileBusy(text: " \n ", isTurnActive: true))
+        // Idle, Send is the only button anyway.
+        #expect(!ComposerState.showsSendWhileBusy(text: "second", isTurnActive: false))
+    }
+
+    @Test func blankTextCountsAsEmpty() {
+        #expect(ComposerState.isEmpty(""))
+        #expect(ComposerState.isEmpty("  \n"))
+        #expect(!ComposerState.isEmpty("hi"))
+    }
+
+    @Test func takenTextFillsAnEmptyComposer() {
+        #expect(ComposerState.text(afterTaking: "second", current: "") == "second")
+        #expect(ComposerState.text(afterTaking: "second", current: "  \n") == "second")
+    }
+
+    @Test func textTypedBeforeTheTakeAnswersIsKeptAheadOfIt() {
+        #expect(ComposerState.text(afterTaking: "second", current: "typed meanwhile") == "typed meanwhile\n\nsecond")
+    }
+
+    @Test func aTakeAnsweredWithNothingChangesNothing() {
+        // The message was dispatched (or cancelled) before the take arrived.
+        #expect(AgentSurfaceRules.insertion(taking: nil, after: nil) == nil)
+        #expect(AgentSurfaceRules.insertion(taking: nil, after: ComposerInsertion(serial: 3, text: "x")) == nil)
+    }
+
+    @Test func eachTakeGetsTheNextSerialSoTheSameTextAppliesTwice() {
+        let first = AgentSurfaceRules.insertion(taking: "second", after: nil)
+        #expect(first == ComposerInsertion(serial: 1, text: "second"))
+        let again = AgentSurfaceRules.insertion(taking: "second", after: first)
+        #expect(again == ComposerInsertion(serial: 2, text: "second"))
+        #expect(again != first)
+    }
+
+    @Test func aTakeLandsAfterTextTypedWhileItWasAnswered() throws {
+        let insertion = try #require(AgentSurfaceRules.insertion(taking: "second", after: nil))
+        // What the composer does with it (`Composer`'s insertion handler).
+        #expect(ComposerState.text(afterTaking: insertion.text, current: "") == "second")
+        #expect(ComposerState.text(afterTaking: insertion.text, current: "typed") == "typed\n\nsecond")
+    }
+
+    @Test func editIsOfferedOnlyOnAnEmptyComposerAndItsRevisionFollows() {
+        let empty = AgentSurfaceRules.queueEditState(composerEmpty: true, inTerminal: false)
+        let typed = AgentSurfaceRules.queueEditState(composerEmpty: false, inTerminal: false)
+        #expect(empty.canEdit)
+        #expect(!typed.canEdit)
+        // The table refreshes its cells only when the revision changes.
+        #expect(empty.revision != typed.revision)
+    }
+
+    /// In a terminal Edit is never offered, and entering or leaving terminal mode changes the revision whatever the
+    /// composer holds, so the cells' Send now and Edit refresh.
+    @Test func editIsNeverOfferedInATerminalAndTheRevisionFollowsTheMode() {
+        let states = [(true, false), (false, false), (true, true), (false, true)].map {
+            AgentSurfaceRules.queueEditState(composerEmpty: $0.0, inTerminal: $0.1)
+        }
+        #expect(states.map(\.canEdit) == [true, false, false, false])
+        #expect(Set(states.map(\.revision)).count == states.count)
+    }
+}

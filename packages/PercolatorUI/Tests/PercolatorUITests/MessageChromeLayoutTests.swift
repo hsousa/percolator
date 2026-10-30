@@ -62,6 +62,32 @@ import Testing
         #expect(abs(try cellHeight(timedPrompt) - cellHeight(prompt)) < 0.5)
     }
 
+    @Test func aQueuedRowReservesTheStripUnderItsCaption() throws {
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "hello", queuedAt: .now), paused: false)
+        let baseline = baselineHeight(queued)
+        // The caption line sits under the prompt's text.
+        #expect(baseline > baselineHeight(prompt))
+        #expect(abs(try cellHeight(queued) - baseline - MessageActions.stripHeight) < 0.5)
+    }
+
+    /// `RowHeightEstimator.queuedCaptionHeight` is what the caption really adds over the same prompt (the estimator only
+    /// guesses before a row is measured, so a close value keeps the first layout of a queued row from jumping).
+    @Test func theEstimatedQueuedCaptionMatchesTheRealOne() {
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "hello", queuedAt: .now), paused: false)
+        let measured = baselineHeight(queued) - baselineHeight(prompt)
+        #expect(abs(measured - RowHeightEstimator.queuedCaptionHeight) <= 1, "the caption adds \(measured)")
+    }
+
+    @Test func pausingNeverChangesAQueuedRowsHeight() throws {
+        let prompt = QueuedPrompt(id: "q", text: "hello", queuedAt: .now)
+        #expect(abs(try cellHeight(.queued(prompt, paused: true)) - cellHeight(.queued(prompt, paused: false))) < 0.5)
+    }
+
+    @Test func theQueuedCaptionSaysWhetherTheQueueIsPaused() {
+        #expect(QueuedPromptView.caption(paused: false) == "Queued")
+        #expect(QueuedPromptView.caption(paused: true) == "Queued · paused")
+    }
+
     @Test func otherRowsNeverGetTheStrip() throws {
         let thinking = TranscriptRow.thinking(id: "th", text: "hmm", isStreaming: false)
         #expect(abs(try cellHeight(thinking) - baselineHeight(thinking)) < 0.5)

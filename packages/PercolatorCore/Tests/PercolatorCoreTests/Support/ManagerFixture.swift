@@ -77,6 +77,7 @@ struct ManagerFixture {
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, accounts: accounts, paths: paths, hostID: host, now: { now }
         )
+        await manager.installQueueHooks()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         return ManagerFixture(
             temp: temp, paths: paths, store: store, hub: hub, agents: agents, accounts: accounts, terminals: terminals, shell: shell, registry: registry, manager: manager,

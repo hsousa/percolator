@@ -136,6 +136,14 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.returnAgentToRendered(target))
             case .agentClear(let target):
                 return .agent(try await manager.clearAgent(target))
+            case .agentQueueSendNow(let target):
+                try await manager.queueSendNow(target)
+                return .accepted
+            case .agentQueueCancel(let target):
+                try await manager.queueCancel(target)
+                return .accepted
+            case .agentQueueTake(let target):
+                return .queueTaken(try await manager.queueTake(target))
             case .taskOutput(let params):
                 return .taskOutput(try await agents.taskOutput(params.agentID, taskID: params.taskID, offset: params.offset))
             case .taskStop(let params):

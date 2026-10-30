@@ -35,10 +35,40 @@ public struct MessageActionContext: Sendable {
     public var pasteboard: MessagePasteboard
     /// Read Aloud's speaker; nil hides the action.
     public var reader: MessageReader?
+    /// A queued message's Edit, Cancel and Send now; nil hides them.
+    public var queue: QueueActions?
 
-    public init(pasteboard: MessagePasteboard = .system, reader: MessageReader? = nil) {
+    public init(pasteboard: MessagePasteboard = .system, reader: MessageReader? = nil, queue: QueueActions? = nil) {
         self.pasteboard = pasteboard
         self.reader = reader
+        self.queue = queue
+    }
+}
+
+/// What the host does for a queued message's actions; each closure gets the `QueuedPrompt` id. Closures can't be
+/// compared, so the host bumps `revision` whenever `canEdit`, `inTerminal` (or a closure's meaning) changes: the transcript
+/// table refreshes its cells (each a hosting root of its own) when it does.
+public struct QueueActions: Sendable {
+    public var sendNow: @MainActor @Sendable (String) -> Void
+    public var cancel: @MainActor @Sendable (String) -> Void
+    public var edit: @MainActor @Sendable (String) -> Void
+    /// False while the composer holds text: Edit would overwrite the draft, so it shows disabled.
+    public var canEdit: Bool
+    /// True while the conversation is open in a terminal (`AgentMode.terminal`): the daemon refuses Send now (`inTerminal`)
+    /// and the composer is disabled, so Send now and Edit show disabled; Cancel still works.
+    public var inTerminal: Bool
+    public var revision: Int
+
+    public init(
+        sendNow: @escaping @MainActor @Sendable (String) -> Void, cancel: @escaping @MainActor @Sendable (String) -> Void,
+        edit: @escaping @MainActor @Sendable (String) -> Void, canEdit: Bool, inTerminal: Bool = false, revision: Int
+    ) {
+        self.sendNow = sendNow
+        self.cancel = cancel
+        self.edit = edit
+        self.canEdit = canEdit
+        self.inTerminal = inTerminal
+        self.revision = revision
     }
 }
 

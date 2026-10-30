@@ -34,6 +34,14 @@ import PercolatorProtocol
         #expect(!window.hasMore)
     }
 
+    @Test func theQueueIsCarriedWholeWhateverTheBudgetCutsOff() {
+        var full = Self.conversation(10)
+        full.queue = PromptQueue(items: [QueuedPrompt(id: "q", text: "later", queuedAt: Date(timeIntervalSince1970: 0))], paused: true)
+        let window = ConversationWindow.latest(of: full, budget: 1)
+        #expect(window.hasMore)
+        #expect(window.conversation.queue == full.queue)
+    }
+
     @Test func theWindowKeepsTheNewestItemsThatFitWithTheirResults() throws {
         let full = Self.conversation(10)
         // Room for the last three items (an assistant message, a prompt, an assistant message) and not a fourth.

@@ -5,7 +5,7 @@ import PercolatorProtocol
 public enum MessageKind: Hashable, Sendable {
     case prompt
     case reply
-    /// A prompt waiting for the running turn to end (#148 adds the rows).
+    /// A prompt waiting for the running turn to end (`TranscriptRow.queued`).
     case queued
 }
 
@@ -18,21 +18,27 @@ public struct MessageTarget: Hashable, Sendable {
     public var isStreaming: Bool
     /// When the message was sent; nil for old transcripts and while a reply streams. The toolbar shows it.
     public var sentAt: Date?
+    /// A queued message's `QueuedPrompt` id, which the queue's actions act on (not the row id); nil for other kinds.
+    public var queuedID: String?
 
-    public init(rowID: String, kind: MessageKind, text: String, isStreaming: Bool, sentAt: Date? = nil) {
+    public init(rowID: String, kind: MessageKind, text: String, isStreaming: Bool, sentAt: Date? = nil, queuedID: String? = nil) {
         self.rowID = rowID
         self.kind = kind
         self.text = text
         self.isStreaming = isStreaming
         self.sentAt = sentAt
+        self.queuedID = queuedID
     }
 
-    /// Nil for rows that aren't a prompt or a reply.
+    /// Nil for rows that aren't a prompt, a reply or a queued prompt.
     public init?(row: TranscriptRow) {
         switch row {
         case .prompt(let message): self.init(rowID: message.id, kind: .prompt, text: message.text, isStreaming: false, sentAt: message.sentAt)
         case .text(let id, let text, let streaming, let sentAt):
             self.init(rowID: id, kind: .reply, text: text, isStreaming: streaming, sentAt: sentAt)
+        case .queued(let prompt, _):
+            // Not sent yet, so no send time (the caption says it's queued).
+            self.init(rowID: row.id, kind: .queued, text: prompt.text, isStreaming: false, queuedID: prompt.id)
         case .thinking, .tool, .turn, .exit, .agentExit, .notice: return nil
         }
     }
@@ -98,7 +104,51 @@ public enum MessageActions {
         if target.kind == .reply, let reader = context.reader {
             actions.append(readAloud(for: target, reader: reader))
         }
+        if target.kind == .queued, let queuedID = target.queuedID, let queue = context.queue {
+            actions += queueActions(queuedID: queuedID, queue: queue)
+        }
         return actions
+    }
+
+    /// A queued message's Edit, Cancel and Send now, each calling the host with the prompt's id. Edit moves the text into
+    /// the composer, so it waits for an empty one rather than overwrite a draft. While the conversation is in a terminal
+    /// only Cancel works: nothing can be sent and the composer is disabled.
+    @MainActor
+    private static func queueActions(queuedID: String, queue: QueueActions) -> [MessageAction] {
+        let inTerminal = String(localized: "The conversation is open in a terminal; return to the rendered view first.", bundle: #bundle)
+        let editDetail = if queue.inTerminal {
+            inTerminal
+        } else if queue.canEdit {
+            String(localized: "Moves this message back to the composer.", bundle: #bundle)
+        } else {
+            String(localized: "Clear the composer to edit.", bundle: #bundle)
+        }
+        return [
+            MessageAction(
+                id: "edit",
+                title: String(localized: "Edit", bundle: #bundle),
+                detail: editDetail,
+                symbol: "pencil",
+                isEnabled: queue.canEdit && !queue.inTerminal,
+                perform: { queue.edit(queuedID) }
+            ),
+            MessageAction(
+                id: "cancel",
+                title: String(localized: "Cancel", bundle: #bundle),
+                detail: String(localized: "Removes this message from the queue.", bundle: #bundle),
+                symbol: "xmark",
+                perform: { queue.cancel(queuedID) }
+            ),
+            MessageAction(
+                id: "send-now",
+                title: String(localized: "Send now", bundle: #bundle),
+                detail: queue.inTerminal ? inTerminal : String(localized: "Stops the current turn and sends this message.", bundle: #bundle),
+                symbol: "paperplane",
+                style: .labeled,
+                isEnabled: !queue.inTerminal,
+                perform: { queue.sendNow(queuedID) }
+            ),
+        ]
     }
 
     /// Toggles with the reader's state; reading `speakingRowID` while the row's body builds its actions is what
@@ -134,10 +184,12 @@ public enum MessageActions {
         context.reader?.speakingRowID == target.rowID
     }
 
-    /// Whether a kind's toolbar shows without hover or focus (#148 decides for queued rows).
+    /// Whether a kind's toolbar shows without hover or focus: a queued message's, so Send now and Cancel stay in reach
+    /// while it waits.
     public static func toolbarAlwaysVisible(for kind: MessageKind) -> Bool {
         switch kind {
-        case .prompt, .reply, .queued: false
+        case .prompt, .reply: false
+        case .queued: true
         }
     }
 }

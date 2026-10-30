@@ -756,6 +756,20 @@ public final class DaemonStore {
     /// like `setSessionAccount`'s; the daemon's `sessionUpserted` event carries the same value.
     public func setAgentSettings(_ agentID: AgentID, _ settings: AgentSettings) async throws {
         guard case .agent(let agent) = try await send(.agentSetSettings(SetAgentSettingsParams(agentID: agentID, settings: settings))) else { throw ClientError.unexpectedResponse }
+        replace(agent)
+    }
+
+    /// `/clear`: the agent starts a fresh Claude session in the same tab. The answer is the cleared agent, upserted into its
+    /// session like `setAgentSettings`'s; the daemon's `sessionUpserted` event carries the same value. A refusal throws.
+    @discardableResult
+    public func clearAgent(_ agentID: AgentID) async throws -> Agent {
+        guard case .agent(let agent) = try await send(.agentClear(AgentTarget(agentID: agentID))) else { throw ClientError.unexpectedResponse }
+        replace(agent)
+        return agent
+    }
+
+    /// Puts `agent` in its session (nothing happens for one the mirror doesn't know).
+    private func replace(_ agent: Agent) {
         for var session in sessionStore.values {
             guard let index = session.agents.firstIndex(where: { $0.id == agent.id }) else { continue }
             session.agents[index] = agent

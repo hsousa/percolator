@@ -19,6 +19,8 @@ public struct AgentSurfaceView: View {
     let onOpenTasks: ((String?) -> Void)?
     let statusBar: StatusBarModel.Input?
     let onPick: ((AgentSettings) async -> Void)?
+    let onOpenTerminal: (() -> Void)?
+    let onClear: (() async throws -> Void)?
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
@@ -30,6 +32,8 @@ public struct AgentSurfaceView: View {
     /// tab, with a task selected when given a key (nil hides the tasks chip and "Open in Tasks").
     /// The status bar under the composer shows `statusBar` (nil hides it, as does terminal mode) and sends its picks to
     /// `onPick`, which surfaces a refusal itself (the Mac app puts it in the window's alert).
+    /// `onOpenTerminal` runs `/terminal` and the unknown-command notice's action; `onClear` runs `/clear` (a throw is shown
+    /// inline in the composer); nil hides/sends those commands as prompts.
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
@@ -37,11 +41,14 @@ public struct AgentSurfaceView: View {
         limitAccountName: String? = nil, accountChoices: [AccountPickerEntry] = [],
         onSwitchAccount: ((AccountID?) -> Void)? = nil, onOpenURL: @escaping (URL) -> Void = { _ in },
         onOpenTasks: ((String?) -> Void)? = nil,
-        statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil
+        statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
+        onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil
     ) {
         self.onOpenTasks = onOpenTasks
         self.statusBar = statusBar
         self.onPick = onPick
+        self.onOpenTerminal = onOpenTerminal
+        self.onClear = onClear
         self.limitAccountName = limitAccountName
         self.accountChoices = accountChoices
         self.onSwitchAccount = onSwitchAccount
@@ -97,7 +104,8 @@ public struct AgentSurfaceView: View {
             }
             Composer(
                 session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal,
-                initialText: draft, onSend: { followRequest += 1 }, onDraftChange: onDraftChange
+                initialText: draft, onSend: { followRequest += 1 }, onDraftChange: onDraftChange,
+                statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear
             )
             // A click in the composer chooses it even when SwiftUI's focus state never left it (another surface took
             // first responder behind its back, e.g. the terminal opened by ⌘T), so `composerFocused` doesn't change.

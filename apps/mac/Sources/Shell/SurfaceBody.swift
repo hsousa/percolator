@@ -93,6 +93,18 @@ private struct AgentTab: View {
                     statusBar: statusBarInput,
                     onPick: { [scene, store = host.store, agentID] settings in
                         await StatusBarPicks.apply(settings, agentID: agentID, store: store, scene: scene)
+                    },
+                    onOpenTerminal: { [scene, store = host.store, sessionID = session.id, agentID] in
+                        // The session as it is when run, not as it was when this body ran. A running turn asks first
+                        // (`scene.handoffConfirmation`); other refusals end in the window's alert.
+                        Task {
+                            guard let current = store.session(sessionID) else { return }
+                            await WorkspaceActions(store: store, scene: scene).openAgentInTerminal(agentID, in: current)
+                        }
+                    },
+                    onClear: { [store = host.store, agentID] in
+                        // A refusal (`turnActive`, `inTerminal`, …) throws into the composer, which shows it inline.
+                        try await store.clearAgent(agentID)
                     }
                 )
                 .id(agentID)

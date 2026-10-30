@@ -1,0 +1,73 @@
+import SwiftUI
+
+/// An inline message above the composer's field.
+enum ComposerNotice: Equatable {
+    /// `/name` isn't one of the composer's commands or claude's; the message was sent anyway.
+    case unknownCommand(String)
+    /// A settings command's argument was refused; the draft is still in the field.
+    case invalid(String)
+    /// A bare settings command: pick one of these.
+    case choices(command: String, [SlashChoice])
+    /// `/clear` was refused by the daemon.
+    case failure(String)
+
+    /// Whether the slash-command popover stays hidden while `notice` shows: a notice that answers a command (a choice list or a
+    /// refusal) owns the space above the field; the unknown-command note doesn't compete with a new `/` query.
+    static func hidesSlashPopover(_ notice: ComposerNotice?) -> Bool {
+        switch notice {
+        case .choices, .invalid, .failure: true
+        case .unknownCommand, nil: false
+        }
+    }
+}
+
+struct ComposerNoticeView: View {
+    let notice: ComposerNotice
+    /// nil hides "Open in terminal".
+    let onOpenTerminal: (() -> Void)?
+    let onChoose: (SlashChoice) -> Void
+
+    var body: some View {
+        switch notice {
+        case .unknownCommand(let name):
+            HStack(spacing: Spacing.m) {
+                Label {
+                    Text("/\(name) isn't a command this agent lists. It was sent as a message; the terminal may know it.", bundle: .module)
+                } icon: {
+                    Image(systemName: "info.circle")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                if let onOpenTerminal {
+                    Button(action: onOpenTerminal) { Text("Open in terminal", bundle: .module) }
+                        .buttonStyle(.link).font(.caption)
+                        .accessibilityIdentifier("composer-open-terminal")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("composer-unknown-command")
+        case .invalid(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption).foregroundStyle(.statusError)
+                .accessibilityIdentifier("composer-slash-error")
+        case .failure(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption).foregroundStyle(.statusError)
+                .accessibilityIdentifier("composer-clear-error")
+        case .choices(let command, let choices):
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(verbatim: "/\(command)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Spacing.s) {
+                        ForEach(choices) { choice in
+                            Button { onChoose(choice) } label: { Text(verbatim: choice.label) }
+                                .buttonStyle(.bordered).controlSize(.small)
+                                .accessibilityIdentifier("composer-choice-\(choice.id)")
+                        }
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("composer-choices")
+        }
+    }
+}

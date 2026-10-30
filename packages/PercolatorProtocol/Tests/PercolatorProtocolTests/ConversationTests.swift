@@ -149,4 +149,22 @@ import Testing
         // Copying the text per delta is quadratic (1.8 s in a debug build here); appending in place takes milliseconds.
         #expect(elapsed < .milliseconds(500))
     }
+
+    @Test func conversationClearedEmptiesEverythingAndKeepsNothing() {
+        var conversation = folded([
+            .sessionStarted(AgentSessionInfo(claudeSessionID: "c", model: "m", cwd: nil, permissionMode: nil, slashCommands: ["compact"], agentVersion: nil, effort: "high")),
+            .userMessage(UserMessage(id: "u", text: "hi", parentToolUseID: nil)),
+            .toolResult(ToolResult(toolUseID: "t1", content: "out", isError: false, truncated: false)),
+            .permissionRequested(PermissionRequest(id: "r", toolName: "Bash", toolUseID: nil, input: .null, description: nil, questions: nil)),
+            .taskUpdated(AgentTask(id: "b1", kind: .command, title: "Sleep", startedAt: Date(timeIntervalSince1970: 1))),
+        ])
+        conversation.baseIndex = 7
+        conversation.apply(.conversationCleared)
+        #expect(conversation == Conversation())
+        #expect(conversation.baseIndex == 0)
+        #expect(conversation.info == nil)
+        // The fold keeps working afterwards.
+        conversation.apply(.userMessage(UserMessage(id: "u2", text: "again", parentToolUseID: nil)))
+        #expect(conversation.items.count == 1)
+    }
 }

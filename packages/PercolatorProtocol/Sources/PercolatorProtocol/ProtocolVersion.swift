@@ -26,6 +26,7 @@
 /// 27: project grouping (projects.setGrouping, the projectGrouping result, the projects.order event; ProjectGrouping, ProjectOrder, Snapshot.projectGrouping) (#69)
 /// 28: error code invalidBranchName (#117)
 /// 29: event remote.status; Device.connected, RemoteStatus.hostKey (#182)
+/// 30: `agent.clear` (answers the `agent` result), agent event `conversationCleared` (#122)
 public enum ProtocolVersion {
-    public static let current = 29
+    public static let current = 30
 }

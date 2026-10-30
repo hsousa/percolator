@@ -37,6 +37,9 @@ public final class AgentSession {
 
     public let agentID: AgentID
     public private(set) var conversation = Conversation()
+    /// The slash commands claude listed the last time it said so (`conversation.info.slashCommands`). A snapshot or a clear
+    /// that leaves `info` empty never erases it, so claude's commands stay known (router, popover) after `/clear`.
+    public private(set) var slashCommands: [String] = []
     public private(set) var phase: Phase = .loading
     /// The last failed intent (prompt, interrupt, respond), cleared by the next success.
     public private(set) var failure: String?
@@ -198,9 +201,14 @@ public final class AgentSession {
 
     // MARK: Stream
 
+    /// Consecutive resubscribes allowed without a wait, after streams the daemon ended on purpose and that delivered nothing else.
+    private static let maxImmediateResubscribes = 3
+
     private func run() async {
         var attempt = 0
+        var immediateStreak = 0
         while !Task.isCancelled {
+            var endedByDaemon = false
             if let source = provider() {
                 do {
                     let (snapshot, events) = try await source.follow(agent: agentID)
@@ -211,6 +219,13 @@ public final class AgentSession {
                     phase = .live
                     for await event in events {
                         working.apply(event.event)
+                        if case .conversationCleared = event.event {
+                            hasMore = false
+                            endedByDaemon = true
+                        } else {
+                            immediateStreak = 0
+                            endedByDaemon = false
+                        }
                         schedulePublish(after: event.event)
                     }
                 } catch is CancellationError {
@@ -225,6 +240,13 @@ public final class AgentSession {
             }
             if Task.isCancelled { return }
             publish()
+            // The daemon ends the stream after `conversationCleared` so that the follower rebuilds from what it holds now: that
+            // is not a failure, so no wait. (`DaemonClient` swallows `streamDropped`, so a dropped stream backs off as usual.)
+            if endedByDaemon, immediateStreak < Self.maxImmediateResubscribes {
+                immediateStreak += 1
+                attempt = 0
+                continue
+            }
             phase = .reconnecting
             attempt += 1
             do { try await sleep(backoff.delay(forAttempt: attempt)) } catch { return }
@@ -248,6 +270,7 @@ public final class AgentSession {
         flushTask?.cancel()
         flushTask = nil
         conversation = working
+        if let commands = working.info?.slashCommands, !commands.isEmpty, commands != slashCommands { slashCommands = commands }
         if !stoppingTasks.isEmpty { stoppingTasks = stoppingTasks.filter { key in working.tasks.contains { $0.key == key && $0.isRunning } } }
     }
 }

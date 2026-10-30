@@ -16,7 +16,7 @@ import Testing
 
     @Test func helloRequestGolden() throws {
         let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":29},"type":"req"}"#)
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":30},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -56,6 +56,32 @@ import Testing
         let older = #"{"id":4,"method":"account.login","params":{"accountID":"work"},"type":"req"}"#
         #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: Data(older.utf8))
             == .request(id: 4, .accountLogin(AccountLoginParams(accountID: "work", isNewAccount: false))))
+    }
+
+    @Test func agentClearRequestRoundTripsAndAnswersWithAnAgent() throws {
+        let agent = AgentID(host: Self.host, local: "a1")
+        let envelope = Envelope.request(id: 9, .agentClear(AgentTarget(agentID: agent)))
+        #expect(try json(envelope) == #"{"id":9,"method":"agent.clear","params":{"agentID":"studio:a1"},"type":"req"}"#)
+        #expect(try roundTrip(envelope) == envelope)
+        let answer = Envelope.response(id: 9, .agent(Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: ["old"])))
+        #expect(try roundTrip(answer) == answer)
+    }
+
+    @Test func conversationClearedEventGoldenAndTolerance() throws {
+        let data = try PercolatorJSON.encoder().encode(AgentEvent.conversationCleared)
+        #expect(String(decoding: data, as: UTF8.self) == #"{"type":"conversationCleared"}"#)
+        #expect(try PercolatorJSON.decoder().decode(AgentEvent.self, from: data) == .conversationCleared)
+        // A newer peer may add a payload: this build still reads the event.
+        let withPayload = #"{"type":"conversationCleared","value":{"reason":"x"}}"#
+        #expect(try PercolatorJSON.decoder().decode(AgentEvent.self, from: Data(withPayload.utf8)) == .conversationCleared)
+        // A peer that predates the event sees an unknown type: it is kept verbatim as `.unrecognized`, never a decode failure.
+        let future = #"{"type":"someFutureEvent"}"#
+        guard case .unrecognized = try PercolatorJSON.decoder().decode(AgentEvent.self, from: Data(future.utf8)) else {
+            Issue.record("expected unrecognized"); return
+        }
+        // And the stream envelope carrying it round-trips.
+        let stream = Envelope.stream(AgentStreamEvent(agentID: AgentID(host: Self.host, local: "a1"), seq: 4, event: .conversationCleared))
+        #expect(try roundTrip(stream) == stream)
     }
 
     @Test func accountLoginEventGoldens() throws {

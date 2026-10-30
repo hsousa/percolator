@@ -104,6 +104,10 @@ public struct Conversation: Codable, Hashable, Sendable {
             break
         case .taskUpdated(let task):
             upsert(task)
+        case .conversationCleared:
+            // A new Claude session in the same tab: nothing of the old conversation stays (`info` included; clients that
+            // want the command list keep their own copy, see `AgentSession.slashCommands`).
+            self = Conversation()
         }
     }
 

@@ -424,4 +424,25 @@ import PercolatorProtocol
         try log.write([entry("old"), entry("other"), entry("new")], for: Self.agent)
         #expect(log.read(Self.agent).map(\.task.title) == ["new"])
     }
+
+    @Test func clearEmptiesTheBookAndRemovesItsLogAndLaterSignalsStartOver() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "taskbook-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = TaskLog(directory: root)
+        let book = TaskBook(agent: Self.agent, log: log, now: Self.t0)
+        _ = book.apply(started(), at: Self.t0)
+        let url = try #require(log.url(for: Self.agent))
+        #expect(FileManager.default.fileExists(atPath: url.path))
+
+        book.clear()
+        #expect(book.tasks.isEmpty)
+        #expect(book.entry(taskID: "b1") == nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(log.read(Self.agent).isEmpty)
+
+        // The book is usable again and persists afresh.
+        _ = book.apply(started("b2"), at: later(1))
+        #expect(book.tasks.map(\.id) == ["b2"])
+        #expect(log.read(Self.agent).map(\.task.id) == ["b2"])
+    }
 }

@@ -26,4 +26,19 @@ import Testing
     @Test func completingReplacesTheSlashWord() {
         #expect(SlashCommands.completing("/co", with: "compact") == "/compact ")
     }
+
+    @Test func entriesListNativeCommandsFirstAndClaudesAfterWithoutDuplicates() {
+        let entries = SlashCommands.entries(for: "c", claude: ["compact", "clear", "context", "review"], native: ["clear", "model"])
+        #expect(entries == [
+            SlashCommandEntry(name: "clear", isNative: true),
+            SlashCommandEntry(name: "compact", isNative: false),
+            SlashCommandEntry(name: "context", isNative: false),
+        ])
+    }
+
+    @Test func aNativeNameThatIsNotAvailableStaysClaudes() {
+        #expect(SlashCommands.entries(for: "mod", claude: ["model"], native: []) == [SlashCommandEntry(name: "model", isNative: false)])
+        #expect(SlashCommands.entries(for: "", claude: [], native: ["terminal", "clear"]).map(\.name) == ["clear", "terminal"])
+        #expect(SlashCommands.entries(for: "zzz", claude: ["compact"], native: ["clear"]).isEmpty)
+    }
 }

@@ -21,6 +21,8 @@ public enum Request: Sendable, Equatable {
     case agentHistory(AgentHistoryParams)
     case agentOpenInTerminal(OpenInTerminalParams)
     case agentReturnToRendered(AgentTarget)
+    /// `agent.clear`: the agent starts a fresh Claude session in the same tab; answered with `.agent`. Added in 30.
+    case agentClear(AgentTarget)
     case taskOutput(TaskOutputParams)
     case taskStop(TaskStopParams)
     case terminalOpen(TerminalOpenParams)
@@ -77,6 +79,7 @@ public enum Request: Sendable, Equatable {
         case .agentHistory: "agent.history"
         case .agentOpenInTerminal: "agent.openInTerminal"
         case .agentReturnToRendered: "agent.returnToRendered"
+        case .agentClear: "agent.clear"
         case .taskOutput: "task.output"
         case .taskStop: "task.stop"
         case .terminalOpen: "terminal.open"
@@ -135,6 +138,7 @@ public enum Request: Sendable, Equatable {
         case .agentHistory(let params): try container.encode(params, forKey: key)
         case .agentOpenInTerminal(let params): try container.encode(params, forKey: key)
         case .agentReturnToRendered(let params): try container.encode(params, forKey: key)
+        case .agentClear(let params): try container.encode(params, forKey: key)
         case .taskOutput(let params): try container.encode(params, forKey: key)
         case .taskStop(let params): try container.encode(params, forKey: key)
         case .terminalOpen(let params): try container.encode(params, forKey: key)
@@ -186,6 +190,7 @@ public enum Request: Sendable, Equatable {
         case "agent.history": .agentHistory(try container.decode(AgentHistoryParams.self, forKey: key))
         case "agent.openInTerminal": .agentOpenInTerminal(try container.decode(OpenInTerminalParams.self, forKey: key))
         case "agent.returnToRendered": .agentReturnToRendered(try container.decode(AgentTarget.self, forKey: key))
+        case "agent.clear": .agentClear(try container.decode(AgentTarget.self, forKey: key))
         case "task.output": .taskOutput(try container.decode(TaskOutputParams.self, forKey: key))
         case "task.stop": .taskStop(try container.decode(TaskStopParams.self, forKey: key))
         case "terminal.open": .terminalOpen(try container.decode(TerminalOpenParams.self, forKey: key))

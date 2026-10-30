@@ -436,6 +436,16 @@ public actor DaemonClient {
         }
     }
 
+    /// `/clear`: the agent starts a fresh Claude session in the same tab. Refused with `inTerminal`, `turnActive`,
+    /// `invalidRequest` or `sessionBusy`; answers the agent as it is now (no Claude session id).
+    public func clearAgent(agent: AgentID) async throws -> Agent {
+        switch try await request(.agentClear(AgentTarget(agentID: agent))) {
+        case .agent(let agent): return agent
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     /// One page of `agent`'s older conversation: up to `limit` items (nil: the daemon's default) ending just before absolute
     /// index `before` (pass `Conversation.baseIndex`). The daemon also cuts pages to its byte budget; `hasMore` says older
     /// items remain.

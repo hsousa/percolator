@@ -9,6 +9,12 @@ import Testing
         #expect(!ComposerState.canSend(text: "  \n", isSending: false))
         #expect(!ComposerState.canSend(text: "hi", isSending: true))
     }
+
+    @Test func aFinishedCommandClearsTheFieldOnlyWhileItHoldsWhatRan() {
+        #expect(ComposerState.draftAfterCommand(current: "/model opus", ranWith: "/model opus") == "")
+        #expect(ComposerState.draftAfterCommand(current: "/model opus and more", ranWith: "/model opus") == nil)
+        #expect(ComposerState.draftAfterCommand(current: "", ranWith: "/clear") == nil)
+    }
 }
 
 @Suite struct TerminalModeControlsTests {

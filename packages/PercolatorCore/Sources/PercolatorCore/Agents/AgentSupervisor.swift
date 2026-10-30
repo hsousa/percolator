@@ -1,3 +1,4 @@
+// swiftlint:disable file_length - the supervisor's per-agent state is private to it, so its clear support stays beside it
 import Foundation
 import os
 import PercolatorProtocol
@@ -45,6 +46,11 @@ actor AgentSupervisor {
     private var settingsQueue: [AgentID: (token: UUID, task: Task<Void, Never>)] = [:]
     /// Per agent: a context window Claude reported before any usage, kept for the first usage report.
     private var pendingWindows: [AgentID: Int] = [:]
+    /// Per agent: how many times its conversation was cleared (`finishClear`). A conversation load captures it before it reads
+    /// the agent; a changed value afterwards means the transcript it rebuilt is the old one.
+    private var clearEpochs: [AgentID: Int] = [:]
+    /// Test seam: runs in a conversation load after the transcript was rebuilt, before it is seeded.
+    private var afterRebuild: (@Sendable () async -> Void)?
     /// Per agent: the resolved settings its last reconcile applied, for when its runner (if any) has no record of its own.
     private var settingsBaselines: [AgentID: AgentSettings] = [:]
 
@@ -385,6 +391,32 @@ actor AgentSupervisor {
         hub.remove(agentID)
     }
 
+    /// First half of `/clear` (`SessionManager.clearAgent`, under the session's operation guard, with the agent idle): stops the
+    /// agent's process without recording anything, and ends its mirror (none in rendered mode, but a stale one must not outlive
+    /// the conversation). The agent lives on after a clear, so its settings queue is kept.
+    func stopForClear(_ agentID: AgentID) async {
+        mirrorRequests[agentID] = nil
+        await tails.removeValue(forKey: agentID)?.stop()
+        await runners[agentID]?.stop(recordStop: false)
+    }
+
+    /// Second half, once the store already holds the cleared agent: bumps the agent's clear epoch (a load that read the old agent
+    /// notices and starts over), drops what belonged to the old conversation (pending window, turn results, tasks and their
+    /// book, the runner that held that book), tells followers, then discards the conversation. The agent's usage limit and its
+    /// reset timer stay: the limit belongs to the account. The store is already new, so a resubscribe rebuilds an empty
+    /// conversation (no `claudeSessionID`) and can never read the old transcript. Nothing here suspends.
+    func finishClear(_ agentID: AgentID, in session: Session) {
+        clearEpochs[agentID, default: 0] += 1
+        pendingWindows[agentID] = nil
+        turnLog(for: session)?.remove(agentID)
+        // An evicted or never-built book is not loaded just to be cleared: its log is removed directly.
+        if let book = books[agentID] { book.clear() } else { taskLog(for: session)?.remove(agentID) }
+        books[agentID] = nil
+        runners[agentID] = nil
+        hub.publish(.conversationCleared, for: agentID)
+        discardConversation(agentID)
+    }
+
     /// Runners alive (for tests).
     var runnerCount: Int { runners.count }
 
@@ -438,13 +470,16 @@ actor AgentSupervisor {
 
     /// Finds the agent and makes sure the hub holds its conversation.
     private func ensureLoaded(_ agentID: AgentID) async throws {
+        // Captured before the agent is read: a clear that finishes after this read bumps it.
+        let epoch = clearEpochs[agentID, default: 0]
         guard let session = await store.session(containingAgent: agentID), let project = await store.project(session.projectID),
               let agent = session.agents.first(where: { $0.id == agentID }) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
         }
         let config = await configs.config(for: project)
         let agentEnvironment = await readingEnvironment(for: session.id, config: config)
-        await loadConversation(of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment)
+        await loadConversation(
+            of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment, epoch: epoch)
     }
 
     /// Where `session`'s agents record their turn results; nil without `paths` (nothing is recorded or merged).
@@ -830,10 +865,15 @@ actor AgentSupervisor {
 
     /// Seeds the hub with the agent's conversation from Claude's transcript, once until evicted (`evictIdleConversations`).
     /// Rebuilds the conversation from Claude's transcript off the actor (the read and decode can be large), then seeds the hub.
-    /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other.
+    /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other. `epoch` is the
+    /// agent's clear epoch from before `agent` was read: if a clear finished meanwhile, the rebuilt conversation is the old
+    /// one and is dropped (seeding it would bring back what `finishClear` removed); the load starts over from the agent as
+    /// the store holds it now. The two callers that hold the session's operation guard (`startTurn`, `startMirroring`) pass no
+    /// epoch: a clear can't run beside them, so the epoch read here is enough.
     private func loadConversation(
-        of agent: Agent, in session: Session, workspace: URL, environment: [String: String], replacingEffective: Bool = false
+        of agent: Agent, in session: Session, workspace: URL, environment: [String: String], replacingEffective: Bool = false, epoch: Int? = nil
     ) async {
+        let epoch = epoch ?? clearEpochs[agent.id, default: 0]
         guard !hub.isLoaded(agent.id) else {
             // A turn or subscribe is about to use it: keep eviction away until then.
             hub.touch(agent.id)
@@ -842,21 +882,40 @@ actor AgentSupervisor {
         var rebuilt = await Self.rebuildConversation(
             agent: agent.id, claudeSessionID: agent.claudeSessionID, workspace: workspace, environment: environment, turnLog: turnLog(for: session)
         )
+        await afterRebuild?()
+        // No suspension between this check and `hub.seed`: a clear can't slip in between.
+        guard clearEpochs[agent.id, default: 0] == epoch else {
+            await reloadAfterClear(agent.id, in: session.id, workspace: workspace, environment: environment, replacingEffective: replacingEffective)
+            return
+        }
         rebuilt.conversation.tasks = book(for: agent.id, in: session).tasks
         hub.seed(agent.id, with: rebuilt.conversation)
-        await seedStatus(from: rebuilt, agent: agent.id, session: session.id, replacingEffective: replacingEffective)
+        await seedStatus(
+            from: rebuilt, agent: agent.id, session: session.id, claudeSessionID: agent.claudeSessionID, replacingEffective: replacingEffective)
+    }
+
+    /// A load found its agent cleared under it: reads the agent again (its Claude id is nil now) and loads that.
+    private func reloadAfterClear(
+        _ agentID: AgentID, in sessionID: SessionID, workspace: URL, environment: [String: String], replacingEffective: Bool
+    ) async {
+        let epoch = clearEpochs[agentID, default: 0]
+        guard let session = await store.session(sessionID), let agent = session.agents.first(where: { $0.id == agentID }) else { return }
+        await loadConversation(
+            of: agent, in: session, workspace: workspace, environment: environment, replacingEffective: replacingEffective, epoch: epoch)
     }
 
     /// After a hand-off adopted a transcript the TUI started: rebuilds the agent's conversation from it, and what it says
     /// the TUI last ran with (model, effort, mode) replaces those fields of `effective` (the reconcile that follows keeps
     /// them for any field no pick changed). Call after `discardConversation`, with the agent rendered and pointing at it.
     func seedFromAdoptedTranscript(_ agentID: AgentID, in sessionID: SessionID) async {
+        let epoch = clearEpochs[agentID, default: 0]
         guard !shuttingDown, let session = await store.session(sessionID), let project = await store.project(session.projectID),
               let agent = session.agents.first(where: { $0.id == agentID }) else { return }
         let config = await configs.config(for: project)
         let agentEnvironment = await readingEnvironment(for: session.id, config: config)
         await loadConversation(
-            of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment, replacingEffective: true
+            of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment, replacingEffective: true,
+            epoch: epoch
         )
     }
 
@@ -870,9 +929,11 @@ actor AgentSupervisor {
     /// What the transcript says about a rebuilt agent: its last reply's context replaces the stored used tokens (turns run
     /// in a hand-off TUI never reach `record`), keeping the stored window; its settings fill in an `effective` the agent
     /// doesn't have yet (a restart from state older than the status line, or before its first report), or with
-    /// `replacingEffective` take precedence over it field-wise.
+    /// `replacingEffective` take precedence over it field-wise. `claudeSessionID` is the id the conversation was rebuilt from;
+    /// the write is skipped once the agent points elsewhere.
     private func seedStatus(
-        from rebuilt: RebuiltConversation, agent agentID: AgentID, session sessionID: SessionID, replacingEffective: Bool = false
+        from rebuilt: RebuiltConversation, agent agentID: AgentID, session sessionID: SessionID, claudeSessionID: String?,
+        replacingEffective: Bool = false
     ) async {
         let info = rebuilt.conversation.info
         let settings = AgentSettings(model: info?.model, effort: info?.effort, permissionMode: info?.permissionMode)
@@ -892,7 +953,8 @@ actor AgentSupervisor {
         let knownWindow = remembered
         do {
             try await store.updateSession(sessionID) { session in
-                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
+                      session.agents[index].claudeSessionID == claudeSessionID else { return }
                 if let used {
                     session.agents[index].context = ContextUsage(usedTokens: used, windowTokens: session.agents[index].context?.windowTokens ?? knownWindow)
                 }
@@ -1017,6 +1079,8 @@ extension AgentSupervisor {
     func setBeforeRecordForTesting(_ hook: (@Sendable (AgentRunnerUpdate) async -> Void)?) { beforeRecord = hook }
     /// Runs in a structured launch once its settings are resolved, just before Claude is spawned with them.
     func setBeforeLaunchForTesting(_ hook: (@Sendable () async -> Void)?) { beforeLaunch = hook }
+    /// Runs in a conversation load once the transcript is rebuilt, before the hub is seeded (a clear racing a subscribe).
+    func setAfterRebuildForTesting(_ hook: (@Sendable () async -> Void)?) { afterRebuild = hook }
     /// Calls waiting on the agent's turn start in flight (a reconcile parks there until the prompt is written).
     func startSettledWaiterCount(_ agentID: AgentID) async -> Int { await runners[agentID]?.startSettledWaiterCount ?? 0 }
     func recordForTesting(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {

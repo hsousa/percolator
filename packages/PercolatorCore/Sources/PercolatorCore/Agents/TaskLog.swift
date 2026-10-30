@@ -52,4 +52,10 @@ struct TaskLog: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try PrivateFile.write(try PercolatorJSON.encoder().encode(File(version: 1, entries: entries)), to: url)
     }
+
+    /// Removes the agent's file (idempotent): its conversation was cleared.
+    func remove(_ id: AgentID) {
+        guard let url = url(for: id) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
 }

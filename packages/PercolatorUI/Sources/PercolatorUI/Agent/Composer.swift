@@ -9,10 +9,18 @@ enum ComposerState {
 
     /// Interrupt replaces Send only while a turn runs here; a terminal-mode conversation can't be interrupted from the composer.
     static func showsInterrupt(isTurnActive: Bool, isDisabled: Bool) -> Bool { isTurnActive && !isDisabled }
+
+    /// What the field becomes once a command run with `ranWith` finishes: emptied only while it still holds that text; nil
+    /// keeps whatever the person typed (or deleted) meanwhile.
+    static func draftAfterCommand(current: String, ranWith: String) -> String? { current == ranWith ? "" : nil }
 }
 
 /// The glass capsule pinned under the transcript: multiline field, send (return; shift-return for a newline) or interrupt
 /// while a turn runs. Model, effort and mode live in the `StatusBar` below it.
+///
+/// A `/word` first goes through `SlashCommandPlan`: `/model`, `/effort`, `/permissions` (validated against `statusBar`, sent to
+/// `onPick`), `/terminal` (`onOpenTerminal`) and `/clear` (`onClear`) run here; a command claude lists is a prompt; any other
+/// `/word` is sent after an inline notice. A capability whose hook is nil sends its command as a prompt.
 struct Composer: View {
     let session: AgentSession
     /// From the daemon (`AgentActivity`): Interrupt replaces Send while a turn runs.
@@ -24,13 +32,25 @@ struct Composer: View {
     var onSend: () -> Void = {}
     /// Reports the unsent text (debounced while typing, at once when emptied or on disappear) so the caller can keep it as a draft.
     var onDraftChange: (String) -> Void = { _ in }
+    /// What the status bar would show: the data `/model`, `/effort` and `/permissions` validate against. With `onPick`, both
+    /// are needed for those commands to run here.
+    var statusBar: StatusBarModel.Input?
+    var onPick: ((AgentSettings) async -> Void)?
+    /// `/terminal` and the notice's "Open in terminal".
+    var onOpenTerminal: (() -> Void)?
+    /// `/clear`; a throw is shown inline.
+    var onClear: (() async throws -> Void)?
     @State private var text: String
     @State private var draftTask: Task<Void, Never>?
     @State private var isSending = false
+    @State private var notice: ComposerNotice?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         session: AgentSession, isTurnActive: Bool, focus: FocusState<Bool>.Binding, isDisabled: Bool = false,
-        initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in }
+        initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
+        statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
+        onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil
     ) {
         self.session = session
         self.isTurnActive = isTurnActive
@@ -38,16 +58,35 @@ struct Composer: View {
         self.isDisabled = isDisabled
         self.onSend = onSend
         self.onDraftChange = onDraftChange
+        self.statusBar = statusBar
+        self.onPick = onPick
+        self.onOpenTerminal = onOpenTerminal
+        self.onClear = onClear
         _text = State(initialValue: initialText)
+    }
+
+    private var hasSettingsCommands: Bool { statusBar != nil && onPick != nil }
+
+    /// The popover's entries while it shows: a `/word` is being typed, something matches and no answering notice is up.
+    private var slashMatches: [SlashCommandEntry]? {
+        guard !ComposerNotice.hidesSlashPopover(notice), let query = SlashCommands.query(in: text) else { return nil }
+        let matches = SlashCommands.entries(
+            for: query, claude: session.slashCommands,
+            native: SlashCommandRouter.availableNames(
+                hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil))
+        return matches.isEmpty ? nil : matches
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            if let query = SlashCommands.query(in: text),
-               case let matches = SlashCommands.matches(for: query, in: session.conversation.info?.slashCommands ?? []),
-               !matches.isEmpty {
+            if let matches = slashMatches {
                 SlashCommandPopover(commands: matches) { text = SlashCommands.completing(text, with: $0) }
                     .background(.regularMaterial, in: .rect(cornerRadius: 10))
+                    .transition(.opacity)
+            }
+            if let notice {
+                ComposerNoticeView(notice: notice, onOpenTerminal: onOpenTerminal, onChoose: { apply($0.settings) })
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
             if let failure = session.failure {
                 Label(failure, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)
@@ -85,10 +124,16 @@ struct Composer: View {
                 }
             }
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: slashMatches != nil)
         .padding(Spacing.l)
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
         .padding(Spacing.l)
-        .onChange(of: text) { _, new in scheduleDraft(new) }
+        .onChange(of: text) { _, new in
+            // Typing dismisses a notice; an emptied field (sent) keeps the one the send raised.
+            if !new.isEmpty { notice = nil }
+            scheduleDraft(new)
+        }
         .onDisappear { flushDraft() }
     }
 
@@ -107,9 +152,46 @@ struct Composer: View {
         onDraftChange(text)
     }
 
+    /// Empties the field and the stored draft, but only while the field still holds `typed`, the text the command ran with: the
+    /// person may have typed on while a pick or clear was in flight, as `sendPrompt` also checks. (The view may be gone:
+    /// `text` changes there fire no `onChange`, hence the explicit `onDraftChange`.)
+    private func clearDraft(ifStill typed: String) {
+        guard let next = ComposerState.draftAfterCommand(current: text, ranWith: typed) else { return }
+        draftTask?.cancel()
+        onDraftChange(next)
+        text = next
+    }
+
     private func send() {
         guard ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled) else { return }
         let prompt = text
+        let action = SlashCommandPlan.action(
+            for: prompt, known: session.slashCommands,
+            status: hasSettingsCommands ? statusBar.map { StatusBarModel($0, now: .now) } : nil,
+            canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil)
+        switch action {
+        case .send:
+            notice = nil
+            sendPrompt(prompt)
+        case .sendWithNotice(let name):
+            notice = .unknownCommand(name)
+            sendPrompt(prompt)
+        case .reject(let message):
+            notice = .invalid(message)
+        case .choose(let command, let choices):
+            notice = .choices(command: command, choices)
+        case .apply(let settings):
+            apply(settings)
+        case .openTerminal:
+            notice = nil
+            onOpenTerminal?()
+            clearDraft(ifStill: prompt)
+        case .clear:
+            clear()
+        }
+    }
+
+    private func sendPrompt(_ prompt: String) {
         isSending = true
         onSend()
         Task {
@@ -118,6 +200,34 @@ struct Composer: View {
                 draftTask?.cancel()
                 onDraftChange("")
                 if text == prompt { text = "" }
+            }
+            isSending = false
+        }
+    }
+
+    /// A validated settings pick (typed or chosen): `onPick` surfaces a refusal itself, so the draft clears either way (unless
+    /// the person typed something else meanwhile).
+    private func apply(_ settings: AgentSettings) {
+        notice = nil
+        isSending = true
+        let typed = text
+        Task {
+            await onPick?(settings)
+            clearDraft(ifStill: typed)
+            isSending = false
+        }
+    }
+
+    private func clear() {
+        notice = nil
+        isSending = true
+        let typed = text
+        Task {
+            do {
+                try await onClear?()
+                clearDraft(ifStill: typed)
+            } catch {
+                notice = .failure((error as? ProtocolError)?.message ?? error.localizedDescription)
             }
             isSending = false
         }

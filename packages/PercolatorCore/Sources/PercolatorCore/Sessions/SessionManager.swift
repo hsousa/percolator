@@ -6,10 +6,10 @@ import PercolatorProtocol
 public actor SessionManager {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "sessions")
 
-    private let store: StateStore
+    let store: StateStore
     private let worktrees: WorktreeService
     private let configs: ProjectConfigs
-    private let agents: AgentSupervisor
+    let agents: AgentSupervisor
     private let terminals: TerminalSupervisor
     private let accounts: AccountStore
     private let paths: PercolatorPaths

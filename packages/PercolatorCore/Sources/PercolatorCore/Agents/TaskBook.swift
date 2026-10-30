@@ -128,6 +128,15 @@ final class TaskBook: Sendable {
         return changed
     }
 
+    /// The agent's conversation was cleared: forgets every task and removes the log file. Takes `writeLock`, so a write in
+    /// flight can't bring the file back, and resets `written` so the next `persist` doesn't rewrite an empty file.
+    func clear() {
+        writeLock.withLock { _ in
+            state.withLock { $0 = State(entries: [], written: []) }
+            log?.remove(agent)
+        }
+    }
+
     // MARK: Merging
 
     private static func apply(_ signal: TaskSignal, to state: inout State, now: Date) -> [AgentTask] {

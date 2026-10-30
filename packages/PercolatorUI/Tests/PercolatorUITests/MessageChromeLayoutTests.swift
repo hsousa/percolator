@@ -20,9 +20,15 @@ import Testing
         return try #require(TranscriptCell(rootView: content).fittingHeight(width: Self.width))
     }
 
-    /// The same row content with actions off, measured the same way (cell insets and `fixedSize` included).
+    /// The same row content with actions off, measured the same way (cell insets and `fixedSize` included). A prompt
+    /// is its bubble alone, since a row with actions off is a nested one, whose prompt is plain text.
     private func baselineHeight(_ row: TranscriptRow, rowState: TranscriptRowState? = nil) -> Double {
-        let view = TranscriptRowView(row: row, retry: nil)
+        let content: AnyView = if case .prompt(let message) = row {
+            AnyView(PromptBlock(message: message))
+        } else {
+            AnyView(TranscriptRowView(row: row, retry: nil))
+        }
+        let view = content
             .environment(\.messageActionsEnabled, false)
             .environment(\.transcriptRowState, rowState)
             .padding(.horizontal, Spacing.xxl)

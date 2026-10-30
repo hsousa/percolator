@@ -1,3 +1,4 @@
+import AppKit
 import PercolatorClient
 import PercolatorProtocol
 import XCTest
@@ -114,25 +115,9 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         let end = transcript.staticTexts["THE-END-MARKER"].firstMatch
         XCTAssertTrue(end.waitForExistence(timeout: 30), "the turn never finished")
         let tool = transcript.descendants(matching: .any).matching(identifier: "tool-line-toolu_bash").firstMatch
-        // Each check reads one snapshot of the transcript (#203): `exists` then `frame` resolves queries more than once, and
-        // reading a `frame` doesn't wait (actions and `waitForExistence` do), so mid-scroll on a busy machine it could miss
-        // even the scroll view. A row missing from the snapshot is just not shown: no failure, no retries (an element's own
-        // `snapshot()` retries and collects debug information for a missing row, which once crashed the runner).
-        func frameInView(_ matches: (any XCUIElementSnapshot) -> Bool) -> CGRect? {
-            guard let tree = (try? transcript.snapshot()) ?? (try? transcript.snapshot()) else { return nil }
-            func find(_ node: any XCUIElementSnapshot) -> (any XCUIElementSnapshot)? {
-                if matches(node) { return node }
-                for child in node.children { if let found = find(child) { return found } }
-                return nil
-            }
-            guard let frame = find(tree)?.frame else { return nil }
-            let overlap = frame.intersection(tree.frame)
-            return overlap.isNull || overlap.height <= 0 ? nil : frame
-        }
+        func frameInView(_ matches: (any XCUIElementSnapshot) -> Bool) -> CGRect? { self.frameInView(of: transcript, matches) }
         let isTool: (any XCUIElementSnapshot) -> Bool = { $0.identifier == "tool-line-toolu_bash" }
-        let isEnd: (any XCUIElementSnapshot) -> Bool = {
-            $0.elementType == .staticText && ($0.label == "THE-END-MARKER" || $0.value as? String == "THE-END-MARKER")
-        }
+        let isEnd = Self.isEndMarker
         func isVisible(_ matches: (any XCUIElementSnapshot) -> Bool) -> Bool { frameInView(matches) != nil }
 
         // Which way is the top? From the bottom, scrolling toward it moves the end marker down (or out of view).
@@ -251,6 +236,142 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertTrue(waitForToolbar(strip, shown: true))
         copyButton(in: strip).click()
         assertClipboardPastes("hello")
+    }
+
+    // MARK: Prompt bubbles (#201)
+
+    private func promptElements(_ prefix: String, in transcript: XCUIElement) -> XCUIElement {
+        transcript.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+    }
+
+    /// The frame of the first element `matches` picks in one snapshot of the transcript, or nil when it isn't in view (#203):
+    /// `exists` then `frame` resolves queries more than once, and reading a `frame` doesn't wait (actions and
+    /// `waitForExistence` do), so mid-scroll on a busy machine it could miss even the scroll view. A row missing from the
+    /// snapshot is just not shown: no failure, no retries (an element's own `snapshot()` retries and collects debug
+    /// information for a missing row, which once crashed the runner).
+    private func frameInView(of transcript: XCUIElement, _ matches: (any XCUIElementSnapshot) -> Bool) -> CGRect? {
+        guard let (frame, viewport) = frameInSnapshot(of: transcript, matches) else { return nil }
+        let overlap = frame.intersection(viewport)
+        return overlap.isNull || overlap.height <= 0 ? nil : frame
+    }
+
+    /// The frame of the first element `matches` picks in one snapshot of the transcript, in view or not (a row the table
+    /// still hosts), with the transcript's own frame.
+    private func frameInSnapshot(
+        of transcript: XCUIElement, _ matches: (any XCUIElementSnapshot) -> Bool
+    ) -> (frame: CGRect, viewport: CGRect)? {
+        guard let tree = (try? transcript.snapshot()) ?? (try? transcript.snapshot()) else { return nil }
+        func find(_ node: any XCUIElementSnapshot) -> (any XCUIElementSnapshot)? {
+            if matches(node) { return node }
+            for child in node.children { if let found = find(child) { return found } }
+            return nil
+        }
+        guard let frame = find(tree)?.frame else { return nil }
+        return (frame, tree.frame)
+    }
+
+    private static let isEndMarker: (any XCUIElementSnapshot) -> Bool = {
+        $0.elementType == .staticText && ($0.label == "THE-END-MARKER" || $0.value as? String == "THE-END-MARKER")
+    }
+
+    /// A long prompt shows clamped with a Show more toggle; opening it grows the bubble, and the expansion survives the
+    /// row scrolling out of the table's reach and back (its state lives in `TranscriptRowState`, not the recycled cell).
+    func testALongPromptClampsAndItsExpansionSurvivesScrolling() async throws {
+        try installToolFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        element("session-row-main").click()
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        // Return sends, so the multi-line prompt goes in through the pasteboard.
+        let longPrompt = (1...80).map { "Prompt line \($0)" }.joined(separator: "\n") + "\nPROMPT-END-MARKER"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(longPrompt, forType: .string)
+        field.click()
+        field.typeKey("v", modifierFlags: .command)
+        element("composer-send").click()
+        let transcript = app.scrollViews["transcript"].firstMatch
+        XCTAssertTrue(transcript.staticTexts["THE-END-MARKER"].firstMatch.waitForExistence(timeout: 30), "the turn never finished")
+        let toggle = promptElements("prompt-show-more-", in: transcript)
+        // Visibility and frames come from one snapshot per check (`frameInView(of:_:)`, #203), never `exists` + `frame`.
+        func frameInView(_ matches: (any XCUIElementSnapshot) -> Bool) -> CGRect? { self.frameInView(of: transcript, matches) }
+        let isToggle: (any XCUIElementSnapshot) -> Bool = { $0.identifier.hasPrefix("prompt-show-more-") }
+        let isBubble: (any XCUIElementSnapshot) -> Bool = { $0.identifier.hasPrefix("prompt-bubble-") }
+        let isEnd = Self.isEndMarker
+        func isVisible(_ matches: (any XCUIElementSnapshot) -> Bool) -> Bool { frameInView(matches) != nil }
+        // Which way is the top? From the bottom, scrolling toward it moves the end marker down (or out of view).
+        let before = try XCTUnwrap(frameInView(isEnd), "the end marker isn't in view at the bottom").minY
+        transcript.scroll(byDeltaX: 0, deltaY: 600)
+        let up: CGFloat = (frameInView(isEnd).map { $0.minY > before + 1 } ?? true) ? 1 : -1
+        for _ in 0 ..< 40 where !isVisible(isToggle) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        XCTAssertTrue(isVisible(isToggle), "the prompt's Show more never came into view")
+        XCTAssertEqual(toggle.value as? String, "Collapsed")
+        XCTAssertEqual(toggle.label, "Show more")
+        // Where the toggle sits under the bubble's top, and the bubble's own height: the clamped text's accessibility
+        // frame is what is drawn, never the clipped text below it. Expanded, the toggle sits below the viewport, so these
+        // read the snapshot whether or not the element shows.
+        func frames() throws -> (toggle: CGRect, bubble: CGRect) {
+            (try XCTUnwrap(frameInSnapshot(of: transcript, isToggle)?.frame, "the toggle isn't in the transcript"),
+             try XCTUnwrap(frameInSnapshot(of: transcript, isBubble)?.frame, "the bubble isn't in the transcript"))
+        }
+        func toggleOffset() throws -> CGFloat { let current = try frames(); return current.toggle.minY - current.bubble.minY }
+        let clampedOffset = try toggleOffset()
+        let clampedHeight = try frames().bubble.height
+        XCTAssertGreaterThan(clampedOffset, 0)
+        XCTAssertLessThanOrEqual(clampedOffset, 260, "the collapsed prompt isn't clamped")
+        XCTAssertLessThan(clampedHeight, 300, "the collapsed bubble's frame spans its clipped text")
+        attach(transcript, "prompt-collapsed")
+        toggle.click()
+        XCTAssertEqual(toggle.value as? String, "Expanded")
+        XCTAssertEqual(toggle.label, "Show less")
+        XCTAssertGreaterThan(try toggleOffset(), 2 * clampedOffset, "expanding didn't show more of the prompt")
+        XCTAssertGreaterThan(try frames().bubble.height, 2 * clampedHeight, "the expanded bubble isn't taller")
+        attach(transcript, "prompt-expanded")
+
+        // Away: toward the bottom until the end marker shows and the prompt is gone, then back up to its toggle.
+        func promptGone() -> Bool { isVisible(isEnd) && !isVisible(isBubble) }
+        for _ in 0 ..< 60 where !promptGone() { transcript.scroll(byDeltaX: 0, deltaY: -up * 600) }
+        XCTAssertTrue(promptGone(), "the prompt never left the viewport")
+        for _ in 0 ..< 60 where !isVisible(isToggle) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        XCTAssertTrue(isVisible(isToggle), "the prompt never came back into view")
+        XCTAssertEqual(toggle.value as? String, "Expanded", "the prompt's expansion was lost when it scrolled away and back")
+        toggle.click()
+        XCTAssertEqual(toggle.value as? String, "Collapsed")
+        XCTAssertEqual(toggle.label, "Show more")
+    }
+
+    private func attach(_ element: XCUIElement, _ name: String) {
+        let attachment = XCTAttachment(screenshot: element.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// A short prompt is a right-aligned bubble with no Show more; its hover toolbar sits under the bubble's trailing
+    /// edge, while a reply's toolbar sits at the reply's leading edge.
+    func testAPromptsBubbleAndToolbarSitOnTheTrailingSide() async throws {
+        let (transcript, prompt, reply) = try await sendHelloAndWait()
+        let bubble = promptElements("prompt-bubble-", in: transcript)
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10), "the prompt has no bubble")
+        XCTAssertFalse(promptElements("prompt-show-more-", in: transcript).exists, "a short prompt shows Show more")
+        let edge = transcript.frame.width * 0.1
+        XCTAssertGreaterThan(bubble.frame.maxX, transcript.frame.maxX - edge, "the bubble isn't against the trailing side: \(bubble.frame)")
+        XCTAssertGreaterThan(bubble.frame.minX, reply.frame.minX + transcript.frame.width * 0.1, "the bubble isn't right of the reply: \(bubble.frame) vs \(reply.frame)")
+
+        let promptStrip = try toolbar(under: prompt, in: transcript)
+        prompt.hover()
+        XCTAssertTrue(waitForToolbar(promptStrip, shown: true), "hovering the prompt didn't show its toolbar")
+        // The toolbar is buttons then the time, trailing-aligned: the time is its trailing-most item.
+        let time = timestamp(in: promptStrip)
+        XCTAssertTrue(time.waitForExistence(timeout: 5), "the prompt's toolbar has no time")
+        XCTAssertEqual(time.frame.maxX, bubble.frame.maxX, accuracy: 20, "the prompt's toolbar isn't at the bubble's trailing edge")
+        XCTAssertLessThan(copyButton(in: promptStrip).frame.maxX, time.frame.minX + 1, "Copy isn't before the time")
+
+        let replyStrip = try toolbar(under: reply, in: transcript)
+        reply.hover()
+        XCTAssertTrue(waitForToolbar(replyStrip, shown: true), "hovering the reply didn't show its toolbar")
+        XCTAssertEqual(copyButton(in: replyStrip).frame.minX, reply.frame.minX, accuracy: 30, "the reply's toolbar isn't at the reply's leading edge")
     }
 
     /// With keyboard navigation on, Shift-Tab from the composer walks back into the transcript; focusing a toolbar button

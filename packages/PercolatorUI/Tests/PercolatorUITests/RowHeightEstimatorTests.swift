@@ -100,12 +100,85 @@ import Testing
     }
 
     @Test func topLevelMessagesIncludeTheActionStrip() {
-        let prompt = TranscriptItem.row(.prompt(UserMessage(id: "p", text: "hi", parentToolUseID: nil)))
-        #expect(estimate(prompt) == RowHeightEstimator.rowInsets + RowHeightEstimator.promptPadding
-            + RowHeightEstimator.markdown("hi", width: 700 - RowHeightEstimator.horizontalPadding - 24) + MessageActions.stripHeight)
+        #expect(estimate(prompt("hi")) == promptChrome + RowHeightEstimator.plainLineHeight)
         #expect(estimate(text("hello")) == RowHeightEstimator.rowInsets
             + RowHeightEstimator.markdown("hello", width: 700 - RowHeightEstimator.horizontalPadding) + MessageActions.stripHeight)
         let thinking = TranscriptItem.row(.thinking(id: "th", text: "hmm", isStreaming: false))
         #expect(estimate(thinking) == RowHeightEstimator.thinkingLineHeight)
+    }
+
+    // MARK: Prompt bubbles
+
+    private func prompt(_ body: String) -> TranscriptItem {
+        .row(.prompt(UserMessage(id: "p", text: body, parentToolUseID: nil)))
+    }
+
+    /// The bubble's text width in a row `width` wide.
+    private func bubbleTextWidth(_ width: Double = 700) -> Double {
+        (width - RowHeightEstimator.horizontalPadding) * PromptBubbleMetrics.widthFraction
+            - 2 * PromptBubbleMetrics.horizontalPadding
+    }
+
+    /// Everything a prompt row adds around its text: row insets, the bubble's vertical padding and the action strip.
+    private var promptChrome: Double {
+        RowHeightEstimator.rowInsets + 2 * PromptBubbleMetrics.verticalPadding + MessageActions.stripHeight
+    }
+
+    private var line: Double { RowHeightEstimator.plainLineHeight }
+    private var charsPerLine: Int { Int(bubbleTextWidth() / RowHeightEstimator.averageCharWidth) }
+    private func lines(_ count: Int) -> String { (0..<count).map { "line \($0)" }.joined(separator: "\n") }
+
+    @Test func aShortPromptWrapsAtTheBubbleWidthWithNoToggle() {
+        // One line across the full content width, two inside the 85% bubble.
+        let bubblePadding = 2 * PromptBubbleMetrics.horizontalPadding
+        let fullChars = Int((700 - RowHeightEstimator.horizontalPadding - bubblePadding) / RowHeightEstimator.averageCharWidth)
+        let body = String(repeating: "a", count: (fullChars + charsPerLine) / 2)
+        #expect(body.count > charsPerLine && body.count <= fullChars)
+        #expect(estimate(prompt(body)) == promptChrome + 2 * line)
+    }
+
+    @Test func promptsArePlainTextWithNoParagraphGapsOrMarkdown() {
+        // Blank lines count as lines; fences and table rows are just lines of text.
+        #expect(estimate(prompt("one\n\ntwo")) == promptChrome + 3 * line)
+        #expect(estimate(prompt("```\ncode\n```")) == promptChrome + 3 * line)
+        #expect(estimate(prompt("| a | b |\n|---|---|")) == promptChrome + 2 * line)
+    }
+
+    @Test func aVeryLongPromptEstimatesTheClampPlusTheToggle() {
+        let clamped = promptChrome + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight
+        #expect(estimate(prompt(lines(200))) == clamped)
+        #expect(estimate(prompt(lines(2000))) == clamped)
+        #expect(estimate(prompt(lines(200)), 300) == clamped)
+    }
+
+    @Test func aPromptAtOrJustUnderTheClampHasNoToggle() {
+        // 13 lines are just under the clamp.
+        #expect(13 * line < PromptBubbleMetrics.clampHeight && 14 * line > PromptBubbleMetrics.clampHeight)
+        #expect(estimate(prompt(lines(13))) == promptChrome + 13 * line)
+        // 14 lines overflow.
+        #expect(estimate(prompt(lines(14))) == promptChrome + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight)
+        // A single paragraph wrapping to 13 lines fits; one more line of it overflows.
+        let wrapped = String(repeating: "a", count: charsPerLine * 13)
+        #expect(estimate(prompt(wrapped)) == promptChrome + 13 * line)
+        #expect(estimate(prompt(wrapped + "a")) == promptChrome + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight)
+    }
+
+    /// Markdown counting (20pt lines and 8pt gaps) overflowed at 8 lines; the view's body text clamps past 13.
+    @Test func aTenLinePromptIsNotClamped() {
+        #expect(estimate(prompt(lines(10))) == promptChrome + 10 * line)
+        #expect(RowHeightEstimator.markdown(lines(10), width: bubbleTextWidth()) > PromptBubbleMetrics.clampHeight)
+    }
+
+    @Test func aPromptWithANonFiniteWidthStillEstimatesFinitely() {
+        let short = prompt("hello there")
+        let long = prompt(String(repeating: "word ", count: 2000))
+        for item in [short, long] {
+            for width in [Double.nan, .infinity, -.infinity, 0, -50] {
+                let height = estimate(item, width)
+                #expect(height.isFinite)
+                #expect(height > 0)
+            }
+            #expect(estimate(item, .nan) == estimate(item, RowHeightEstimator.defaultWidth))
+        }
     }
 }

@@ -26,10 +26,10 @@ enum RowHeightEstimator {
     static let bottomHeight = 1.0
     static let thinkingLineHeight = 30.0
     static let noticeHeight = 44.0
-    /// Extra height of a prompt bubble over plain text (its own padding).
-    static let promptPadding = 16.0
-    /// Horizontal padding a row's content loses to its container and bubble, points.
-    static let horizontalPadding = 40.0
+    /// Horizontal padding a row's content loses to its cell: `Spacing.xxl` each side (`TranscriptCellContent`).
+    static let horizontalPadding = 48.0
+    /// One line of plain body text (a prompt), as a transcript cell measures it.
+    static let plainLineHeight = 16.0
     static let minimumWidth = 120.0
     /// Stands in for a width that is NaN or infinite.
     static let defaultWidth = 700.0
@@ -59,7 +59,7 @@ enum RowHeightEstimator {
     private static func height(for row: TranscriptRow, contentWidth: Double) -> Double {
         switch row {
         case .prompt(let message):
-            return rowInsets + promptPadding + markdown(message.text, width: contentWidth - 24) + messageStrip
+            return rowInsets + promptBubble(message.text, contentWidth: contentWidth) + messageStrip
         case .text(_, let text, _, _):
             return rowInsets + markdown(text, width: contentWidth) + messageStrip
         case .thinking:
@@ -77,6 +77,15 @@ enum RowHeightEstimator {
         case .notice:
             return noticeHeight
         }
+    }
+
+    /// A prompt's bubble (`PromptBlock`): its text at the bubble's width, clamped with the Show more row past the clamp.
+    private static func promptBubble(_ text: String, contentWidth: Double) -> Double {
+        typealias Metrics = PromptBubbleMetrics
+        let textWidth = contentWidth * Metrics.widthFraction - 2 * Metrics.horizontalPadding
+        let natural = plainText(text, width: textWidth)
+        let overflows = natural > Metrics.clampHeight
+        return 2 * Metrics.verticalPadding + min(natural, Metrics.clampHeight) + (overflows ? Metrics.toggleHeight : 0)
     }
 
     private static func toolBody(_ tool: ToolRow) -> Double {
@@ -109,6 +118,15 @@ enum RowHeightEstimator {
             }
         }
         return height + Double(max(paragraphs - 1, 0)) * paragraphSpacing
+    }
+
+    /// Plain text (a prompt, shown verbatim): every line, blank ones included, wraps by character count; no paragraph
+    /// gaps, fences or tables.
+    static func plainText(_ text: String, width: Double) -> Double {
+        let charsPerLine = max((max(width, minimumWidth) / averageCharWidth).rounded(.down), 1)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .reduce(0.0) { $0 + max((Double($1.count) / charsPerLine).rounded(.up), 1) }
+        return lines * plainLineHeight
     }
 
     private static func codeBlock(_ text: String, width: Double) -> Double {

@@ -5,8 +5,8 @@ import SwiftUI
 /// a context menu with the same actions. The strip is always there, so showing the toolbar never changes the row's height.
 struct MessageChrome<Content: View>: View {
     let target: MessageTarget
-    /// Lines the toolbar up with the message text (a prompt's text sits right of its accent rule).
-    let leadingInset: CGFloat
+    /// Where the toolbar sits in the strip: under the message's bubble or text (a prompt's bubble is on the right).
+    let toolbarAlignment: Alignment
     @ViewBuilder let content: Content
     @Environment(\.messageActionContext) private var context
     #if os(macOS)
@@ -54,11 +54,10 @@ struct MessageChrome<Content: View>: View {
     private func strip(_ actions: [MessageAction]) -> some View {
         Color.clear
             .frame(maxWidth: .infinity, minHeight: MessageActions.stripHeight, maxHeight: MessageActions.stripHeight)
-            .overlay(alignment: .leading) {
+            .overlay(alignment: toolbarAlignment) {
                 MessageToolbar(target: target, actions: actions, focusedAction: $focusedAction) {
                     if let sentAt = target.sentAt { MessageToolbarTimestamp(sentAt: sentAt, rowID: target.rowID) }
                 }
-                    .padding(.leading, leadingInset)
                     .opacity(isShown ? 1 : 0)
                     // Hidden: clicks in the strip do nothing; the buttons stay focusable so keyboard navigation reveals them.
                     .allowsHitTesting(isShown)

@@ -82,18 +82,17 @@ struct TranscriptRowView: View {
 
     var body: some View {
         if messageActionsEnabled, let target = MessageTarget(row: row) {
-            MessageChrome(target: target, leadingInset: target.kind == .prompt ? Self.promptTextInset : 0) { rowContent }
+            MessageChrome(target: target, toolbarAlignment: target.kind == .prompt ? .trailing : .leading) { rowContent }
         } else {
             rowContent
         }
     }
 
-    /// Where a prompt's text starts: its accent rule (3pt) plus the gap after it (`PromptBlock`).
-    static let promptTextInset: CGFloat = 3 + Spacing.l
-
     @ViewBuilder private var rowContent: some View {
         switch row {
-        case .prompt(let message): PromptBlock(message: message)
+        case .prompt(let message):
+            // Only the person's own (top-level) prompts are bubbles; a subagent's task prompt is plain text.
+            if messageActionsEnabled { PromptBlock(message: message) } else { SubagentPrompt(message: message) }
         case .text(_, let text, let streaming, _): MarkdownBlock(text: text, isStreaming: streaming)
         case .thinking(let id, let text, let streaming): ThinkingLine(text: text, isStreaming: streaming, id: id)
         case .tool(let tool):

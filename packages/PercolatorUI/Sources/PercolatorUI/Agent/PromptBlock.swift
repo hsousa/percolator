@@ -1,21 +1,156 @@
 import PercolatorProtocol
 import SwiftUI
 
-/// A user prompt: heading-weight text with a leading rule in the accent colour, and a caption above.
+/// A user prompt: a quiet bubble on the right, in a neutral fill (never the project tint), at most
+/// `PromptBubbleMetrics.widthFraction` of the row wide and hugging shorter text. A prompt taller than the clamp shows
+/// its top under a fade with a Show more toggle; expanded, all of it with Show less. Whether it overflows is decided at
+/// layout time (`ViewThatFits`), so a reused cell lays out right on its first pass. Geometry: `PromptBubbleMetrics`,
+/// which `RowHeightEstimator` shares.
 public struct PromptBlock: View {
     let message: UserMessage
+    /// Used where no `TranscriptRowState` is in the environment.
+    @State private var localExpanded = false
+    @Environment(\.transcriptRowState) private var rowState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(message: UserMessage) { self.message = message }
 
+    private var expanded: Bool {
+        rowState?.isExpanded(message.id, default: false) ?? localExpanded
+    }
+
+    private func toggle() {
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
+            if let rowState { rowState.toggle(message.id, default: false) } else { localExpanded.toggle() }
+        }
+    }
+
     public var body: some View {
-        // The rule's width and the gap after it are `TranscriptRowView.promptTextInset`: change them together.
-        HStack(alignment: .top, spacing: Spacing.l) {
-            RoundedRectangle(cornerRadius: 1.5).fill(.tint).frame(width: 3)
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text("You", bundle: .module).font(.caption).foregroundStyle(.secondary)
-                Text(verbatim: message.text).font(.headline).textSelection(.enabled)
+        TrailingFractionLayout(fraction: PromptBubbleMetrics.widthFraction) {
+            content
+                .padding(.horizontal, PromptBubbleMetrics.horizontalPadding)
+                .padding(.vertical, PromptBubbleMetrics.verticalPadding)
+                .background(.fill.secondary, in: .rect(cornerRadius: PromptBubbleMetrics.cornerRadius, style: .continuous))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("prompt-bubble-\(message.id)")
+        }
+    }
+
+    /// The text alone when it fits under the clamp (`ViewThatFits` measures its natural height at the bubble's width
+    /// against the proposed clamp height), else the clamped or expanded text with its toggle.
+    private var content: some View {
+        ClampProposalLayout(height: PromptBubbleMetrics.clampHeight) {
+            ViewThatFits(in: .vertical) {
+                text
+                VStack(alignment: .leading, spacing: 0) {
+                    // Cross-fades under `toggle()`'s `Motion.toggle` animation (none under Reduce Motion).
+                    if expanded { text.transition(.opacity) } else { clamped.transition(.opacity) }
+                    toggleButton
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var text: some View {
+        Text(verbatim: message.text)
+            .font(.body)
+            .multilineTextAlignment(.leading)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The top `clampHeight` of the text, fading out over its last `fadeHeight`. The text below still lays out (clipping
+    /// only hides it), so hit-testing is cut to the drawn frame (no selection starting in invisible text) and the
+    /// accessibility subtree is one element over that frame reading the whole prompt (the fade is visual only).
+    private var clamped: some View {
+        text
+            .frame(height: PromptBubbleMetrics.clampHeight, alignment: .top)
+            .clipped()
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: PromptBubbleMetrics.fadeHeight)
+                }
+            }
+            .contentShape(.rect)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: message.text))
+            .accessibilityAddTraits(.isStaticText)
+    }
+
+    private var toggleButton: some View {
+        Button { toggle() } label: {
+            Text(expanded ? "Show less" : "Show more", bundle: .module)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .frame(height: PromptBubbleMetrics.toggleHeight, alignment: .bottom)
+        .accessibilityValue(expanded ? Text("Expanded", bundle: .module) : Text("Collapsed", bundle: .module))
+        .accessibilityIdentifier("prompt-show-more-\(message.id)")
+    }
+}
+
+/// A subagent's task prompt (a nested `UserMessage`, inside `SubagentBlock`): plain, leading, selectable body text in the
+/// secondary style; no bubble, clamp or caption, since only the person's own prompts are bubbles.
+struct SubagentPrompt: View {
+    let message: UserMessage
+
+    var body: some View {
+        Text(verbatim: message.text)
+            .font(.body)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("subagent-prompt-\(message.id)")
+    }
+}
+
+/// Takes the whole proposed width and places its one child against the trailing edge, proposing it `fraction` of that
+/// width; the child may be narrower (a bubble hugging short text). Unlike `containerRelativeFrame`, this resolves against
+/// the proposal, so it works where the row is measured by fitting size (a transcript cell).
+struct TrailingFractionLayout: Layout {
+    let fraction: Double
+
+    private func childProposal(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        guard let width = proposal.width, width.isFinite else { return ProposedViewSize(width: nil, height: proposal.height) }
+        return ProposedViewSize(width: max(width * fraction, 0), height: proposal.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(childProposal(proposal))
+        guard let width = proposal.width, width.isFinite else { return size }
+        return CGSize(width: max(width, size.width), height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let size = child.sizeThatFits(childProposal(ProposedViewSize(width: bounds.width, height: proposal.height)))
+        child.place(
+            at: CGPoint(x: bounds.maxX - size.width, y: bounds.minY), anchor: .topLeading,
+            proposal: ProposedViewSize(width: size.width, height: size.height)
+        )
+    }
+}
+
+/// Proposes its one child the clamp height (whatever height it is offered) and reports the child's own size, so the
+/// `ViewThatFits` inside picks the unclamped text exactly when its natural height fits under the clamp, even where the
+/// row is measured with an unbounded height.
+struct ClampProposalLayout: Layout {
+    let height: Double
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: height)
+        )
     }
 }

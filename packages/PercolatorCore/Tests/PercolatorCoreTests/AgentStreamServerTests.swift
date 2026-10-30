@@ -129,6 +129,27 @@ final class StalledPeer: @unchecked Sendable {
 
     static let huge = String(repeating: "x", count: 17 * 1024 * 1024)
 
+    /// Waits (up to `timeout`) until `count` is above zero and hasn't changed for `quiet`.
+    static func settlesAboveZero(
+        quiet: Duration = .milliseconds(500), timeout: Duration = .seconds(20), _ count: () -> Int
+    ) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        var last = count()
+        var since = clock.now
+        while clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+            let now = count()
+            if now != last {
+                last = now
+                since = clock.now
+            } else if now > 0, clock.now - since >= quiet {
+                return true
+            }
+        }
+        return false
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func withoutConversationsASubscribeFails() async throws {
         let rig = try await StreamServerRig.start(conversations: nil)
@@ -309,8 +330,9 @@ final class StalledPeer: @unchecked Sendable {
         await conversations.enqueue(.stream(Self.snapshot(seq: 2), events))
         await conversations.hold()
         // The timeout starts once the subscribe has finished and gives the cancelled stream that long to wind down, so it
-        // is generous (a loaded machine can take hundreds of ms); the sleep only has to outlast it.
-        let rig = try await StreamServerRig.start(conversations: conversations, streamStopTimeout: .seconds(1))
+        // is generous (a loaded machine, a UI-test VM beside the run, can take a second or more); the hold below only has
+        // to outlast it.
+        let rig = try await StreamServerRig.start(conversations: conversations, streamStopTimeout: .seconds(3))
         defer { rig.temp.remove() }
         defer { await rig.server.stop() }
         var client = try await EnvelopeClient.connect(to: rig.socket)
@@ -319,8 +341,8 @@ final class StalledPeer: @unchecked Sendable {
         try await client.send(1, .agentSubscribe(Self.target))
         await conversations.waitForCalls(1)
         try await client.send(2, .agentUnsubscribe(Self.target))
-        // Well past the stop timeout while the subscribe is still rebuilding.
-        try await Task.sleep(for: .milliseconds(1500))
+        // Past the stop timeout while the subscribe is still rebuilding.
+        try await Task.sleep(for: .seconds(4))
         await conversations.release()
 
         // The superseded subscribe still answers, then the unsubscribe; nothing is forwarded.
@@ -336,7 +358,17 @@ final class StalledPeer: @unchecked Sendable {
     @Test(.timeLimit(.minutes(1)))
     func anUnsubscribeStuckBehindAPeerThatStoppedReadingDropsTheConnection() async throws {
         let conversations = ScriptedConversations()
-        let (events, feed) = AsyncStream.makeStream(of: AgentStreamEvent.self)
+        // Far more than the socket buffers hold, counted as the forwarder pulls them.
+        let big = String(repeating: "x", count: 512 * 1024)
+        let pulled = Mutex(0)
+        let events = AsyncStream<AgentStreamEvent> {
+            let seq = pulled.withLock { count -> Int? in
+                guard count < 128 else { return nil }
+                count += 1
+                return count
+            }
+            return seq.map { Self.event(UInt64($0), .unrecognized(.string(big))) }
+        }
         await conversations.enqueue(.stream(Self.snapshot(), events))
         let rig = try await StreamServerRig.start(conversations: conversations, streamStopTimeout: .milliseconds(200))
         defer { rig.temp.remove() }
@@ -347,12 +379,12 @@ final class StalledPeer: @unchecked Sendable {
 
         try await peer.send(1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
         try await peer.send(2, .agentSubscribe(Self.target))
-        // Far more than the socket buffers hold: the forwarder ends up blocked in a send.
-        let big = String(repeating: "x", count: 512 * 1024)
-        for seq in 1 ... 128 { feed.yield(Self.event(UInt64(seq), .unrecognized(.string(big)))) }
-        try await Task.sleep(for: .milliseconds(300))
+        // The forwarder has pulled events and stopped pulling: it is blocked in a send.
+        #expect(await Self.settlesAboveZero { pulled.withLock { $0 } })
         try await peer.send(3, .agentUnsubscribe(Self.target))
-        try await Task.sleep(for: .seconds(1))
+        // The stop timeout drops the connection; draining before that would unblock the forwarder and let it settle. Not
+        // asserted here: the drain below decides (a connection that never drops answers 3 and doesn't end).
+        _ = await TerminalProbe.eventually { rig.server.connectionCount == 0 }
 
         let (responses, ended) = await peer.drain(until: 3)
         #expect(!responses.contains(3))

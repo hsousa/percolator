@@ -87,10 +87,10 @@ public final class TerminalSession: FollowingSession {
     @ObservationIgnored private var sinks: [SinkBox] = []
     /// Output since the last replay began that no renderer has taken yet, each chunk marked replay or live.
     @ObservationIgnored private var pending: [(data: Data, replay: Bool)] = []
-    @ObservationIgnored private var pendingBytes = 0
+    @ObservationIgnored private(set) var pendingBytes = 0
     /// True while `pending` holds the whole stream since the last replay began (nothing fed, nothing dropped): a renderer
     /// binding then can paint from it. Otherwise it needs a fresh replay.
-    @ObservationIgnored private var pendingIsComplete = false
+    @ObservationIgnored private(set) var pendingIsComplete = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var outgoingTask: Task<Void, Never>?
     @ObservationIgnored private let outgoingContinuation: AsyncStream<Outgoing>.Continuation

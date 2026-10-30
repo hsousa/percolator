@@ -221,7 +221,7 @@ import Testing
         try await Task.sleep(for: .milliseconds(300)) // let the writer fill the pipe and block (it fails the same way if not yet)
         let started = ContinuousClock.now
         #expect(await process.terminate(grace: .milliseconds(500)) == .signaled(SIGKILL))
-        #expect(ContinuousClock.now - started < .seconds(3))
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
         #expect(await writer.value == .inputClosed)
     }
 
@@ -259,7 +259,7 @@ import Testing
         task.cancel()
         #expect(await task.value == .signaled(SIGKILL))
         // Cancelling skips the grace: the kill comes at once, not after 30 s.
-        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
     }
 
     @Test(.timeLimit(.minutes(1)))

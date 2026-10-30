@@ -257,6 +257,12 @@ actor AccountLoginService {
         logins[account]?.promptsAtSubmit = prompts
     }
 
+    /// How many paste prompts the running login's pipes have delivered so far (nil when none runs). For tests, which
+    /// wait for the readers to drain before submitting a code.
+    func promptCount(_ account: AccountID) -> Int? {
+        logins[account].map { LoginOutput(stdout: $0.process.stdoutText, stderr: $0.process.stderrText).promptCount }
+    }
+
     /// Kills `account`'s login (SIGTERM, then SIGKILL after `killGrace`). Never runs `claude auth logout`, which would
     /// fall back to the shared login. A start still resolving for the account throws `Interrupted(end)` without launching.
     /// Returns whether a login was running or starting.

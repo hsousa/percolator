@@ -63,13 +63,11 @@ import Testing
         defer { handle.stop() }
         // Prime: the stream starts asynchronously, so keep touching the worktree's own HEAD until it fires.
         #expect(try await changes.rewrite(own.appending(path: "HEAD"), untilPast: 0))
-        let baseline = try await changes.settled() // late events for the directories and priming writes above
 
         // Negative first: the shared directory's index is another worktree's business.
-        try "x".write(to: common.appending(path: "index"), atomically: true, encoding: .utf8)
-        try await Task.sleep(for: .milliseconds(1500))
-        #expect(changes.count == baseline)
+        #expect(try await changes.staysQuiet { try "x".write(to: common.appending(path: "index"), atomically: true, encoding: .utf8) })
 
+        let baseline = try await changes.settled()
         #expect(try await changes.rewrite(own.appending(path: "index"), untilPast: baseline))
         let settled = try await changes.settled()
         #expect(try await changes.rewrite(common.appending(path: "refs/heads/x"), untilPast: settled))
@@ -112,6 +110,21 @@ private final class ChangeCounter: Sendable {
             try await Task.sleep(for: .milliseconds(200))
         }
         return count > previous
+    }
+
+    /// True once `write` brings no change within `window`, each attempt from a freshly settled count. Late events for
+    /// earlier writes (the priming loop's, queued behind a slow stream start) can still arrive after `settled()`'s quiet
+    /// period and would read as this write's, so it tries up to `attempts` times; a watcher that reports the write fails
+    /// every attempt. Accepted cost: a broken filter whose event takes longer than `window` every time would pass, which a
+    /// single attempt allowed too.
+    func staysQuiet(after write: () throws -> Void, window: Duration = .milliseconds(1500), attempts: Int = 3) async throws -> Bool {
+        for _ in 0 ..< attempts {
+            let baseline = try await settled()
+            try write()
+            try await Task.sleep(for: window)
+            if count == baseline { return true }
+        }
+        return false
     }
 
     /// The count once no change has arrived for `quiet` (late events for earlier writes), waiting at most `limit`.

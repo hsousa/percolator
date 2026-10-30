@@ -103,9 +103,10 @@ import Testing
         defer { r.temp.remove() }
         try r.fake.enqueue(["#control-silent"])
         let started = ContinuousClock.now
-        // Long enough for a loaded machine to start the fake (it logs its pid first), short next to the 10 s default.
+        // Long enough for a loaded machine to start the fake (it logs its pid first). The bound is a hang guard: a probe that
+        // ignored its timeout would wait for stdin to close, i.e. forever.
         #expect(await r.probe(timeout: .seconds(1)).run(r.configuration) == nil)
-        #expect(ContinuousClock.now - started < .seconds(6))
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
         #expect(r.fake.stdinLines() == [Self.initializeLine], "the request reached it and went unanswered")
         try Self.expectLaunchedOnceAndGone(r.fake)
         #expect(r.registry.live.isEmpty)
@@ -126,8 +127,9 @@ import Testing
         defer { r.temp.remove() }
         try r.fake.enqueue(["#exit 3"])
         let started = ContinuousClock.now
-        #expect(await r.probe().run(r.configuration) == nil)
-        #expect(ContinuousClock.now - started < .seconds(5), "an exit fails at once, not at the timeout")
+        // A timeout far past the bound, so only failing on the exit (not at the timeout) passes, however loaded the machine.
+        #expect(await r.probe(timeout: .seconds(45)).run(r.configuration) == nil)
+        #expect(ContinuousClock.now - started < TestTiming.prompt, "an exit fails at once, not at the timeout")
         try Self.expectLaunchedOnceAndGone(r.fake)
     }
 
@@ -308,11 +310,11 @@ import Testing
             environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path]) { _, new in new }
         }
 
-        func daemon(catalogProbe: Bool) async throws -> Daemon {
+        func daemon(catalogProbe: Bool, probeTimeout: Duration = CatalogProbe.defaultTimeout) async throws -> Daemon {
             let environment = environment
             return try await Daemon(
                 paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
-                catalogProbe: catalogProbe
+                catalogProbe: catalogProbe, catalogProbeTimeout: probeTimeout
             )
         }
     }
@@ -404,14 +406,15 @@ import Testing
         // Silent, deaf to SIGTERM and not ending when its stdin closes (a foreground `sleep` that ignores SIGTERM too):
         // only the SIGKILL a cancelled probe escalates to ends it.
         try r.fake.enqueue(["#ignoreterm", "#control-silent", "#sleep 30"])
-        let daemon = try await r.daemon(catalogProbe: true)
+        // A probe timeout far past the bound: only the shutdown's cancellation can end the probe in time.
+        let daemon = try await r.daemon(catalogProbe: true, probeTimeout: .seconds(45))
         try await daemon.start()
         #expect(await TerminalProbe.eventually { r.fake.stdinLines().count == 1 })
         let pid = try #require(r.fake.launchPIDs().first)
         #expect(!Self.isGone(pid))
         let started = ContinuousClock.now
         await daemon.stop()
-        #expect(ContinuousClock.now - started < .seconds(8))
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
         #expect(Self.isGone(pid))
     }
 }

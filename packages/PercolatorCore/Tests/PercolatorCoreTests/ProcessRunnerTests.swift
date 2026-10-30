@@ -19,7 +19,7 @@ import Testing
                 URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], currentDirectory: nil, environment: nil, timeout: .milliseconds(200)
             )
         }
-        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     @Test func aCommandWithinItsTimeoutCompletes() async throws {
@@ -41,7 +41,7 @@ import Testing
                 environment: nil, timeout: .seconds(1)
             )
         }
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
         var survivor = true
         for _ in 0..<20 {
             let found = try await ProcessRunner().run(
@@ -64,7 +64,7 @@ import Testing
                 environment: nil, timeout: .milliseconds(300)
             )
         }
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     /// The command itself exits at once and leaves a grandchild holding the pipe: the timeout must still take the
@@ -79,17 +79,18 @@ import Testing
                 environment: nil, timeout: .seconds(1)
             )
         }
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
         let gone = await Self.eventuallyGone("sleep \(marker)")
         #expect(gone)
     }
 
-    /// A command that finishes before its deadline is a normal result, not a timeout.
+    /// A command that finishes (not instantly) while its deadline is armed is a normal result, not a timeout. The deadline
+    /// is generous: a loaded machine can take seconds to run `sh -c "sleep 0.6"` (#160).
     @Test(.timeLimit(.minutes(1)))
-    func aCommandFinishingJustBeforeItsDeadlineIsNotTimedOut() async throws {
+    func aCommandFinishingBeforeItsDeadlineIsNotTimedOut() async throws {
         let result = try await ProcessRunner().run(
             URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep 0.6; echo done"], currentDirectory: nil,
-            environment: nil, timeout: .milliseconds(1500)
+            environment: nil, timeout: .seconds(10)
         )
         #expect(result == CommandResult(status: 0, stdout: "done\n", stderr: ""))
     }
@@ -108,7 +109,7 @@ import Testing
         try await Task.sleep(for: .milliseconds(500))
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
         let gone = await Self.eventuallyGone("sleep \(marker)")
         #expect(gone)
     }
@@ -124,7 +125,7 @@ import Testing
             )
         }
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     /// A command that finishes on its own is a normal result even though cancellation support is installed.

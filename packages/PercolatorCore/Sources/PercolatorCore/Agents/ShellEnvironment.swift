@@ -27,19 +27,21 @@ actor ShellEnvironment {
     private let startupFiles: [URL]
     private let maxAge: Duration
     private let retryAfter: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
     private var cached: Capture?
     private var inFlight: Task<Capture, Never>?
 
     init(
         shell: String = ShellEnvironment.loginShell(), timeout: Duration = .seconds(10),
         startupFiles: [URL] = ShellEnvironment.defaultStartupFiles(), maxAge: Duration = .seconds(3600),
-        retryAfter: Duration = .seconds(30)
+        retryAfter: Duration = .seconds(30), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.shell = shell
         self.timeout = timeout
         self.startupFiles = startupFiles
         self.maxAge = maxAge
         self.retryAfter = retryAfter
+        self.now = now
     }
 
     /// Modification time of each startup file (nil: absent), so an edit, a new file or a deletion all change it.
@@ -56,13 +58,14 @@ actor ShellEnvironment {
     /// startup file changed since, or the capture is older than `maxAge`
     /// (a failed capture's fallback is only kept for `retryAfter`, so a transient failure heals).
     func environment() async -> [String: String] {
-        if let cached, ContinuousClock.now - cached.at < (cached.failed ? retryAfter : maxAge), cached.fingerprint == fingerprint() { return cached.environment }
+        if let cached, now() - cached.at < (cached.failed ? retryAfter : maxAge), cached.fingerprint == fingerprint() { return cached.environment }
         if let inFlight { return await inFlight.value.environment }
         // The fingerprint is taken before the capture: an edit that lands while the shell runs triggers another capture.
         let before = fingerprint()
+        let now = self.now
         let task = Task {
             let captured = await self.capture()
-            return Capture(environment: captured ?? Self.fallback(), fingerprint: before, at: .now, failed: captured == nil)
+            return Capture(environment: captured ?? Self.fallback(), fingerprint: before, at: now(), failed: captured == nil)
         }
         inFlight = task
         let result = await task.value

@@ -127,7 +127,7 @@ import PercolatorProtocol
             "#await", FakeLine.initialize(sessionID: Self.session),
             FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
             FakeLine.result("started"),
-            "#sleep 0.8",
+            "#waitfile finish",
             FakeLine.taskUpdated(id: "b1", status: "completed", endMs: 1_792_000_005_000),
         ])
         try await f.start(idleTimeout: .milliseconds(100))
@@ -137,6 +137,8 @@ import PercolatorProtocol
         // Several idle timeouts have passed with the task running: the process is still there.
         #expect(await f.runner.isProcessRunning)
         #expect(f.tasks.first?.status == .running)
+        // The fake holds the task open until now, so the pause above can't outlast it.
+        try f.fake.touch("finish")
         // Once the task completed, the next idle timeout retires the process, and the task stays `completed` (not `stopped`).
         #expect(await TerminalProbe.eventually(timeout: .seconds(15)) { await !f.runner.isProcessRunning })
         #expect(f.tasks.first?.status == .completed)

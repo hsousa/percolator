@@ -145,7 +145,8 @@ import Testing
 
         // The prompt printed twice before any code asks once.
         #expect(await reports.wait(for: 1) == [.needsCode])
-        try await Task.sleep(for: .milliseconds(200))
+        // Submit only once the service has read both copies of the prompt, so its baseline holds them.
+        #expect(await TerminalProbe.eventually { await logins.promptCount(work.id) == 2 })
         #expect(reports.all == [.needsCode])
         try await logins.submitCode(work.id, code: "  abc#123 \n")
         #expect(try await f.fake.waitForStdin(count: 1) == ["abc#123"])
@@ -170,7 +171,8 @@ import Testing
         try await logins.submitCode(work.id, code: "wrong")
         // Asked again: reported once, however often the prompt shows.
         #expect(await reports.wait(for: 2) == [.needsCode, .needsCode])
-        try await Task.sleep(for: .milliseconds(200))
+        // Both prompts the CLI printed after the wrong code are read before the next submit takes its baseline.
+        #expect(await TerminalProbe.eventually { await logins.promptCount(work.id) == 3 })
         #expect(reports.all == [.needsCode, .needsCode])
 
         try await logins.submitCode(work.id, code: "right")

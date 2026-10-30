@@ -57,8 +57,8 @@ import PercolatorProtocol
         let session = make(source)
         session.start()
         continuation.yield(.output(Data("oldnew".utf8)))
-        await settle { session.phase == .live }
-        try? await Task.sleep(for: .milliseconds(30))
+        // The session has taken the output into its wait buffer before the renderer binds.
+        await settle { session.phase == .live && session.pendingBytes == 6 }
         let sink = RecordingSink()
         session.bind(sink)
         #expect(sink.kinds == ["replay:old", "live:new"])
@@ -73,8 +73,7 @@ import PercolatorProtocol
         let session = make(source)
         session.start()
         continuation.yield(.output(Data("early".utf8)))
-        await settle { session.phase == .live }
-        try? await Task.sleep(for: .milliseconds(30))
+        await settle { session.phase == .live && session.pendingBytes == 5 }
         let sink = RecordingSink()
         session.bind(sink)
         #expect(sink.log == ["<reset>", "early"])
@@ -209,7 +208,8 @@ import PercolatorProtocol
         await settle { one.log.last == "seen" }
         session.unbind(one)
         firstContinuation.yield(.output(Data("unseen".utf8)))
-        try? await Task.sleep(for: .milliseconds(30))
+        // Nothing awaits between the yield and the bind (the suite is @MainActor), so "unseen" is not processed before the
+        // bind; what this guards is that a bind after a renderer took the replay reattaches.
         let two = RecordingSink()
         session.bind(two)
         secondContinuation.yield(.output(Data("seenunseen".utf8)))
@@ -235,8 +235,8 @@ import PercolatorProtocol
         firstContinuation.yield(.output(Data("12345".utf8)))
         firstContinuation.yield(.output(Data("67890".utf8)))
         firstContinuation.yield(.output(Data("x".utf8)))
-        await settle { session.phase == .live }
-        try? await Task.sleep(for: .milliseconds(30))
+        // The overflow clears the wait buffer as incomplete: the renderer binding then needs a fresh replay.
+        await settle { session.phase == .live && !session.pendingIsComplete }
         let sink = RecordingSink()
         session.bind(sink)
         secondContinuation.yield(.output(Data("1234567890x".utf8)))
@@ -347,7 +347,8 @@ import PercolatorProtocol
         await settle { session.phase == .live }
         source.connected = false
         firstContinuation.finish()
-        await settle { session.phase == .reconnecting }
+        // The phase changes before the backoff's sleep is called.
+        await settle { session.phase == .reconnecting && sleeps.value == 1 }
         #expect(session.phase == .reconnecting)
         #expect(sleeps.value == 1)
         #expect(source.attaches == 1)

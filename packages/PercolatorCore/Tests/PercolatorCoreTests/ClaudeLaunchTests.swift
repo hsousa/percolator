@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import PercolatorCore
 
@@ -232,7 +233,7 @@ import Testing
         let shell = try fakeShell(in: temp, body: "sleep 30")
         let start = ContinuousClock.now
         let environment = await ShellEnvironment(shell: shell, timeout: .milliseconds(300)).environment()
-        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
         #expect(environment == ShellEnvironment.fallback())
     }
 
@@ -252,7 +253,7 @@ import Testing
         }
         let start = ContinuousClock.now
         let environment = await ShellEnvironment(shell: shell, timeout: .milliseconds(500)).environment()
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
         #expect(environment == ShellEnvironment.fallback())
     }
 
@@ -311,7 +312,7 @@ extension ShellEnvironmentTests {
         let start = ContinuousClock.now
         let environment = await ShellEnvironment(shell: shell, timeout: .seconds(15)).capture()
         #expect(environment?["FROM_RC"] == "yes")
-        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -345,12 +346,21 @@ extension ShellEnvironmentTests {
         let flag = temp.url.appending(path: "ran").path
         // Fails (exit 1) the first time, works afterwards.
         let shell = try fakeShell(in: temp, body: #"if [ ! -e '\#(flag)' ]; then touch '\#(flag)'; exit 1; fi; export FROM_RC=yes; eval "$4""#)
-        let environment = ShellEnvironment(shell: shell, startupFiles: [], retryAfter: .milliseconds(200))
+        let clock = TestClock()
+        let environment = ShellEnvironment(shell: shell, startupFiles: [], retryAfter: .seconds(30), now: { clock.now })
         #expect(await environment.environment() == ShellEnvironment.fallback())
-        #expect(await environment.environment() == ShellEnvironment.fallback())  // still inside the retry interval
-        try await Task.sleep(for: .milliseconds(400))
+        clock.advance(.seconds(29))  // still inside the retry interval: no respawn
+        #expect(await environment.environment() == ShellEnvironment.fallback())
+        clock.advance(.seconds(2))
         #expect(await environment.environment()["FROM_RC"] == "yes")
     }
+}
+
+/// A clock the test moves by hand, for `ShellEnvironment`'s cache and retry ages.
+private final class TestClock: Sendable {
+    private let instant = Mutex(ContinuousClock.now)
+    var now: ContinuousClock.Instant { instant.withLock { $0 } }
+    func advance(_ by: Duration) { instant.withLock { $0 = $0.advanced(by: by) } }
 }
 
 @Suite struct ShellEnvironmentRefreshTests {

@@ -114,27 +114,42 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         let end = transcript.staticTexts["THE-END-MARKER"].firstMatch
         XCTAssertTrue(end.waitForExistence(timeout: 30), "the turn never finished")
         let tool = transcript.descendants(matching: .any).matching(identifier: "tool-line-toolu_bash").firstMatch
-        func isVisible(_ element: XCUIElement) -> Bool {
-            guard element.exists else { return false }
-            let overlap = element.frame.intersection(transcript.frame)
-            return !overlap.isNull && overlap.height > 0
+        // Each check reads one snapshot of the transcript (#203): `exists` then `frame` resolves queries more than once, and
+        // reading a `frame` doesn't wait (actions and `waitForExistence` do), so mid-scroll on a busy machine it could miss
+        // even the scroll view. A row missing from the snapshot is just not shown: no failure, no retries (an element's own
+        // `snapshot()` retries and collects debug information for a missing row, which once crashed the runner).
+        func frameInView(_ matches: (any XCUIElementSnapshot) -> Bool) -> CGRect? {
+            guard let tree = (try? transcript.snapshot()) ?? (try? transcript.snapshot()) else { return nil }
+            func find(_ node: any XCUIElementSnapshot) -> (any XCUIElementSnapshot)? {
+                if matches(node) { return node }
+                for child in node.children { if let found = find(child) { return found } }
+                return nil
+            }
+            guard let frame = find(tree)?.frame else { return nil }
+            let overlap = frame.intersection(tree.frame)
+            return overlap.isNull || overlap.height <= 0 ? nil : frame
         }
+        let isTool: (any XCUIElementSnapshot) -> Bool = { $0.identifier == "tool-line-toolu_bash" }
+        let isEnd: (any XCUIElementSnapshot) -> Bool = {
+            $0.elementType == .staticText && ($0.label == "THE-END-MARKER" || $0.value as? String == "THE-END-MARKER")
+        }
+        func isVisible(_ matches: (any XCUIElementSnapshot) -> Bool) -> Bool { frameInView(matches) != nil }
 
         // Which way is the top? From the bottom, scrolling toward it moves the end marker down (or out of view).
-        let before = end.frame.minY
+        let before = try XCTUnwrap(frameInView(isEnd), "the end marker isn't in view at the bottom").minY
         transcript.scroll(byDeltaX: 0, deltaY: 600)
-        let up: CGFloat = !isVisible(end) || end.frame.minY > before + 1 ? 1 : -1
-        for _ in 0 ..< 30 where !isVisible(tool) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
-        XCTAssertTrue(isVisible(tool), "the tool row never came into view")
+        let up: CGFloat = (frameInView(isEnd).map { $0.minY > before + 1 } ?? true) ? 1 : -1
+        for _ in 0 ..< 30 where !isVisible(isTool) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        XCTAssertTrue(isVisible(isTool), "the tool row never came into view")
         XCTAssertEqual(tool.value as? String, "Collapsed")
         tool.click()
         XCTAssertEqual(tool.value as? String, "Expanded")
 
         // Away: back to the bottom, far enough that the row is outside the table's live rows (or at least the viewport).
-        for _ in 0 ..< 30 where isVisible(tool) { transcript.scroll(byDeltaX: 0, deltaY: -up * 1200) }
-        XCTAssertFalse(isVisible(tool), "the tool row never left the viewport")
-        for _ in 0 ..< 30 where !isVisible(tool) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
-        XCTAssertTrue(isVisible(tool), "the tool row never came back into view")
+        for _ in 0 ..< 30 where isVisible(isTool) { transcript.scroll(byDeltaX: 0, deltaY: -up * 1200) }
+        XCTAssertFalse(isVisible(isTool), "the tool row never left the viewport")
+        for _ in 0 ..< 30 where !isVisible(isTool) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        XCTAssertTrue(isVisible(isTool), "the tool row never came back into view")
         XCTAssertEqual(tool.value as? String, "Expanded", "the row's expansion was lost when it scrolled away and back")
     }
 

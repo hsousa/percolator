@@ -8,6 +8,7 @@
 #   scripts/test.sh --mac                        Mac app unit tests (xcodebuild; extra args go to xcodebuild)
 #   scripts/test.sh --ui                         Mac app UI tests: in the Tart VM (scripts/test-vm.sh) when this Mac has
 #                                                one, else on this Mac's own screen. PERCOLATOR_UI=vm|local|auto overrides
+#                                                (local is refused without PERCOLATOR_ALLOW_LOCAL=1: it takes over the screen)
 #                                                (auto is the default; CI set, or running inside the VM, means local).
 #
 # Pipe through xcsift like the rest of the tooling:
@@ -20,6 +21,10 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
   mode="$1"; shift
   if [[ "$mode" == "--ui" && -z "${PERCOLATOR_UI_IN_VM:-}" ]]; then
     ui_lane=${PERCOLATOR_UI:-auto}
+    if [[ "$ui_lane" == local && -z "${PERCOLATOR_ALLOW_LOCAL:-}" ]]; then
+      echo "test.sh: PERCOLATOR_UI=local takes over this Mac's screen; only the person decides that. Set PERCOLATOR_ALLOW_LOCAL=1 as well to run it (see AGENTS.md, UI-test run policy)." >&2
+      exit 2
+    fi
     tart=${TART:-tart}
     image=${PERCOLATOR_VM_IMAGE:-percolator-golden}
     if [[ "$ui_lane" == vm ]]; then

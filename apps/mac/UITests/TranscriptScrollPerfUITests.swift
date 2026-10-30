@@ -3,7 +3,7 @@ import XCTest
 /// A long, table-heavy conversation (`LargeTranscript`, ~5.8 MB) loaded the way a daemon restart loads it, from Claude's
 /// transcript, then scrolled with real scroll-wheel events (#106). The functional test always runs; the hitch
 /// measurement runs only with `PERCOLATOR_PERF=1` in the test runner's environment
-/// (`TEST_RUNNER_PERCOLATOR_PERF=1 PERCOLATOR_UI=local scripts/test.sh --ui -only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests`).
+/// (`TEST_RUNNER_PERCOLATOR_PERF=1 PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1 scripts/test.sh --ui -only-testing:PercolatorMacUITests/TranscriptScrollPerfUITests`).
 final class TranscriptScrollPerfUITests: PercolatorUITestCase {
     /// Points per scroll-wheel call when travelling the whole transcript.
     private static let travelStep: CGFloat = 8000

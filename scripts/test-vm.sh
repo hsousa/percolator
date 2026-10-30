@@ -44,7 +44,7 @@ vm_pid=""
 log() { echo "[test-vm] $*" >&2; }
 
 if ! command -v "$tart" > /dev/null || ! "$tart" list 2> /dev/null | awk -v image="$image" '$1 == "local" && $2 == image { found = 1 } END { exit !found }'; then
-  log "no '$image' VM image (or no tart) on this Mac; see docs/ui-tests-vm.md, or run scripts/test.sh --ui with PERCOLATOR_UI=local"
+  log "no '$image' VM image (or no tart) on this Mac; see docs/ui-tests-vm.md, or run scripts/test.sh --ui with PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1"
   exit 6
 fi
 

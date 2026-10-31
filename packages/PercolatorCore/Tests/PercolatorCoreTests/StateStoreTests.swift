@@ -101,7 +101,7 @@ import PercolatorProtocol
         try await store.addProject(at: project.path) { project }
         let agent = AgentID(host: Self.host, local: "ag")
         var session = makeSession("a", project: project.id, at: 1)
-        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         try await store.insert(session)
         let events = hub.subscribe()
         let updated = try await store.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)
@@ -213,6 +213,44 @@ import PercolatorProtocol
             let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             #expect(object?["version"] as? Int == StateStore.schemaVersion)
         }
+    }
+
+    @Test func legacyConversationKeysLoadAndPersistRewritesNeutralKeys() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        var session = makeSession("a", project: project.id, at: 1)
+        let agentID = AgentID(host: Self.host, local: "ag")
+        session.agents = [Agent(id: agentID, conversationID: "c1", previousConversationIDs: ["c0"])]
+        try await store.insert(session)
+        let file = paths.projectDirectory(project.id).appending(path: "sessions.json")
+        // Rename the agent's keys in the parsed file (never a text replace, which could touch any value that matches).
+        var stored = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var sessions = try #require(stored["sessions"] as? [[String: Any]])
+        var agents = try #require(sessions[0]["agents"] as? [[String: Any]])
+        let current = try #require(agents[0]["conversationID"])
+        let previous = try #require(agents[0]["previousConversationIDs"])
+        agents[0]["conversationID"] = nil
+        agents[0]["previousConversationIDs"] = nil
+        agents[0]["claudeSessionID"] = current
+        agents[0]["previousClaudeSessionIDs"] = previous
+        sessions[0]["agents"] = agents
+        stored["sessions"] = sessions
+        try JSONSerialization.data(withJSONObject: stored).write(to: file)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        let loaded = try #require(await reloaded.sessions(in: project.id).first?.agents.first)
+        #expect(loaded.conversationID == "c1")
+        #expect(loaded.previousConversationIDs == ["c0"])
+
+        _ = try await reloaded.updateSession(session.id) { $0.name = "renamed" }
+        let rewritten = try String(contentsOf: file, encoding: .utf8)
+        #expect(rewritten.contains("\"conversationID\""))
+        #expect(rewritten.contains("\"previousConversationIDs\""))
+        #expect(!rewritten.contains("claudeSessionID"))
+        #expect(!rewritten.contains("previousClaudeSessionIDs"))
     }
 
     @Test func corruptProjectFileIsQuarantinedAndTheRestLoads() async throws {
@@ -418,11 +456,50 @@ import PercolatorProtocol
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         try await reloaded.load()
-        let names = try #require(await reloaded.projects.first?.slashCommands)
+        let names = try #require(await reloaded.projects.first?.claudeSlashCommands)
         #expect(names.count == SlashCommandList.maxCount)
         #expect(Array(names.prefix(3)) == ["deploy", "review", "cmd0"])
         #expect(!names.contains { $0.hasPrefix("/") || $0.contains("\u{07}") })
         #expect(Set(names).count == names.count)
+    }
+
+    @Test func aStoredPerProviderListDropsAProviderWithNothingValid() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let url = paths.projectDirectory(project.id).appending(path: "project.json")
+        var file = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var stored = try #require(file["project"] as? [String: Any])
+        stored["slashCommands"] = ["claude": ["/deploy"], "codex": ["/", ""]]
+        file["project"] = stored
+        try JSONSerialization.data(withJSONObject: file).write(to: url)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.projects.first?.slashCommands == [.claude: ["deploy"]])
+    }
+
+    @Test func aStoredPerProviderListKeepsAtMostTheProviderCapClaudeFirst() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let url = paths.projectDirectory(project.id).appending(path: "project.json")
+        var file = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var stored = try #require(file["project"] as? [String: Any])
+        var lists: [String: [String]] = ["claude": ["/deploy"]]
+        for index in 0..<(StateStore.maxSlashCommandProviders + 3) { lists["p\(index)"] = ["c\(index)"] }
+        stored["slashCommands"] = lists
+        file["project"] = stored
+        try JSONSerialization.data(withJSONObject: file).write(to: url)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        let loaded = try #require(await reloaded.projects.first?.slashCommands)
+        #expect(loaded.count == StateStore.maxSlashCommandProviders)
+        #expect(loaded[.claude] == ["deploy"])
+        #expect(loaded["p0"] == ["c0"])
     }
 
     @Test func aStoredListWithNothingValidLoadsAsNoList() async throws {

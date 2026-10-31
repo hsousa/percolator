@@ -14,7 +14,7 @@ import Testing
         return Session(
             id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n",
             workspace: .root, status: status,
-            agents: [Agent(id: agent, claudeSessionID: "c", previousClaudeSessionIDs: [], mode: mode)],
+            agents: [Agent(id: agent, conversationID: "c", previousConversationIDs: [], mode: mode)],
             terminals: [
                 TerminalInfo(id: shell, name: "zsh", command: nil, cwd: "/", createdAt: created),
                 TerminalInfo(id: handoff, name: "claude", command: "claude --resume c", cwd: "/", createdAt: created, agentID: agent),

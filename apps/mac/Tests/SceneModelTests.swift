@@ -72,7 +72,7 @@ import Testing
     @Test func openingTasksFocusesAnOpenTabWithoutAskingTheDaemon() async {
         let agent = AgentID(host: Self.host, local: "a1")
         var session = Self.session
-        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         session.layout = SessionLayout(main: [.agent(agent), .tasks(agent)])
         let model = SceneModel()
         let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
@@ -85,7 +85,7 @@ import Testing
     @Test func openingTasksAgainWithoutAKeyKeepsTheSelectedTask() async {
         let agent = AgentID(host: Self.host, local: "a1")
         var session = Self.session
-        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         session.layout = SessionLayout(main: [.agent(agent), .tasks(agent)])
         let model = SceneModel()
         let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
@@ -97,7 +97,7 @@ import Testing
     @Test func openingTasksThatAreNotOpenAsksTheDaemonToOpenTheTab() async {
         let agent = AgentID(host: Self.host, local: "a1")
         var session = Self.session
-        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         let model = SceneModel()
         // The store never connects, so the layout request fails: the error shows that it was sent (`TasksOpening` pins
         // that it is an `openTab(.tasks, in: .main)`; the store cannot record requests).
@@ -113,7 +113,7 @@ import Testing
     @Test func aCollapsedRegionHoldingTheTabIsRevealedBeforeAnythingIsSelected() async {
         let agent = AgentID(host: Self.host, local: "a1")
         var session = Self.session
-        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         session.layout = SessionLayout(main: [.agent(agent)], bottom: [.tasks(agent)], bottomCollapsed: true)
         let model = SceneModel()
         let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
@@ -126,7 +126,7 @@ import Testing
     @Test func aTasksTabOfAnotherAgentDoesNotCountAsOpen() async {
         let first = AgentID(host: Self.host, local: "a1"), second = AgentID(host: Self.host, local: "a2")
         var session = Self.session
-        session.agents = [first, second].map { Agent(id: $0, claudeSessionID: nil, previousClaudeSessionIDs: []) }
+        session.agents = [first, second].map { Agent(id: $0, conversationID: nil, previousConversationIDs: []) }
         session.layout = SessionLayout(main: [.agent(first), .agent(second), .tasks(first)])
         let model = SceneModel()
         let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
@@ -191,7 +191,7 @@ import Testing
     @Test func openingTheAgentInATerminalNeedsARenderedAgent() {
         var session = Self.session
         #expect(!session.canOpenAgentInTerminal)
-        session.agents = [Agent(id: AgentID(host: Self.host, local: "a"), claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.agents = [Agent(id: AgentID(host: Self.host, local: "a"), conversationID: nil, previousConversationIDs: [])]
         #expect(session.canOpenAgentInTerminal)
         session.agents[0].mode = .terminal
         #expect(!session.canOpenAgentInTerminal)
@@ -216,7 +216,7 @@ import Testing
     @Test func aDraftSurvivesRestoreAndIsDroppedWhenItsAgentIsGone() {
         let agent = AgentID(host: Self.host, local: "a")
         var session = Self.session
-        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         let model = SceneModel()
         model.setDraft("unsent", for: agent)
         let restored = SceneModel()
@@ -480,7 +480,7 @@ import Testing
         model.selectHost(Self.studio)
         let agent = AgentID(host: Self.host, local: "a")
         var session = Self.session
-        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         model.trustReview = Self.review
         model.newSessionProject = session.projectID
         model.tintProject = session.projectID
@@ -728,7 +728,7 @@ import Testing
     private static func created(promptError: ProtocolError? = nil) -> (CreatedSession, AgentID) {
         let agent = AgentID(host: host, local: "core")
         var session = Self.session
-        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
         return (CreatedSession(session: session, promptError: promptError), agent)
     }
 

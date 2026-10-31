@@ -108,7 +108,7 @@ actor RecordingNamer: SessionNaming {
         #expect(created.session.namePending == true)
         let stored = try #require(await f.store.session(created.session.id))
         #expect(stored.namePending == true)
-        #expect(stored.agents[0].claudeSessionID != nil)
+        #expect(stored.agents[0].conversationID != nil)
         #expect(await namer.calls == [RecordingNamer.Call(session: created.session.id, prompt: "Fix the flaky sync", match: nil, renameBranch: true)])
         try await finishTurn(f, created.session, prompt: "Fix the flaky sync")
     }
@@ -124,7 +124,7 @@ actor RecordingNamer: SessionNaming {
         #expect(created.session.name == "Fix Sync")
         #expect(branchOf(created.session) == "fix-sync")
         #expect(created.session.namePending == nil)
-        #expect(created.session.agents[0].claudeSessionID == nil)
+        #expect(created.session.agents[0].conversationID == nil)
         #expect(await namer.calls.isEmpty)
         #expect(f.fake.launches().isEmpty)
     }
@@ -282,7 +282,8 @@ actor RecordingNamer: SessionNaming {
     func aPromptThatCannotStartIsReportedAndTheSessionKept() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
+        // Found (so the create accepts Claude) but unrunnable: the first turn's launch fails.
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: try f.unrunnableBinary())
         let namer = RecordingNamer()
         let project = try await project(f, namer: namer)
 

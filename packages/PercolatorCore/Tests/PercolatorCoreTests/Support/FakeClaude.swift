@@ -294,7 +294,7 @@ enum FakeLine {
 
     /// The payload of an `initialize` answer (give it to `#control`): the model catalog, the current permission mode and,
     /// with `plan`, the account's `subscriptionType`, and with `commands` the slash command list (nil leaves it out).
-    static func initializeResponse(models: [ClaudeModel], mode: String, plan: String? = nil, commands: [String]? = nil) -> String {
+    static func initializeResponse(models: [ModelInfo], mode: String, plan: String? = nil, commands: [String]? = nil) -> String {
         let list: [JSONValue] = models.map { model in
             var object: [String: JSONValue] = ["value": .string(model.value), "displayName": .string(model.displayName)]
             if let resolved = model.resolvedModel { object["resolvedModel"] = .string(resolved) }

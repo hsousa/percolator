@@ -108,7 +108,7 @@ private struct AgentTab: View {
                         // A refusal (`turnActive`, `inTerminal`, …) throws into the composer, which shows it inline.
                         try await store.clearAgent(agentID)
                     },
-                    projectCommands: host.store.projects.first { $0.id == session.projectID }?.slashCommands,
+                    projectCommands: host.store.projects.first { $0.id == session.projectID }?.slashCommands?[.claude],
                     hostCommands: host.store.slashCommands,
                     // New Session's first prompt couldn't start: said above the composer until the next send.
                     startError: startErrorSlot.message,
@@ -140,7 +140,7 @@ private struct AgentTab: View {
         return StatusBarModel.Input(
             agent: agent,
             projectDefaults: store.projects.first { $0.id == session.projectID }?.agentDefaults,
-            catalog: store.modelCatalog,
+            catalog: store.modelCatalog(for: agent.provider),
             usage: store.usage[session.accountID ?? Account.defaultID],
             accountName: AccountDisplay.label(for: session.accountID, in: store.accounts),
             limitActive: agent.limit?.isActive(at: .now) ?? false)

@@ -9,8 +9,8 @@ public struct StatusBarModel: Equatable, Sendable {
         public var agent: Agent
         /// The agent's project's `agentDefaults`.
         public var projectDefaults: AgentSettings?
-        /// The host's model catalog (`DaemonStore.modelCatalog`); empty falls back to the built-in aliases.
-        public var catalog: [ClaudeModel]
+        /// The session's provider catalog (`DaemonStore.modelCatalog(for:)`); empty falls back to the built-in aliases.
+        public var catalog: [ModelInfo]
         /// The session's account's usage windows.
         public var usage: AccountUsage?
         public var accountName: String
@@ -18,7 +18,7 @@ public struct StatusBarModel: Equatable, Sendable {
         public var limitActive: Bool
 
         public init(
-            agent: Agent, projectDefaults: AgentSettings?, catalog: [ClaudeModel], usage: AccountUsage?, accountName: String,
+            agent: Agent, projectDefaults: AgentSettings?, catalog: [ModelInfo], usage: AccountUsage?, accountName: String,
             limitActive: Bool
         ) {
             self.agent = agent
@@ -67,11 +67,11 @@ public struct StatusBarModel: Equatable, Sendable {
     public static let modes = ["manual", "acceptEdits", "plan", "auto", "bypassPermissions"]
     /// The aliases offered while the host's catalog is unknown.
     public static let builtInModels = [
-        ClaudeModel(value: defaultModelValue, displayName: "Default"),
-        ClaudeModel(value: "opus", displayName: "Opus"),
-        ClaudeModel(value: "sonnet", displayName: "Sonnet"),
-        ClaudeModel(value: "haiku", displayName: "Haiku"),
-        ClaudeModel(value: "fable", displayName: "Fable"),
+        ModelInfo(value: defaultModelValue, displayName: "Default"),
+        ModelInfo(value: "opus", displayName: "Opus"),
+        ModelInfo(value: "sonnet", displayName: "Sonnet"),
+        ModelInfo(value: "haiku", displayName: "Haiku"),
+        ModelInfo(value: "fable", displayName: "Fable"),
     ]
     /// The catalog's "use Claude's default" entry. Picking it sends the alias itself (never a cleared pick, which would
     /// fall back to a project or config model), so it always means Claude's default.
@@ -83,9 +83,9 @@ public struct StatusBarModel: Equatable, Sendable {
     public let modelLabel: String
     public let effortLabel: String
     public let modeLabel: String
-    public let models: [ClaudeModel]
-    public let primaryModels: [ClaudeModel]
-    public let otherModels: [ClaudeModel]
+    public let models: [ModelInfo]
+    public let primaryModels: [ModelInfo]
+    public let otherModels: [ModelInfo]
     public let effortLevels: [String]
     /// The model menu's checked value: the pick, else what runs (Default when nothing is picked or known to run); nil
     /// when the catalog can't name it.
@@ -298,7 +298,7 @@ public struct StatusBarModel: Equatable, Sendable {
     /// The pick when there is one (nil when the catalog doesn't list it). Without a pick, what runs: its entry by value,
     /// else Default when it resolves to it, else another alias that does, else nothing (the catalog can't name it).
     /// With nothing picked or running, Default.
-    private static func checkedModel(pick: String?, running: String?, in models: [ClaudeModel]) -> String? {
+    private static func checkedModel(pick: String?, running: String?, in models: [ModelInfo]) -> String? {
         if let pick { return models.contains { $0.value == pick } ? pick : nil }
         let defaultEntry = models.first { $0.value == defaultModelValue }
         guard let running else { return defaultEntry?.value }
@@ -309,7 +309,7 @@ public struct StatusBarModel: Equatable, Sendable {
 
     /// The running model's catalog name (by value, else by resolved name, an alias over Default), else its raw name, else
     /// the pick's, else a dash.
-    private static func modelLabel(running: String?, pick: String?, in models: [ClaudeModel]) -> String {
+    private static func modelLabel(running: String?, pick: String?, in models: [ModelInfo]) -> String {
         func name(_ value: String) -> String? {
             if let exact = models.first(where: { $0.value == value }) { return exact.displayName }
             let resolved = models.filter { $0.resolvedModel == value }

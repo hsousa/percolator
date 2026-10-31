@@ -42,6 +42,6 @@ public enum AccountDisplay {
 
     /// Once Claude has a conversation the session's account can't change (it would lose the transcript).
     public static func isLocked(_ session: Session) -> Bool {
-        session.agents.contains { $0.claudeSessionID != nil }
+        session.agents.contains { $0.conversationID != nil }
     }
 }

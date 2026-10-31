@@ -8,6 +8,8 @@ import PercolatorProtocol
 /// Agent output goes to `hub`; session state goes through `StateStore`, which alone publishes state events.
 actor AgentSupervisor {
     typealias EnvironmentProvider = @Sendable () async -> [String: String]
+    /// What the environment is known to be without waiting on a login shell (`ShellEnvironment.known()`).
+    typealias KnownEnvironmentProvider = @Sendable () async -> KnownEnvironment
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
 
@@ -16,6 +18,14 @@ actor AgentSupervisor {
     private let accounts: AccountStore
     private let configs: ProjectConfigs
     private let environment: EnvironmentProvider
+    /// What `refreshProviders` reads (a hello and startup never wait on a shell capture); see `refreshProviders`.
+    private let knownEnvironment: KnownEnvironmentProvider
+    /// The background capture `refreshProviders` starts when the known environment isn't current (one at a time).
+    private var environmentCapture: Task<Void, Never>?
+    /// Provider refreshes in start order: one that started before the last applied one is dropped, so an older
+    /// computation never overwrites a newer one.
+    private var providerRefreshesStarted = 0
+    private var providerRefreshApplied = 0
     let now: @Sendable () -> Date
     /// What usage limit timers sleep on (`now` says when a limit resets, this how long that is).
     private let clock: any Clock<Duration>
@@ -72,8 +82,11 @@ actor AgentSupervisor {
         registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
         hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
-        providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider
+        providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
+        knownEnvironment: KnownEnvironmentProvider? = nil
     ) {
+        // Without one, `environment` itself is taken as answering at once (tests' fixed environments).
+        self.knownEnvironment = knownEnvironment ?? { KnownEnvironment(environment: await environment(), isCurrent: true) }
         self.providers = providers
         self.accountsProvider = accountsProvider
         self.hostCache = hostCache
@@ -116,13 +129,13 @@ actor AgentSupervisor {
         await loadConversation(of: agent, in: session, workspace: workspace, environment: agentEnvironment)
 
         // A stored ID that isn't a UUID (hand-edited state) is replaced: it must never reach argv or a file path.
-        let storedID = agent.claudeSessionID.flatMap { provider.isValidConversationID($0) ? $0 : nil }
+        let storedID = agent.conversationID.flatMap { provider.isValidConversationID($0) ? $0 : nil }
         let conversationID = storedID ?? UUID().uuidString.lowercased()
         if storedID == nil {
             // On disk before the agent starts, so even a crash right after launch knows what to resume.
             try await store.updateSession(session.id) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
-                session.agents[index].claudeSessionID = conversationID
+                session.agents[index].conversationID = conversationID
             }
         }
         do {
@@ -173,8 +186,8 @@ actor AgentSupervisor {
         do {
             try await store.updateSession(sessionID) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }),
-                      session.agents[index].claudeSessionID == conversationID else { return }
-                session.agents[index].claudeSessionID = nil
+                      session.agents[index].conversationID == conversationID else { return }
+                session.agents[index].conversationID = nil
             }
         } catch {
             Self.logger.error("Couldn't forget an unused conversation id: \(error.localizedDescription, privacy: .public)")
@@ -208,18 +221,18 @@ actor AgentSupervisor {
         if shuttingDown { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
     }
 
-    /// Which provider runs `agent`: Claude for every agent until agents name one.
-    private static func providerID(of agent: Agent) -> ProviderID { .claude }
+    /// Which provider runs `agent`: the one stored at creation (nil, an agent from before #220, is Claude).
+    private static func providerID(of agent: Agent) -> ProviderID { agent.resolvedProvider }
 
-    /// The provider that runs `agent`; nil when its id isn't registered (a launch then fails like a missing binary).
+    /// The provider that runs `agent`; nil when its id isn't registered (a launch then fails with `providerUnavailable`).
     private func provider(for agent: Agent) -> (any AgentProvider)? {
         providers[Self.providerID(of: agent)]
     }
 
-    /// What a launch says when the agent's provider isn't registered: what a missing binary says ("Can't find claude; …"
-    /// for Claude).
+    /// What a launch says when the agent's provider isn't registered here (an id from a newer build, say): what
+    /// `ProviderInfo.unknown` gives as the reason.
     private static func unregistered(_ id: ProviderID) -> ProtocolError {
-        ProtocolError(code: .launchFailed, message: "Can't find \(id); set \(id).binaryPath in ~/.percolator/config.json")
+        ProtocolError(code: .providerUnavailable, message: ProviderInfo.unknown(id).unavailableReason ?? "Unknown provider")
     }
 
     private static let noConversationToResume = ProtocolError(
@@ -236,7 +249,7 @@ actor AgentSupervisor {
     /// What resumes `agent`'s conversation in its provider's TUI: the binary, resolved like a structured launch, and its arguments.
     func terminalCommand(for agent: Agent, in session: Session, project: Project) async throws -> TerminalProgram {
         guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
-        guard let conversationID = agent.claudeSessionID, provider.isValidConversationID(conversationID) else {
+        guard let conversationID = agent.conversationID, provider.isValidConversationID(conversationID) else {
             throw Self.noConversationToResume
         }
         let accountOverlay = try await self.accountOverlay(for: session.id)
@@ -263,6 +276,82 @@ actor AgentSupervisor {
         let config = await configs.config(for: project)
         let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: overlay)
         return provider.resolveBinary(config: config, environment: agentEnvironment) != nil
+    }
+
+    /// What `id` is on this host now, for `project` (its config, so a repo's `PATH` or binary path counts) or the global
+    /// config: resolved in the agent environment without an account overlay (the binary question is separate from the
+    /// account's). `ProviderInfo.unknown` for an unregistered id.
+    func providerInfo(_ id: ProviderID, project: Project?) async -> ProviderInfo {
+        await providerInfo(id, project: project, base: await environment())
+    }
+
+    /// `providerInfo(_:project:)` in the base environment `base`.
+    private func providerInfo(_ id: ProviderID, project: Project?, base: [String: String]) async -> ProviderInfo {
+        guard let provider = providers[id] else { return .unknown(id) }
+        let config = if let project { await configs.config(for: project) } else { configs.loader.load(repositoryRoot: nil).config }
+        let agentEnvironment = provider.launchEnvironment(base: base, config: config, accountOverlay: [:])
+        return await providers.info(for: id, config: config, environment: agentEnvironment)
+    }
+
+    /// `providerInfo` for a registered provider (available or not: what it accepts doesn't depend on its binary), nil for
+    /// an unregistered one.
+    func registeredProviderInfo(_ id: ProviderID, project: Project?) async -> ProviderInfo? {
+        guard providers[id] != nil else { return nil }
+        return await providerInfo(id, project: project)
+    }
+
+    /// Every registered provider's `providerInfo` under the global config, in registration order (`Snapshot.providers`).
+    func providerInfos() async -> [ProviderInfo] {
+        await providerInfos(base: await environment())
+    }
+
+    private func providerInfos(base: [String: String]) async -> [ProviderInfo] {
+        var infos: [ProviderInfo] = []
+        for id in providers.ids {
+            infos.append(await providerInfo(id, project: nil, base: base))
+        }
+        return infos
+    }
+
+    /// Puts the providers' info in the store (`Snapshot.providers`): at startup (`publish` false: no client is connected
+    /// yet, so no event), else published only when it changed. Never waits on a login-shell capture: it uses the
+    /// environment known now (`knownEnvironment`) and, when that isn't current, captures in the background and publishes
+    /// what the capture changes. A refresh that started before the last applied one is dropped.
+    func refreshProviders(publish: Bool = true) async {
+        providerRefreshesStarted += 1
+        let generation = providerRefreshesStarted
+        let known = await knownEnvironment()
+        if !known.isCurrent { startEnvironmentCapture() }
+        await applyProviders(base: known.environment, generation: generation, publish: publish)
+    }
+
+    private func applyProviders(base: [String: String], generation: Int, publish: Bool) async {
+        let infos = await providerInfos(base: base)
+        guard generation > providerRefreshApplied else { return }
+        providerRefreshApplied = generation
+        if publish {
+            await store.setProviders(infos)
+        } else {
+            await store.restoreProviders(infos)
+        }
+    }
+
+    /// The full environment, in the background: once it lands, the providers' info is recomputed in it and published.
+    private func startEnvironmentCapture() {
+        guard environmentCapture == nil, !shuttingDown else { return }
+        let environment = environment
+        environmentCapture = Task { [weak self] in
+            let captured = await environment()
+            guard !Task.isCancelled else { return }
+            await self?.environmentCaptured(captured)
+        }
+    }
+
+    private func environmentCaptured(_ base: [String: String]) async {
+        environmentCapture = nil
+        guard !shuttingDown else { return }
+        providerRefreshesStarted += 1
+        await applyProviders(base: base, generation: providerRefreshesStarted, publish: true)
     }
 
     func interrupt(_ agentID: AgentID) async throws {
@@ -299,6 +388,8 @@ actor AgentSupervisor {
     /// next start's reconcile marks them interrupted, exactly as after a crash.
     func shutdown() async {
         shuttingDown = true
+        environmentCapture?.cancel()
+        environmentCapture = nil
         // Limits stay stored: the next start clears the ones that reset meanwhile (`restoreLimits`).
         for timer in limitTimers.values { timer.task.cancel() }
         limitTimers.removeAll()
@@ -392,7 +483,7 @@ actor AgentSupervisor {
     /// While the agent's TUI runs in a terminal: keeps its conversation current from its transcript (read by its provider),
     /// so the rendered view (read-only meanwhile) follows what happens in the terminal.
     func startMirroring(_ agentID: AgentID, in session: Session, project: Project) async {
-        guard !shuttingDown, let agent = session.agents.first(where: { $0.id == agentID }), let conversationID = agent.claudeSessionID,
+        guard !shuttingDown, let agent = session.agents.first(where: { $0.id == agentID }), let conversationID = agent.conversationID,
               let provider = provider(for: agent) else { return }
         let request = UUID()
         mirrorRequests[agentID] = request
@@ -436,8 +527,8 @@ actor AgentSupervisor {
         var known: Set<String> = []
         for stored in await store.snapshot.sessions {
             for other in stored.agents {
-                known.formUnion(other.previousClaudeSessionIDs)
-                if let id = other.claudeSessionID { known.insert(id) }
+                known.formUnion(other.previousConversationIDs)
+                if let id = other.conversationID { known.insert(id) }
             }
         }
         let candidates = provider.createdTranscripts(
@@ -469,7 +560,7 @@ actor AgentSupervisor {
     /// notices and starts over), drops what belonged to the old conversation (pending window, turn results, tasks and their
     /// book, the runner that held that book), tells followers, then discards the conversation. The agent's usage limit and its
     /// reset timer stay: the limit belongs to the account. The store is already new, so a resubscribe rebuilds an empty
-    /// conversation (no `claudeSessionID`) and can never read the old transcript. Nothing here suspends.
+    /// conversation (no `conversationID`) and can never read the old transcript. Nothing here suspends.
     func finishClear(_ agentID: AgentID, in session: Session) {
         clearEpochs[agentID, default: 0] += 1
         pendingWindows[agentID] = nil
@@ -627,10 +718,10 @@ actor AgentSupervisor {
                     session.lastActivityAt = timestamp
                     session.unread = true
                 case .sessionIdentified(let id):
-                    let current = session.agents[index].claudeSessionID
+                    let current = session.agents[index].conversationID
                     guard current != id else { return }
-                    if let current { session.agents[index].previousClaudeSessionIDs.append(current) }
-                    session.agents[index].claudeSessionID = id
+                    if let current { session.agents[index].previousConversationIDs.append(current) }
+                    session.agents[index].conversationID = id
                 case .exited(let exit?):
                     session.agents[index].turn = nil
                     session.agents[index].lastExit = exit
@@ -913,7 +1004,7 @@ actor AgentSupervisor {
             return
         }
         var rebuilt = await Self.rebuildConversation(
-            agent: agent.id, conversationID: agent.claudeSessionID, provider: provider(for: agent), workspace: workspace, environment: environment,
+            agent: agent.id, conversationID: agent.conversationID, provider: provider(for: agent), workspace: workspace, environment: environment,
             turnLog: turnLog(for: session)
         )
         await afterRebuild?()
@@ -927,7 +1018,7 @@ actor AgentSupervisor {
         rebuilt.conversation.queue = queued.isEmpty ? nil : queued
         hub.seed(agent.id, with: rebuilt.conversation)
         await seedStatus(
-            from: rebuilt, agent: agent.id, session: session.id, claudeSessionID: agent.claudeSessionID, replacingEffective: replacingEffective)
+            from: rebuilt, agent: agent.id, session: session.id, conversationID: agent.conversationID, replacingEffective: replacingEffective)
     }
 
     /// A load found its agent cleared under it: reads the agent again (its Claude id is nil now) and loads that.
@@ -965,10 +1056,10 @@ actor AgentSupervisor {
     /// What the transcript says about a rebuilt agent: its last reply's context replaces the stored used tokens (turns run
     /// in a hand-off TUI never reach `record`), keeping the stored window; its settings fill in an `effective` the agent
     /// doesn't have yet (a restart from state older than the status line, or before its first report), or with
-    /// `replacingEffective` take precedence over it field-wise. `claudeSessionID` is the id the conversation was rebuilt from;
+    /// `replacingEffective` take precedence over it field-wise. `conversationID` is the id the conversation was rebuilt from;
     /// the write is skipped once the agent points elsewhere.
     private func seedStatus(
-        from rebuilt: RebuiltConversation, agent agentID: AgentID, session sessionID: SessionID, claudeSessionID: String?,
+        from rebuilt: RebuiltConversation, agent agentID: AgentID, session sessionID: SessionID, conversationID: String?,
         replacingEffective: Bool = false
     ) async {
         let info = rebuilt.conversation.info
@@ -990,7 +1081,7 @@ actor AgentSupervisor {
         do {
             try await store.updateSession(sessionID) { session in
                 guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }),
-                      session.agents[index].claudeSessionID == claudeSessionID else { return }
+                      session.agents[index].conversationID == conversationID else { return }
                 if let used {
                     session.agents[index].context = ContextUsage(usedTokens: used, windowTokens: session.agents[index].context?.windowTokens ?? knownWindow)
                 }
@@ -1055,12 +1146,17 @@ extension AgentSupervisor {
     private func recordStatus(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
         switch update {
         case .catalog(let models):
-            await hostCache.recordCatalog(models)
+            // Any launch's answer replaces its provider's catalog; other providers' stay.
+            let provider = await store.session(sessionID)?.agents.first { $0.id == agentID }?.resolvedProvider ?? .claude
+            await hostCache.recordCatalog(models, provider: provider)
         case .commands(let names):
             // The list describes the agent's folder, so it goes on the project (an archived session's agent still counts).
-            guard let projectID = await store.session(sessionID)?.projectID else { return }
+            // Under the agent's provider; other providers' lists stay.
+            guard let session = await store.session(sessionID) else { return }
+            let projectID = session.projectID
+            let provider = session.agents.first { $0.id == agentID }?.resolvedProvider ?? .claude
             do {
-                _ = try await store.updateProject(projectID) { $0.slashCommands = names }
+                _ = try await store.updateProject(projectID) { $0.slashCommands = ($0.slashCommands ?? [:]).merging([provider: names]) { $1 } }
             } catch {
                 Self.logger.error("Couldn't record slash commands for \(projectID, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }

@@ -7,7 +7,7 @@ import Testing
 /// The token-free startup probe of Claude's `initialize`: one process per account, the request alone on its stdin, and
 /// the process always gone afterwards.
 @Suite struct CatalogProbeTests {
-    static let opus = ClaudeModel(value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", effortLevels: ["low", "high"])
+    static let opus = ModelInfo(value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", effortLevels: ["low", "high"])
     static let initializeLine = #"{"request":{"subtype":"initialize"},"request_id":"percolator-ctl-1","type":"control_request"}"#
     // swiftlint:disable:next force_try
     static let emptyConfig = ResolvedConfig(try! JSONDecoder().decode(PercolatorConfig.self, from: Data("{}".utf8)))
@@ -246,7 +246,7 @@ import Testing
         #expect(r.fake.launchPIDs().count == 1)
     }
 
-    static let sonnet = ClaudeModel(value: "sonnet", displayName: "Sonnet")
+    static let sonnet = ModelInfo(value: "sonnet", displayName: "Sonnet")
 
     @Test(.timeLimit(.minutes(1)))
     func aStoredAccountsCatalogIsRecordedOnlyWhileTheCacheHasNone() async throws {
@@ -316,10 +316,10 @@ import Testing
         let state = StateStore(paths: paths, hub: hub)
         let cache = HostCacheStore(url: paths.claudeCacheFile, state: state)
         await cache.load()
-        await cache.recordSlashCommands(["compact"])
+        await cache.recordSlashCommands(["compact"], provider: .claude)
         try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
         #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
-        #expect(await state.snapshot.slashCommands == ["compact"])
+        #expect(await state.snapshot.claudeSlashCommands == ["compact"])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -336,7 +336,7 @@ import Testing
         try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default")])
         #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
         #expect(await state.snapshot.usage[Account.defaultID] == nil, "a plan-only entry goes with its plan")
-        #expect(await state.snapshot.modelCatalog == [Self.opus])
+        #expect(await state.snapshot.claudeModelCatalog == [Self.opus])
     }
 
     // MARK: The daemon
@@ -377,7 +377,7 @@ import Testing
         let probed = await TerminalProbe.eventually {
             guard let (client, welcome) = try? await DaemonClient.connect(socketPath: socket, clientKind: .test) else { return false }
             await client.close()
-            return welcome.snapshot.modelCatalog == [Self.opus] && welcome.snapshot.usage[Account.defaultID]?.plan == "Claude Pro"
+            return welcome.snapshot.claudeModelCatalog == [Self.opus] && welcome.snapshot.usage[Account.defaultID]?.plan == "Claude Pro"
         }
         await daemon.stop()
         #expect(probed)
@@ -397,7 +397,7 @@ import Testing
         await client.close()
         try await Task.sleep(for: .milliseconds(500))
         await daemon.stop()
-        #expect(welcome.snapshot.modelCatalog.isEmpty)
+        #expect(welcome.snapshot.claudeModelCatalog.isEmpty)
         #expect(r.fake.launchPIDs().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: r.fake.directory.appending(path: "pid.log").path))
     }

@@ -9,6 +9,9 @@ private struct MarkedProvider: AgentProvider {
     let marker: String
     private let claude = ClaudeProvider()
 
+    func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
+        ProviderInfo(id: id, displayName: marker, available: true)
+    }
     func resolveBinary(config: ResolvedConfig, environment: [String: String]) -> URL? { nil }
     var missingBinaryMessage: String { marker }
     func launchEnvironment(base: [String: String], config: ResolvedConfig, accountOverlay: [String: String]) -> [String: String] { base }

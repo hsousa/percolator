@@ -72,6 +72,9 @@ public struct RequestHandler: RequestHandling {
                     // Counted only on a mismatch: the person deciding whether to restart the daemon sees what would stop.
                     return .failure(gate.mismatch(for: hello, live: LiveWork.count(in: await store.welcomeState().snapshot)))
                 }
+                // Before the snapshot and its watermark: a change publishes now, so the welcome already reflects it. From
+                // the environment known now: a hello never waits on a login-shell capture (one that is due runs behind it).
+                await agents.refreshProviders()
                 let state = await store.welcomeState()
                 return .welcome(Welcome(
                     protocolVersion: gate.protocolVersion,

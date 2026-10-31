@@ -19,8 +19,8 @@ import Testing
 
 @Suite struct AgentEventTests {
     static let samples: [AgentEvent] = [
-        .sessionStarted(AgentSessionInfo(claudeSessionID: "s1", model: "opus", cwd: "/w", permissionMode: "default", slashCommands: ["compact"], agentVersion: "2.1.296")),
-        .sessionStarted(AgentSessionInfo(claudeSessionID: "s1", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "medium")),
+        .sessionStarted(AgentSessionInfo(conversationID: "s1", model: "opus", cwd: "/w", permissionMode: "default", slashCommands: ["compact"], agentVersion: "2.1.296")),
+        .sessionStarted(AgentSessionInfo(conversationID: "s1", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "medium")),
         .userMessage(UserMessage(id: "u1", text: "hi", parentToolUseID: nil)),
         .userMessage(UserMessage(id: "u", text: "hi", parentToolUseID: nil, sentAt: Date(timeIntervalSince1970: 1_800_000_000))),
         .assistantBlocks(AssistantBlocks(messageID: "m", parentToolUseID: nil, startIndex: 0, blocks: [.text("a")], sentAt: Date(timeIntervalSince1970: 1_800_000_000))),

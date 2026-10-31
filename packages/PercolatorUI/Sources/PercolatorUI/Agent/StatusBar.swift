@@ -83,7 +83,7 @@ struct StatusBar: View {
         .accessibilityIdentifier("status-model")
     }
 
-    private func modelItem(_ entry: ClaudeModel, _ model: StatusBarModel) -> some View {
+    private func modelItem(_ entry: ModelInfo, _ model: StatusBarModel) -> some View {
         item(
             isOn: model.checkedModel == entry.value, id: StatusBarModel.modelItemID(entry.value), field: .model,
             pick: model.pickModel(entry.value)

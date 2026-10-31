@@ -35,6 +35,7 @@
 /// 36: daemon.shutdown, the daemon.stopping event; DaemonShutdownParams, DaemonStopping (#110)
 /// 37: session.create prompt/autoName answered by sessionCreated, session.rename, project.branches (branches result), WorkspaceRequest.existingBranch, SessionPreviewParams.prompt, WorkspacePreview.name/autoNamed, Session.namePending; error codes branchExists, branchCheckedOut (#209)
 /// 38: Project.homeSessionID, Surface.settings, project.rename + ProjectRenameParams (#115)
+/// 39: ProviderID, Agent.provider, SessionCreateParams.provider, Project.defaultProvider, ProviderInfo + Snapshot.providers/modelCatalogs/slashCommands per provider, providers event, UsageWindow.durationMinutes, providerUnavailable (#220); also Agent.conversationID/previousConversationIDs (were claudeSessionID/previousClaudeSessionIDs), AgentSessionInfo.conversationID, ModelInfo (was ClaudeModel), per-provider modelCatalog/slashCommands event payloads
 public enum ProtocolVersion {
-    public static let current = 38
+    public static let current = 39
 }

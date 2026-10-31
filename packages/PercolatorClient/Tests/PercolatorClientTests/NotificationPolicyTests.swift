@@ -15,7 +15,7 @@ import PercolatorProtocol
             id: SessionID(host: host, local: local), projectID: project.id, name: name, workspace: .root, status: status,
             agents: limits.enumerated().map { index, limit in
                 var agent = Agent(
-                    id: AgentID(host: host, local: "a-\(local)-\(index)"), claudeSessionID: nil, previousClaudeSessionIDs: [],
+                    id: AgentID(host: host, local: "a-\(local)-\(index)"), conversationID: nil, previousConversationIDs: [],
                     lastExit: index == 0 ? exit : nil)
                 agent.limit = limit
                 return agent

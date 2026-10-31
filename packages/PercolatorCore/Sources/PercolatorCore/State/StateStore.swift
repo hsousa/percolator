@@ -52,9 +52,12 @@ public actor StateStore {
     private var accountsRevision: UInt64 = 0
     /// Mirrors `HostCacheStore` for snapshots; persisted there, not here.
     public private(set) var usage: [AccountID: AccountUsage] = [:]
-    public private(set) var modelCatalog: [ClaudeModel] = []
-    /// The host's slash command names (`HostCacheStore` owns and persists them; #197).
-    public private(set) var slashCommands: [String] = []
+    /// Each provider's model catalog (`HostCacheStore` owns and persists them); a provider with none has no entry.
+    public private(set) var modelCatalogs: [ProviderID: [ModelInfo]] = [:]
+    /// Each provider's slash command names on this host (`HostCacheStore` owns and persists them; #197).
+    public private(set) var slashCommands: [ProviderID: [String]] = [:]
+    /// The agent providers this host knows and whether each can run (`setProviders`; computed by the daemon, never persisted).
+    public private(set) var providers: [ProviderInfo] = []
     /// The `DeviceStore` revision last published (`setDevices`).
     private var devicesRevision = 0
     /// Whether projects are grouped by parent folder (`project-grouping.json`); `projects` and snapshots follow it.
@@ -90,7 +93,7 @@ public actor StateStore {
             // A project.json that couldn't be moved aside is not .loaded, so it never reaches here.
             var project = projectFile.project
             // A hand-edited list goes out to clients: hold it to what a launch's report would store (#197).
-            project.slashCommands = project.slashCommands.map(SlashCommandList.sanitized).flatMap { $0.isEmpty ? nil : $0 }
+            project.slashCommands = project.slashCommands.flatMap(Self.sanitizedSlashCommands)
             guard PercolatorPaths.isSafeFileName(project.id.local) else {
                 // Its ID would name directories under the root; a hand-edited one could point anywhere.
                 issues.append(StateIssue(file: projectURL.path, message: "Skipped: project id \(project.id) is not a safe file name"))
@@ -126,6 +129,16 @@ public actor StateStore {
         logIssues(issues)
         lastOrder = projects.map(\.id)
         return issues
+    }
+
+    /// Providers a project keeps a slash command list for; a hand-edited file's further ones are dropped on load.
+    static let maxSlashCommandProviders = 16
+
+    /// A project's per-provider lists held to what a launch's report would store: each list sanitized, a provider left
+    /// with none dropped, at most `maxSlashCommandProviders` kept (Claude first, then by id); nil when nothing is left.
+    static func sanitizedSlashCommands(_ lists: [ProviderID: [String]]) -> [ProviderID: [String]]? {
+        let kept = lists.mapValues(SlashCommandList.sanitized).filter { !$0.value.isEmpty }.cappedClaudeFirst(maxSlashCommandProviders)
+        return kept.isEmpty ? nil : kept
     }
 
     private func logIssues(_ issues: [StateIssue]) {
@@ -222,8 +235,8 @@ public actor StateStore {
     public var snapshot: Snapshot {
         Snapshot(
             projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts,
-            usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping, defaultAccountID: defaultAccountID,
-            slashCommands: slashCommands
+            usage: usage, providers: providers, modelCatalogs: modelCatalogs, projectGrouping: projectGrouping,
+            defaultAccountID: defaultAccountID, slashCommands: slashCommands
         )
     }
 
@@ -324,10 +337,11 @@ public actor StateStore {
     }
 
     /// Seeds the host cache's mirror at startup, without events (`HostCacheStore.load`).
-    func restoreHostCache(usage: [AccountID: AccountUsage], modelCatalog: [ClaudeModel], slashCommands: [String]) {
+    /// Every provider's catalog and commands; an empty list is no entry.
+    func restoreHostCache(usage: [AccountID: AccountUsage], modelCatalogs: [ProviderID: [ModelInfo]], slashCommands: [ProviderID: [String]]) {
         self.usage = usage
-        self.modelCatalog = modelCatalog
-        self.slashCommands = slashCommands
+        self.modelCatalogs = modelCatalogs.filter { !$0.value.isEmpty }
+        self.slashCommands = slashCommands.filter { !$0.value.isEmpty }
     }
 
     /// Sets one account's usage and publishes the whole map (`HostCacheStore` owns and persists it).
@@ -342,18 +356,32 @@ public actor StateStore {
         hub.publish(.usageUpdated(usage))
     }
 
-    /// Replaces the model catalog and publishes it, only when it changed.
-    func setModelCatalog(_ models: [ClaudeModel]) {
-        guard models != modelCatalog else { return }
-        modelCatalog = models
-        hub.publish(.modelCatalogUpdated(models))
+    /// Replaces `provider`'s model catalog and publishes it (`modelCatalog {provider, models}`), only when it changed;
+    /// other providers' are untouched. An empty list removes the entry.
+    func setModelCatalog(provider: ProviderID, _ models: [ModelInfo]) {
+        guard models != modelCatalogs[provider] ?? [] else { return }
+        modelCatalogs[provider] = models.isEmpty ? nil : models
+        hub.publish(.modelCatalogUpdated(provider: provider, models: models))
     }
 
-    /// Replaces the host's slash commands and publishes them, only when they changed.
-    func setSlashCommands(_ names: [String]) {
-        guard names != slashCommands else { return }
-        slashCommands = names
-        hub.publish(.slashCommandsUpdated(names))
+    /// Seeds the provider list at startup, before any client connects, without an event (as `restoreHostCache` does).
+    func restoreProviders(_ infos: [ProviderInfo]) {
+        providers = infos
+    }
+
+    /// Replaces the provider list and publishes it (`providers`), only when it changed.
+    func setProviders(_ infos: [ProviderInfo]) {
+        guard infos != providers else { return }
+        providers = infos
+        hub.publish(.providersUpdated(infos))
+    }
+
+    /// Replaces `provider`'s host slash commands and publishes them (`slashCommands {provider, names}`), only when they
+    /// changed; other providers' are untouched. An empty list removes the entry.
+    func setSlashCommands(provider: ProviderID, _ names: [String]) {
+        guard names != slashCommands[provider] ?? [] else { return }
+        slashCommands[provider] = names.isEmpty ? nil : names
+        hub.publish(.slashCommandsUpdated(provider: provider, names: names))
     }
 
     /// Publishes the paired-device list (`DeviceStore` owns it; it is not in snapshots, clients ask with `device.list`).

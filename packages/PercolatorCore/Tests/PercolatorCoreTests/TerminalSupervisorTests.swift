@@ -39,8 +39,11 @@ private final class Watch: Sendable {
     }
 }
 
+/// `json` as the global config, keeping the fake `claude` as its binary (a session's create refuses a provider that can't run).
 private func writeConfig(_ f: ManagerFixture, _ json: String) throws {
-    try json.write(to: f.paths.configFile, atomically: true, encoding: .utf8)
+    var object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    object["claude"] = ["binaryPath": f.fake.executable.path]
+    try JSONSerialization.data(withJSONObject: object).write(to: f.paths.configFile)
 }
 
 private func openParams(_ session: Session, preset: String? = nil) -> TerminalOpenParams {

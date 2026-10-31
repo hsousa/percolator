@@ -37,7 +37,8 @@ struct ManagerFixture {
         pageCut: @escaping ConversationHub.PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3) },
         hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default,
-        accountsProvider: any AgentProvider = AgentProviders.accountsProvider
+        accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
+        knownEnvironment: AgentSupervisor.KnownEnvironmentProvider? = nil
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -65,7 +66,8 @@ struct ManagerFixture {
             paths: recordTurns ? paths : nil,
             hostCache: hostCache,
             providers: providers,
-            accountsProvider: accountsProvider
+            accountsProvider: accountsProvider,
+            knownEnvironment: knownEnvironment
         )
         let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)
@@ -99,6 +101,15 @@ struct ManagerFixture {
         try json.write(to: paths.configFile, atomically: true, encoding: .utf8)
     }
 
+    /// A `claude` that is found and executable, so a create accepts the provider, but that the kernel can't run: its
+    /// launch fails (`launchFailed`). The path, for `writeConfig(binaryPath:)`.
+    func unrunnableBinary() throws -> String {
+        let bogus = temp.url.appending(path: "not-claude")
+        try Data([0, 1, 2, 3]).write(to: bogus)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bogus.path)
+        return bogus.path
+    }
+
     /// Every session except the projects' home sessions, which `addProject` now always makes.
     func nonHomeSessions() async -> [Session] {
         let homes = Set(await store.projects.compactMap(\.homeSessionID))
@@ -111,11 +122,11 @@ struct ManagerFixture {
         return try await manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root)).session
     }
 
-    /// Where Claude would keep `claudeSessionID`'s transcript for a session working in `repo`.
-    func transcriptURL(for claudeSessionID: String) -> URL {
+    /// Where Claude would keep `conversationID`'s transcript for a session working in `repo`.
+    func transcriptURL(for conversationID: String) -> URL {
         claudeHome.appending(path: "projects", directoryHint: .isDirectory)
             .appending(path: ClaudeTranscripts.folderName(forWorkspace: repo), directoryHint: .isDirectory)
-            .appending(path: "\(claudeSessionID).jsonl")
+            .appending(path: "\(conversationID).jsonl")
     }
 }
 

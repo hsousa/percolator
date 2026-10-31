@@ -606,7 +606,7 @@ actor AgentRunner {
             hub.publish(event, for: agentID)
             switch event {
             case .sessionStarted(let info):
-                if connection.isValidConversationID(info.claudeSessionID) { enqueue(.sessionIdentified(info.claudeSessionID)) }
+                if connection.isValidConversationID(info.conversationID) { enqueue(.sessionIdentified(info.conversationID)) }
                 let reported = AgentSettings(model: info.model, permissionMode: info.permissionMode)
                 if !reported.isEmpty { enqueue(.effective(reported)) }
                 mergeCommands(info.slashCommands, from: source)

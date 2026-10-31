@@ -32,7 +32,7 @@ private actor Once {
         var events = f.hub.subscribe().makeAsyncIterator()
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "hello"))
         _ = await events.statuses(of: session.id, from: .idle, until: .idle)
-        return try #require(await f.store.session(session.id)?.agents[0].claudeSessionID)
+        return try #require(await f.store.session(session.id)?.agents[0].conversationID)
     }
 
     /// A turn that runs one background command to completion: leaves a turn result in the `TurnLog` and a task in the `TaskLog`.
@@ -74,8 +74,8 @@ private actor Once {
         let unreadBefore = try #require(await f.store.session(session.id)).unread
 
         let cleared = try await f.manager.clearAgent(AgentTarget(agentID: agent))
-        #expect(cleared.claudeSessionID == nil)
-        #expect(cleared.previousClaudeSessionIDs == [oldID])
+        #expect(cleared.conversationID == nil)
+        #expect(cleared.previousConversationIDs == [oldID])
         #expect(cleared.context == nil && cleared.turn == nil && cleared.lastExit == nil)
         #expect(cleared.settings == picks)
         let stored = try #require(await f.store.session(session.id))
@@ -129,7 +129,7 @@ private actor Once {
         let before = try #require(await f.store.session(session.id)?.agents[0].limit)
 
         let cleared = try await f.manager.clearAgent(AgentTarget(agentID: agent))
-        #expect(cleared.claudeSessionID == nil)
+        #expect(cleared.conversationID == nil)
         #expect(cleared.limit == before)
         #expect(try #require(await f.store.session(session.id)?.agents[0].limit) == before)
         #expect(await f.agents.limitTimerCount == 1)
@@ -152,7 +152,7 @@ private actor Once {
         #expect(launches[1].suffix(2) == ["--session-id", newID])
         #expect(!launches[1].contains("--resume"))
         let stored = try #require(await f.store.session(session.id)?.agents[0])
-        #expect(stored.previousClaudeSessionIDs == [oldID])
+        #expect(stored.previousConversationIDs == [oldID])
         // Only the new turn: prompt, reply, result.
         #expect(await f.agents.conversation(of: agent).items.count == 3)
         await f.agents.stop([agent])
@@ -185,7 +185,7 @@ private actor Once {
         let work = try await f.accounts.create(label: "Work")
         let session = try await f.rootSession()
         _ = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: work.id))
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = UUID().uuidString.lowercased() }
+        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = UUID().uuidString.lowercased() }
         await expectAccountError(.accountLocked) {
             try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil))
         }
@@ -226,8 +226,8 @@ private actor Once {
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let stored = try #require(await reloaded.session(session.id)?.agents[0])
-        #expect(stored.claudeSessionID == nil)
-        #expect(stored.previousClaudeSessionIDs == [oldID])
+        #expect(stored.conversationID == nil)
+        #expect(stored.previousConversationIDs == [oldID])
         #expect(turns.read(agent).isEmpty)
         #expect(tasks.read(agent).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: try #require(tasks.url(for: agent)).path))
@@ -266,7 +266,7 @@ private actor Once {
         _ = try await handOff(f, idle.agent)
         let error = await #expect(throws: ProtocolError.self) { try await f.manager.clearAgent(AgentTarget(agentID: idle.agent)) }
         #expect(error?.code == .inTerminal)
-        #expect(try #require(await f.store.session(idle.session.id)).agents[0].claudeSessionID == idle.claudeID)
+        #expect(try #require(await f.store.session(idle.session.id)).agents[0].conversationID == idle.claudeID)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -283,7 +283,7 @@ private actor Once {
 
         let error = await #expect(throws: ProtocolError.self) { try await f.manager.clearAgent(AgentTarget(agentID: agent)) }
         #expect(error?.code == .turnActive)
-        #expect(try #require(await f.store.session(session.id)?.agents[0].claudeSessionID) == before.claudeSessionID)
+        #expect(try #require(await f.store.session(session.id)?.agents[0].conversationID) == before.conversationID)
         #expect(await f.agents.isProcessRunning(agent))
         await f.agents.stop([agent])
     }
@@ -313,12 +313,12 @@ private actor Once {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         try await f.store.updateSession(session.id) {
-            $0.agents[0].claudeSessionID = UUID().uuidString.lowercased()
+            $0.agents[0].conversationID = UUID().uuidString.lowercased()
             $0.status = status
         }
         let error = await #expect(throws: ProtocolError.self) { try await f.manager.clearAgent(AgentTarget(agentID: session.agents[0].id)) }
         #expect(error?.code == .invalidRequest)
-        #expect(await f.store.session(session.id)?.agents[0].claudeSessionID != nil)
+        #expect(await f.store.session(session.id)?.agents[0].conversationID != nil)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -352,7 +352,7 @@ private actor Once {
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "hello"))
         #expect(await caught.code == .sessionBusy)
         // The prompt went through untouched.
-        #expect(try #require(await f.store.session(session.id)?.agents[0].claudeSessionID).isEmpty == false)
+        #expect(try #require(await f.store.session(session.id)?.agents[0].conversationID).isEmpty == false)
         await f.agents.stop([agent])
     }
 
@@ -377,7 +377,7 @@ private actor Once {
         _ = try await f.manager.clearAgent(AgentTarget(agentID: agent))
         await f.agents.setBeforeRecordForTesting(nil)
         #expect(await caught.code == .sessionBusy)
-        #expect(try #require(await f.store.session(session.id)?.agents[0]).claudeSessionID == nil)
+        #expect(try #require(await f.store.session(session.id)?.agents[0]).conversationID == nil)
         #expect(f.fake.launches().count == 1)
     }
 
@@ -443,8 +443,8 @@ private actor Once {
         #expect(snapshot.conversation == Conversation())
         #expect(await f.agents.conversation(of: agent) == Conversation())
         let stored = try #require(await f.store.session(session.id)?.agents[0])
-        #expect(stored.claudeSessionID == nil)
-        #expect(stored.previousClaudeSessionIDs.count == 1)
+        #expect(stored.conversationID == nil)
+        #expect(stored.previousConversationIDs.count == 1)
         // The old transcript's context never landed on the cleared agent.
         #expect(stored.context == nil)
     }

@@ -183,7 +183,7 @@ import PercolatorProtocol
     @Test func sessionCreateAnswersAPromptErrorAndKeepsTheSession() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: try f.unrunnableBinary())
         let h = handler(f)
         guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))) else {
             Issue.record("expected project"); return

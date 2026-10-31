@@ -27,7 +27,7 @@ func idleAgent(_ f: ManagerFixture) async throws -> Idle {
     var events = f.hub.subscribe().makeAsyncIterator()
     try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "hello"))
     _ = await events.statuses(of: session.id, from: .idle, until: .idle)
-    let claudeID = try #require(await f.store.session(session.id)?.agents[0].claudeSessionID)
+    let claudeID = try #require(await f.store.session(session.id)?.agents[0].conversationID)
     let transcript = f.transcriptURL(for: claudeID)
     try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data().write(to: transcript)
@@ -142,7 +142,7 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
         #expect(returned.agents[0].mode == .rendered)
         #expect(returned.terminals.isEmpty)
-        #expect(returned.agents[0].claudeSessionID == idle.claudeID)
+        #expect(returned.agents[0].conversationID == idle.claudeID)
         #expect(await f.terminals.write(Data("x\n".utf8), to: info.id) == false)
 
         let again = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
@@ -194,8 +194,8 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         try "{}\n".write(to: f.transcriptURL(for: newID), atomically: true, encoding: .utf8)
 
         let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
-        #expect(returned.agents[0].claudeSessionID == newID)
-        #expect(returned.agents[0].previousClaudeSessionIDs == [idle.claudeID])
+        #expect(returned.agents[0].conversationID == newID)
+        #expect(returned.agents[0].previousConversationIDs == [idle.claudeID])
         #expect(await f.agents.conversation(of: idle.agent).items.isEmpty) // rebuilt from the new, empty transcript
     }
 
@@ -209,7 +209,7 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         try AgentSettingsManagerTests.transcriptLines().write(to: f.transcriptURL(for: newID))
 
         let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
-        #expect(returned.agents[0].claudeSessionID == newID)
+        #expect(returned.agents[0].conversationID == newID)
         #expect(returned.agents[0].effective == AgentSettings(model: "claude-opus-5", effort: "high", permissionMode: "plan"))
         #expect(await f.agents.conversation(of: idle.agent).items.count == 2)
     }
@@ -226,8 +226,8 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         try FileManager.default.setAttributes([.creationDate: info.createdAt.addingTimeInterval(-60)], ofItemAtPath: other.path)
 
         let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
-        #expect(returned.agents[0].claudeSessionID == idle.claudeID)
-        #expect(returned.agents[0].previousClaudeSessionIDs.isEmpty)
+        #expect(returned.agents[0].conversationID == idle.claudeID)
+        #expect(returned.agents[0].previousConversationIDs.isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -240,8 +240,8 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         for _ in 0 ..< 2 { try "{}\n".write(to: f.transcriptURL(for: UUID().uuidString.lowercased()), atomically: true, encoding: .utf8) }
 
         let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: idle.agent))
-        #expect(returned.agents[0].claudeSessionID == idle.claudeID)
-        #expect(returned.agents[0].previousClaudeSessionIDs.isEmpty)
+        #expect(returned.agents[0].conversationID == idle.claudeID)
+        #expect(returned.agents[0].previousConversationIDs.isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -20,7 +20,7 @@ import PercolatorProtocol
         let date = Date(timeIntervalSince1970: seconds)
         let session = Session(
             id: SessionID(host: ManagerFixture.host), projectID: project.id, name: name, workspace: workspace, status: .idle,
-            agents: [Agent(id: AgentID(host: ManagerFixture.host), claudeSessionID: nil, previousClaudeSessionIDs: [])],
+            agents: [Agent(id: AgentID(host: ManagerFixture.host), conversationID: nil, previousConversationIDs: [])],
             createdAt: date, lastActivityAt: date
         )
         try await f.store.insert(session)

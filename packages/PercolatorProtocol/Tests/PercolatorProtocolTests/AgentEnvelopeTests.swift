@@ -50,7 +50,7 @@ import Testing
     }
 
     @Test func agentWithoutLastExitStillDecodes() throws {
-        let json = #"{"id":"studio:a1","claudeSessionID":null,"previousClaudeSessionIDs":[]}"#
+        let json = #"{"id":"studio:a1","conversationID":null,"previousConversationIDs":[]}"#
         let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(json.utf8))
         #expect(agent.lastExit == nil)
     }

@@ -29,32 +29,37 @@ public struct Snapshot: Codable, Hashable, Sendable {
     public var accounts: [Account]
     /// Latest usage windows per account id. Added in 24.
     public var usage: [AccountID: AccountUsage]
-    /// The models the host's Claude offers; empty until the daemon has them. Added in 24.
-    public var modelCatalog: [ClaudeModel]
+    /// The providers this host knows, available or not. Added in 39.
+    public var providers: [ProviderInfo]
+    /// The models each provider offers on this host; a provider is missing until the daemon has its list. Added in 39
+    /// (replacing 24's `modelCatalog`, Claude's list).
+    public var modelCatalogs: [ProviderID: [ModelInfo]]
     /// The host's project grouping; nil from a daemon that predates it. Added in 26.
     public var projectGrouping: ProjectGrouping?
     /// The host-wide default account; nil is the Default account (and what a daemon that predates it sends). Added in 33.
     public var defaultAccountID: AccountID?
-    /// The host's slash commands (the startup probe's, without any project's own); empty until known. Added in 35.
-    public var slashCommands: [String]
+    /// Each provider's host slash commands (the startup probe's, without any project's own); a provider is missing
+    /// until known. Added in 35; per provider since 39.
+    public var slashCommands: [ProviderID: [String]]
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
-        modelCatalog: [ClaudeModel] = [], projectGrouping: ProjectGrouping? = nil, defaultAccountID: AccountID? = nil,
-        slashCommands: [String] = []
+        providers: [ProviderInfo] = [], modelCatalogs: [ProviderID: [ModelInfo]] = [:], projectGrouping: ProjectGrouping? = nil,
+        defaultAccountID: AccountID? = nil, slashCommands: [ProviderID: [String]] = [:]
     ) {
         self.projects = projects
         self.sessions = sessions
         self.accounts = accounts
         self.usage = usage
-        self.modelCatalog = modelCatalog
+        self.providers = providers
+        self.modelCatalogs = modelCatalogs
         self.projectGrouping = projectGrouping
         self.defaultAccountID = defaultAccountID
         self.slashCommands = slashCommands
     }
 
     private enum CodingKeys: String, CodingKey {
-        case projects, sessions, accounts, usage, modelCatalog, projectGrouping, defaultAccountID, slashCommands
+        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, slashCommands
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -64,10 +69,11 @@ public struct Snapshot: Codable, Hashable, Sendable {
         sessions = try container.decode([Session].self, forKey: .sessions)
         accounts = try container.decodeIfPresent([Account].self, forKey: .accounts) ?? []
         usage = try container.decodeIfPresent([AccountID: AccountUsage].self, forKey: .usage) ?? [:]
-        modelCatalog = try container.decodeIfPresent([ClaudeModel].self, forKey: .modelCatalog) ?? []
+        providers = try container.decodeIfPresent([ProviderInfo].self, forKey: .providers) ?? []
+        modelCatalogs = try container.decodeIfPresent([ProviderID: [ModelInfo]].self, forKey: .modelCatalogs) ?? [:]
         projectGrouping = try container.decodeIfPresent(ProjectGrouping.self, forKey: .projectGrouping)
         defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
-        slashCommands = try container.decodeIfPresent([String].self, forKey: .slashCommands) ?? []
+        slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands) ?? [:]
     }
 }
 
@@ -133,9 +139,12 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
     public var prompt: String?
     /// Let the daemon's one-shot name the session (and its worktree branch) from `prompt`. Added in 37.
     public var autoName: Bool?
+    /// The provider the session's agents run with; nil means the project's default (else `claude`). Added in 39.
+    public var provider: ProviderID?
 
     public init(
-        projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil, prompt: String? = nil, autoName: Bool? = nil
+        projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil, prompt: String? = nil, autoName: Bool? = nil,
+        provider: ProviderID? = nil
     ) {
         self.projectID = projectID
         self.name = name
@@ -143,11 +152,12 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         self.accountID = accountID
         self.prompt = prompt
         self.autoName = autoName
+        self.provider = provider
     }
 
-    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName }
+    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName, provider }
 
-    /// Tolerant: an older client's request has no `accountID`, `prompt` or `autoName`.
+    /// Tolerant: an older client's request has no `accountID`, `prompt`, `autoName` or `provider`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projectID = try container.decode(ProjectID.self, forKey: .projectID)
@@ -156,6 +166,7 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
         accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
         prompt = try container.decodeIfPresent(String.self, forKey: .prompt)
         autoName = try container.decodeIfPresent(Bool.self, forKey: .autoName)
+        provider = try container.decodeIfPresent(ProviderID.self, forKey: .provider)
     }
 }
 
@@ -275,6 +286,7 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case pairingBusy, notPaired
         case invitationInvalid, invitationExpired, invitationUsed, remoteUnavailable, invalidBranchName
         case branchExists, branchCheckedOut
+        case providerUnavailable
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

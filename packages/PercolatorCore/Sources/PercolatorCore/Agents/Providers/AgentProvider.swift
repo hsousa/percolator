@@ -1,28 +1,6 @@
 import Foundation
 import PercolatorProtocol
 
-/// Which agent CLI runs an agent (`"claude"`, later `"codex"`). Core-internal for now; the wire gets its own in #220.
-struct ProviderID: Hashable, Sendable, RawRepresentable, ExpressibleByStringLiteral, CustomStringConvertible {
-    let rawValue: String
-
-    init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    init(stringLiteral value: String) {
-        rawValue = value
-    }
-
-    var description: String { rawValue }
-
-    /// Claude Code.
-    static let claude: ProviderID = "claude"
-}
-
 /// Reads a provider's on-disk transcript one line at a time, keeping whatever state the format needs across lines.
 /// One decoder per pass over a transcript (`AgentProvider.makeTranscriptDecoder`); start a new one for a new file.
 protocol TranscriptDecoder: Sendable {
@@ -40,6 +18,9 @@ protocol TranscriptDecoder: Sendable {
 protocol AgentProvider: Sendable {
     /// The registry key.
     var id: ProviderID { get }
+    /// What clients are told about this provider (`Snapshot.providers`): available iff `resolveBinary` finds the CLI for
+    /// `config` in `environment` (pass the agent's, as `resolveBinary` wants), else unavailable with `missingBinaryMessage`.
+    func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo
 
     // MARK: Launch
 

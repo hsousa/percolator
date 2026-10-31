@@ -84,14 +84,21 @@ final class TestDaemon: @unchecked Sendable {
         FileManager.default.createFile(atPath: log.path, contents: nil)
         try "#!/bin/zsh -f\nstty -echo\nprint -r -- READY\nexec cat\n".write(to: shell, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        // A `claude` the daemon resolves, so `session.create` isn't refused `providerUnavailable` on a machine (the VM)
+        // with none. It goes in `config.json` (`claude.binaryPath`, global-only): the daemon finds binaries through its
+        // login-shell environment, never this process's PATH. A suite's fake claude replaces the whole file
+        // (`writeConfig(binary:)` and the like name their own `binaryPath`); nothing is meant to run this one.
+        let stub = home.appending(path: "claude-stub")
+        try "#!/bin/sh\nexit 0\n".write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        let claude = #""claude":{"binaryPath":"\#(stub.path)"}"#
+        var remote = ""
         if let remotePort {
-            let config = #"{"remote":{"enabled":true,"bind":["127.0.0.1"],"port":\#(remotePort)}}"#
-            try config.write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+            remote = #","remote":{"enabled":true,"bind":["127.0.0.1"],"port":\#(remotePort)}"#
+        } else if let remoteOffPort {
+            remote = #","remote":{"enabled":false,"port":\#(remoteOffPort)}"#
         }
-        if let remoteOffPort, remotePort == nil {
-            try #"{"remote":{"enabled":false,"port":\#(remoteOffPort)}}"#
-                .write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
-        }
+        try "{\(claude)\(remote)}".write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
         if let hostID {
             try #"{"id":"\#(hostID)"}"#.write(to: home.appending(path: "host.json"), atomically: true, encoding: .utf8)
         }

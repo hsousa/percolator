@@ -70,7 +70,7 @@ import PercolatorProtocol
                 #expect([.accountLocked, .sessionBusy].contains(error.code), "setAccount: \(error.code)")
                 // Locked only because the prompt got there first and recorded its conversation.
                 if error.code == .accountLocked {
-                    #expect(stored.agents[0].claudeSessionID != nil)
+                    #expect(stored.agents[0].conversationID != nil)
                     if case .failure = promptResult { Issue.record("accountLocked without a prompt") }
                 }
             }
@@ -83,12 +83,12 @@ import PercolatorProtocol
                 let environment = try #require(f.fake.launchEnvironments().last)
                 #expect(environment[AccountEnvironment.configVariable] == (await f.accounts.configDirectory(finalPin)).path)
                 #expect(environment[AccountEnvironment.credentialVariable] == (await f.accounts.credentialDirectory(finalPin)).path)
-                #expect(stored.agents[0].claudeSessionID != nil)
+                #expect(stored.agents[0].conversationID != nil)
                 await f.agents.stop([agent])
                 seen.insert(finalPin == home.id ? "repinned-then-prompted" : "prompted-then-locked")
             case let .failure(error):
                 #expect(error.code == .sessionBusy, "prompt: \(error.code)")
-                #expect(stored.agents[0].claudeSessionID == nil)
+                #expect(stored.agents[0].conversationID == nil)
                 seen.insert("prompt-busy")
             }
         }

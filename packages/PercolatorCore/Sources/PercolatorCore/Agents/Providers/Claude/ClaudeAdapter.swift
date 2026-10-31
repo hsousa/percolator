@@ -70,7 +70,7 @@ struct ClaudeAdapter {
     var transcriptSessionInfo: AgentSessionInfo? {
         guard mode == .transcript, seen.model != nil || seen.permissionMode != nil else { return nil }
         return AgentSessionInfo(
-            claudeSessionID: seen.sessionID ?? "", model: seen.model, cwd: seen.cwd, permissionMode: seen.permissionMode,
+            conversationID: seen.sessionID ?? "", model: seen.model, cwd: seen.cwd, permissionMode: seen.permissionMode,
             slashCommands: [], agentVersion: seen.version, effort: seen.effort
         )
     }
@@ -190,7 +190,8 @@ struct ClaudeAdapter {
                 let info = json["rate_limit_info"] ?? .null
                 var outputs: [ProviderOutput] = []
                 let windows = info["unifiedWindows"]
-                let fiveHour = Self.usageWindow(windows?["five_hour"]), sevenDay = Self.usageWindow(windows?["seven_day"])
+                let fiveHour = Self.usageWindow(windows?["five_hour"], minutes: Self.fiveHourMinutes)
+                let sevenDay = Self.usageWindow(windows?["seven_day"], minutes: Self.sevenDayMinutes)
                 if fiveHour != nil || sevenDay != nil { outputs.append(.usageWindows(fiveHour: fiveHour, sevenDay: sevenDay)) }
                 if let limit = LimitDetector.limit(fromInfo: info) { outputs.append(.event(.limitReached(limit))) }
                 return outputs
@@ -199,12 +200,17 @@ struct ClaudeAdapter {
         }
     }
 
-    /// A subscription window, utilization clamped to 0...1; nil without a numeric utilization.
-    static func usageWindow(_ window: JSONValue?) -> UsageWindow? {
+    /// Claude's fixed window lengths, in minutes (`UsageWindow.durationMinutes`).
+    static let fiveHourMinutes = 300
+    static let sevenDayMinutes = 10_080
+
+    /// A subscription window of `minutes`, utilization clamped to 0...1; nil without a numeric utilization.
+    static func usageWindow(_ window: JSONValue?, minutes: Int) -> UsageWindow? {
         guard let utilization = window?["utilization"]?.doubleValue else { return nil }
         return UsageWindow(
             utilization: min(max(utilization, 0), 1),
-            resetsAt: window?["resetsAt"]?.doubleValue.map { Date(timeIntervalSince1970: $0) }
+            resetsAt: window?["resetsAt"]?.doubleValue.map { Date(timeIntervalSince1970: $0) },
+            durationMinutes: minutes
         )
     }
 
@@ -229,7 +235,7 @@ struct ClaudeAdapter {
 
     private func sessionInfo(_ json: JSONValue) -> AgentSessionInfo {
         AgentSessionInfo(
-            claudeSessionID: json["session_id"]?.stringValue ?? "",
+            conversationID: json["session_id"]?.stringValue ?? "",
             model: json["model"]?.stringValue,
             cwd: json["cwd"]?.stringValue,
             permissionMode: json["permissionMode"]?.stringValue,
@@ -559,10 +565,10 @@ struct ClaudeAdapter {
     // MARK: Control response payloads
 
     /// The models an `initialize` answer offers; entries without a `value` are skipped, a missing name shows the value.
-    static func catalog(fromInitialize payload: JSONValue) -> [ClaudeModel] {
+    static func catalog(fromInitialize payload: JSONValue) -> [ModelInfo] {
         (payload["models"]?.arrayValue ?? []).compactMap { entry in
             guard let value = entry["value"]?.stringValue else { return nil }
-            return ClaudeModel(
+            return ModelInfo(
                 value: value,
                 resolvedModel: entry["resolvedModel"]?.stringValue,
                 displayName: entry["displayName"]?.stringValue ?? value,

@@ -88,8 +88,8 @@ import PercolatorProtocol
         var adapter = ClaudeAdapter()
         let outputs = adapter.decode(try fixtureLine("text-turn", 10))
         #expect(outputs == [.usageWindows(
-            fiveHour: UsageWindow(utilization: 0.21, resetsAt: Date(timeIntervalSince1970: 1_792_191_600)),
-            sevenDay: UsageWindow(utilization: 0.71, resetsAt: Date(timeIntervalSince1970: 1_792_465_200))
+            fiveHour: UsageWindow(utilization: 0.21, resetsAt: Date(timeIntervalSince1970: 1_792_191_600), durationMinutes: 300),
+            sevenDay: UsageWindow(utilization: 0.71, resetsAt: Date(timeIntervalSince1970: 1_792_465_200), durationMinutes: 10_080)
         )])
     }
 
@@ -97,7 +97,7 @@ import PercolatorProtocol
         let line = FakeLine.rateLimit(status: "rejected", type: "five_hour", resetsAt: 1_792_191_600, fiveHour: (1.0, 1_792_191_600), sevenDay: nil)
         let outputs = decode(line)
         #expect(outputs == [
-            .usageWindows(fiveHour: UsageWindow(utilization: 1.0, resetsAt: Date(timeIntervalSince1970: 1_792_191_600)), sevenDay: nil),
+            .usageWindows(fiveHour: UsageWindow(utilization: 1.0, resetsAt: Date(timeIntervalSince1970: 1_792_191_600), durationMinutes: 300), sevenDay: nil),
             .event(.limitReached(AgentLimit(kind: .session, resetsAt: Date(timeIntervalSince1970: 1_792_191_600), overageAvailable: false))),
         ])
     }
@@ -113,14 +113,14 @@ import PercolatorProtocol
 
     @Test func oneWindowAloneIsEnough() {
         let line = FakeLine.rateLimit(status: "allowed", type: "seven_day", resetsAt: 9, fiveHour: nil, sevenDay: (0.5, 1_792_465_200))
-        #expect(decode(line) == [.usageWindows(fiveHour: nil, sevenDay: UsageWindow(utilization: 0.5, resetsAt: Date(timeIntervalSince1970: 1_792_465_200)))])
+        #expect(decode(line) == [.usageWindows(fiveHour: nil, sevenDay: UsageWindow(utilization: 0.5, resetsAt: Date(timeIntervalSince1970: 1_792_465_200), durationMinutes: 10_080))])
     }
 
     @Test func utilizationIsClampedAndAMissingResetStaysNil() {
         let line = #"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":1.7},"seven_day":{"utilization":-0.2,"resetsAt":0}}}}"#
         #expect(decode(line) == [.usageWindows(
-            fiveHour: UsageWindow(utilization: 1, resetsAt: nil),
-            sevenDay: UsageWindow(utilization: 0, resetsAt: Date(timeIntervalSince1970: 0))
+            fiveHour: UsageWindow(utilization: 1, resetsAt: nil, durationMinutes: 300),
+            sevenDay: UsageWindow(utilization: 0, resetsAt: Date(timeIntervalSince1970: 0), durationMinutes: 10_080)
         )])
     }
 
@@ -195,10 +195,10 @@ import PercolatorProtocol
 
     @Test func theCatalogReadsAliasesAndModelsWithoutEffortLevels() {
         #expect(ClaudeAdapter.catalog(fromInitialize: initializePayload) == [
-            ClaudeModel(value: "default", resolvedModel: "claude-opus-5", displayName: "Default (recommended)", description: "Opus 5", effortLevels: ["low", "high"]),
-            ClaudeModel(value: "haiku", displayName: "Haiku"),
+            ModelInfo(value: "default", resolvedModel: "claude-opus-5", displayName: "Default (recommended)", description: "Opus 5", effortLevels: ["low", "high"]),
+            ModelInfo(value: "haiku", displayName: "Haiku"),
             // A model without a display name shows its value.
-            ClaudeModel(value: "only-value", displayName: "only-value"),
+            ModelInfo(value: "only-value", displayName: "only-value"),
         ])
     }
 
@@ -305,7 +305,7 @@ import PercolatorProtocol
         let first = String(decoding: ClaudeAdapter.getSettings(requestID: "a1").dropLast(), as: UTF8.self)
         let second = String(decoding: ClaudeAdapter.setEffort("high", requestID: "a2").dropLast(), as: UTF8.self)
         let third = String(decoding: ClaudeAdapter.initialize(requestID: "a3").dropLast(), as: UTF8.self)
-        let models = [ClaudeModel(value: "opus", resolvedModel: "claude-opus-5", displayName: "Opus", effortLevels: ["low"])]
+        let models = [ModelInfo(value: "opus", resolvedModel: "claude-opus-5", displayName: "Opus", effortLevels: ["low"])]
         let (stdout, fake) = try run([
             "#control-error Unsupported control request subtype: set_effort",
             "#control-silent",

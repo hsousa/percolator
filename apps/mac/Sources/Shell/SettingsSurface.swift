@@ -285,7 +285,7 @@ private struct AgentDefaultsSection: View {
 
     var body: some View {
         let defaults = project.agentDefaults
-        let catalog = host.store.modelCatalog
+        let catalog = host.store.modelCatalog(for: project.defaultProvider)
         let models = SettingsModel.modelChoices(
             catalog.isEmpty ? StatusBarModel.builtInModels : catalog, current: defaults?.model
         )

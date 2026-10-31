@@ -67,7 +67,9 @@ extension SessionManager {
         if let oldest = roots.first {
             home = oldest
         } else {
-            home = try await createSession(SessionCreateParams(projectID: projectID, name: project.name, workspace: .root)).session
+            home = try await createSession(
+                SessionCreateParams(projectID: projectID, name: project.name, workspace: .root), requiringAvailableProvider: false
+            ).session
         }
         let homeID = home.id
         do {

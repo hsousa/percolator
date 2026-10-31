@@ -17,8 +17,8 @@ import PercolatorProtocol
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
 
         let stored = try #require(await f.store.session(session.id))
-        let claudeID = try #require(stored.agents[0].claudeSessionID)
-        #expect(stored.agents[0].previousClaudeSessionIDs.isEmpty)
+        let claudeID = try #require(stored.agents[0].conversationID)
+        #expect(stored.agents[0].previousConversationIDs.isEmpty)
         #expect(stored.agents[0].lastExit == nil)
         #expect(f.fake.launches().first?.suffix(2) == ["--session-id", claudeID])
         #expect(f.fake.userLines() == [#"{"message":{"content":"hello","role":"user"},"type":"user"}"#])
@@ -30,7 +30,7 @@ import PercolatorProtocol
     private func addSecondAgent(to session: Session, in f: ManagerFixture) async throws -> AgentID {
         let second = AgentID(host: ManagerFixture.host, local: "second")
         try await f.store.updateSession(session.id) {
-            $0.agents.append(Agent(id: second, claudeSessionID: nil, previousClaudeSessionIDs: []))
+            $0.agents.append(Agent(id: second, conversationID: nil, previousConversationIDs: []))
         }
         return second
     }
@@ -71,7 +71,7 @@ import PercolatorProtocol
     @Test func aSessionIsWaitingWhileAnyAgentWaitsAndStoppedOnlyWhenNothingElseRuns() {
         func agent(_ turn: AgentTurnState?, exit: Bool = false) -> Agent {
             Agent(
-                id: AgentID(host: ManagerFixture.host, local: UUID().uuidString), claudeSessionID: nil, previousClaudeSessionIDs: [],
+                id: AgentID(host: ManagerFixture.host, local: UUID().uuidString), conversationID: nil, previousConversationIDs: [],
                 lastExit: exit ? AgentExit(reason: .crashed, message: "x", at: ManagerFixture.now) : nil, turn: turn
             )
         }
@@ -127,8 +127,9 @@ import PercolatorProtocol
     func aLaunchFailureStopsTheSessionAndThrows() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
         let session = try await f.rootSession()
+        // After the create (which refuses a provider that can't run): the binary went away since.
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
         let error = await #expect(throws: ProtocolError.self) {
             try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
         }
@@ -164,12 +165,12 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = "--evil" }
+        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = "--evil" }
         try f.fake.enqueue(FakeLine.textTurn(reply: "ok"))
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "hi"))
         // The prompt returns once written; the fake logs its arguments as it starts.
         for _ in 0 ..< 250 where f.fake.launches().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
-        let stored = try #require(await f.store.session(session.id)?.agents[0].claudeSessionID)
+        let stored = try #require(await f.store.session(session.id)?.agents[0].conversationID)
         #expect(ClaudeLaunch.isValidSessionID(stored))
         let launch = try #require(f.fake.launches().first)
         #expect(!launch.contains("--evil"))
@@ -189,7 +190,7 @@ import PercolatorProtocol
 
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "first"))
         _ = await events.statuses(of: session.id, from: .idle, until: .idle)
-        let claudeID = try #require(await f.store.session(session.id)?.agents[0].claudeSessionID)
+        let claudeID = try #require(await f.store.session(session.id)?.agents[0].conversationID)
         // Real Claude writes this; the fake doesn't.
         let transcript = f.transcriptURL(for: claudeID)
         try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -216,8 +217,8 @@ import PercolatorProtocol
         _ = await events.statuses(of: session.id, from: .idle, until: .idle)
         let original = try #require(f.fake.launches().first?.last)
         let stored = try #require(await f.store.session(session.id))
-        #expect(stored.agents[0].claudeSessionID == "00000000-0000-4000-8000-000000000002")
-        #expect(stored.agents[0].previousClaudeSessionIDs == [original])
+        #expect(stored.agents[0].conversationID == "00000000-0000-4000-8000-000000000002")
+        #expect(stored.agents[0].previousConversationIDs == [original])
         await f.agents.stop([agent])
     }
 
@@ -510,7 +511,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = "00000000-0000-4000-8000-000000000002" }
+        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = "00000000-0000-4000-8000-000000000002" }
         let transcript = f.transcriptURL(for: "00000000-0000-4000-8000-000000000002")
         try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: ClaudeFixtures.url("transcript-interrupt-then-deny"), to: transcript)

@@ -353,7 +353,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
-        let root = try await f.store.updateSession(created.id) { $0.status = .running; $0.agents[0].claudeSessionID = "c1" }
+        let root = try await f.store.updateSession(created.id) { $0.status = .running; $0.agents[0].conversationID = "c1" }
         guard case let .worktree(path, _, _, _) = wt.workspace else { Issue.record("expected worktree"); return }
         try FileManager.default.removeItem(atPath: path)
 
@@ -369,10 +369,10 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
-        let idleAgent = Agent(id: AgentID(host: ManagerFixture.host, local: "idle"), claudeSessionID: "c2", previousClaudeSessionIDs: [])
+        let idleAgent = Agent(id: AgentID(host: ManagerFixture.host, local: "idle"), conversationID: "c2", previousConversationIDs: [])
         try await f.store.updateSession(created.id) {
             $0.status = .waiting
-            $0.agents[0].claudeSessionID = "c1"
+            $0.agents[0].conversationID = "c1"
             $0.agents[0].turn = .waiting
             $0.agents.append(idleAgent)
         }
@@ -390,7 +390,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil))).session
-        try await f.store.updateSession(wt.id) { $0.status = .running; $0.agents[0].claudeSessionID = "c1"; $0.agents[0].turn = .running }
+        try await f.store.updateSession(wt.id) { $0.status = .running; $0.agents[0].conversationID = "c1"; $0.agents[0].turn = .running }
         guard case let .worktree(path, _, _, _) = wt.workspace else { Issue.record("expected worktree"); return }
         try FileManager.default.removeItem(atPath: path)
 

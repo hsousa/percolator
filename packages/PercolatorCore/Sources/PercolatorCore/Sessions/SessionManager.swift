@@ -149,18 +149,32 @@ public actor SessionManager {
 
     // MARK: Agent settings
 
+    /// Refuses `settings` the provider doesn't accept (`invalidRequest`), or any for a provider not registered here
+    /// (`providerUnavailable`). A registered provider whose binary is missing still validates: what it accepts doesn't
+    /// depend on it. Empty settings (a clear) always pass, so a pick or default can be cleared for an agent or project
+    /// whose provider is no longer registered.
+    private func validateSettings(_ settings: AgentSettings, provider id: ProviderID, project: Project?) async throws {
+        guard !settings.isEmpty else { return }
+        guard let provider = await agents.registeredProviderInfo(id, project: project) else {
+            throw ProtocolError(code: .providerUnavailable, message: ProviderInfo.unknown(id).unavailableReason ?? "Unknown provider")
+        }
+        if let reason = settings.validationError(for: provider) {
+            throw ProtocolError(code: .invalidRequest, message: "Invalid agent settings: \(reason)")
+        }
+    }
+
     /// Replaces the agent's own model/effort/mode (all nil clears them). Stored and published first, under the session's
     /// operation guard (waited for, never refused as busy); then, outside it, the agent is reconciled (queued behind any
     /// reconcile still in flight for it): a running Claude gets the fields whose resolved value changed since its launch.
     /// In terminal mode nothing is sent: the next TUI launch and the return to the rendered view use the resolved flags.
     /// Answers the agent once the change has been applied.
     public func setAgentSettings(_ params: SetAgentSettingsParams) async throws -> Agent {
-        if let reason = params.settings.validationError() {
-            throw ProtocolError(code: .invalidRequest, message: "Invalid agent settings: \(reason)")
-        }
-        guard let session = await store.session(containingAgent: params.agentID) else {
+        guard let session = await store.session(containingAgent: params.agentID),
+              let agent = session.agents.first(where: { $0.id == params.agentID }) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(params.agentID)")
         }
+        // Checked against what the agent's own provider accepts.
+        try await validateSettings(params.settings, provider: agent.resolvedProvider, project: await store.project(session.projectID))
         let (stored, pending) = try await storeAgentSettings(params, in: session.id)
         await pending?.value
         return await store.session(session.id)?.agents.first { $0.id == params.agentID } ?? stored
@@ -211,12 +225,11 @@ public actor SessionManager {
     /// when it runs, so a racing pick, launch or other default change can't make it apply a stale value. Answers the
     /// project once the changes have been applied.
     public func setProjectAgentDefaults(_ params: SetProjectAgentDefaultsParams) async throws -> Project {
-        if let reason = params.settings.validationError() {
-            throw ProtocolError(code: .invalidRequest, message: "Invalid agent settings: \(reason)")
-        }
         guard let before = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
+        // Checked against the provider the project's new sessions get.
+        try await validateSettings(params.settings, provider: before.defaultProvider ?? .claude, project: before)
         let defaults = params.settings.isEmpty ? nil : params.settings
         // Read before the write, so each agent's fallback `previous` comes from the same pre-write state as `before`.
         let sessions = await store.sessions(in: params.projectID)
@@ -727,9 +740,9 @@ public actor SessionManager {
                     session.agents[index].lastExit = failure
                     if session.status != .missing, session.status != .archived { session.status = AgentSupervisor.status(of: session.agents) }
                 }
-                if let newer, session.agents[index].claudeSessionID != newer {
-                    if let current = session.agents[index].claudeSessionID { session.agents[index].previousClaudeSessionIDs.append(current) }
-                    session.agents[index].claudeSessionID = newer
+                if let newer, session.agents[index].conversationID != newer {
+                    if let current = session.agents[index].conversationID { session.agents[index].previousConversationIDs.append(current) }
+                    session.agents[index].conversationID = newer
                 }
             }
         } catch {
@@ -811,7 +824,7 @@ public actor SessionManager {
                     if session.status != .missing { session.status = .stopped }
                     // Only agents that were mid-turn. A state file from before per-agent turns has none marked: then
                     // every agent that ever ran is treated as interrupted, as it always was.
-                    let interrupted = !inTurn.isEmpty ? inTurn : session.agents.indices.filter { session.agents[$0].claudeSessionID != nil }
+                    let interrupted = !inTurn.isEmpty ? inTurn : session.agents.indices.filter { session.agents[$0].conversationID != nil }
                     for index in interrupted {
                         session.agents[index].turn = nil
                         session.agents[index].lastExit = AgentExit(

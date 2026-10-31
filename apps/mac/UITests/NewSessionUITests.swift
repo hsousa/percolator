@@ -153,8 +153,12 @@ final class NewSessionUITests: PercolatorUITestCase {
     }
 
     func testAPromptThatCannotStartIsKeptInTheComposer() async throws {
-        // A claude that isn't there: the session is created, its first turn can't start.
-        try writeConfig(binary: daemon.home.appending(path: "no-such-claude"))
+        // A claude the daemon resolves (an executable file, so the provider is available and the session is created)
+        // that can't be spawned (its interpreter doesn't exist): the first turn can't start.
+        let broken = daemon.home.appending(path: "broken-claude")
+        try "#!/nonexistent/interpreter\n".write(to: broken, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: broken.path)
+        try writeConfig(binary: broken)
         try await openSheet()
         type(Self.prompt, into: "new-session-prompt")
         create()
@@ -172,6 +176,29 @@ final class NewSessionUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "send never enabled")
         send.click()
         waitUntilGone("composer-start-error")
+    }
+
+    /// A claude the daemon can't resolve (`claude.binaryPath` names no file): `session.create` is refused
+    /// `providerUnavailable`, the sheet stays open with the error, and no session is added.
+    func testAnUnavailableProviderRefusesTheSessionAndKeepsTheSheet() async throws {
+        try writeConfig(binary: daemon.home.appending(path: "no-such-claude"))
+        try await openSheet()
+        type(Self.prompt, into: "new-session-prompt")
+        let create = element("new-session-create")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: create)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "Create never enabled")
+        create.click()
+
+        let error = element("new-session-error")
+        XCTAssertTrue(error.waitForExistence(timeout: 20), "no error in the sheet")
+        let text = "isn't available on this Mac"
+        let says = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text), object: error)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [says], timeout: 5), .completed,
+            "the error reads \"\(error.label)\" / \"\(error.value ?? "")\", not the unavailable provider's text")
+        XCTAssertTrue(create.exists, "the sheet closed")
+        XCTAssertFalse(element("session-row-\(Self.prompt)").exists, "a session was added")
     }
 
     /// The prompt has the sheet's focus as it opens (typing goes straight into it), and ⌘↩ creates.

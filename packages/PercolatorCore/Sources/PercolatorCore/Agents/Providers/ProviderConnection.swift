@@ -1,9 +1,6 @@
 import Foundation
 import PercolatorProtocol
 
-/// Core-internal name for a provider's model entry; the wire type is unchanged.
-typealias ModelInfo = ClaudeModel
-
 /// What one unit of provider output means to the daemon.
 enum ProviderOutput: Equatable, Sendable {
     case event(AgentEvent)

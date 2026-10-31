@@ -13,20 +13,20 @@ actor LateHostCache: HostCaching {
         await inner?.recordUsage(fiveHour, sevenDay, account: account, at: date)
     }
 
-    func recordCatalog(_ models: [ClaudeModel]) async {
-        await inner?.recordCatalog(models)
+    func recordCatalog(_ models: [ModelInfo], provider: ProviderID) async {
+        await inner?.recordCatalog(models, provider: provider)
     }
 
-    func hasCatalog() async -> Bool {
-        await inner?.hasCatalog() ?? false
+    func hasCatalog(provider: ProviderID) async -> Bool {
+        await inner?.hasCatalog(provider: provider) ?? false
     }
 
-    func recordSlashCommands(_ names: [String]) async {
-        await inner?.recordSlashCommands(names)
+    func recordSlashCommands(_ names: [String], provider: ProviderID) async {
+        await inner?.recordSlashCommands(names, provider: provider)
     }
 
-    func hasSlashCommands() async -> Bool {
-        await inner?.hasSlashCommands() ?? false
+    func hasSlashCommands(provider: ProviderID) async -> Bool {
+        await inner?.hasSlashCommands(provider: provider) ?? false
     }
 
     func recordPlan(_ plan: String?, account: AccountID, at date: Date) async {
@@ -72,8 +72,8 @@ actor LateHostCache: HostCaching {
         return (state, HostCacheStore(url: r.file, state: state), hub)
     }
 
-    func models(_ count: Int) -> [ClaudeModel] {
-        (0..<count).map { ClaudeModel(value: "m\($0)", displayName: "Model \($0)") }
+    func models(_ count: Int) -> [ModelInfo] {
+        (0..<count).map { ModelInfo(value: "m\($0)", displayName: "Model \($0)") }
     }
 
     let five = UsageWindow(utilization: 0.25, resetsAt: Date(timeIntervalSince1970: 1_792_191_600))
@@ -130,7 +130,7 @@ actor LateHostCache: HostCaching {
         let issues = await r.cache.load()
         #expect(issues.isEmpty)
         #expect(await r.cache.contextWindow(for: "m") == nil)
-        #expect(await r.cache.hasCatalog())
+        #expect(await r.cache.hasCatalog(provider: .claude))
     }
 
     @Test func hostileContextWindowsAreDroppedOnRecord() async throws {
@@ -175,14 +175,14 @@ actor LateHostCache: HostCaching {
         defer { r.temp.remove() }
         await r.cache.load()
         await r.cache.recordUsage(five, seven, account: "work", at: Self.t0)
-        await r.cache.recordCatalog(models(2))
+        await r.cache.recordCatalog(models(2), provider: .claude)
 
         let (state, cache, _) = restarted(r)
         let issues = await cache.load()
         #expect(issues.isEmpty)
         let welcome = await state.welcomeState().snapshot
         #expect(welcome.usage == ["work": AccountUsage(fiveHour: five, sevenDay: seven, updatedAt: Self.t0)])
-        #expect(welcome.modelCatalog == models(2))
+        #expect(welcome.claudeModelCatalog == models(2))
     }
 
     @Test func aMissingFileIsEmptyWithoutAnIssue() async throws {
@@ -190,7 +190,7 @@ actor LateHostCache: HostCaching {
         defer { r.temp.remove() }
         #expect(await r.cache.load().isEmpty)
         let snapshot = await r.state.snapshot
-        #expect(snapshot.usage.isEmpty && snapshot.modelCatalog.isEmpty)
+        #expect(snapshot.usage.isEmpty && snapshot.claudeModelCatalog.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: r.file.path))
     }
 
@@ -206,13 +206,13 @@ actor LateHostCache: HostCaching {
         #expect(try Data(contentsOf: r.file) == corrupt)
 
         // The first write moves the unreadable file aside rather than destroying it.
-        await r.cache.recordCatalog(models(1))
+        await r.cache.recordCatalog(models(1), provider: .claude)
         let names = try FileManager.default.contentsOfDirectory(atPath: r.temp.url.path)
         let aside = try #require(names.first { $0.hasPrefix("claude-cache.json.corrupt-") })
         #expect(try Data(contentsOf: r.temp.url.appending(path: aside)) == corrupt)
         let (state, cache, _) = restarted(r)
         #expect(await cache.load().isEmpty)
-        #expect(await state.snapshot.modelCatalog == models(1))
+        #expect(await state.snapshot.claudeModelCatalog == models(1))
     }
 
     @Test func aNewerFileIsIgnoredAndNeverOverwritten() async throws {
@@ -222,12 +222,12 @@ actor LateHostCache: HostCaching {
         try newer.write(to: r.file)
         let issues = await r.cache.load()
         #expect(issues.count == 1)
-        await r.cache.recordCatalog(models(1))
+        await r.cache.recordCatalog(models(1), provider: .claude)
         await r.cache.recordUsage(five, nil, account: "default", at: Self.t0)
         #expect(try Data(contentsOf: r.file) == newer)
         // Still served from memory.
         let snapshot = await r.state.snapshot
-        #expect(snapshot.modelCatalog == models(1))
+        #expect(snapshot.claudeModelCatalog == models(1))
         #expect(snapshot.usage["default"]?.fiveHour == five)
     }
 
@@ -237,10 +237,10 @@ actor LateHostCache: HostCaching {
         let huge = File(version: 1, usage: [:], modelCatalog: models(HostCacheStore.maxModels + 200))
         try PercolatorJSON.encoder().encode(huge).write(to: r.file)
         await r.cache.load()
-        #expect(await r.state.snapshot.modelCatalog.count == HostCacheStore.maxModels)
+        #expect(await r.state.snapshot.claudeModelCatalog.count == HostCacheStore.maxModels)
 
-        await r.cache.recordCatalog(models(HostCacheStore.maxModels + 5))
-        #expect(await r.state.snapshot.modelCatalog == models(HostCacheStore.maxModels))
+        await r.cache.recordCatalog(models(HostCacheStore.maxModels + 5), provider: .claude)
+        #expect(await r.state.snapshot.claudeModelCatalog == models(HostCacheStore.maxModels))
     }
 
     @Test func aHugeUsageMapIsTruncatedOnLoad() async throws {
@@ -304,12 +304,12 @@ actor LateHostCache: HostCaching {
         let r = try rig()
         defer { r.temp.remove() }
         await r.cache.load()
-        await r.cache.recordCatalog(models(2))
+        await r.cache.recordCatalog(models(2), provider: .claude)
         let seq = r.hub.lastSeq
-        await r.cache.recordCatalog(models(2))
-        await r.cache.recordCatalog([])
+        await r.cache.recordCatalog(models(2), provider: .claude)
+        await r.cache.recordCatalog([], provider: .claude)
         #expect(r.hub.lastSeq == seq)
-        await r.cache.recordCatalog(models(3))
+        await r.cache.recordCatalog(models(3), provider: .claude)
         #expect(r.hub.lastSeq == seq + 1)
     }
 
@@ -320,19 +320,19 @@ actor LateHostCache: HostCaching {
         defer { r.temp.remove() }
         await r.cache.load()
         var events = r.hub.subscribe().makeAsyncIterator()
-        await r.cache.recordSlashCommands(["compact"])
-        #expect(await events.next()?.event == .slashCommandsUpdated(["compact"]))
-        #expect(await r.cache.hasSlashCommands())
+        await r.cache.recordSlashCommands(["compact"], provider: .claude)
+        #expect(await events.next()?.event == .slashCommandsUpdated(provider: .claude, names: ["compact"]))
+        #expect(await r.cache.hasSlashCommands(provider: .claude))
         let seq = r.hub.lastSeq
-        await r.cache.recordSlashCommands(["compact"])
-        await r.cache.recordSlashCommands(["/compact"])
+        await r.cache.recordSlashCommands(["compact"], provider: .claude)
+        await r.cache.recordSlashCommands(["/compact"], provider: .claude)
         #expect(r.hub.lastSeq == seq)
-        #expect(await r.state.snapshot.slashCommands == ["compact"])
+        #expect(await r.state.snapshot.claudeSlashCommands == ["compact"])
 
         let (state, cache, hub) = restarted(r)
         await cache.load()
-        #expect(await state.snapshot.slashCommands == ["compact"])
-        #expect(await cache.hasSlashCommands())
+        #expect(await state.snapshot.claudeSlashCommands == ["compact"])
+        #expect(await cache.hasSlashCommands(provider: .claude))
         #expect(hub.lastSeq == 0)
     }
 
@@ -340,16 +340,16 @@ actor LateHostCache: HostCaching {
         let r = try rig()
         defer { r.temp.remove() }
         await r.cache.load()
-        await r.cache.recordSlashCommands([])
-        #expect(!(await r.cache.hasSlashCommands()))
+        await r.cache.recordSlashCommands([], provider: .claude)
+        #expect(!(await r.cache.hasSlashCommands(provider: .claude)))
         #expect(r.hub.lastSeq == 0)
         #expect(!FileManager.default.fileExists(atPath: r.file.path))
-        await r.cache.recordSlashCommands(["compact"])
+        await r.cache.recordSlashCommands(["compact"], provider: .claude)
         let seq = r.hub.lastSeq
-        await r.cache.recordSlashCommands([])
-        await r.cache.recordSlashCommands(["", "/"])
+        await r.cache.recordSlashCommands([], provider: .claude)
+        await r.cache.recordSlashCommands(["", "/"], provider: .claude)
         #expect(r.hub.lastSeq == seq)
-        #expect(await r.state.snapshot.slashCommands == ["compact"])
+        #expect(await r.state.snapshot.claudeSlashCommands == ["compact"])
     }
 
     @Test func aFileWrittenBeforeSlashCommandsLoadsWithNoneAndKeepsUsageAndCatalog() async throws {
@@ -358,9 +358,9 @@ actor LateHostCache: HostCaching {
         try Data(#"{"version":1,"usage":{},"modelCatalog":[{"value":"m","displayName":"M"}]}"#.utf8).write(to: r.file)
         let issues = await r.cache.load()
         #expect(issues.isEmpty)
-        #expect(!(await r.cache.hasSlashCommands()))
-        #expect(await r.state.snapshot.slashCommands.isEmpty)
-        #expect(await r.cache.hasCatalog())
+        #expect(!(await r.cache.hasSlashCommands(provider: .claude)))
+        #expect(await r.state.snapshot.claudeSlashCommands.isEmpty)
+        #expect(await r.cache.hasCatalog(provider: .claude))
     }
 
     @Test func aWrongTypedSlashCommandsFieldLosesOnlyTheCommands() async throws {
@@ -369,8 +369,8 @@ actor LateHostCache: HostCaching {
         try Data(#"{"version":1,"usage":{},"modelCatalog":[{"value":"m","displayName":"M"}],"slashCommands":"x"}"#.utf8).write(to: r.file)
         let issues = await r.cache.load()
         #expect(issues.isEmpty)
-        #expect(!(await r.cache.hasSlashCommands()))
-        #expect(await r.state.snapshot.modelCatalog.map(\.value) == ["m"])
+        #expect(!(await r.cache.hasSlashCommands(provider: .claude)))
+        #expect(await r.state.snapshot.claudeModelCatalog.map(\.value) == ["m"])
     }
 
     @Test func aHostileSlashCommandListLoadsSanitized() async throws {
@@ -380,7 +380,7 @@ actor LateHostCache: HostCaching {
         let list = try String(decoding: JSONEncoder().encode(names), as: UTF8.self)
         try Data(#"{"version":1,"usage":{},"modelCatalog":[],"slashCommands":\#(list)}"#.utf8).write(to: r.file)
         await r.cache.load()
-        let loaded = await r.state.snapshot.slashCommands
+        let loaded = await r.state.snapshot.claudeSlashCommands
         #expect(loaded.count == SlashCommandList.maxCount)
         #expect(loaded.first == "compact" && loaded[1] == "c0")
         #expect(Set(loaded).count == loaded.count)
@@ -422,10 +422,10 @@ actor LateHostCache: HostCaching {
         await cache.load()
         var events = r.hub.subscribe().makeAsyncIterator()
         await cache.recordUsage(five, nil, account: "work", at: Self.t0)
-        await cache.recordCatalog(models(1))
+        await cache.recordCatalog(models(1), provider: .claude)
         #expect(await events.next()?.event == .usageUpdated(["work": AccountUsage(fiveHour: five, updatedAt: Self.t0)]))
-        #expect(await events.next()?.event == .modelCatalogUpdated(models(1)))
-        #expect(await r.state.snapshot.modelCatalog == models(1))
+        #expect(await events.next()?.event == .modelCatalogUpdated(provider: .claude, models: models(1)))
+        #expect(await r.state.snapshot.claudeModelCatalog == models(1))
     }
 
     @Test func anUnchangedReportIsSkippedWhileFreshAndTakenOnceStale() async throws {
@@ -460,17 +460,17 @@ actor LateHostCache: HostCaching {
     }
 
     /// Over-long catalog strings: a value (or resolved model) is dropped, the names cut at a character boundary.
-    func hostileCatalog() -> [ClaudeModel] {
+    func hostileCatalog() -> [ModelInfo] {
         [
-            ClaudeModel(value: String(repeating: "v", count: 129), displayName: "Too long"),
-            ClaudeModel(
+            ModelInfo(value: String(repeating: "v", count: 129), displayName: "Too long"),
+            ModelInfo(
                 value: "opus", resolvedModel: String(repeating: "r", count: 129), displayName: String(repeating: "é", count: 100),
                 description: String(repeating: "d", count: 300), effortLevels: ["low", String(repeating: "x", count: 17), "high"]),
-            ClaudeModel(value: String(repeating: "a", count: 128), displayName: "Exact"),
+            ModelInfo(value: String(repeating: "a", count: 128), displayName: "Exact"),
         ]
     }
 
-    func expectSanitizedCatalog(_ catalog: [ClaudeModel]) {
+    func expectSanitizedCatalog(_ catalog: [ModelInfo]) {
         #expect(catalog.map(\.value) == ["opus", String(repeating: "a", count: 128)])
         guard let opus = catalog.first else { return }
         #expect(opus.resolvedModel == nil)
@@ -485,17 +485,285 @@ actor LateHostCache: HostCaching {
         defer { r.temp.remove() }
         try PercolatorJSON.encoder().encode(File(version: 1, usage: [:], modelCatalog: hostileCatalog())).write(to: r.file)
         await r.cache.load()
-        expectSanitizedCatalog(await r.state.snapshot.modelCatalog)
+        expectSanitizedCatalog(await r.state.snapshot.claudeModelCatalog)
 
         let (state, cache, _) = restarted(r)
         try FileManager.default.removeItem(at: r.file)
         await cache.load()
-        await cache.recordCatalog(hostileCatalog())
-        expectSanitizedCatalog(await state.snapshot.modelCatalog)
+        await cache.recordCatalog(hostileCatalog(), provider: .claude)
+        expectSanitizedCatalog(await state.snapshot.claudeModelCatalog)
         // A displayName cut at an odd byte count never splits a character.
         let odd = String(repeating: "a", count: 127) + "é"
-        await cache.recordCatalog([ClaudeModel(value: "m", displayName: odd)])
-        #expect(await state.snapshot.modelCatalog.first?.displayName == String(repeating: "a", count: 127))
+        await cache.recordCatalog([ModelInfo(value: "m", displayName: odd)], provider: .claude)
+        #expect(await state.snapshot.claudeModelCatalog.first?.displayName == String(repeating: "a", count: 127))
+    }
+
+    // MARK: Per provider (#220)
+
+    static let codex: ProviderID = "codex"
+
+    /// The cache file as parsed JSON.
+    func fileObject(_ r: Rig) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: r.file)) as? [String: Any])
+    }
+
+    @Test func aFileFromBeforeProvidersLoadsAsClaudesAndKeepsUsage() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let old = #"{"version":1,"usage":{"work":{"fiveHour":{"utilization":0.5},"updatedAt":"2026-10-01T00:00:00Z"}},"#
+            + #""modelCatalog":[{"value":"m","displayName":"M"}],"slashCommands":["compact"]}"#
+        try Data(old.utf8).write(to: r.file)
+        #expect(await r.cache.load().isEmpty)
+        let snapshot = await r.state.snapshot
+        #expect(snapshot.modelCatalogs == [.claude: [ModelInfo(value: "m", displayName: "M")]])
+        #expect(snapshot.slashCommands == [.claude: ["compact"]])
+        #expect(snapshot.usage["work"]?.fiveHour?.utilization == 0.5)
+        #expect(await r.cache.hasCatalog(provider: .claude))
+        #expect(!(await r.cache.hasCatalog(provider: Self.codex)))
+        #expect(await r.cache.hasSlashCommands(provider: .claude))
+        #expect(!(await r.cache.hasSlashCommands(provider: Self.codex)))
+    }
+
+    @Test func writesUseThePerProviderKeysOnly() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        try Data(#"{"version":1,"usage":{},"modelCatalog":[{"value":"m","displayName":"M"}],"slashCommands":["compact"]}"#.utf8).write(to: r.file)
+        await r.cache.load()
+        await r.cache.recordCatalog(models(1), provider: Self.codex)
+        let object = try fileObject(r)
+        #expect(object["version"] as? Int == 1)
+        #expect(object["modelCatalog"] == nil && object["slashCommands"] == nil)
+        let catalogs = try #require(object["modelCatalogs"] as? [String: Any])
+        #expect(Set(catalogs.keys) == ["claude", "codex"])
+        let commands = try #require(object["providerSlashCommands"] as? [String: [String]])
+        #expect(commands == ["claude": ["compact"]])
+
+        let (state, cache, _) = restarted(r)
+        #expect(await cache.load().isEmpty)
+        #expect(await state.snapshot.modelCatalogs == [.claude: [ModelInfo(value: "m", displayName: "M")], Self.codex: models(1)])
+        #expect(await state.snapshot.slashCommands == [.claude: ["compact"]])
+    }
+
+    @Test func providersAreKeptApartAndEachPublishesOncePerChange() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        await r.cache.load()
+        var events = r.hub.subscribe().makeAsyncIterator()
+        await r.cache.recordCatalog(models(2), provider: .claude)
+        await r.cache.recordCatalog(models(2), provider: .claude)
+        await r.cache.recordCatalog(models(1), provider: Self.codex)
+        await r.cache.recordCatalog(models(1), provider: Self.codex)
+        await r.cache.recordCatalog([], provider: Self.codex)
+        await r.cache.recordSlashCommands(["compact"], provider: .claude)
+        await r.cache.recordSlashCommands(["review"], provider: Self.codex)
+        await r.cache.recordSlashCommands(["review"], provider: Self.codex)
+        r.hub.publish(.providersUpdated([]))
+        #expect(await events.next()?.event == .modelCatalogUpdated(provider: .claude, models: models(2)))
+        #expect(await events.next()?.event == .modelCatalogUpdated(provider: Self.codex, models: models(1)))
+        #expect(await events.next()?.event == .slashCommandsUpdated(provider: .claude, names: ["compact"]))
+        #expect(await events.next()?.event == .slashCommandsUpdated(provider: Self.codex, names: ["review"]))
+        #expect(await events.next()?.event == .providersUpdated([]))
+        // One provider's record leaves the other's alone.
+        await r.cache.recordCatalog(models(3), provider: Self.codex)
+        let snapshot = await r.state.snapshot
+        #expect(snapshot.modelCatalogs == [.claude: models(2), Self.codex: models(3)])
+        #expect(snapshot.slashCommands == [.claude: ["compact"], Self.codex: ["review"]])
+    }
+
+    @Test func theWelcomeCarriesEveryProvidersCatalogAndCommandsAfterARestart() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        await r.cache.load()
+        await r.cache.recordCatalog(models(2), provider: .claude)
+        await r.cache.recordCatalog(models(1), provider: Self.codex)
+        await r.cache.recordSlashCommands(["review"], provider: Self.codex)
+        let (state, cache, hub) = restarted(r)
+        await cache.load()
+        let welcome = await state.welcomeState().snapshot
+        #expect(welcome.modelCatalogs == [.claude: models(2), Self.codex: models(1)])
+        #expect(welcome.slashCommands == [Self.codex: ["review"]])
+        // Restored without events.
+        #expect(hub.lastSeq == 0)
+    }
+
+    @Test func anUnknownProvidersEntriesLoadAndSurviveAWrite() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let file = #"{"version":1,"usage":{},"modelCatalogs":{"from-the-future":[{"value":"f","displayName":"F"}]},"#
+            + #""providerSlashCommands":{"from-the-future":["warp"]}}"#
+        try Data(file.utf8).write(to: r.file)
+        #expect(await r.cache.load().isEmpty)
+        #expect(await r.state.snapshot.modelCatalogs == ["from-the-future": [ModelInfo(value: "f", displayName: "F")]])
+        await r.cache.recordCatalog(models(1), provider: .claude)
+        let object = try fileObject(r)
+        let catalogs = try #require(object["modelCatalogs"] as? [String: Any])
+        #expect(Set(catalogs.keys) == ["claude", "from-the-future"])
+        #expect(object["providerSlashCommands"] as? [String: [String]] == ["from-the-future": ["warp"]])
+    }
+
+    @Test func aWrongTypedProviderEntryCostsOnlyThatEntry() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let long = String(repeating: "p", count: HostCacheStore.maxProviderKeyBytes + 1)
+        let file = #"{"version":1,"usage":{"work":{"plan":"Pro","updatedAt":"2026-10-01T00:00:00Z"}},"#
+            + #""modelCatalogs":{"claude":"x","codex":[{"value":"c","displayName":"C"}],"":[{"value":"e","displayName":"E"}],"#
+            + #""\#(long)":[{"value":"l","displayName":"L"}],"empty":[]},"#
+            + #""providerSlashCommands":{"claude":["compact"],"codex":5,"slashes":["/"]}}"#
+        try Data(file.utf8).write(to: r.file)
+        // The wrong-typed entries are reported (logged as warnings); the rest loads.
+        let issues = await r.cache.load()
+        #expect(issues.map(\.message) == [
+            #"modelCatalogs: dropped provider "claude" (not a list of the right type)"#,
+            #"providerSlashCommands: dropped provider "codex" (not a list of the right type)"#,
+            "modelCatalogs: dropped provider \"(empty)\" (empty or over-long provider id)",
+            "modelCatalogs: dropped provider \"\(long.prefix(16))…\" (empty or over-long provider id)",
+            #"providerSlashCommands: dropped provider "slashes" (nothing usable in its list)"#,
+        ])
+        #expect(issues.allSatisfy { $0.file == r.file.path })
+        let snapshot = await r.state.snapshot
+        #expect(snapshot.modelCatalogs == [Self.codex: [ModelInfo(value: "c", displayName: "C")]])
+        #expect(snapshot.slashCommands == [.claude: ["compact"]])
+        #expect(snapshot.usage["work"]?.plan == "Pro")
+    }
+
+    @Test func aWrongTypedPerProviderMapCostsOnlyThatMap() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        try Data(#"{"version":1,"usage":{},"modelCatalogs":["x"],"providerSlashCommands":{"claude":["compact"]}}"#.utf8).write(to: r.file)
+        let issues = await r.cache.load()
+        #expect(issues.map(\.message) == ["modelCatalogs: dropped the whole map (not an object of lists)"])
+        #expect(await r.state.snapshot.modelCatalogs.isEmpty)
+        #expect(await r.state.snapshot.slashCommands == [.claude: ["compact"]])
+    }
+
+    @Test func aListThatSanitizesToNothingIsReported() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let long = String(repeating: "m", count: HostCacheStore.maxValueBytes + 1)
+        let file = #"{"version":1,"usage":{},"modelCatalogs":{"claude":[{"value":"\#(long)","displayName":"X"}],"empty":[]},"#
+            + #""providerSlashCommands":{"claude":["compact"]}}"#
+        try Data(file.utf8).write(to: r.file)
+        let issues = await r.cache.load()
+        // A stored empty list is not a loss; a non-empty one that sanitizes to nothing is.
+        #expect(issues.map(\.message) == [#"modelCatalogs: dropped provider "claude" (nothing usable in its list)"#])
+        #expect(await r.state.snapshot.modelCatalogs.isEmpty)
+    }
+
+    @Test func theNewKeysWinOverTheLegacyOnes() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let file = #"{"version":1,"usage":{},"modelCatalog":[{"value":"old","displayName":"Old"}],"slashCommands":["old"],"#
+            + #""modelCatalogs":{"claude":[{"value":"new","displayName":"New"}]},"providerSlashCommands":{"claude":["new"]}}"#
+        try Data(file.utf8).write(to: r.file)
+        await r.cache.load()
+        #expect(await r.state.snapshot.claudeModelCatalog.map(\.value) == ["new"])
+        #expect(await r.state.snapshot.claudeSlashCommands == ["new"])
+    }
+
+    @Test func theProviderCountIsCappedOnLoadClaudeFirst() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        var catalogs: [String: [ModelInfo]] = ["claude": models(1)]
+        var commands: [String: [String]] = ["claude": ["compact"]]
+        for index in 0..<(HostCacheStore.maxProviders + 4) {
+            catalogs["p\(index)"] = models(1)
+            commands["p\(index)"] = ["c"]
+        }
+        let object: [String: Any] = [
+            "version": 1, "usage": [String: Any](),
+            "modelCatalogs": try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(catalogs)),
+            "providerSlashCommands": commands,
+        ]
+        try JSONSerialization.data(withJSONObject: object).write(to: r.file)
+        let issues = await r.cache.load()
+        // One warning per map, naming the providers it dropped (Claude is kept first, then by id).
+        #expect(issues.count == 2)
+        #expect(issues.first?.message.hasPrefix("modelCatalogs: dropped 5 provider(s) beyond the cap of \(HostCacheStore.maxProviders)") == true)
+        #expect(issues.last?.message.hasPrefix("providerSlashCommands: dropped 5 provider(s)") == true)
+        let snapshot = await r.state.snapshot
+        #expect(snapshot.modelCatalogs.count == HostCacheStore.maxProviders && snapshot.modelCatalogs[.claude] == models(1))
+        #expect(snapshot.slashCommands.count == HostCacheStore.maxProviders && snapshot.slashCommands[.claude] == ["compact"])
+    }
+
+    @Test func theProviderCountIsCappedOnRecordButAKnownProviderStillUpdates() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        await r.cache.load()
+        for index in 0..<HostCacheStore.maxProviders {
+            await r.cache.recordCatalog(models(1), provider: ProviderID("p\(index)"))
+            await r.cache.recordSlashCommands(["c"], provider: ProviderID("p\(index)"))
+        }
+        let seq = r.hub.lastSeq
+        await r.cache.recordCatalog(models(1), provider: "extra")
+        await r.cache.recordSlashCommands(["c"], provider: "extra")
+        #expect(r.hub.lastSeq == seq)
+        #expect(!(await r.cache.hasCatalog(provider: "extra")))
+        #expect(!(await r.cache.hasSlashCommands(provider: "extra")))
+        await r.cache.recordCatalog(models(2), provider: "p0")
+        await r.cache.recordSlashCommands(["d"], provider: "p0")
+        #expect(await r.state.snapshot.modelCatalogs["p0"] == models(2))
+        #expect(await r.state.snapshot.slashCommands["p0"] == ["d"])
+    }
+
+    @Test func aNewerFileIsNeverOverwrittenByAnyProvidersRecord() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let newer = Data(#"{"version": 2, "usage": {}, "modelCatalogs": {}}"#.utf8)
+        try newer.write(to: r.file)
+        #expect(await r.cache.load().count == 1)
+        await r.cache.recordCatalog(models(1), provider: Self.codex)
+        await r.cache.recordSlashCommands(["review"], provider: Self.codex)
+        #expect(try Data(contentsOf: r.file) == newer)
+        #expect(await r.state.snapshot.modelCatalogs == [Self.codex: models(1)])
+    }
+
+    @Test func aCorruptFileStartsWithNoProvidersCatalogs() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        try Data(#"{"version":1,"modelCatalogs":{"claude":[]}"#.utf8).write(to: r.file)
+        #expect(await r.cache.load().count == 1)
+        let snapshot = await r.state.snapshot
+        #expect(snapshot.modelCatalogs.isEmpty && snapshot.slashCommands.isEmpty)
+    }
+
+    @Test func windowDurationsAreKeptWhenSaneAndDroppedOtherwise() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let window = { (minutes: Int) in UsageWindow(utilization: 0.5, durationMinutes: minutes) }
+        let usage = [
+            "fine": AccountUsage(fiveHour: window(300), sevenDay: window(10_080), updatedAt: Self.t0),
+            "bad": AccountUsage(fiveHour: window(-5), sevenDay: window(HostCacheStore.maxDurationMinutes + 1), updatedAt: Self.t0),
+            "zero": AccountUsage(fiveHour: window(0), updatedAt: Self.t0),
+        ]
+        try PercolatorJSON.encoder().encode(File(version: 1, usage: usage, modelCatalog: [])).write(to: r.file)
+        await r.cache.load()
+        var snapshot = await r.state.snapshot
+        #expect(snapshot.usage["fine"]?.fiveHour?.durationMinutes == 300 && snapshot.usage["fine"]?.sevenDay?.durationMinutes == 10_080)
+        #expect(snapshot.usage["bad"]?.fiveHour?.durationMinutes == nil && snapshot.usage["bad"]?.sevenDay?.durationMinutes == nil)
+        #expect(snapshot.usage["bad"]?.fiveHour?.utilization == 0.5)
+        #expect(snapshot.usage["zero"]?.fiveHour?.durationMinutes == nil)
+
+        await r.cache.recordUsage(window(-1), window(10_080), account: "rec", at: Self.t0)
+        snapshot = await r.state.snapshot
+        #expect(snapshot.usage["rec"]?.fiveHour?.durationMinutes == nil && snapshot.usage["rec"]?.sevenDay?.durationMinutes == 10_080)
+        let (state, cache, _) = restarted(r)
+        await cache.load()
+        #expect(await state.snapshot.usage["rec"]?.sevenDay?.durationMinutes == 10_080)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLaunchsCatalogGoesUnderTheAgentsProvider() async throws {
+        let cache = RecordingHostCache()
+        let f = try await ManagerFixture.make(hostCache: cache)
+        defer { f.temp.remove() }
+        let claude = try await f.rootSession(named: "claude")
+        let other = try await f.manager.createSession(SessionCreateParams(projectID: claude.projectID, name: "other", workspace: .root)).session
+        _ = try await f.store.updateSession(other.id) { $0.agents[0].provider = Self.codex }
+        await f.agents.recordForTesting(.catalog(models(1)), agent: claude.agents[0].id, session: claude.id)
+        await f.agents.recordForTesting(.catalog(models(2)), agent: other.agents[0].id, session: other.id)
+        let records = await cache.catalogRecords
+        #expect(records.map(\.provider) == [.claude, Self.codex])
+        #expect(records.map(\.models) == [models(1), models(2)])
     }
 
     // MARK: Plan
@@ -666,10 +934,10 @@ actor LateHostCache: HostCaching {
 private struct File: Codable {
     var version: Int
     var usage: [AccountID: AccountUsage]
-    var modelCatalog: [ClaudeModel]
+    var modelCatalog: [ModelInfo]
     var contextWindows: [String: Int]?
 
-    init(version: Int, usage: [AccountID: AccountUsage], modelCatalog: [ClaudeModel], contextWindows: [String: Int]? = nil) {
+    init(version: Int, usage: [AccountID: AccountUsage], modelCatalog: [ModelInfo], contextWindows: [String: Int]? = nil) {
         self.version = version
         self.usage = usage
         self.modelCatalog = modelCatalog

@@ -82,7 +82,7 @@ public struct AgentLimit: Codable, Hashable, Sendable {
 }
 
 public struct AgentSessionInfo: Codable, Hashable, Sendable {
-    public var claudeSessionID: String
+    public var conversationID: String
     public var model: String?
     public var cwd: String?
     public var permissionMode: String?
@@ -94,10 +94,10 @@ public struct AgentSessionInfo: Codable, Hashable, Sendable {
     public var effort: String?
 
     public init(
-        claudeSessionID: String, model: String?, cwd: String?, permissionMode: String?, slashCommands: [String], agentVersion: String?,
+        conversationID: String, model: String?, cwd: String?, permissionMode: String?, slashCommands: [String], agentVersion: String?,
         effort: String? = nil
     ) {
-        self.claudeSessionID = claudeSessionID
+        self.conversationID = conversationID
         self.model = model
         self.cwd = cwd
         self.permissionMode = permissionMode

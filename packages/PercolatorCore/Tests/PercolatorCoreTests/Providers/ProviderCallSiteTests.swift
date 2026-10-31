@@ -25,6 +25,10 @@ struct StubAccountsProvider: AgentProvider {
 
     var id: ProviderID { "stub" }
 
+    func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
+        ProviderInfo(id: id, displayName: "Stub", available: binary != nil, unavailableReason: binary == nil ? missingBinaryMessage : nil)
+    }
+
     func resolveBinary(config: ResolvedConfig, environment: [String: String]) -> URL? {
         log.add("resolveBinary \(environment[Self.overlayVariable] ?? "-")")
         return binary
@@ -112,7 +116,7 @@ final class ProbedConfigurations: Sendable {
 }
 
 @Suite struct ProviderCallSiteTests {
-    static let model = ClaudeModel(value: "stub-model", resolvedModel: "stub-model-1", displayName: "Stub", effortLevels: [])
+    static let model = ModelInfo(value: "stub-model", resolvedModel: "stub-model-1", displayName: "Stub", effortLevels: [])
     // swiftlint:disable:next force_try
     static let emptyConfig = ResolvedConfig(try! JSONDecoder().decode(PercolatorConfig.self, from: Data("{}".utf8)))
 
@@ -155,6 +159,31 @@ final class ProbedConfigurations: Sendable {
         #expect(await cache.commandLists == [["review"]])
         let plans = await cache.plans
         #expect(plans.map(\.plan) == ["Stub Plan"] && plans.map(\.account) == [Account.defaultID])
+        // Under the probed provider, never Claude's.
+        #expect(await cache.catalogRecords.map(\.provider) == ["stub"])
+        #expect(await cache.commandRecords.map(\.provider) == ["stub"])
+    }
+
+    @Test func aStoredAccountsProbeChecksOnlyItsOwnProvidersCache() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        var provider = StubAccountsProvider(log: ProviderCallLog())
+        provider.probeResult = CatalogProbeResult(models: [Self.model], plan: nil, commands: ["review"])
+        let accounts = try await accounts(in: temp)
+        // Claude's catalog and commands are stored; the stub has none, so a stored account's probe fills the stub's.
+        let cache = RecordingHostCache()
+        await cache.setStoredCatalog(true, provider: .claude)
+        await cache.setStoredCommands(true, provider: .claude)
+        #expect(await prober(provider, accounts: accounts, cache: cache, home: temp.url).probe("work"))
+        #expect(await cache.catalogRecords.map(\.provider) == ["stub"])
+        #expect(await cache.commandRecords.map(\.provider) == ["stub"])
+        // The stub's are stored: a stored account's probe leaves them.
+        let stocked = RecordingHostCache()
+        await stocked.setStoredCatalog(true, provider: "stub")
+        await stocked.setStoredCommands(true, provider: "stub")
+        #expect(await prober(provider, accounts: accounts, cache: stocked, home: temp.url).probe("work"))
+        #expect(await stocked.catalogRecords.isEmpty)
+        #expect(await stocked.commandRecords.isEmpty)
     }
 
     @Test func aProbeWithoutAnAnswerRecordsNothing() async throws {

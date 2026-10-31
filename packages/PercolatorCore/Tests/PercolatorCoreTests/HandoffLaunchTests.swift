@@ -11,10 +11,10 @@ import PercolatorProtocol
     @Test func theTuiResumesTheConversationWithTheStructuredRunsFlags() throws {
         let id = "11111111-2222-3333-4444-555555555555"
         let plain = try config("{}")
-        #expect(ClaudeLaunch.terminalArguments(claudeSessionID: id, config: plain, settings: nil, projectPath: "/p") == ["--resume", id])
+        #expect(ClaudeLaunch.terminalArguments(conversationID: id, config: plain, settings: nil, projectPath: "/p") == ["--resume", id])
 
         let full = try config(#"{"agent":{"model":"opus","permissionMode":"acceptEdits","appendSystemPrompt":"be brief"}}"#)
-        #expect(ClaudeLaunch.terminalArguments(claudeSessionID: id, config: full, settings: nil, projectPath: "/p")
+        #expect(ClaudeLaunch.terminalArguments(conversationID: id, config: full, settings: nil, projectPath: "/p")
             == ["--resume", id, "--model=opus", "--permission-mode", "acceptEdits", "--append-system-prompt", "be brief"])
     }
 
@@ -44,7 +44,7 @@ import PercolatorProtocol
         let session = try await f.rootSession()
         let project = try #require(await f.store.project(session.projectID))
         let claudeID = "11111111-2222-3333-4444-555555555555"
-        let updated = try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = claudeID }
+        let updated = try await f.store.updateSession(session.id) { $0.agents[0].conversationID = claudeID }
 
         let program = try await f.agents.terminalCommand(for: updated.agents[0], in: updated, project: project)
         #expect(program.executable == f.fake.executable)

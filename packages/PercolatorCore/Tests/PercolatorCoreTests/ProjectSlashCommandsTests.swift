@@ -51,7 +51,7 @@ import PercolatorProtocol
             collected.append(event.event)
             switch event.event {
             case .projectUpserted(let project) where project.id == session.projectID:
-                if let index = pending.firstIndex(where: { $0.list == project.slashCommands }) {
+                if let index = pending.firstIndex(where: { $0.list == project.claudeSlashCommands }) {
                     try f.fake.touch(pending.remove(at: index).file)
                 }
             case .sessionUpserted(let stored) where stored.id == session.id:
@@ -65,13 +65,13 @@ import PercolatorProtocol
 
     static func publishedLists(_ events: [Event], _ session: Session) -> [[String]] {
         events.compactMap { event -> [String]? in
-            if case .projectUpserted(let project) = event, project.id == session.projectID { return project.slashCommands }
+            if case .projectUpserted(let project) = event, project.id == session.projectID { return project.claudeSlashCommands }
             return nil
         }
     }
 
     static func commands(_ f: ManagerFixture, _ session: Session) async -> [String]? {
-        await f.store.project(session.projectID)?.slashCommands
+        await f.store.project(session.projectID)?.claudeSlashCommands
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -182,7 +182,7 @@ import PercolatorProtocol
 
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
-        #expect(await reloaded.project(session.projectID)?.slashCommands == ["compact"])
+        #expect(await reloaded.project(session.projectID)?.claudeSlashCommands == ["compact"])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -210,7 +210,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
-        try await f.store.updateProject(session.projectID) { $0.slashCommands = ["kept"] }
+        try await f.store.updateProject(session.projectID) { $0.slashCommands = [.claude: ["kept"]] }
         try f.fake.enqueue([
             "#control " + FakeLine.initializeResponse(models: [], mode: "default", commands: []),
             "#control-silent",
@@ -248,7 +248,7 @@ import PercolatorProtocol
         let stranger = SessionID(host: ManagerFixture.host)
         await f.agents.recordForTesting(.commands(["compact"]), agent: session.agents[0].id, session: stranger)
         // Nothing was published before this marker.
-        f.hub.publish(.slashCommandsUpdated(["marker"]))
-        #expect(await events.next()?.event == .slashCommandsUpdated(["marker"]))
+        f.hub.publish(.slashCommandsUpdated(provider: .claude, names: ["marker"]))
+        #expect(await events.next()?.event == .slashCommandsUpdated(provider: .claude, names: ["marker"]))
     }
 }

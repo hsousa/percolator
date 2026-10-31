@@ -7,6 +7,27 @@ import PercolatorProtocol
 struct ClaudeProvider: AgentProvider {
     var id: ProviderID { .claude }
 
+    /// Claude's modes (labels as the status bar words them) and effort levels, the `AgentSettings` lists the daemon
+    /// validates against; what it supports is fixed, only `available` depends on the binary.
+    func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
+        let available = resolveBinary(config: config, environment: environment) != nil
+        let capabilities = ClaudeConnection().capabilities
+        return ProviderInfo(
+            id: id, displayName: "Claude", available: available, unavailableReason: available ? nil : missingBinaryMessage,
+            permissionModes: AgentSettings.permissionModes.map { mode in
+                ModeInfo(value: mode, label: Self.modeLabels[mode] ?? mode, dangerous: mode == "bypassPermissions")
+            },
+            effortLevels: AgentSettings.effortLevels,
+            terminalHandoff: true, liveSettings: capabilities.liveSettings, backgroundTasks: capabilities.backgroundTasks,
+            slashCommands: true, askQuestion: capabilities.askQuestion, cost: true, loginNeedsCode: true, usageWindows: true
+        )
+    }
+
+    private static let modeLabels = [
+        "manual": "Manual", "acceptEdits": "Accept edits", "plan": "Plan", "auto": "Auto", "bypassPermissions": "Bypass permissions",
+        "dontAsk": "Don't ask",
+    ]
+
     // MARK: Launch
 
     /// `ClaudeLaunch.resolveBinary` with `claude.binaryPath`.
@@ -29,7 +50,7 @@ struct ClaudeProvider: AgentProvider {
         workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
     ) -> ProcessConfiguration {
         ClaudeLaunch.configuration(
-            binary: binary, claudeSessionID: conversationID, resume: resume, config: config, settings: settings,
+            binary: binary, conversationID: conversationID, resume: resume, config: config, settings: settings,
             projectPath: projectPath, workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay
         )
     }
@@ -50,7 +71,7 @@ struct ClaudeProvider: AgentProvider {
         accountOverlay: [String: String]
     ) -> TerminalProgram? {
         guard isValidConversationID(conversationID) else { return nil }
-        let arguments = ClaudeLaunch.terminalArguments(claudeSessionID: conversationID, config: config, settings: settings, projectPath: projectPath)
+        let arguments = ClaudeLaunch.terminalArguments(conversationID: conversationID, config: config, settings: settings, projectPath: projectPath)
         return TerminalProgram(executable: binary, arguments: arguments, accountOverlay: accountOverlay, strippedVariables: strippedVariables)
     }
 

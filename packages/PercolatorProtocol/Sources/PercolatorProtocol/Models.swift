@@ -15,15 +15,18 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var defaultAccountID: AccountID?
     /// Default model/effort/mode for new agents in this project; nil when none. Added in 24.
     public var agentDefaults: AgentSettings?
-    /// The slash commands claude last listed for an agent of this project (its `initialize` answer or init line); nil until one ran. Added in 35.
-    public var slashCommands: [String]?
+    /// The slash commands each provider last listed for an agent of this project (Claude's `initialize` answer or init
+    /// line); nil until one ran. Added in 35; per provider since 39 (a stored array is Claude's).
+    public var slashCommands: [ProviderID: [String]]?
     /// The project's home session: a `.root` session the daemon keeps, never archived, named after the project. Added in 38.
     public var homeSessionID: SessionID?
+    /// The provider new sessions in this project start with; nil means `claude`. Added in 39.
+    public var defaultProvider: ProviderID?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
         defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil,
-        slashCommands: [String]? = nil, homeSessionID: SessionID? = nil
+        slashCommands: [ProviderID: [String]]? = nil, homeSessionID: SessionID? = nil, defaultProvider: ProviderID? = nil
     ) {
         self.id = id
         self.name = name
@@ -35,6 +38,32 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.agentDefaults = agentDefaults
         self.slashCommands = slashCommands
         self.homeSessionID = homeSessionID
+        self.defaultProvider = defaultProvider
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands, homeSessionID
+        case defaultProvider
+    }
+
+    /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(ProjectID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        path = try container.decode(String.self, forKey: .path)
+        isGitRepository = try container.decode(Bool.self, forKey: .isGitRepository)
+        trustedConfigHash = try container.decodeIfPresent(String.self, forKey: .trustedConfigHash)
+        tint = try container.decodeIfPresent(String.self, forKey: .tint)
+        defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
+        agentDefaults = try container.decodeIfPresent(AgentSettings.self, forKey: .agentDefaults)
+        if let legacy = try? container.decodeIfPresent([String].self, forKey: .slashCommands) {
+            slashCommands = [.claude: legacy]
+        } else {
+            slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands)
+        }
+        homeSessionID = try container.decodeIfPresent(SessionID.self, forKey: .homeSessionID)
+        defaultProvider = try container.decodeIfPresent(ProviderID.self, forKey: .defaultProvider)
     }
 
     /// The folder holding the project: the path without its last component (`/` for a root-level path; trailing slashes ignored). Paths are absolute (validated when a project is added); an empty or relative path is read as rooted, so `""` maps to `/`. Added in 26.
@@ -172,10 +201,10 @@ public enum AgentTurnState: String, Codable, Hashable, Sendable {
 
 public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var id: AgentID
-    /// The Claude Code session currently backing this agent (nil until the first prompt).
-    public var claudeSessionID: String?
-    /// Earlier Claude session IDs (produced by /clear, fork, rewind), oldest first.
-    public var previousClaudeSessionIDs: [String]
+    /// The provider conversation currently backing this agent (nil until the first prompt).
+    public var conversationID: String?
+    /// Earlier conversation IDs (produced by /clear, fork, rewind), oldest first.
+    public var previousConversationIDs: [String]
     /// Set when the last turn ended abnormally; nil after a normal turn.
     public var lastExit: AgentExit?
     /// `.terminal` while the agent's conversation runs in a hand-off terminal; the rendered view is read-only then.
@@ -192,15 +221,25 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var context: ContextUsage?
     /// How many of the agent's tasks (subagents, background commands) are running; nil when none. Added in 31.
     public var runningTasks: Int?
+    /// The agent CLI that runs this agent, fixed at creation; nil means `claude` (state and peers before 39). Added in 39.
+    public var provider: ProviderID?
+
+    /// `provider`, with nil read as Claude.
+    public var resolvedProvider: ProviderID { provider ?? .claude }
+
+    /// What a stored `provider` that isn't a string decodes as: an id no build registers, so the agent loads and shows
+    /// as unavailable instead of failing its sessions file or quietly running Claude.
+    public static let unreadableProvider = ProviderID("unknown")
 
     public init(
-        id: AgentID, claudeSessionID: String?, previousClaudeSessionIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered,
+        id: AgentID, conversationID: String?, previousConversationIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered,
         turn: AgentTurnState? = nil, limit: AgentLimit? = nil,
-        settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil, runningTasks: Int? = nil
+        settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil, runningTasks: Int? = nil,
+        provider: ProviderID? = nil
     ) {
         self.id = id
-        self.claudeSessionID = claudeSessionID
-        self.previousClaudeSessionIDs = previousClaudeSessionIDs
+        self.conversationID = conversationID
+        self.previousConversationIDs = previousConversationIDs
         self.lastExit = lastExit
         self.mode = mode
         self.turn = turn
@@ -209,18 +248,23 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         self.effective = effective
         self.context = context
         self.runningTasks = runningTasks
+        self.provider = provider
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, claudeSessionID, previousClaudeSessionIDs, lastExit, mode, turn, limit, settings, effective, context, runningTasks
+        case id, conversationID, previousConversationIDs, lastExit, mode, turn, limit, settings, effective, context, runningTasks, provider
+        /// Read only: the names before #220, still found in older state files and from older peers.
+        case legacyConversationID = "claudeSessionID", legacyPreviousConversationIDs = "previousClaudeSessionIDs"
     }
 
     /// Tolerant: state files and peers that predate `mode` decode it as `.rendered`, and ones that predate `turn` as between turns.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(AgentID.self, forKey: .id)
-        claudeSessionID = try container.decodeIfPresent(String.self, forKey: .claudeSessionID)
-        previousClaudeSessionIDs = try container.decodeIfPresent([String].self, forKey: .previousClaudeSessionIDs) ?? []
+        conversationID = try container.decodeIfPresent(String.self, forKey: .conversationID)
+            ?? container.decodeIfPresent(String.self, forKey: .legacyConversationID)
+        previousConversationIDs = try container.decodeIfPresent([String].self, forKey: .previousConversationIDs)
+            ?? container.decodeIfPresent([String].self, forKey: .legacyPreviousConversationIDs) ?? []
         lastExit = try container.decodeIfPresent(AgentExit.self, forKey: .lastExit)
         mode = try container.decodeIfPresent(AgentMode.self, forKey: .mode) ?? .rendered
         // A state a newer peer added reads as between turns rather than failing the whole snapshot.
@@ -231,6 +275,29 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         effective = (try? container.decodeIfPresent(AgentSettings.self, forKey: .effective)) ?? nil
         context = (try? container.decodeIfPresent(ContextUsage.self, forKey: .context)) ?? nil
         runningTasks = (try? container.decodeIfPresent(Int.self, forKey: .runningTasks)) ?? nil
+        // Missing or null is Claude; any other non-string is an unknown provider (never Claude, never a failed file).
+        if (try? container.decodeNil(forKey: .provider)) ?? true {
+            provider = nil
+        } else {
+            provider = (try? container.decode(ProviderID.self, forKey: .provider)) ?? Self.unreadableProvider
+        }
+    }
+
+    /// Writes only the neutral keys; the legacy ones are decode-only.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encodeIfPresent(conversationID, forKey: .conversationID)
+        try container.encode(previousConversationIDs, forKey: .previousConversationIDs)
+        try container.encodeIfPresent(lastExit, forKey: .lastExit)
+        try container.encode(mode, forKey: .mode)
+        try container.encodeIfPresent(turn, forKey: .turn)
+        try container.encodeIfPresent(limit, forKey: .limit)
+        try container.encodeIfPresent(settings, forKey: .settings)
+        try container.encodeIfPresent(effective, forKey: .effective)
+        try container.encodeIfPresent(context, forKey: .context)
+        try container.encodeIfPresent(runningTasks, forKey: .runningTasks)
+        try container.encodeIfPresent(provider, forKey: .provider)
     }
 }
 

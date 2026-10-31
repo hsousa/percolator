@@ -13,7 +13,7 @@ import PercolatorProtocol
     static func session() -> Session {
         Session(
             id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n", workspace: .root, status: .idle,
-            agents: [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])],
+            agents: [Agent(id: agent, conversationID: nil, previousConversationIDs: [])],
             terminals: [t1, t2].map { TerminalInfo(id: $0, name: "zsh", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0)) },
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
@@ -70,7 +70,7 @@ import PercolatorProtocol
         #expect(code(.closeTab(.agent(Self.agent))) == .invalidRequest)
         var session = Self.session()
         let extra = AgentID(host: Self.host, local: "extra")
-        session.agents.append(Agent(id: extra, claudeSessionID: nil, previousClaudeSessionIDs: []))
+        session.agents.append(Agent(id: extra, conversationID: nil, previousConversationIDs: []))
         let opened = try LayoutEngine.apply(.openTab(.agent(extra), in: .main, at: nil), to: Self.layout(), in: session)
         let closed = try LayoutEngine.apply(.closeTab(.agent(extra)), to: opened, in: session)
         #expect(closed.main == [.agent(Self.agent)])

@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 @MainActor @Suite struct DaemonStoreSettingsTests {
     static let usage = AccountUsage(fiveHour: UsageWindow(utilization: 42, resetsAt: Date(timeIntervalSince1970: 100)), updatedAt: Date(timeIntervalSince1970: 50))
-    static let models = [ClaudeModel(value: "opus", displayName: "Opus", effortLevels: ["low", "high"]), ClaudeModel(value: "sonnet", displayName: "Sonnet")]
+    static let models = [ModelInfo(value: "opus", displayName: "Opus", effortLevels: ["low", "high"]), ModelInfo(value: "sonnet", displayName: "Sonnet")]
 
     private func connected(_ welcome: Welcome, _ handler: @escaping @Sendable (Request) -> Response = { _ in .failure(ProtocolError(code: .invalidRequest, message: "unexpected")) }) async -> (DaemonStore, ScriptedLink) {
         let link = ScriptedLink(welcome: welcome, responder: handler)
@@ -24,7 +24,7 @@ import PercolatorProtocol
         #expect(store.modelCatalog == Self.models)
         let newer = AccountUsage(sevenDay: UsageWindow(utilization: 9), updatedAt: Date(timeIntervalSince1970: 60))
         link.emit(1, .usageUpdated(["work": newer]))
-        link.emit(2, .modelCatalogUpdated([Self.models[1]]))
+        link.emit(2, .modelCatalogUpdated(provider: .claude, models: [Self.models[1]]))
         await waitUntil { store.lastSeq == 2 }
         #expect(store.usage == ["work": newer])
         #expect(store.modelCatalog == [Self.models[1]])
@@ -35,7 +35,7 @@ import PercolatorProtocol
     func welcomeFillsTheHostsSlashCommandsAndTheEventReplacesThem() async {
         let (store, link) = await connected(Fixtures.welcome(slashCommands: ["compact"]))
         #expect(store.slashCommands == ["compact"])
-        link.emit(1, .slashCommandsUpdated(["compact", "review"]))
+        link.emit(1, .slashCommandsUpdated(provider: .claude, names: ["compact", "review"]))
         await waitUntil { store.lastSeq == 1 }
         #expect(store.slashCommands == ["compact", "review"])
         await store.stop()
@@ -47,10 +47,10 @@ import PercolatorProtocol
         let (store, link) = await connected(Fixtures.welcome(projects: [project]))
         #expect(store.projects.first?.slashCommands == nil)
         var updated = project
-        updated.slashCommands = ["deploy", "compact"]
+        updated.slashCommands = [.claude: ["deploy", "compact"]]
         link.emit(1, .projectUpserted(updated))
         await waitUntil { store.lastSeq == 1 }
-        #expect(store.projects.first?.slashCommands == ["deploy", "compact"])
+        #expect(store.projects.first?.slashCommands == [.claude: ["deploy", "compact"]])
         await store.stop()
     }
 

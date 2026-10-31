@@ -1,0 +1,43 @@
+import Foundation
+import Testing
+@testable import PercolatorProtocol
+
+/// The provider pins (#220).
+extension WireSurfaceTests {
+    /// The provider types' encoded keys with every field set, and the provider event payloads'; pinned from version 39,
+    /// which added them.
+    static let providerFieldSurfaces: [Int: [String: [String]]] = [
+        39: [
+            "ProviderInfo": [
+                "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "id", "liveSettings", "loginNeedsCode",
+                "permissionModes", "slashCommands", "terminalHandoff", "unavailableReason", "usageWindows", "version",
+            ],
+            "ModeInfo": ["dangerous", "label", "value"],
+            "UsageWindow": ["durationMinutes", "resetsAt", "utilization"],
+            "modelCatalog": ["models", "provider"],
+            "slashCommands": ["names", "provider"],
+        ],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedProviderFields() throws {
+        func keys(_ value: some Encodable) throws -> [String] {
+            (try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any])?.keys.sorted() ?? []
+        }
+        func payloadKeys(_ event: Event) throws -> [String] {
+            let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(Envelope.event(SequencedEvent(seq: 1, event: event))))
+            return ((json as? [String: Any])?["payload"] as? [String: Any])?.keys.sorted() ?? []
+        }
+        let info = ProviderInfo(
+            id: .claude, displayName: "Claude", available: false, unavailableReason: "r", version: "1",
+            permissionModes: [ModeInfo(value: "v", label: "l", dangerous: true)], effortLevels: ["low"]
+        )
+        let current = try [
+            "ProviderInfo": keys(info),
+            "ModeInfo": keys(ModeInfo(value: "v", label: "l", dangerous: true)),
+            "UsageWindow": keys(UsageWindow(utilization: 0.1, resetsAt: Date(timeIntervalSince1970: 0), durationMinutes: 300)),
+            "modelCatalog": payloadKeys(.modelCatalogUpdated(provider: .claude, models: [])),
+            "slashCommands": payloadKeys(.slashCommandsUpdated(provider: .claude, names: [])),
+        ]
+        #expect(Self.providerFieldSurfaces[ProtocolVersion.current] == current)
+    }
+}

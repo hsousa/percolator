@@ -441,10 +441,12 @@ public enum Event: Sendable, Equatable {
     case accountsUpdated([Account])
     /// Every account's latest usage windows (host-wide, keyed by account id). Carries no state.
     case usageUpdated([AccountID: AccountUsage])
-    /// The models the host's Claude offers. Carries no state.
-    case modelCatalogUpdated([ClaudeModel])
-    /// The host's slash commands. Carries no state. Added in 35.
-    case slashCommandsUpdated([String])
+    /// The models one provider offers on this host (wire `{provider, models}` since 39). Carries no state.
+    case modelCatalogUpdated(provider: ProviderID, models: [ModelInfo])
+    /// One provider's host slash commands (wire `{provider, names}` since 39). Carries no state. Added in 35.
+    case slashCommandsUpdated(provider: ProviderID, names: [String])
+    /// The host's providers (`Snapshot.providers`), re-sent whenever one's availability changes. Added in 39.
+    case providersUpdated([ProviderInfo])
     /// A browser sign-in asked for the code from the sign-in page to be pasted (`account.loginSubmitCode`). Carries no state.
     case accountLoginNeedsCode(AccountTarget)
     /// A browser sign-in that handed out its link ended (see `AccountLoginResult`). Carries no state.
@@ -473,6 +475,7 @@ public enum Event: Sendable, Equatable {
         case .usageUpdated: "usage"
         case .modelCatalogUpdated: "modelCatalog"
         case .slashCommandsUpdated: "slashCommands"
+        case .providersUpdated: "providers"
         case .accountLoginNeedsCode: "account.loginNeedsCode"
         case .accountLoginResult: "account.loginResult"
         case .pairingRequested: "pairing.requested"
@@ -492,8 +495,9 @@ public enum Event: Sendable, Equatable {
         case .sessionUpserted(let session): try container.encode(session, forKey: key)
         case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
         case .usageUpdated(let usage): try container.encode(usage, forKey: key)
-        case .modelCatalogUpdated(let models): try container.encode(models, forKey: key)
-        case .slashCommandsUpdated(let names): try container.encode(names, forKey: key)
+        case .modelCatalogUpdated(let provider, let models): try container.encode(ProviderModels(provider: provider, models: models), forKey: key)
+        case .slashCommandsUpdated(let provider, let names): try container.encode(ProviderSlashCommands(provider: provider, names: names), forKey: key)
+        case .providersUpdated(let providers): try container.encode(providers, forKey: key)
         case .accountLoginNeedsCode(let target): try container.encode(target, forKey: key)
         case .accountLoginResult(let result): try container.encode(result, forKey: key)
         case .pairingRequested(let info): try container.encode(info, forKey: key)
@@ -513,8 +517,9 @@ public enum Event: Sendable, Equatable {
         case "session.upserted": .sessionUpserted(try container.decode(Session.self, forKey: key))
         case "accounts": .accountsUpdated(try container.decode([Account].self, forKey: key))
         case "usage": .usageUpdated(try container.decode([AccountID: AccountUsage].self, forKey: key))
-        case "modelCatalog": .modelCatalogUpdated(try container.decode([ClaudeModel].self, forKey: key))
-        case "slashCommands": .slashCommandsUpdated(try container.decode([String].self, forKey: key))
+        case "modelCatalog": try container.decode(ProviderModels.self, forKey: key).event
+        case "slashCommands": try container.decode(ProviderSlashCommands.self, forKey: key).event
+        case "providers": .providersUpdated(try container.decode([ProviderInfo].self, forKey: key))
         case "account.loginNeedsCode": .accountLoginNeedsCode(try container.decode(AccountTarget.self, forKey: key))
         case "account.loginResult": .accountLoginResult(try container.decode(AccountLoginResult.self, forKey: key))
         case "pairing.requested": .pairingRequested(try container.decode(PairingInfo.self, forKey: key))

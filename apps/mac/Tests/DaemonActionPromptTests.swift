@@ -15,8 +15,8 @@ private let quitStops =
     static func session(
         _ n: String, status: SessionStatus = .idle, terminals: [TerminalState] = [], busyAgents: Int = 0, idleAgents: Int = 0
     ) -> Session {
-        let agents = (0..<busyAgents).map { Agent(id: AgentID(host: host, local: "\(n)b\($0)"), claudeSessionID: nil, previousClaudeSessionIDs: [], turn: .running) }
-            + (0..<idleAgents).map { Agent(id: AgentID(host: host, local: "\(n)i\($0)"), claudeSessionID: nil, previousClaudeSessionIDs: []) }
+        let agents = (0..<busyAgents).map { Agent(id: AgentID(host: host, local: "\(n)b\($0)"), conversationID: nil, previousConversationIDs: [], turn: .running) }
+            + (0..<idleAgents).map { Agent(id: AgentID(host: host, local: "\(n)i\($0)"), conversationID: nil, previousConversationIDs: []) }
         let infos = terminals.enumerated().map {
             TerminalInfo(id: TerminalID(host: host, local: "\(n)t\($0.offset)"), name: "sh", command: nil, cwd: "/", state: $0.element, createdAt: Date(timeIntervalSince1970: 0))
         }

@@ -1,0 +1,26 @@
+import Foundation
+
+/// A `claude` on `PATH` that only has to be found: a daemon refuses to create a session for a provider whose binary it
+/// can't find (`providerUnavailable`), so tests that never prompt still need one. It exits at once if anything runs it.
+enum StubClaude {
+    /// Makes `<directory>/stub-claude-bin/claude` and returns a `PATH` with that folder before `/usr/bin:/bin`.
+    static func path(in directory: URL) throws -> String {
+        let bin = directory.appending(path: "stub-claude-bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let claude = bin.appending(path: "claude")
+        try "#!/bin/sh\nexit 1\n".write(to: claude, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        return "\(bin.path):/usr/bin:/bin"
+    }
+
+    /// A daemon environment with a stub `claude` on `PATH` (one per test process), for daemons whose tests don't care which
+    /// claude they find. Injected, it answers at once: no login-shell capture runs, so none lands as a `providers` event in
+    /// the middle of a test's event sequence.
+    static let environment: @Sendable () async -> [String: String] = { shared }
+
+    private static let shared: [String: String] = {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "percolator-stub-claude-\(getpid())", directoryHint: .isDirectory)
+        return ["PATH": (try? path(in: directory)) ?? "/usr/bin:/bin", "HOME": NSHomeDirectory()]
+    }()
+}

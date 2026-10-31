@@ -28,7 +28,7 @@ import Testing
     }
 
     @Test func snapshotCarriesSessionInfoWithEffort() throws {
-        let info = AgentSessionInfo(claudeSessionID: "c", model: "haiku", cwd: "/w", permissionMode: "auto", slashCommands: [], agentVersion: "2", effort: "high")
+        let info = AgentSessionInfo(conversationID: "c", model: "haiku", cwd: "/w", permissionMode: "auto", slashCommands: [], agentVersion: "2", effort: "high")
         let snapshot = ConversationSnapshot(agentID: Self.agent, conversation: Conversation(info: info, items: [Self.user("u")]), seq: 1)
         let decoded = try roundTrip(snapshot)
         #expect(decoded == snapshot)

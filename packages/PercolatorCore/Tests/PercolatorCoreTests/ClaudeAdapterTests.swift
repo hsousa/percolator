@@ -31,7 +31,7 @@ import PercolatorProtocol
     @Test func textTurn() throws {
         let outputs = try ClaudeFixtures.decode("text-turn")
         #expect(events(outputs).first == .sessionStarted(AgentSessionInfo(
-            claudeSessionID: "bcaaf952-1190-46ac-8fc4-cd91862b53be", model: "claude-haiku-5-5", cwd: "/work/project",
+            conversationID: "bcaaf952-1190-46ac-8fc4-cd91862b53be", model: "claude-haiku-5-5", cwd: "/work/project",
             permissionMode: "auto", slashCommands: ["compact", "context", "review"], agentVersion: "2.1.296"
         )))
         let conversation = folded(outputs)

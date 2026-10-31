@@ -60,7 +60,7 @@ import PercolatorProtocol
         let created = try await f.rootSession()
         let session = try await f.store.updateSession(created.id) {
             $0.accountID = work.id
-            $0.agents[0].claudeSessionID = claudeID
+            $0.agents[0].conversationID = claudeID
         }
         let agent = session.agents[0].id
         let transcript = f.temp.url.appending(path: ".claude/projects", directoryHint: .isDirectory)

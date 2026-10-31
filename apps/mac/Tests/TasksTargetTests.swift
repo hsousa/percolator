@@ -12,7 +12,7 @@ import Testing
     static func session(agents: [AgentID]) -> Session {
         Session(
             id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "main", workspace: .root,
-            status: .idle, agents: agents.map { Agent(id: $0, claudeSessionID: nil, previousClaudeSessionIDs: []) },
+            status: .idle, agents: agents.map { Agent(id: $0, conversationID: nil, previousConversationIDs: []) },
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
     }

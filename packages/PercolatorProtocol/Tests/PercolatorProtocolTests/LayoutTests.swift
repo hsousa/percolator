@@ -15,7 +15,7 @@ import Testing
     static func session(terminals: [TerminalID] = [], agents: [AgentID] = [agent], layout: SessionLayout? = nil) -> Session {
         Session(
             id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n", workspace: .root,
-            status: .idle, agents: agents.map { Agent(id: $0, claudeSessionID: nil, previousClaudeSessionIDs: []) },
+            status: .idle, agents: agents.map { Agent(id: $0, conversationID: nil, previousConversationIDs: []) },
             terminals: terminals.map(info), createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0),
             layout: layout
         )
@@ -218,7 +218,7 @@ import Testing
         func session(_ agents: [AgentID]) -> Session {
             Session(
                 id: SessionID(host: Self.host, local: "s"), projectID: ProjectID(host: Self.host, local: "p"), name: "n", workspace: .root,
-                status: .idle, agents: agents.map { Agent(id: $0, claudeSessionID: nil, previousClaudeSessionIDs: []) },
+                status: .idle, agents: agents.map { Agent(id: $0, conversationID: nil, previousConversationIDs: []) },
                 createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
             )
         }

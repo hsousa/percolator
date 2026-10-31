@@ -43,10 +43,27 @@ public final class DaemonStore {
     public private(set) var defaultAccountID: AccountID?
     /// Claude usage windows per account (empty until the daemon reports them, or for an older daemon).
     public private(set) var usage: [AccountID: AccountUsage] = [:]
-    /// The models this host's Claude offers (empty until known, or for an older daemon).
-    public private(set) var modelCatalog: [ClaudeModel] = []
-    /// The host's slash commands (the catalog probe's, without any project's own; empty until known) (#197).
-    public private(set) var slashCommands: [String] = []
+    /// The providers this host knows, available or not (Welcome, then the `providers` event, which replaces the list) (#220).
+    public private(set) var providers: [ProviderInfo] = []
+    /// The models each provider offers on this host; a provider is missing until known. Each `modelCatalog` event
+    /// replaces only its provider's list (#220).
+    public private(set) var modelCatalogs: [ProviderID: [ModelInfo]] = [:]
+    /// Each provider's host slash commands (the catalog probe's, without any project's own); a provider is missing until
+    /// known. Each `slashCommands` event replaces only its provider's list (#197, #220).
+    public private(set) var slashCommandsByProvider: [ProviderID: [String]] = [:]
+    /// The models this host's Claude offers (empty until known).
+    public var modelCatalog: [ModelInfo] { modelCatalog(for: .claude) }
+    /// The host's Claude slash commands (empty until known) (#197).
+    public var slashCommands: [String] { slashCommandsByProvider[.claude] ?? [] }
+
+    /// What the host says about a provider; nil is Claude, and an id the host doesn't list is `ProviderInfo.unknown`.
+    public func providerInfo(for id: ProviderID?) -> ProviderInfo {
+        let id = id ?? .claude
+        return providers.first { $0.id == id } ?? .unknown(id)
+    }
+
+    /// The models a provider offers on this host (nil is Claude); empty until known.
+    public func modelCatalog(for id: ProviderID?) -> [ModelInfo] { modelCatalogs[id ?? .claude] ?? [] }
     /// Browser sign-ins by account, from `startAccountLogin`'s answer and the `account.loginNeedsCode`/`account.loginResult`
     /// events. Cleared on every (re)connect: a sign-in doesn't survive the daemon, and its events may have been missed.
     public private(set) var accountLogins: [AccountID: AccountLoginState] = [:]
@@ -423,8 +440,9 @@ public final class DaemonStore {
         accounts = welcome.snapshot.accounts
         defaultAccountID = welcome.snapshot.defaultAccountID
         usage = welcome.snapshot.usage
-        modelCatalog = welcome.snapshot.modelCatalog
-        slashCommands = welcome.snapshot.slashCommands
+        providers = welcome.snapshot.providers
+        modelCatalogs = welcome.snapshot.modelCatalogs
+        slashCommandsByProvider = welcome.snapshot.slashCommands
         accountLogins = [:]
         pendingPairing = nil
         devices = []
@@ -450,8 +468,9 @@ public final class DaemonStore {
         case .accountsDefault(let value): defaultAccountID = value.accountID
         case .sessionUpserted(let session): setSession(session)
         case .usageUpdated(let usage): self.usage = usage
-        case .modelCatalogUpdated(let models): modelCatalog = models
-        case .slashCommandsUpdated(let names): slashCommands = names
+        case .modelCatalogUpdated(let provider, let models): modelCatalogs[provider] = models
+        case .slashCommandsUpdated(let provider, let names): slashCommandsByProvider[provider] = names
+        case .providersUpdated(let providers): self.providers = providers
         case .accountsUpdated(let accounts):
             self.accounts = accounts
             // A finished sign-in of an account the daemon removed (a new account whose sign-in failed) has nothing to show.
@@ -530,12 +549,14 @@ public final class DaemonStore {
 
     /// Creates a session. With a `prompt` the daemon sends it to the new session's core agent; if that first turn can't
     /// start, `promptError` says why and the session is kept. The answer's session is inserted only if its event hasn't
-    /// arrived, so a newer event is never overwritten.
+    /// arrived, so a newer event is never overwritten. `provider` nil is the project's default (else Claude); one the host
+    /// can't run is refused (`providerUnavailable`, thrown).
     @discardableResult
     public func createSession(
-        projectID: ProjectID, name: String, prompt: String? = nil, workspace: WorkspaceRequest?, accountID: AccountID? = nil, autoName: Bool? = nil
+        projectID: ProjectID, name: String, prompt: String? = nil, workspace: WorkspaceRequest?, accountID: AccountID? = nil, autoName: Bool? = nil,
+        provider: ProviderID? = nil
     ) async throws -> CreatedSession {
-        let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName)
+        let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName, provider: provider)
         guard case .sessionCreated(let created) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
         if sessionStore[created.session.id] == nil { setSession(created.session) }
         return CreatedSession(session: created.session, promptError: created.promptError)

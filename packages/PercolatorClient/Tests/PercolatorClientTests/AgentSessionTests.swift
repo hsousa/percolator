@@ -181,7 +181,7 @@ import Testing
             Session(
                 id: SessionID(host: HostID(rawValue: "t"), local: "s"), projectID: ProjectID(host: HostID(rawValue: "t"), local: "p"),
                 name: "s", workspace: .root, status: status,
-                agents: [Agent(id: Self.agent, claudeSessionID: "c", previousClaudeSessionIDs: [], lastExit: exit)],
+                agents: [Agent(id: Self.agent, conversationID: "c", previousConversationIDs: [], lastExit: exit)],
                 createdAt: .distantPast, lastActivityAt: .distantPast
             )
         }

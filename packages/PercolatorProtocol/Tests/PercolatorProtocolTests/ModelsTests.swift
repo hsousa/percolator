@@ -27,7 +27,7 @@ import Testing
             name: "fix-sync",
             workspace: .worktree(path: "/w/fix-sync", branch: "fix-sync", baseRef: nil, owned: false),
             status: .idle,
-            agents: [Agent(id: AgentID(host: Self.host, local: "a1"), claudeSessionID: "c1", previousClaudeSessionIDs: ["c0"])],
+            agents: [Agent(id: AgentID(host: Self.host, local: "a1"), conversationID: "c1", previousConversationIDs: ["c0"])],
             createdAt: Self.date,
             lastActivityAt: Self.date
         )
@@ -128,7 +128,7 @@ import Testing
     @Test func olderStateDecodesWithDefaultsForV7Fields() throws {
         // A sessions.json entry and a project.json from before unread, mode, tint and agentID existed.
         let session = try PercolatorJSON.decoder().decode(Session.self, from: Data(
-            #"{"agents":[{"id":"studio:a1","previousClaudeSessionIDs":[]}],"createdAt":"2026-10-14T17:46:40Z","id":"studio:s1","lastActivityAt":"2026-10-14T17:46:40Z","name":"n","projectID":"studio:p1","status":"idle","terminals":[{"command":null,"createdAt":"2026-10-14T17:46:40Z","cwd":"/w","id":"studio:t1","name":"zsh","state":"running"}],"workspace":{"root":{}}}"#.utf8
+            #"{"agents":[{"id":"studio:a1","previousConversationIDs":[]}],"createdAt":"2026-10-14T17:46:40Z","id":"studio:s1","lastActivityAt":"2026-10-14T17:46:40Z","name":"n","projectID":"studio:p1","status":"idle","terminals":[{"command":null,"createdAt":"2026-10-14T17:46:40Z","cwd":"/w","id":"studio:t1","name":"zsh","state":"running"}],"workspace":{"root":{}}}"#.utf8
         ))
         #expect(session.unread == false)
         #expect(session.agents[0].mode == .rendered)
@@ -146,7 +146,7 @@ import Testing
         var session = Session(
             id: SessionID(host: Self.host, local: "s1"), projectID: ProjectID(host: Self.host, local: "p1"), name: "n",
             workspace: .root, status: .idle,
-            agents: [Agent(id: agentID, claudeSessionID: "c1", previousClaudeSessionIDs: [], mode: .terminal)],
+            agents: [Agent(id: agentID, conversationID: "c1", previousConversationIDs: [], mode: .terminal)],
             terminals: [terminal], createdAt: Self.date, lastActivityAt: Self.date, unread: true
         )
         #expect(try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session)) == session)
@@ -157,18 +157,75 @@ import Testing
     }
 
     @Test func agentModeFromNewerPeerDecodesAsRendered() throws {
-        let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(#"{"id":"studio:a1","mode":"hologram","previousClaudeSessionIDs":[]}"#.utf8))
+        let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(#"{"id":"studio:a1","mode":"hologram","previousConversationIDs":[]}"#.utf8))
         #expect(agent.mode == .rendered)
     }
 
     @Test func agentTurnIsOptionalTolerantAndRoundTrips() throws {
         let decoder = PercolatorJSON.decoder()
-        let old = try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","previousClaudeSessionIDs":[]}"#.utf8))
+        let old = try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","previousConversationIDs":[]}"#.utf8))
         #expect(old.turn == nil)
-        let newer = try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","turn":"thinking","previousClaudeSessionIDs":[]}"#.utf8))
+        let newer = try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","turn":"thinking","previousConversationIDs":[]}"#.utf8))
         #expect(newer.turn == nil)
-        let waiting = Agent(id: AgentID(host: Self.host, local: "a1"), claudeSessionID: nil, previousClaudeSessionIDs: [], turn: .waiting)
+        let waiting = Agent(id: AgentID(host: Self.host, local: "a1"), conversationID: nil, previousConversationIDs: [], turn: .waiting)
         #expect(try decoder.decode(Agent.self, from: PercolatorJSON.encoder().encode(waiting)) == waiting)
+    }
+
+    @Test func agentDecodesLegacyConversationKeys() throws {
+        let json = #"{"id":"studio:a1","claudeSessionID":"c1","previousClaudeSessionIDs":["c0"]}"#
+        let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(json.utf8))
+        #expect(agent.conversationID == "c1")
+        #expect(agent.previousConversationIDs == ["c0"])
+    }
+
+    @Test func agentEncodesOnlyNeutralConversationKeys() throws {
+        let agent = Agent(id: AgentID(host: Self.host, local: "a1"), conversationID: "c1", previousConversationIDs: ["c0"])
+        let data = try PercolatorJSON.encoder().encode(agent)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["conversationID"] as? String == "c1")
+        #expect(object["previousConversationIDs"] as? [String] == ["c0"])
+        #expect(object["claudeSessionID"] == nil)
+        #expect(object["previousClaudeSessionIDs"] == nil)
+    }
+
+    @Test func agentNeutralKeysWinOverLegacy() throws {
+        let json = #"{"id":"studio:a1","conversationID":"new","claudeSessionID":"old","previousConversationIDs":["n0"],"previousClaudeSessionIDs":["o0"]}"#
+        let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(json.utf8))
+        #expect(agent.conversationID == "new")
+        #expect(agent.previousConversationIDs == ["n0"])
+    }
+
+    @Test func agentWithNeitherConversationKeyDecodesEmpty() throws {
+        let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(#"{"id":"studio:a1"}"#.utf8))
+        #expect(agent.conversationID == nil)
+        #expect(agent.previousConversationIDs.isEmpty)
+    }
+
+    @Test func agentMixesANeutralKeyWithTheOtherLegacyKey() throws {
+        let decoder = PercolatorJSON.decoder()
+        let newID = try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","conversationID":"n","previousClaudeSessionIDs":["o0"]}"#.utf8))
+        #expect(newID.conversationID == "n")
+        #expect(newID.previousConversationIDs == ["o0"])
+        let newList = try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","claudeSessionID":"o","previousConversationIDs":["n0"]}"#.utf8))
+        #expect(newList.conversationID == "o")
+        #expect(newList.previousConversationIDs == ["n0"])
+    }
+
+    @Test func agentExplicitNullNeutralKeyFallsBackToLegacy() throws {
+        let json = #"{"id":"studio:a1","conversationID":null,"claudeSessionID":"o","previousConversationIDs":null,"previousClaudeSessionIDs":["o0"]}"#
+        let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(json.utf8))
+        #expect(agent.conversationID == "o")
+        #expect(agent.previousConversationIDs == ["o0"])
+    }
+
+    @Test func agentWrongTypedNeutralKeyThrowsRatherThanFallingBack() {
+        let decoder = PercolatorJSON.decoder()
+        #expect(throws: DecodingError.self) {
+            try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","conversationID":5,"claudeSessionID":"o"}"#.utf8))
+        }
+        #expect(throws: DecodingError.self) {
+            try decoder.decode(Agent.self, from: Data(#"{"id":"studio:a1","previousConversationIDs":"x","previousClaudeSessionIDs":["o0"]}"#.utf8))
+        }
     }
 }
 

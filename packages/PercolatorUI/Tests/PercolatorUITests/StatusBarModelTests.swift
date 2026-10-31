@@ -13,20 +13,20 @@ import Testing
     static let agentID = AgentID(host: HostID(rawValue: "mac"), local: "a1")
 
     static let catalog = [
-        ClaudeModel(value: "default", resolvedModel: "claude-opus-5", displayName: "Default (recommended)", description: "Opus 5"),
-        ClaudeModel(value: "opus", resolvedModel: "claude-opus-5", displayName: "Opus", description: "Complex work"),
-        ClaudeModel(value: "haiku", resolvedModel: "claude-haiku-5", displayName: "Haiku", effortLevels: ["low", "medium"]),
-        ClaudeModel(value: "claude-sonnet-4-5", displayName: "Sonnet 4.5"),
+        ModelInfo(value: "default", resolvedModel: "claude-opus-5", displayName: "Default (recommended)", description: "Opus 5"),
+        ModelInfo(value: "opus", resolvedModel: "claude-opus-5", displayName: "Opus", description: "Complex work"),
+        ModelInfo(value: "haiku", resolvedModel: "claude-haiku-5", displayName: "Haiku", effortLevels: ["low", "medium"]),
+        ModelInfo(value: "claude-sonnet-4-5", displayName: "Sonnet 4.5"),
     ]
 
     static func agent(
         settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil
     ) -> Agent {
-        Agent(id: agentID, claudeSessionID: nil, previousClaudeSessionIDs: [], settings: settings, effective: effective, context: context)
+        Agent(id: agentID, conversationID: nil, previousConversationIDs: [], settings: settings, effective: effective, context: context)
     }
 
     static func model(
-        _ agent: Agent = agent(), projectDefaults: AgentSettings? = nil, catalog: [ClaudeModel] = catalog,
+        _ agent: Agent = agent(), projectDefaults: AgentSettings? = nil, catalog: [ModelInfo] = catalog,
         usage: AccountUsage? = nil, accountName: String = "Personal", limitActive: Bool = false, now: Date = now
     ) -> StatusBarModel {
         StatusBarModel(
@@ -126,7 +126,7 @@ import Testing
         // A running model the catalog can't name checks nothing (it isn't Default).
         #expect(Self.model(Self.agent(effective: AgentSettings(model: "claude-unknown"))).checkedModel == nil)
         #expect(Self.model().checkedModel == "default")
-        #expect(Self.model(catalog: [ClaudeModel(value: "haiku", displayName: "Haiku")]).checkedModel == nil)
+        #expect(Self.model(catalog: [ModelInfo(value: "haiku", displayName: "Haiku")]).checkedModel == nil)
     }
 
     // MARK: Gauge level
@@ -451,8 +451,8 @@ import Testing
     @Test func anUnknownRunningModelChecksNothing() {
         // The catalog has a Default entry, but neither it nor any alias resolves to what runs.
         let catalog = [
-            ClaudeModel(value: "default", resolvedModel: "claude-opus-5", displayName: "Default"),
-            ClaudeModel(value: "haiku", resolvedModel: "claude-haiku-5", displayName: "Haiku"),
+            ModelInfo(value: "default", resolvedModel: "claude-opus-5", displayName: "Default"),
+            ModelInfo(value: "haiku", resolvedModel: "claude-haiku-5", displayName: "Haiku"),
         ]
         let model = Self.model(Self.agent(effective: AgentSettings(model: "claude-next-3")), catalog: catalog)
         #expect(model.checkedModel == nil)

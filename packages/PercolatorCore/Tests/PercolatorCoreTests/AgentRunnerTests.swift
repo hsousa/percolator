@@ -80,7 +80,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         #expect(prompt.text == "hi")
         #expect(prompt.sentAt == Self.stamp)
         #expect(conversation.items[1] == .assistant(AssistantMessage(id: "msg_1", parentToolUseID: nil, blocks: [.text("Hello")])))
-        #expect(conversation.info?.claudeSessionID == "00000000-0000-4000-8000-000000000001")
+        #expect(conversation.info?.conversationID == "00000000-0000-4000-8000-000000000001")
         #expect(f.fake.userLines() == [#"{"message":{"content":"hi","role":"user"},"type":"user"}"#])
         #expect(await f.runner.isProcessRunning)
         await f.runner.stop()

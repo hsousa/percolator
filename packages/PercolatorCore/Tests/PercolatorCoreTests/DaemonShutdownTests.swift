@@ -65,7 +65,7 @@ import Testing
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let daemon = try await Daemon(paths: paths, version: "test")
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         let asked = Mutex<[Bool]>([])
         daemon.onShutdownRequest({ restart in
             asked.withLock { $0.append(restart); return $0.count == 1 }
@@ -94,7 +94,7 @@ import Testing
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let daemon = try await Daemon(paths: paths, version: "test")
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         let log = Mutex<[String]>([])
         let coordinator = ShutdownCoordinator(timeout: 30, killGroups: {}, requestGrace: .milliseconds(200), stop: {
             log.withLock { $0.append("stop") }

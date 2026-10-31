@@ -2,39 +2,92 @@ import Foundation
 import os
 import PercolatorProtocol
 
-/// What Claude reports beyond one agent, kept per host in `<home>/claude-cache.json`: each account's usage windows and plan,
-/// the model catalog and the slash command names. It is a cache: losing it costs nothing but the numbers until the next
-/// turn. The store owns the data and the file; `StateStore` mirrors it for snapshots and is the only publisher of its
-/// events.
+/// What the agent providers report beyond one agent, kept per host in `<home>/claude-cache.json` (the name predates
+/// providers): each account's usage windows and plan, and per provider the model catalog and the slash command names.
+/// It is a cache: losing it costs nothing but the numbers until the next turn. The store owns the data and the file;
+/// `StateStore` mirrors it for snapshots and is the only publisher of its events.
+///
+/// The file keys catalogs and commands by provider (`modelCatalogs`, `providerSlashCommands`); a file from before
+/// providers (`modelCatalog`, `slashCommands`) loads as Claude's, and the next write uses the new keys only.
 actor HostCacheStore: HostCaching {
     static let fileVersion = 1
     /// A catalog or usage map larger than this is truncated on load and on record (the file is hand-editable).
     static let maxModels = 512
     static let maxAccounts = 256
+    /// Providers with a catalog (or a slash command list) kept; a further one is dropped on load and refused on record.
+    static let maxProviders = 16
+    /// A provider key longer than this (or empty) is dropped on load.
+    static let maxProviderKeyBytes = 64
+
+    /// Decodes a `T`, or nil when the value isn't one (so one bad entry of a map costs only itself).
+    private struct Lenient<T: Decodable>: Decodable {
+        var value: T?
+        init(from decoder: any Decoder) throws { value = try? T(from: decoder) }
+    }
 
     private struct File: Codable {
         var version: Int
         var usage: [AccountID: AccountUsage]
-        var modelCatalog: [ClaudeModel]
+        /// Per provider, by its raw id (unknown providers' entries are kept as they are).
+        var modelCatalogs: [String: [ModelInfo]]
+        var slashCommands: [String: [String]]
         var contextWindows: [String: Int]?
-        var slashCommands: [String]?
+        /// What the lenient decode dropped (a provider entry that isn't a list of the right type), for the load's issues.
+        /// Never written.
+        var dropped: [String] = []
 
-        init(version: Int, usage: [AccountID: AccountUsage], modelCatalog: [ClaudeModel], contextWindows: [String: Int]?, slashCommands: [String]?) {
+        private enum CodingKeys: String, CodingKey {
+            case version, usage, modelCatalogs, providerSlashCommands, contextWindows
+            /// Before providers: Claude's catalog and commands. Read, never written.
+            case modelCatalog, slashCommands
+        }
+
+        init(version: Int, usage: [AccountID: AccountUsage], modelCatalogs: [String: [ModelInfo]], slashCommands: [String: [String]], contextWindows: [String: Int]?) {
             self.version = version
             self.usage = usage
-            self.modelCatalog = modelCatalog
-            self.contextWindows = contextWindows
+            self.modelCatalogs = modelCatalogs
             self.slashCommands = slashCommands
+            self.contextWindows = contextWindows
         }
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             version = try container.decode(Int.self, forKey: .version)
             usage = try container.decode([AccountID: AccountUsage].self, forKey: .usage)
-            modelCatalog = try container.decode([ClaudeModel].self, forKey: .modelCatalog)
-            // Lenient: a wrong-typed map costs the windows, not the usage and catalog.
+            // Lenient from here on: a wrong-typed map (or one provider's wrong-typed entry) costs only itself.
+            var dropped: [String] = []
+            modelCatalogs = Self.lenientMap(container, .modelCatalogs, legacy: .modelCatalog, dropped: &dropped)
+            slashCommands = Self.lenientMap(container, .providerSlashCommands, legacy: .slashCommands, dropped: &dropped)
             contextWindows = (try? container.decodeIfPresent([String: Int].self, forKey: .contextWindows)) ?? nil
-            slashCommands = (try? container.decodeIfPresent([String].self, forKey: .slashCommands)) ?? nil
+            self.dropped = dropped
+        }
+
+        /// The per-provider map at `key`, entries that aren't a `[T]` dropped (each named in `dropped`); Claude's from the
+        /// `legacy` key when the map has none.
+        private static func lenientMap<T: Decodable>(
+            _ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys, legacy: CodingKeys, dropped: inout [String]
+        ) -> [String: [T]] {
+            let entries = (try? container.decodeIfPresent([String: Lenient<[T]>].self, forKey: key)) ?? nil
+            if entries == nil, container.contains(key), (try? container.decodeNil(forKey: key)) != true {
+                dropped.append("\(key.stringValue): dropped the whole map (not an object of lists)")
+            }
+            for provider in (entries ?? [:]).filter({ $0.value.value == nil }).keys.sorted() {
+                dropped.append("\(key.stringValue): dropped provider \"\(provider)\" (not a list of the right type)")
+            }
+            var map = (entries ?? [:]).compactMapValues(\.value)
+            if map[ProviderID.claude.rawValue] == nil, let old = (try? container.decodeIfPresent([T].self, forKey: legacy)) ?? nil {
+                map[ProviderID.claude.rawValue] = old
+            }
+            return map
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(version, forKey: .version)
+            try container.encode(usage, forKey: .usage)
+            try container.encode(modelCatalogs, forKey: .modelCatalogs)
+            try container.encode(slashCommands, forKey: .providerSlashCommands)
+            try container.encodeIfPresent(contextWindows, forKey: .contextWindows)
         }
     }
 
@@ -47,8 +100,8 @@ actor HostCacheStore: HostCaching {
     private let url: URL
     private let state: StateStore
     private var usage: [AccountID: AccountUsage] = [:]
-    private var catalog: [ClaudeModel] = []
-    private var slashCommands: [String] = []
+    private var catalogs: [ProviderID: [ModelInfo]] = [:]
+    private var slashCommands: [ProviderID: [String]] = [:]
     /// Each model's context window, by the model name Claude reported it under (daemon-only, not on the wire).
     private var contextWindows: [String: Int] = [:]
     static let maxContextWindowModels = 64
@@ -71,10 +124,15 @@ actor HostCacheStore: HostCaching {
         self.isKnownAccount = isKnownAccount
     }
 
-    /// Utilization is a fraction: clamped to 0...1, and a window that isn't a finite number is dropped.
+    /// The longest window length kept (a year, in minutes); a longer or non-positive one is dropped.
+    static let maxDurationMinutes = 527_040
+
+    /// Utilization is a fraction: clamped to 0...1, and a window that isn't a finite number is dropped. A duration outside
+    /// 1...`maxDurationMinutes` is dropped (the window stays).
     private static func sanitized(_ window: UsageWindow?) -> UsageWindow? {
         guard var window, window.utilization.isFinite else { return nil }
         window.utilization = min(1, max(0, window.utilization))
+        if let minutes = window.durationMinutes, !(1...maxDurationMinutes).contains(minutes) { window.durationMinutes = nil }
         return window
     }
 
@@ -94,8 +152,8 @@ actor HostCacheStore: HostCaching {
 
     /// A model whose value is over `maxValueBytes` is dropped (so is an over-long resolved model, an effort level over
     /// `maxEffortLevelBytes`); its display name and description are cut at a character boundary.
-    static func sanitized(_ models: [ClaudeModel]) -> [ClaudeModel] {
-        let kept = models.compactMap { model -> ClaudeModel? in
+    static func sanitized(_ models: [ModelInfo]) -> [ModelInfo] {
+        let kept = models.compactMap { model -> ModelInfo? in
             guard model.value.utf8.count <= maxValueBytes else { return nil }
             var model = model
             if let resolved = model.resolvedModel, resolved.utf8.count > maxValueBytes { model.resolvedModel = nil }
@@ -115,6 +173,34 @@ actor HostCacheStore: HostCaching {
     static func sanitized(windows: [String: Int]) -> [String: Int] {
         let kept = windows.filter { validWindow($0.value, model: $0.key) }.sorted { $0.key < $1.key }.prefix(maxContextWindowModels)
         return Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+    }
+
+    /// A file's per-provider map, each list sanitized: keys that are empty or over `maxProviderKeyBytes` and lists left
+    /// empty are dropped, then at most `maxProviders` kept (Claude first, then by id).
+    /// The providers dropped for being beyond the cap are named in `dropped`.
+    static func sanitized<T>(
+        providers map: [String: [T]], name: String, dropped: inout [String], _ sanitize: ([T]) -> [T]
+    ) -> [ProviderID: [T]] {
+        var lists: [ProviderID: [T]] = [:]
+        for (key, list) in map.sorted(by: { $0.key < $1.key }) {
+            guard !key.isEmpty, key.utf8.count <= maxProviderKeyBytes else {
+                let shown = key.isEmpty ? "(empty)" : "\(key.prefix(16))…"
+                dropped.append("\(name): dropped provider \"\(shown)\" (empty or over-long provider id)")
+                continue
+            }
+            let kept = sanitize(list)
+            if kept.isEmpty {
+                if !list.isEmpty { dropped.append("\(name): dropped provider \"\(key)\" (nothing usable in its list)") }
+            } else {
+                lists[ProviderID(key)] = kept
+            }
+        }
+        let capped = lists.cappedClaudeFirst(maxProviders)
+        let over = lists.keys.filter { capped[$0] == nil }.sorted()
+        if !over.isEmpty {
+            dropped.append("\(name): dropped \(over.count) provider(s) beyond the cap of \(maxProviders): \(over.map(\.rawValue).joined(separator: ", "))")
+        }
+        return capped
     }
 
     /// The longest prefix of whole characters within `limit` UTF-8 bytes.
@@ -142,9 +228,14 @@ actor HostCacheStore: HostCaching {
                 issues.append(StateIssue(file: url.path, message: "Written by a newer percolatord (schema \(probe.version)); ignored and kept in memory only"))
             } else if let file = try? decoder.decode(File.self, from: data) {
                 usage = Dictionary(uniqueKeysWithValues: file.usage.sorted { $0.key < $1.key }.prefix(Self.maxAccounts).map { ($0.key, Self.sanitized($0.value)) })
-                catalog = Self.sanitized(file.modelCatalog)
+                var dropped = file.dropped
+                catalogs = Self.sanitized(providers: file.modelCatalogs, name: "modelCatalogs", dropped: &dropped) { Self.sanitized($0) }
                 contextWindows = Self.sanitized(windows: file.contextWindows ?? [:])
-                slashCommands = SlashCommandList.sanitized(file.slashCommands ?? [])
+                slashCommands = Self.sanitized(providers: file.slashCommands, name: "providerSlashCommands", dropped: &dropped) {
+                    SlashCommandList.sanitized($0)
+                }
+                // The rest still loads: these are warnings, so a hand edit's mistake is visible in the log.
+                issues += dropped.map { StateIssue(file: url.path, message: $0) }
             } else {
                 corruptOnDisk = true
                 issues.append(StateIssue(file: url.path, message: "Unreadable; starting empty and leaving the file in place"))
@@ -153,7 +244,7 @@ actor HostCacheStore: HostCaching {
         for issue in issues {
             Self.logger.warning("\(issue.file, privacy: .public): \(issue.message, privacy: .public)")
         }
-        await state.restoreHostCache(usage: usage, modelCatalog: catalog, slashCommands: slashCommands)
+        await state.restoreHostCache(usage: usage, modelCatalogs: catalogs, slashCommands: slashCommands)
         return issues
     }
 
@@ -211,31 +302,35 @@ actor HostCacheStore: HostCaching {
         await state.removeUsage(account: account)
     }
 
-    func hasCatalog() -> Bool {
-        !catalog.isEmpty
+    func hasCatalog(provider: ProviderID) -> Bool {
+        catalogs[provider]?.isEmpty == false
     }
 
-    func recordCatalog(_ models: [ClaudeModel]) async {
+    /// Replaces `provider`'s catalog: sanitized; an empty or equal one changes nothing, and a provider beyond
+    /// `maxProviders` is refused.
+    func recordCatalog(_ models: [ModelInfo], provider: ProviderID) async {
         let capped = Self.sanitized(models)
-        guard !capped.isEmpty, capped != catalog else { return }
-        catalog = capped
+        guard !capped.isEmpty, capped != catalogs[provider] else { return }
+        guard catalogs[provider] != nil || catalogs.count < Self.maxProviders else { return }
+        catalogs[provider] = capped
         persist()
-        await state.setModelCatalog(capped)
+        await state.setModelCatalog(provider: provider, capped)
     }
 
-    /// Whether a slash command list is stored (a stored account's probe records one only then).
-    func hasSlashCommands() -> Bool {
-        !slashCommands.isEmpty
+    /// Whether `provider` has a slash command list stored (a stored account's probe records one only then).
+    func hasSlashCommands(provider: ProviderID) -> Bool {
+        slashCommands[provider]?.isEmpty == false
     }
 
-    /// The host's slash commands (a probe's `initialize` answer, run in the daemon home): sanitized; an empty or equal
-    /// list changes nothing.
-    func recordSlashCommands(_ names: [String]) async {
+    /// `provider`'s host slash commands (a probe's `initialize` answer, run in the daemon home): sanitized; an empty or
+    /// equal list changes nothing, and a provider beyond `maxProviders` is refused.
+    func recordSlashCommands(_ names: [String], provider: ProviderID) async {
         let names = SlashCommandList.sanitized(names)
-        guard !names.isEmpty, names != slashCommands else { return }
-        slashCommands = names
+        guard !names.isEmpty, names != slashCommands[provider] else { return }
+        guard slashCommands[provider] != nil || slashCommands.count < Self.maxProviders else { return }
+        slashCommands[provider] = names
         persist()
-        await state.setSlashCommands(names)
+        await state.setSlashCommands(provider: provider, names)
     }
 
     func recordContextWindow(_ window: Int, model: String) {
@@ -261,11 +356,26 @@ actor HostCacheStore: HostCaching {
             }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let file = File(
-                version: Self.fileVersion, usage: usage, modelCatalog: catalog, contextWindows: contextWindows, slashCommands: slashCommands
+                version: Self.fileVersion, usage: usage,
+                modelCatalogs: Dictionary(uniqueKeysWithValues: catalogs.map { ($0.key.rawValue, $0.value) }),
+                slashCommands: Dictionary(uniqueKeysWithValues: slashCommands.map { ($0.key.rawValue, $0.value) }),
+                contextWindows: contextWindows
             )
             try PercolatorJSON.encoder().encode(file).write(to: url, options: .atomic)
         } catch {
             Self.logger.error("Couldn't write \(self.url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+    }
+}
+
+extension Dictionary where Key == ProviderID {
+    /// At most `limit` entries: Claude's first, then by provider id.
+    func cappedClaudeFirst(_ limit: Int) -> [ProviderID: Value] {
+        guard count > limit else { return self }
+        let order = keys.sorted { lhs, rhs in
+            if (lhs == .claude) != (rhs == .claude) { return lhs == .claude }
+            return lhs < rhs
+        }
+        return Dictionary(uniqueKeysWithValues: order.prefix(limit).compactMap { key in self[key].map { (key, $0) } })
     }
 }

@@ -169,13 +169,13 @@ enum Fixtures {
     static func session(_ name: String, in project: Project, status: SessionStatus = .idle, created: TimeInterval = 0, activity: TimeInterval = 0, workspace: Workspace = .root) -> Session {
         Session(
             id: SessionID(host: host, local: "s-\(name)"), projectID: project.id, name: name, workspace: workspace, status: status,
-            agents: [Agent(id: AgentID(host: host, local: "a-\(name)"), claudeSessionID: nil, previousClaudeSessionIDs: [])],
+            agents: [Agent(id: AgentID(host: host, local: "a-\(name)"), conversationID: nil, previousConversationIDs: [])],
             createdAt: Date(timeIntervalSince1970: created), lastActivityAt: Date(timeIntervalSince1970: activity)
         )
     }
 
-    static func welcome(projects: [Project] = [], sessions: [Session] = [], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:], modelCatalog: [ClaudeModel] = [], seq: UInt64 = 0, epoch: String? = nil, projectGrouping: ProjectGrouping? = nil, slashCommands: [String] = []) -> Welcome {
-        Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host, snapshot: Snapshot(projects: projects, sessions: sessions, accounts: accounts, usage: usage, modelCatalog: modelCatalog, projectGrouping: projectGrouping, slashCommands: slashCommands), seq: seq, epoch: epoch)
+    static func welcome(projects: [Project] = [], sessions: [Session] = [], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:], modelCatalog: [ModelInfo] = [], seq: UInt64 = 0, epoch: String? = nil, projectGrouping: ProjectGrouping? = nil, slashCommands: [String] = []) -> Welcome {
+        Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host, snapshot: Snapshot(projects: projects, sessions: sessions, accounts: accounts, usage: usage, modelCatalogs: modelCatalog.isEmpty ? [:] : [.claude: modelCatalog], projectGrouping: projectGrouping, slashCommands: slashCommands.isEmpty ? [:] : [.claude: slashCommands]), seq: seq, epoch: epoch)
     }
 }
 

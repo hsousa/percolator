@@ -18,7 +18,7 @@ extension VersionGate {
     }
 
     private static func agent(_ local: String, _ turn: AgentTurnState?) -> Agent {
-        Agent(id: AgentID(host: host, local: local), claudeSessionID: nil, previousClaudeSessionIDs: [], turn: turn)
+        Agent(id: AgentID(host: host, local: local), conversationID: nil, previousConversationIDs: [], turn: turn)
     }
 
     private static func session(_ local: String, status: SessionStatus, agents: [Agent], terminals: [TerminalInfo]) -> Session {

@@ -349,7 +349,7 @@ import PercolatorProtocol
 
         await f.agents.startMirroring(agent, in: session, project: project)
         #expect(await f.agents.conversation(of: agent).items.count == 2)
-        let url = f.transcriptURL(for: ConversationBoundsTests.claudeSessionID)
+        let url = f.transcriptURL(for: ConversationBoundsTests.conversationID)
         try Self.append(Self.turn(1), to: url)
         for _ in 0 ..< 500 where await f.agents.conversation(of: agent).items.count < 4 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(await f.agents.conversation(of: agent).items.count == 4)
@@ -387,7 +387,7 @@ import PercolatorProtocol
 
         await f.agents.startMirroring(agent, in: session, project: project)
         await f.agents.forget([agent])
-        try Self.append(Self.turn(1), to: f.transcriptURL(for: ConversationBoundsTests.claudeSessionID))
+        try Self.append(Self.turn(1), to: f.transcriptURL(for: ConversationBoundsTests.conversationID))
         try await Task.sleep(for: .milliseconds(100)) // five poll intervals of the fixture's tail
         #expect(!f.agents.hub.isLoaded(agent))
     }
@@ -408,7 +408,7 @@ import PercolatorProtocol
         try Self.turn(1).write(to: f.transcriptURL(for: cleared))
         #expect(await f.agents.newerTranscriptID(for: agent, in: session, project: project, since: since) == cleared)
 
-        try await f.store.updateSession(session.id) { $0.agents[0].previousClaudeSessionIDs.append(cleared) }
+        try await f.store.updateSession(session.id) { $0.agents[0].previousConversationIDs.append(cleared) }
         #expect(await f.agents.newerTranscriptID(for: agent, in: session, project: project, since: since) == nil)
     }
 }
@@ -458,7 +458,7 @@ private actor EnvironmentGate {
         try await ConversationBoundsTests.install(Self.turn(0), for: created, in: f)
         let session = try #require(await f.store.session(created.id))
         let project = try #require(await f.store.project(session.projectID))
-        return (session.agents[0].id, session, project, f.transcriptURL(for: ConversationBoundsTests.claudeSessionID))
+        return (session.agents[0].id, session, project, f.transcriptURL(for: ConversationBoundsTests.conversationID))
     }
 
     @Test(.timeLimit(.minutes(1)))

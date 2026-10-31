@@ -47,10 +47,11 @@ actor SettleCounter {
 
     private func fixture(missingBinary: Bool = false) async throws -> (ManagerFixture, Session, AgentID) {
         let f = try await ManagerFixture.make(recordTurns: true)
+        let session = try await f.rootSession()
+        // After the create, which refuses a provider that can't run.
         if missingBinary {
             try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
         }
-        let session = try await f.rootSession()
         return (f, session, session.agents[0].id)
     }
 

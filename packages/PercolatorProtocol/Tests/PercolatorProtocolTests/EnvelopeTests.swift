@@ -16,7 +16,7 @@ import Testing
 
     @Test func helloRequestGolden() throws {
         let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":38},"type":"req"}"#)
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":39},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -63,7 +63,7 @@ import Testing
         let envelope = Envelope.request(id: 9, .agentClear(AgentTarget(agentID: agent)))
         #expect(try json(envelope) == #"{"id":9,"method":"agent.clear","params":{"agentID":"studio:a1"},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
-        let answer = Envelope.response(id: 9, .agent(Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: ["old"])))
+        let answer = Envelope.response(id: 9, .agent(Agent(id: agent, conversationID: nil, previousConversationIDs: ["old"])))
         #expect(try roundTrip(answer) == answer)
     }
 

@@ -135,7 +135,7 @@ enum HostFixtures {
         let hostID = HostID(rawValue: host)
         var session = Session(
             id: SessionID(host: hostID, local: "s-\(name)"), projectID: project(host: host).id, name: name, workspace: .root, status: status,
-            agents: [Agent(id: AgentID(host: hostID, local: "a-\(name)"), claudeSessionID: nil, previousClaudeSessionIDs: [])],
+            agents: [Agent(id: AgentID(host: hostID, local: "a-\(name)"), conversationID: nil, previousConversationIDs: [])],
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
         )
         session.agents[0].limit = limit

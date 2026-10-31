@@ -170,7 +170,7 @@ import PercolatorProtocol
         let project = Fixtures.project()
         var session = Fixtures.session("main", in: project)
         #expect(!AccountDisplay.isLocked(session))
-        session.agents[0].claudeSessionID = "abc"
+        session.agents[0].conversationID = "abc"
         #expect(AccountDisplay.isLocked(session))
     }
 }

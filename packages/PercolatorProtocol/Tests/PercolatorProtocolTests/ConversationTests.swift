@@ -102,17 +102,17 @@ import Testing
     }
 
     @Test func sessionInfoIsReplacedOnEachStart() {
-        let first = AgentSessionInfo(claudeSessionID: "a", model: "haiku", cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil)
-        let second = AgentSessionInfo(claudeSessionID: "a", model: "opus", cwd: nil, permissionMode: nil, slashCommands: ["compact"], agentVersion: nil)
+        let first = AgentSessionInfo(conversationID: "a", model: "haiku", cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil)
+        let second = AgentSessionInfo(conversationID: "a", model: "opus", cwd: nil, permissionMode: nil, slashCommands: ["compact"], agentVersion: nil)
         #expect(folded([.sessionStarted(first), .sessionStarted(second)]).info == second)
     }
 
     /// A rebuilt conversation's info (from the transcript) has an effort; a live `system/init` doesn't carry one.
     @Test func aStartWithoutEffortKeepsThePreviousEffort() {
         let rebuilt = AgentSessionInfo(
-            claudeSessionID: "a", model: "haiku", cwd: "/w", permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "high"
+            conversationID: "a", model: "haiku", cwd: "/w", permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "high"
         )
-        let live = AgentSessionInfo(claudeSessionID: "a", model: "opus", cwd: "/w", permissionMode: "default", slashCommands: ["compact"], agentVersion: "2")
+        let live = AgentSessionInfo(conversationID: "a", model: "opus", cwd: "/w", permissionMode: "default", slashCommands: ["compact"], agentVersion: "2")
         let conversation = folded([.sessionStarted(rebuilt), .sessionStarted(live)])
         var expected = live
         expected.effort = "high"
@@ -120,14 +120,14 @@ import Testing
     }
 
     @Test func aStartWithAnEffortReplacesThePreviousEffort() {
-        let first = AgentSessionInfo(claudeSessionID: "a", model: nil, cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil, effort: "high")
-        let second = AgentSessionInfo(claudeSessionID: "a", model: nil, cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil, effort: "low")
+        let first = AgentSessionInfo(conversationID: "a", model: nil, cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil, effort: "high")
+        let second = AgentSessionInfo(conversationID: "a", model: nil, cwd: nil, permissionMode: nil, slashCommands: [], agentVersion: nil, effort: "low")
         #expect(folded([.sessionStarted(first), .sessionStarted(second)]).info?.effort == "low")
         #expect(folded([.sessionStarted(second)]).info?.effort == "low")
     }
 
     @Test func infoWithEffortRoundTrips() throws {
-        let info = AgentSessionInfo(claudeSessionID: "a", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "medium")
+        let info = AgentSessionInfo(conversationID: "a", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil, effort: "medium")
         let conversation = folded([.sessionStarted(info), .userMessage(UserMessage(id: "u1", text: "go", parentToolUseID: nil))])
         let data = try PercolatorJSON.encoder().encode(conversation)
         #expect(String(decoding: data, as: UTF8.self).contains(#""effort":"medium""#))
@@ -135,9 +135,9 @@ import Testing
     }
 
     @Test func olderInfoWithoutEffortDecodes() throws {
-        let json = #"{"claudeSessionID":"a","model":"haiku","permissionMode":"auto","slashCommands":[]}"#
+        let json = #"{"conversationID":"a","model":"haiku","permissionMode":"auto","slashCommands":[]}"#
         let info = try PercolatorJSON.decoder().decode(AgentSessionInfo.self, from: Data(json.utf8))
-        #expect(info == AgentSessionInfo(claudeSessionID: "a", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil))
+        #expect(info == AgentSessionInfo(conversationID: "a", model: "haiku", cwd: nil, permissionMode: "auto", slashCommands: [], agentVersion: nil))
         #expect(info.effort == nil)
     }
 
@@ -179,7 +179,7 @@ import Testing
 
     @Test func conversationClearedEmptiesEverythingAndKeepsNothing() {
         var conversation = folded([
-            .sessionStarted(AgentSessionInfo(claudeSessionID: "c", model: "m", cwd: nil, permissionMode: nil, slashCommands: ["compact"], agentVersion: nil, effort: "high")),
+            .sessionStarted(AgentSessionInfo(conversationID: "c", model: "m", cwd: nil, permissionMode: nil, slashCommands: ["compact"], agentVersion: nil, effort: "high")),
             .userMessage(UserMessage(id: "u", text: "hi", parentToolUseID: nil)),
             .toolResult(ToolResult(toolUseID: "t1", content: "out", isError: false, truncated: false)),
             .permissionRequested(PermissionRequest(id: "r", toolName: "Bash", toolUseID: nil, input: .null, description: nil, questions: nil)),

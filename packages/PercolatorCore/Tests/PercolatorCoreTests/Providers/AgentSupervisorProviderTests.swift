@@ -17,6 +17,10 @@ private struct RecordingProvider: AgentProvider {
 
     var id: ProviderID { .claude }
 
+    func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
+        await claude.info(config: config, environment: environment)
+    }
+
     func resolveBinary(config: ResolvedConfig, environment: [String: String]) -> URL? {
         log.add("resolveBinary")
         guard binaryResolves else { return nil }
@@ -108,6 +112,9 @@ private struct OverlayProvider: AgentProvider {
     private let claude = ClaudeProvider()
 
     var id: ProviderID { .claude }
+    func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
+        await claude.info(config: config, environment: environment)
+    }
     func resolveBinary(config: ResolvedConfig, environment: [String: String]) -> URL? { claude.resolveBinary(config: config, environment: environment) }
     var missingBinaryMessage: String { claude.missingBinaryMessage }
     func launchEnvironment(base: [String: String], config: ResolvedConfig, accountOverlay: [String: String]) -> [String: String] {
@@ -190,6 +197,13 @@ private struct RecordingDecoder: TranscriptDecoder {
     }
 
     private static let missingBinary = "Can't find claude; set claude.binaryPath in ~/.percolator/config.json"
+    private static let unknownProvider = "Unknown provider"
+
+    /// A session whose agent names a provider this daemon doesn't register (as state from a newer build would).
+    private static func unregisteredAgentSession(_ f: ManagerFixture) async throws -> Session {
+        let session = try await f.rootSession()
+        return try await f.store.updateSession(session.id) { $0.agents[0].provider = "from-the-future" }
+    }
 
     @Test(.timeLimit(.minutes(1)))
     func aPromptLaunchesThroughTheRegisteredProvider() async throws {
@@ -205,7 +219,7 @@ private struct RecordingDecoder: TranscriptDecoder {
         for call in ["launchEnvironment", "resolveBinary", "locateTranscript", "launch", "makeConnection"] {
             #expect(log.contains(call), "\(call) wasn't asked of the provider")
         }
-        #expect(await f.store.session(session.id)?.agents[0].claudeSessionID != nil)
+        #expect(await f.store.session(session.id)?.agents[0].conversationID != nil)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -257,6 +271,8 @@ private struct RecordingDecoder: TranscriptDecoder {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let project = try #require(await f.store.project(session.projectID))
+        // The create asked too (`providerInfo`); only the check's own calls count here.
+        log.reset()
         #expect(await f.agents.providerResolves(for: session.agents[0], in: session, project: project))
         #expect(log.all == ["launchEnvironment", "resolveBinary"])
     }
@@ -265,8 +281,9 @@ private struct RecordingDecoder: TranscriptDecoder {
     func aMissingBinaryFailsTheLaunchAndForgetsTheNewID() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
         let session = try await f.rootSession()
+        // After the create, which refuses a provider that can't run (`providerUnavailable`): the binary went away since.
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
         let error = await #expect(throws: ProtocolError.self) {
             try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
         }
@@ -275,7 +292,7 @@ private struct RecordingDecoder: TranscriptDecoder {
         #expect(stored.status == .stopped)
         #expect(stored.agents[0].lastExit?.reason == .launchFailed)
         #expect(stored.agents[0].lastExit?.message == Self.missingBinary)
-        #expect(stored.agents[0].claudeSessionID == nil)
+        #expect(stored.agents[0].conversationID == nil)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -292,7 +309,7 @@ private struct RecordingDecoder: TranscriptDecoder {
         #expect(error == ProtocolError(code: .launchFailed, message: Self.missingBinary))
         #expect(f.fake.launches().isEmpty)
         let stored = try #require(await f.store.session(session.id))
-        #expect(stored.agents[0].claudeSessionID == nil)
+        #expect(stored.agents[0].conversationID == nil)
         #expect(await f.agents.providerResolves(for: stored.agents[0], in: stored, project: project) == false)
     }
 
@@ -328,41 +345,41 @@ private struct RecordingDecoder: TranscriptDecoder {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func anUnregisteredProviderFailsTheLaunchLikeAMissingBinary() async throws {
-        let f = try await ManagerFixture.make(providers: AgentProviders([]))
+    func anUnregisteredProviderFailsTheLaunchAsUnavailable() async throws {
+        let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let session = try await f.rootSession()
+        let session = try await Self.unregisteredAgentSession(f)
         let project = try #require(await f.store.project(session.projectID))
         let error = await #expect(throws: ProtocolError.self) {
             try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
         }
-        #expect(error == ProtocolError(code: .launchFailed, message: Self.missingBinary))
+        #expect(error == ProtocolError(code: .providerUnavailable, message: Self.unknownProvider))
         let stored = try #require(await f.store.session(session.id))
         #expect(stored.status == .stopped)
         #expect(stored.agents[0].lastExit?.reason == .launchFailed)
-        #expect(stored.agents[0].lastExit?.message == Self.missingBinary)
-        #expect(stored.agents[0].claudeSessionID == nil)
+        #expect(stored.agents[0].lastExit?.message == Self.unknownProvider)
+        #expect(stored.agents[0].conversationID == nil)
         #expect(f.fake.launches().isEmpty)
 
         #expect(await f.agents.providerResolves(for: stored.agents[0], in: stored, project: project) == false)
         var withID = stored.agents[0]
-        withID.claudeSessionID = UUID().uuidString.lowercased()
+        withID.conversationID = UUID().uuidString.lowercased()
         let terminalError = await #expect(throws: ProtocolError.self) {
             try await f.agents.terminalCommand(for: withID, in: stored, project: project)
         }
-        #expect(terminalError == ProtocolError(code: .launchFailed, message: Self.missingBinary))
+        #expect(terminalError == ProtocolError(code: .providerUnavailable, message: Self.unknownProvider))
     }
 
     @Test(.timeLimit(.minutes(1)))
     func anUnregisteredProviderReadsNoTranscriptAndMirrorsNothing() async throws {
-        let f = try await ManagerFixture.make(providers: AgentProviders([]))
+        let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let session = try await f.rootSession()
+        let session = try await Self.unregisteredAgentSession(f)
         let project = try #require(await f.store.project(session.projectID))
         let agentID = session.agents[0].id
         // A conversation id and a transcript that Claude would have read.
         let conversationID = UUID().uuidString.lowercased()
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = conversationID }
+        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = conversationID }
         let lines = try String(contentsOf: ClaudeFixtures.url("transcript-interrupt-then-deny"), encoding: .utf8)
         try FileManager.default.createDirectory(at: f.transcriptURL(for: conversationID).deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(lines.utf8).write(to: f.transcriptURL(for: conversationID))

@@ -174,6 +174,14 @@ extension SessionManager {
     /// applies, hands it to the namer. A first turn that can't start is answered as `promptError` and rolls nothing
     /// back; a failure before the session is stored leaves no worktree or branch Percolator made behind.
     public func createSession(_ params: SessionCreateParams) async throws -> SessionCreated {
+        try await createSession(params, requiringAvailableProvider: true)
+    }
+
+    /// `createSession`; `requiringAvailableProvider` false (a project's home, which must exist even before any agent CLI is
+    /// installed) still resolves and stores the provider but doesn't refuse one that can't run now: its prompts will, with
+    /// `providerUnavailable` for an unregistered provider and `launchFailed` (the provider's `missingBinaryMessage`) for a
+    /// registered one whose binary doesn't resolve.
+    func createSession(_ params: SessionCreateParams, requiringAvailableProvider: Bool) async throws -> SessionCreated {
         guard let project = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
@@ -185,11 +193,15 @@ extension SessionManager {
         // Request, then project (`"default"` is an explicit Default), then the host-wide default; a dangling one fails.
         let global = await accounts.defaultAccountID
         let accountID = try await validatedAccount(params.accountID ?? project.defaultAccountID ?? global)
+        // Also before any worktree: stored explicitly, so a later project default never changes what this agent runs.
+        let provider = requiringAvailableProvider
+            ? try await resolveProvider(request: params.provider, project: project)
+            : params.provider ?? project.defaultProvider ?? .claude
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
         let workspace = try await makeWorkspace(project: project, slug: naming.slug, request: params.workspace, config: config)
 
         let timestamp = now()
-        let agent = Agent(id: AgentID(host: hostID), claudeSessionID: nil, previousClaudeSessionIDs: [])
+        let agent = Agent(id: AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
         let session = Session(
             id: SessionID(host: hostID),
             projectID: project.id,
@@ -234,7 +246,21 @@ extension SessionManager {
             if case .worktree(_, _, _?, true) = workspace { generatedBranch = !typedBranch }
             await namer?.start(session: session.id, prompt: prompt, match: naming.match, renameBranch: generatedBranch)
         }
+        if requiringAvailableProvider { await agents.refreshProviders() }
         return SessionCreated(session: await store.session(session.id) ?? session, promptError: promptError)
+    }
+
+    /// The provider a new session's agent runs: the request's, else the project's default, else Claude.
+    /// `providerUnavailable` (with the reason) when that one isn't registered or can't run here now.
+    func resolveProvider(request: ProviderID?, project: Project) async throws -> ProviderID {
+        let id = request ?? project.defaultProvider ?? .claude
+        let info = await agents.providerInfo(id, project: project)
+        guard info.available else {
+            // The host's list may be stale (a binary installed or removed since it was published).
+            await agents.refreshProviders()
+            throw ProtocolError(code: .providerUnavailable, message: info.unavailableReason ?? "\(info.displayName) isn't available")
+        }
+        return id
     }
 
     /// Plans and makes the workspace, one create per project at a time (so concurrent creates pick distinct slugs).

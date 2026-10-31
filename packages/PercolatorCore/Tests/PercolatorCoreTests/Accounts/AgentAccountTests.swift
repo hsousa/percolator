@@ -75,7 +75,7 @@ import PercolatorProtocol
         try writeConfig(f)
         let account = try await f.accounts.create(label: "Work")
         let pinned = try await pinnedSession(f, to: account.id)
-        let session = try await f.store.updateSession(pinned.id) { $0.agents[0].claudeSessionID = "00000000-0000-4000-8000-000000000001" }
+        let session = try await f.store.updateSession(pinned.id) { $0.agents[0].conversationID = "00000000-0000-4000-8000-000000000001" }
         let project = try #require(await f.store.project(session.projectID))
 
         let program = try await f.agents.terminalCommand(for: session.agents[0], in: session, project: project)
@@ -105,7 +105,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         try writeConfig(f)
         let pinned = try await pinnedSession(f, to: "gone")
-        let session = try await f.store.updateSession(pinned.id) { $0.agents[0].claudeSessionID = "00000000-0000-4000-8000-000000000001" }
+        let session = try await f.store.updateSession(pinned.id) { $0.agents[0].conversationID = "00000000-0000-4000-8000-000000000001" }
         let project = try #require(await f.store.project(session.projectID))
         let error = await #expect(throws: ProtocolError.self) {
             try await f.agents.terminalCommand(for: session.agents[0], in: session, project: project)

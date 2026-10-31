@@ -77,7 +77,7 @@ import Testing
                     projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app"), baseEnvironment: base, accountOverlay: overlay
                 )
                 let direct = ClaudeLaunch.configuration(
-                    binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: Self.id, resume: resume, config: config, settings: picked,
+                    binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, resume: resume, config: config, settings: picked,
                     projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app"), baseEnvironment: base, accountOverlay: overlay
                 )
                 #expect(viaProvider == direct)
@@ -120,7 +120,7 @@ import Testing
                 binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app",
                 accountOverlay: overlay
             )
-            let arguments = ClaudeLaunch.terminalArguments(claudeSessionID: Self.id, config: config, settings: picked, projectPath: "/code/app")
+            let arguments = ClaudeLaunch.terminalArguments(conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app")
             #expect(program == TerminalProgram(
                 executable: URL(fileURLWithPath: "/bin/claude"), arguments: arguments, accountOverlay: overlay,
                 strippedVariables: ClaudeLaunch.strippedVariables

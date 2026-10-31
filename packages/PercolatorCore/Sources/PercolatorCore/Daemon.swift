@@ -129,8 +129,11 @@ public final class Daemon: Sendable {
     ///   - registry: Where agent and terminal process groups register, so a watchdog can kill them and the ledger can
     ///     persist them. Tests pass a private one so parallel daemons never see each other's groups.
     ///   - catalogProbeTimeout: How long a probe waits for Claude's `initialize` answer.
+    ///   - knownEnvironment: What the providers' availability reads without waiting (`ShellEnvironment.known()`); nil:
+    ///     the shell's, or an injected `environment` taken as current.
     init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
+        knownEnvironment: (@Sendable () async -> KnownEnvironment)? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current
@@ -171,6 +174,21 @@ public final class Daemon: Sendable {
         let base: @Sendable () async -> [String: String] = {
             accountsProvider.clearingInheritedAccount(await inherited(), accountsRoot: accountsRoot)
         }
+        // What a hello and startup read for the providers' availability, never waiting on the login shell: the shell's last
+        // capture (or its fallback), or an injected environment as is (it answers at once), unless a test injects this too.
+        let knownInherited: @Sendable () async -> KnownEnvironment
+        if let knownEnvironment {
+            knownInherited = knownEnvironment
+        } else if let environment {
+            knownInherited = { KnownEnvironment(environment: await environment(), isCurrent: true) }
+        } else {
+            knownInherited = { await shell.known() }
+        }
+        let knownBase: @Sendable () async -> KnownEnvironment = {
+            var known = await knownInherited()
+            known.environment = accountsProvider.clearingInheritedAccount(known.environment, accountsRoot: accountsRoot)
+            return known
+        }
         let agents = AgentSupervisor(
             store: store,
             accounts: accounts,
@@ -179,7 +197,8 @@ public final class Daemon: Sendable {
             registry: registry,
             paths: paths,
             hostCache: hostCache,
-            providers: providers
+            providers: providers,
+            knownEnvironment: knownBase
         )
         let terminals = TerminalSupervisor(
             store: store,
@@ -326,6 +345,9 @@ public final class Daemon: Sendable {
             await manager.prepareHandoffs()
             await terminals.restoreAll()
             await manager.resumeHandoffs()
+            // Before the first Welcome: which agent CLIs this host has and can run, from the environment known now (never
+            // waiting on the login shell; a capture that changes it publishes once it lands).
+            await agents.refreshProviders(publish: false)
             try await server.start()
             // After the local socket: a remote address that can't bind is reported, never a failed start.
             await remoteListener.start()

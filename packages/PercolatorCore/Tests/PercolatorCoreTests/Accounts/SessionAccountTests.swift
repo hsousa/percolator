@@ -83,7 +83,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         _ = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: work.id))
 
         // A conversation exists: Claude has it under this account's login, so the pin is fixed.
-        _ = try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = UUID().uuidString.lowercased() }
+        _ = try await f.store.updateSession(session.id) { $0.agents[0].conversationID = UUID().uuidString.lowercased() }
         await expectAccountError(.accountLocked) {
             try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil))
         }
@@ -105,15 +105,16 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         } else {
             binary = "/nonexistent/claude"
         }
-        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: binary)
         let work = try await f.accounts.create(label: "Work")
         let session = try await f.rootSession()
         _ = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: work.id))
+        // After the create, which refuses a provider that can't run.
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: binary)
 
         await expectAccountError(.launchFailed) {
             try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
         }
-        #expect(await f.store.session(session.id)?.agents[0].claudeSessionID == nil)
+        #expect(await f.store.session(session.id)?.agents[0].conversationID == nil)
         let repinned = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: nil))
         #expect(repinned.accountID == nil)
     }
@@ -133,7 +134,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         let agents = f.agents, store = f.store, fixture = f
         await f.agents.setBeforeRecordForTesting { update in
             guard update == .turnStarted else { return }
-            if transcriptWritten, let id = await store.session(session.id)?.agents[0].claudeSessionID {
+            if transcriptWritten, let id = await store.session(session.id)?.agents[0].conversationID {
                 let transcript = fixture.transcriptURL(for: id)
                 try? FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? Data().write(to: transcript)
@@ -144,7 +145,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         await expectAccountError(.launchFailed) {
             try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
         }
-        let stored = await f.store.session(session.id)?.agents[0].claudeSessionID
+        let stored = await f.store.session(session.id)?.agents[0].conversationID
         if transcriptWritten {
             #expect(stored != nil)
             await expectAccountError(.accountLocked) {
@@ -162,15 +163,16 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
     func aFailedLaunchKeepsAStoredConversation() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
         let session = try await f.rootSession()
+        // After the create, which refuses a provider that can't run.
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
         let stored = UUID().uuidString.lowercased()
-        _ = try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = stored }
+        _ = try await f.store.updateSession(session.id) { $0.agents[0].conversationID = stored }
 
         await expectAccountError(.launchFailed) {
             try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "go"))
         }
-        #expect(await f.store.session(session.id)?.agents[0].claudeSessionID == stored)
+        #expect(await f.store.session(session.id)?.agents[0].conversationID == stored)
     }
 
     @Test func settingTheAccountOfAnUnknownSessionIsNotFound() async throws {

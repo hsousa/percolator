@@ -94,9 +94,9 @@ public struct SettingsModel: Equatable, Sendable {
 
     /// The model picker's entries: `models`, plus the current pick when they don't list it (a full model id, or a
     /// catalog that changed), so the picker can still show it.
-    public static func modelChoices(_ models: [ClaudeModel], current: String?) -> [ClaudeModel] {
+    public static func modelChoices(_ models: [ModelInfo], current: String?) -> [ModelInfo] {
         guard let current, !models.contains(where: { $0.value == current }) else { return models }
-        return models + [ClaudeModel(value: current, displayName: current)]
+        return models + [ModelInfo(value: current, displayName: current)]
     }
 
     /// A picker's values (efforts, modes), plus the current pick when they don't list it (Claude's `default` mode,

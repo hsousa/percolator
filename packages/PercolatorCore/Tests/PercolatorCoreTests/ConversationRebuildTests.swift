@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// A conversation rebuilt from Claude's transcript shows the turn results recorded in the agent's `TurnLog` (Claude never
 /// writes its `result` line to the transcript).
 @Suite struct ConversationRebuildTests {
-    static let claudeSessionID = "00000000-0000-4000-8000-0000000000bb"
+    static let conversationID = "00000000-0000-4000-8000-0000000000bb"
     static let t0 = ManagerFixture.now
 
     /// A daemon clock the test moves.
@@ -51,8 +51,8 @@ import PercolatorProtocol
     }
 
     /// Points the session's agent at `transcript` as Claude session `id`.
-    static func install(_ transcript: Data, as id: String = claudeSessionID, for session: Session, in f: ManagerFixture) async throws {
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = id }
+    static func install(_ transcript: Data, as id: String = conversationID, for session: Session, in f: ManagerFixture) async throws {
+        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = id }
         let url = f.transcriptURL(for: id)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try transcript.write(to: url)
@@ -87,7 +87,7 @@ import PercolatorProtocol
         #expect(await TerminalProbe.eventually { log.read(agent).count == 2 })
         let live = await f.agents.conversation(of: agent)
 
-        let id = try #require(await f.store.session(session.id)?.agents[0].claudeSessionID)
+        let id = try #require(await f.store.session(session.id)?.agents[0].conversationID)
         try await install(transcript([
             user("first", at: t0 + 1), assistant("One", id: "msg_1", at: t0 + 2),
             user("second", at: t0 + 4), assistant("Two", id: "msg_2", at: t0 + 5),
@@ -249,7 +249,7 @@ import PercolatorProtocol
     static func hangingTurn(in f: ManagerFixture) async throws -> (session: Session, agent: AgentID) {
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: claudeSessionID), FakeLine.text("partial"), "#hang"])
+        try f.fake.enqueue(["#await", FakeLine.initialize(sessionID: conversationID), FakeLine.text("partial"), "#hang"])
         try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
         #expect(await TerminalProbe.eventually { await f.agents.conversation(of: agent).items.count >= 2 })
         return (session, agent)
@@ -330,9 +330,9 @@ import PercolatorProtocol
         let agent = session.agents[0].id
         try Self.log(for: session, in: f).append(Self.result("orphan"), at: Self.t0, for: agent)
         // Pointing at a transcript that doesn't exist, and at none at all.
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = Self.claudeSessionID }
+        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = Self.conversationID }
         #expect(try await f.agents.subscribe(agent).snapshot.conversation.items.isEmpty)
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = nil }
+        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = nil }
         await f.agents.discardConversation(agent)
         #expect(try await f.agents.subscribe(agent).snapshot.conversation.items.isEmpty)
     }
@@ -530,7 +530,7 @@ import PercolatorProtocol
         let data = try Data(contentsOf: ClaudeFixtures.url("transcript-interrupt-then-deny"))
         let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: data, turns: [])
         #expect(conversation.info == AgentSessionInfo(
-            claudeSessionID: "11111111-2222-4333-8444-555555555555", model: "claude-haiku-5-5", cwd: "/work/project",
+            conversationID: "11111111-2222-4333-8444-555555555555", model: "claude-haiku-5-5", cwd: "/work/project",
             permissionMode: "auto", slashCommands: [], agentVersion: "2.1.296", effort: "medium"
         ))
     }
@@ -560,7 +560,7 @@ import PercolatorProtocol
         #expect(info?.effort == "high")
         #expect(info?.permissionMode == "plan")
         #expect(info?.cwd == "/work")
-        #expect(info?.claudeSessionID == "sess-1")
+        #expect(info?.conversationID == "sess-1")
         #expect(info?.agentVersion == "2.1.296")
         #expect(info?.slashCommands == [])
     }
@@ -617,7 +617,7 @@ import PercolatorProtocol
         let initLine = #"{"type":"system","subtype":"init","session_id":"sess-2","model":"claude-opus-5-5","cwd":"/work","permissionMode":"default","slash_commands":["compact"],"claude_code_version":"2.1.297"}"#
         for case let .event(event) in adapter.decode(Data(initLine.utf8)) { conversation.apply(event) }
         #expect(conversation.info == AgentSessionInfo(
-            claudeSessionID: "sess-2", model: "claude-opus-5-5", cwd: "/work", permissionMode: "default", slashCommands: ["compact"],
+            conversationID: "sess-2", model: "claude-opus-5-5", cwd: "/work", permissionMode: "default", slashCommands: ["compact"],
             agentVersion: "2.1.297", effort: "high"
         ))
     }

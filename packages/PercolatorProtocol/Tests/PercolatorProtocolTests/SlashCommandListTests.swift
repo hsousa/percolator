@@ -36,10 +36,10 @@ struct SlashCommandListTests {
     }
 
     @Test func projectSlashCommandsRoundTrip() throws {
-        let project = Project(id: Self.projectID, name: "n", path: "/", isGitRepository: false, slashCommands: ["compact"])
+        let project = Project(id: Self.projectID, name: "n", path: "/", isGitRepository: false, slashCommands: [.claude: ["compact"]])
         let decoded = try roundTrip(project)
         #expect(decoded == project)
-        #expect(decoded.slashCommands == ["compact"])
+        #expect(decoded.slashCommands == [.claude: ["compact"]])
     }
 
     @Test func snapshotWithoutSlashCommandsDecodesEmpty() throws {
@@ -48,15 +48,15 @@ struct SlashCommandListTests {
     }
 
     @Test func snapshotSlashCommandsRoundTrip() throws {
-        let snapshot = Snapshot(projects: [], sessions: [], slashCommands: ["compact"])
+        let snapshot = Snapshot(projects: [], sessions: [], slashCommands: [.claude: ["compact"]])
         let decoded = try roundTrip(snapshot)
         #expect(decoded == snapshot)
-        #expect(decoded.slashCommands == ["compact"])
+        #expect(decoded.slashCommands == [.claude: ["compact"]])
     }
 
     @Test func slashCommandsEventRoundTripsThroughItsEnvelope() throws {
-        let envelope = Envelope.event(SequencedEvent(seq: 1, event: .slashCommandsUpdated(["compact"])))
+        let envelope = Envelope.event(SequencedEvent(seq: 1, event: .slashCommandsUpdated(provider: .claude, names: ["compact"])))
         #expect(try roundTrip(envelope) == envelope)
-        #expect(Event.slashCommandsUpdated([]).name == "slashCommands")
+        #expect(Event.slashCommandsUpdated(provider: .claude, names: []).name == "slashCommands")
     }
 }

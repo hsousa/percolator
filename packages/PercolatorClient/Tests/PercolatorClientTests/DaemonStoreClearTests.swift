@@ -18,10 +18,10 @@ import PercolatorProtocol
     func clearAgentSendsTheRequestAndUpsertsTheReturnedAgent() async throws {
         let project = Fixtures.project()
         var session = Fixtures.session("main", in: project)
-        session.agents[0].claudeSessionID = "old"
+        session.agents[0].conversationID = "old"
         var cleared = session.agents[0]
-        cleared.claudeSessionID = nil
-        cleared.previousClaudeSessionIDs = ["old"]
+        cleared.conversationID = nil
+        cleared.previousConversationIDs = ["old"]
         let answer = cleared
         let (store, link) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { request in
             if case .agentClear = request { .agent(answer) } else { .failure(ProtocolError(code: .invalidRequest, message: "unexpected")) }
@@ -29,8 +29,8 @@ import PercolatorProtocol
         let returned = try await store.clearAgent(cleared.id)
         #expect(returned == cleared)
         #expect(link.intents == [.agentClear(AgentTarget(agentID: cleared.id))])
-        #expect(store.session(session.id)?.agents[0].claudeSessionID == nil)
-        #expect(store.session(session.id)?.agents[0].previousClaudeSessionIDs == ["old"])
+        #expect(store.session(session.id)?.agents[0].conversationID == nil)
+        #expect(store.session(session.id)?.agents[0].previousConversationIDs == ["old"])
         await store.stop()
     }
 

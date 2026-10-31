@@ -68,7 +68,7 @@ import PercolatorProtocol
     @Test func theAccountLocksOnceAnAgentHasAConversation() {
         var session = Fixtures.session("s", in: Self.project())
         #expect(!SettingsModel(session: session, project: Self.project()).accountLocked)
-        session.agents[0].claudeSessionID = "c-1"
+        session.agents[0].conversationID = "c-1"
         #expect(SettingsModel(session: session, project: Self.project()).accountLocked)
     }
 
@@ -144,7 +144,7 @@ import PercolatorProtocol
     }
 
     @Test func theModelChoicesKeepAPickTheListDoesNotName() {
-        let models = [ClaudeModel(value: "opus", displayName: "Opus"), ClaudeModel(value: "sonnet", displayName: "Sonnet")]
+        let models = [ModelInfo(value: "opus", displayName: "Opus"), ModelInfo(value: "sonnet", displayName: "Sonnet")]
         #expect(SettingsModel.modelChoices(models, current: nil).map(\.value) == ["opus", "sonnet"])
         #expect(SettingsModel.modelChoices(models, current: "opus").map(\.value) == ["opus", "sonnet"])
         let kept = SettingsModel.modelChoices(models, current: "claude-opus-4-7")

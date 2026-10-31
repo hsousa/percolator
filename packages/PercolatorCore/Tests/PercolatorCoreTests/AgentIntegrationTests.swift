@@ -223,7 +223,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         let restored = try #require(welcome.snapshot.sessions.first { $0.id == session.id })
         #expect(restored.status == .stopped)
         #expect(restored.agents[0].lastExit?.reason == .daemonRestart)
-        let claudeID = try #require(restored.agents[0].claudeSessionID)
+        let claudeID = try #require(restored.agents[0].conversationID)
 
         // What Claude wrote before it was stopped.
         let transcript = setup.claudeHome.appending(path: "projects", directoryHint: .isDirectory)
@@ -249,11 +249,12 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         let setup = try AgentDaemon()
         defer { setup.temp.remove() }
         let home = setup.temp.url.path
-        let calls = Mutex(0)
+        let armed = Mutex(false)
         let gate = Mutex<CheckedContinuation<Void, Never>?>(nil)
         let daemon = try await Daemon(paths: setup.paths, version: "test", environment: {
-            // The first prompt is fast; the second one hangs inside its launch preparation until released.
-            if calls.withLock({ defer { $0 += 1 }; return $0 }) >= 1 {
+            // Startup, the creates and the first prompt are fast; once armed (the second prompt), it hangs inside its
+            // launch preparation until released.
+            if armed.withLock({ $0 }) {
                 await withCheckedContinuation { continuation in gate.withLock { $0 = continuation } }
             }
             return ["PATH": "/usr/bin:/bin", "HOME": home]
@@ -268,6 +269,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         #expect(try await client.request(.agentPrompt(AgentPromptParams(agentID: first.agents[0].id, text: "one"))) == .accepted)
         #expect(await daemon.isAgentProcessRunning(first.agents[0].id))
 
+        armed.withLock { $0 = true }
         let slow = Task { try? await client.request(.agentPrompt(AgentPromptParams(agentID: second.agents[0].id, text: "two"))) }
         for _ in 0 ..< 250 where gate.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(20)) }
         #expect(gate.withLock { $0 } != nil, "the second request must be in flight")

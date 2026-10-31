@@ -18,13 +18,13 @@ enum ClaudeLaunch {
     static let strippedVariables: Set<String> = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]
 
     /// - Parameters:
-    ///   - resume: true to continue `claudeSessionID` (`--resume`), false to start it (`--session-id`).
+    ///   - resume: true to continue `conversationID` (`--resume`), false to start it (`--session-id`).
     ///   - baseEnvironment: the user's shell environment; the account overlay, config `env` then `agent.env` are layered on top.
     ///   - accountOverlay: the session's account variables (`AccountEnvironment.overlay`), `[:]` for the default account.
     ///   - settings: the agent's resolved model, effort and permission mode (`AgentSettings.resolved`); nil resolves config's alone.
     static func configuration(
         binary: URL,
-        claudeSessionID: String,
+        conversationID: String,
         resume: Bool,
         config: ResolvedConfig,
         settings: AgentSettings?,
@@ -35,8 +35,8 @@ enum ClaudeLaunch {
     ) -> ProcessConfiguration {
         var arguments = baseArguments
         // Repo-controlled values never reach argv unvalidated: an ID that isn't a UUID starts a fresh session.
-        let validID = isValidSessionID(claudeSessionID)
-        let sessionID = validID ? claudeSessionID : UUID().uuidString.lowercased()
+        let validID = isValidSessionID(conversationID)
+        let sessionID = validID ? conversationID : UUID().uuidString.lowercased()
         arguments += resume && validID ? ["--resume", sessionID] : ["--session-id", sessionID]
         arguments += configuredArguments(config: config, settings: settings, projectPath: projectPath)
 
@@ -49,9 +49,9 @@ enum ClaudeLaunch {
     /// Arguments for the Claude TUI in a hand-off terminal: resume the agent's conversation with the model, permission
     /// mode, system prompt and settings its structured runs use.
     static func terminalArguments(
-        claudeSessionID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String
+        conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String
     ) -> [String] {
-        ["--resume", claudeSessionID] + configuredArguments(config: config, settings: settings, projectPath: projectPath)
+        ["--resume", conversationID] + configuredArguments(config: config, settings: settings, projectPath: projectPath)
     }
 
     /// The flags every Claude launch gets, structured or in a terminal: the resolved settings, then config's own.

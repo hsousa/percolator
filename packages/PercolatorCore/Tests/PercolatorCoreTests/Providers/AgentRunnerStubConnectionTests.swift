@@ -209,7 +209,7 @@ struct StubConnection: ProviderConnection {
     func theHandshakeIsWrittenInTheConnectionsOrderAndEachAnswerParsedByItsKind() async throws {
         let f = try Fixture(handshake: [.getSettings, .initialize])
         defer { f.temp.remove() }
-        let opus = ClaudeModel(value: "opus", displayName: "Opus")
+        let opus = ModelInfo(value: "opus", displayName: "Opus")
         try f.fake.enqueue([
             "#control " + FakeLine.settingsResponse(model: "opus", effort: "high"),
             "#control " + FakeLine.initializeResponse(models: [opus], mode: "auto"),

@@ -27,8 +27,10 @@ public struct AgentSettings: Codable, Hashable, Sendable {
 
     public var isEmpty: Bool { model == nil && effort == nil && permissionMode == nil }
 
-    /// nil when valid, else a human-readable reason (used for `invalidRequest`).
-    public func validationError() -> String? {
+    /// nil when valid, else a human-readable reason (used for `invalidRequest`). Effort and mode are checked against
+    /// `provider`'s lists; nil checks them against Claude's static ones (`effortLevels`, `permissionModes`, and the
+    /// CLI's `default`, which Claude's provider also accepts).
+    public func validationError(for provider: ProviderInfo? = nil) -> String? {
         if let model {
             if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "model is empty" }
             if model.utf8.count > Self.maxModelLength { return "model is longer than \(Self.maxModelLength) bytes" }
@@ -36,8 +38,11 @@ public struct AgentSettings: Codable, Hashable, Sendable {
                 return "model contains control characters"
             }
         }
-        if let effort, !Self.effortLevels.contains(effort) { return "unknown effort \(effort)" }
-        if let permissionMode, permissionMode != "default", !Self.permissionModes.contains(permissionMode) {
+        let levels = provider?.effortLevels ?? Self.effortLevels
+        let modes = provider.map { $0.permissionModes.map(\.value) } ?? Self.permissionModes
+        let acceptsDefault = provider == nil || provider?.id == .claude
+        if let effort, !levels.contains(effort) { return "unknown effort \(effort)" }
+        if let permissionMode, !(acceptsDefault && permissionMode == "default"), !modes.contains(permissionMode) {
             return "unknown permission mode \(permissionMode)"
         }
         return nil
@@ -59,10 +64,14 @@ public struct ContextUsage: Codable, Hashable, Sendable {
 public struct UsageWindow: Codable, Hashable, Sendable {
     public var utilization: Double
     public var resetsAt: Date?
+    /// The window's length in minutes, when known (Claude's fixed windows are 300 and 10080; Codex reports its own); nil
+    /// from older peers and caches. Added in 39.
+    public var durationMinutes: Int?
 
-    public init(utilization: Double, resetsAt: Date? = nil) {
+    public init(utilization: Double, resetsAt: Date? = nil, durationMinutes: Int? = nil) {
         self.utilization = utilization
         self.resetsAt = resetsAt
+        self.durationMinutes = durationMinutes
     }
 }
 
@@ -106,7 +115,7 @@ public struct AccountUsage: Codable, Hashable, Sendable {
 }
 
 /// A model the host's Claude offers.
-public struct ClaudeModel: Codable, Hashable, Sendable {
+public struct ModelInfo: Codable, Hashable, Sendable {
     public var value: String
     public var resolvedModel: String?
     public var displayName: String

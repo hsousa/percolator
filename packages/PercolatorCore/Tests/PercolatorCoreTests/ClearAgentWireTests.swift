@@ -20,8 +20,8 @@ import PercolatorProtocol
         _ = await events.collect { if case .turnCompleted = $0 { true } else { false } }
 
         let cleared = try await client.clearAgent(agent: agent)
-        #expect(cleared.claudeSessionID == nil)
-        #expect(cleared.previousClaudeSessionIDs.count == 1)
+        #expect(cleared.conversationID == nil)
+        #expect(cleared.previousConversationIDs.count == 1)
         let seen = await events.collect { $0 == .conversationCleared }
         #expect(seen.last == .conversationCleared)
         // The daemon ended the stream after the event: the consumer resubscribes.

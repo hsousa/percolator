@@ -305,8 +305,9 @@ import PercolatorProtocol
     func aDispatchThatCannotLaunchPutsThePromptBackPausesAndFailsItsRequest() async throws {
         let f = try await ManagerFixture.make(recordTurns: true)
         defer { f.temp.remove() }
-        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
         let session = try await f.rootSession()
+        // After the create, which refuses a provider that can't run.
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
         let agent = session.agents[0].id
         let item = QueuedPrompt(id: "q1", text: "later", queuedAt: ManagerFixture.now)
         await f.agents.mutateQueue(agent, in: session) { $0 = PromptQueue(items: [item], paused: true) }

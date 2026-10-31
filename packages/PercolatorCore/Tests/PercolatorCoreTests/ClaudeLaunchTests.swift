@@ -16,7 +16,7 @@ import Testing
         let (config, temp) = try config("{}")
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
+            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/code/app"), baseEnvironment: ["PATH": "/bin"]
         )
         #expect(launch.executable.path == "/bin/claude")
@@ -32,7 +32,7 @@ import Testing
         """#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: true, config: config, settings: nil,
+            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "00000000-0000-4000-8000-000000000001", resume: true, config: config, settings: nil,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app/fix"), baseEnvironment: [:]
         )
         #expect(launch.arguments == ClaudeLaunch.baseArguments + [
@@ -45,7 +45,7 @@ import Testing
         let (config, temp) = try config(#"{"claude": {"settings": {"/code": "/settings/personal.json"}}}"#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
+            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
             projectPath: "/elsewhere/app", workspace: URL(fileURLWithPath: "/code/worktree"), baseEnvironment: [:]
         )
         #expect(!launch.arguments.contains("--settings"))
@@ -55,7 +55,7 @@ import Testing
         let (config, temp) = try config(#"{"env": {"A": "config", "B": "config"}, "agent": {"env": {"B": "agent"}}}"#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
+            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
             projectPath: "/p", workspace: URL(fileURLWithPath: "/p"),
             baseEnvironment: ["A": "shell", "PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"]
         )
@@ -94,7 +94,7 @@ import Testing
         let (config, temp) = try config(#"{"agent": {"model": "--dangerously-skip-permissions"}}"#)
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
+            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "00000000-0000-4000-8000-000000000001", resume: false, config: config, settings: nil,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/w"), baseEnvironment: [:]
         )
         #expect(launch.arguments.suffix(3) == ["--session-id", "00000000-0000-4000-8000-000000000001", "--model=--dangerously-skip-permissions"])
@@ -121,7 +121,7 @@ import Testing
         let (config, temp) = try config("{}")
         defer { temp.remove() }
         let launch = ClaudeLaunch.configuration(
-            binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: "--evil", resume: true, config: config, settings: nil,
+            binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "--evil", resume: true, config: config, settings: nil,
             projectPath: "/code/app", workspace: URL(fileURLWithPath: "/w"), baseEnvironment: [:]
         )
         let tail = Array(launch.arguments.suffix(2))
@@ -353,6 +353,32 @@ extension ShellEnvironmentTests {
         #expect(await environment.environment() == ShellEnvironment.fallback())
         clock.advance(.seconds(2))
         #expect(await environment.environment()["FROM_RC"] == "yes")
+    }
+
+    /// `known()` never runs the shell: the fallback (not current) before any capture, then the capture, current until
+    /// it ages past `maxAge`.
+    @Test(.timeLimit(.minutes(1)))
+    func knownNeverWaitsAndSaysWhetherTheCaptureIsCurrent() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let spawns = temp.url.appending(path: "spawns").path
+        let shell = try fakeShell(in: temp, body: #"echo x >> '\#(spawns)'; export FROM_RC=yes; eval "$4""#)
+        let clock = TestClock()
+        let environment = ShellEnvironment(shell: shell, startupFiles: [], maxAge: .seconds(60), now: { clock.now })
+        let before = await environment.known()
+        #expect(before.environment == ShellEnvironment.fallback())
+        #expect(!before.isCurrent)
+        #expect(!FileManager.default.fileExists(atPath: spawns))
+        _ = await environment.environment()
+        let after = await environment.known()
+        #expect(after.environment["FROM_RC"] == "yes")
+        #expect(after.isCurrent)
+        clock.advance(.seconds(61))
+        let stale = await environment.known()
+        #expect(stale.environment["FROM_RC"] == "yes")
+        #expect(!stale.isCurrent)
+        let count = try String(contentsOfFile: spawns, encoding: .utf8).split(separator: "\n").count
+        #expect(count == 1)
     }
 }
 

@@ -11,7 +11,7 @@ import PercolatorProtocol
         defer { temp.remove() }
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let first = try await Daemon(paths: paths, version: "test")
+        let first = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await first.start()
 
         let store = DaemonStore(connector: SocketConnector(socket: paths.socket, clientKind: .test), backoff: Backoff(initial: .milliseconds(20), maximum: .milliseconds(100)))
@@ -29,7 +29,7 @@ import PercolatorProtocol
         await waitUntil { if case .reconnecting = store.connection { true } else { false } }
         #expect(store.session(session.id) != nil) // stale state stays visible
 
-        let second = try await Daemon(paths: paths, version: "test")
+        let second = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await second.start()
         defer { await second.stop() }
         await waitUntil { if case .connected = store.connection { true } else { false } }

@@ -103,7 +103,7 @@ import Testing
         #expect(try Self.roundTrip(window) == window)
         let usage = AccountUsage(fiveHour: window, sevenDay: UsageWindow(utilization: 3), updatedAt: Self.date)
         #expect(try Self.roundTrip(usage) == usage)
-        let model = ClaudeModel(value: "opus", resolvedModel: "claude-opus", displayName: "Opus", description: "d", effortLevels: ["low", "high"])
+        let model = ModelInfo(value: "opus", resolvedModel: "claude-opus", displayName: "Opus", description: "d", effortLevels: ["low", "high"])
         #expect(try Self.roundTrip(model) == model)
         let params = SetAgentSettingsParams(agentID: Self.agentID, settings: settings)
         #expect(try Self.roundTrip(params) == params)
@@ -138,30 +138,30 @@ import Testing
 
     @Test func agentWithTheNewFieldsRoundTrips() throws {
         let agent = Agent(
-            id: Self.agentID, claudeSessionID: "c", previousClaudeSessionIDs: [],
+            id: Self.agentID, conversationID: "c", previousConversationIDs: [],
             settings: AgentSettings(model: "opus"), effective: AgentSettings(model: "opus", effort: "high"),
             context: ContextUsage(usedTokens: 10, windowTokens: 100))
         #expect(try Self.roundTrip(agent) == agent)
     }
 
     @Test func agentWithoutTheNewFieldsDecodesWithNils() throws {
-        let agent = try Self.decode(Agent.self, #"{"id":"studio:a1","previousClaudeSessionIDs":[]}"#)
+        let agent = try Self.decode(Agent.self, #"{"id":"studio:a1","previousConversationIDs":[]}"#)
         #expect(agent.settings == nil)
         #expect(agent.effective == nil)
         #expect(agent.context == nil)
     }
 
     @Test func agentWithWrongTypedNewFieldsDecodesThemAsNil() throws {
-        let json = #"{"id":"studio:a1","previousClaudeSessionIDs":[],"settings":5,"effective":[1],"context":"x","claudeSessionID":"c"}"#
+        let json = #"{"id":"studio:a1","previousConversationIDs":[],"settings":5,"effective":[1],"context":"x","conversationID":"c"}"#
         let agent = try Self.decode(Agent.self, json)
         #expect(agent.settings == nil)
         #expect(agent.effective == nil)
         #expect(agent.context == nil)
-        #expect(agent.claudeSessionID == "c")
+        #expect(agent.conversationID == "c")
     }
 
     @Test func agentWithAnUnknownExtraFieldStillDecodes() throws {
-        let json = #"{"id":"studio:a1","previousClaudeSessionIDs":[],"settings":{"model":"opus","future":1},"somethingNew":{"x":1}}"#
+        let json = #"{"id":"studio:a1","previousConversationIDs":[],"settings":{"model":"opus","future":1},"somethingNew":{"x":1}}"#
         let agent = try Self.decode(Agent.self, json)
         #expect(agent.settings == AgentSettings(model: "opus"))
     }
@@ -180,14 +180,14 @@ import Testing
     @Test func snapshotWithoutUsageOrCatalogDecodesToEmpty() throws {
         let snapshot = try Self.decode(Snapshot.self, #"{"projects":[],"sessions":[]}"#)
         #expect(snapshot.usage.isEmpty)
-        #expect(snapshot.modelCatalog.isEmpty)
+        #expect(snapshot.modelCatalogs.isEmpty)
     }
 
     @Test func snapshotWithUsageAndCatalogRoundTrips() throws {
         let snapshot = Snapshot(
             projects: [], sessions: [],
             usage: ["default": AccountUsage(fiveHour: UsageWindow(utilization: 10), updatedAt: Self.date)],
-            modelCatalog: [ClaudeModel(value: "opus", displayName: "Opus")])
+            modelCatalogs: [.claude: [ModelInfo(value: "opus", displayName: "Opus")]])
         #expect(try Self.roundTrip(snapshot) == snapshot)
     }
 
@@ -211,7 +211,7 @@ import Testing
             .request(id: 1, .agentSetSettings(SetAgentSettingsParams(agentID: Self.agentID, settings: settings))),
             .request(id: 2, .projectSetAgentDefaults(SetProjectAgentDefaultsParams(projectID: Self.projectID, settings: AgentSettings()))),
             .event(SequencedEvent(seq: 3, event: .usageUpdated(usage))),
-            .event(SequencedEvent(seq: 4, event: .modelCatalogUpdated([ClaudeModel(value: "opus", displayName: "Opus")]))),
+            .event(SequencedEvent(seq: 4, event: .modelCatalogUpdated(provider: .claude, models: [ModelInfo(value: "opus", displayName: "Opus")]))),
             .event(SequencedEvent(seq: 5, event: .usageUpdated([:]))),
         ]
         for envelope in envelopes {
@@ -223,6 +223,6 @@ import Testing
         #expect(Request.agentSetSettings(SetAgentSettingsParams(agentID: Self.agentID, settings: AgentSettings())).method == "agent.setSettings")
         #expect(Request.projectSetAgentDefaults(SetProjectAgentDefaultsParams(projectID: Self.projectID, settings: AgentSettings())).method == "project.setAgentDefaults")
         #expect(Event.usageUpdated([:]).name == "usage")
-        #expect(Event.modelCatalogUpdated([]).name == "modelCatalog")
+        #expect(Event.modelCatalogUpdated(provider: .claude, models: []).name == "modelCatalog")
     }
 }

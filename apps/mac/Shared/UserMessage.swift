@@ -47,6 +47,7 @@ enum UserMessage {
         case .invalidBranchName: String(localized: "That isn't a valid branch name.")
         case .branchExists: String(localized: "A branch with that name already exists.")
         case .branchCheckedOut: String(localized: "That branch is already checked out in another worktree.")
+        case .providerUnavailable: String(localized: "That agent isn't available on this Mac.")
         }
     }
 

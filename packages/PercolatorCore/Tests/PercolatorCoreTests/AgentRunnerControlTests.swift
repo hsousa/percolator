@@ -45,7 +45,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     func aSpawnAsksForTheCatalogAndSettingsBeforeThePrompt() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        let opus = ClaudeModel(value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", description: "Most capable", effortLevels: ["low", "high"])
+        let opus = ModelInfo(value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", description: "Most capable", effortLevels: ["low", "high"])
         try f.fake.enqueue([
             "#control " + FakeLine.initializeResponse(models: [opus], mode: "auto"),
             "#control " + FakeLine.settingsResponse(model: "opus", effort: "high"),
@@ -68,7 +68,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     func anInitializeAnswerWithAnAccountReportsItsPlan() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        let opus = ClaudeModel(value: "opus", displayName: "Opus")
+        let opus = ModelInfo(value: "opus", displayName: "Opus")
         try f.fake.enqueue([
             "#control " + FakeLine.initializeResponse(models: [opus], mode: "default", plan: "  Claude Pro "),
             "#control-silent",
@@ -84,7 +84,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
     func anInitializeAnswerWithoutAnAccountReportsNoPlan() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
-        let opus = ClaudeModel(value: "opus", displayName: "Opus")
+        let opus = ModelInfo(value: "opus", displayName: "Opus")
         try f.fake.enqueue([
             "#control " + FakeLine.initializeResponse(models: [opus], mode: "default"),
             "#control-silent",
@@ -263,7 +263,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         let seen = await updates.collect { $0.endsTurn }
         #expect(seen.contains(.contextUsage(100)))
         #expect(seen.contains(.contextWindow(200_000, model: "claude-test")))
-        #expect(seen.contains(.usageWindows(fiveHour: UsageWindow(utilization: 0.25, resetsAt: Date(timeIntervalSince1970: 1_792_191_600)), sevenDay: nil)))
+        #expect(seen.contains(.usageWindows(fiveHour: UsageWindow(utilization: 0.25, resetsAt: Date(timeIntervalSince1970: 1_792_191_600), durationMinutes: 300), sevenDay: nil)))
         await f.runner.stop()
     }
 }

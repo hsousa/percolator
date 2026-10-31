@@ -45,7 +45,7 @@ import PercolatorClient
         defer { temp.remove() }
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let daemon = try await Daemon(paths: paths, version: "test")
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await daemon.start()
         defer { await daemon.stop() }
 
@@ -97,7 +97,7 @@ import PercolatorClient
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
 
-        let first = try await Daemon(paths: paths, version: "test")
+        let first = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await first.start()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await client.close() } }
@@ -105,7 +105,7 @@ import PercolatorClient
         await client.close()
         await first.stop()
 
-        let second = try await Daemon(paths: paths, version: "test")
+        let second = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await second.start()
         defer { await second.stop() }
         let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
@@ -128,13 +128,33 @@ import PercolatorClient
         let work = try await accounts.create(label: "Work")
         _ = try await accounts.setDefault(work.id)
 
-        let daemon = try await Daemon(paths: paths, version: "test")
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await daemon.start()
         defer { await daemon.stop() }
         let (client, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await client.close() } }
         #expect(welcome.snapshot.defaultAccountID == work.id)
         #expect(welcome.snapshot.accounts.map(\.id) == [work.id])
+    }
+
+    /// `start` puts the registered providers in the Welcome snapshot (#220): Claude, unavailable here without a binary.
+    @Test(.timeLimit(.minutes(1)))
+    func theWelcomeCarriesTheProviders() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createRoot()
+        let daemon = try await Daemon(paths: paths, version: "test", environment: { ["PATH": "/nonexistent", "HOME": temp.url.path] })
+        try await daemon.start()
+        defer { await daemon.stop() }
+        let (client, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        let claude = try #require(welcome.snapshot.providers.first)
+        #expect(welcome.snapshot.providers.map(\.id) == [.claude])
+        #expect(claude.displayName == "Claude")
+        #expect(!claude.available)
+        #expect(claude.unavailableReason == ClaudeProvider().missingBinaryMessage)
+        #expect(claude.effortLevels == AgentSettings.effortLevels)
     }
 
     /// `project.rename` over the socket (#115): the answer and the stored state carry the new name, the home's too.
@@ -145,7 +165,7 @@ import PercolatorClient
         let folder = temp.url.appending(path: "notes", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let daemon = try await Daemon(paths: paths, version: "test")
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await daemon.start()
         defer { await daemon.stop() }
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
@@ -179,7 +199,7 @@ import PercolatorClient
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
 
-        let first = try await Daemon(paths: paths, version: "test")
+        let first = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await first.start()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: folder.path))),
@@ -196,7 +216,7 @@ import PercolatorClient
         try await state.updateSession(session.id) { $0.agents[0].limit = passed }
         #expect(await state.session(session.id)?.agents[0].limit == passed)
 
-        let second = try await Daemon(paths: paths, version: "test")
+        let second = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await second.start()
         defer { await second.stop() }
         let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
@@ -210,13 +230,13 @@ import PercolatorClient
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let first = try await Daemon(paths: paths, version: "test")
+        let first = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await first.start()
         defer { await first.stop() }
 
         let before = try stateFingerprint(paths)
         await #expect(throws: DaemonError.alreadyRunning(lockPath: paths.lockFile.path)) {
-            _ = try await Daemon(paths: paths, version: "test")
+            _ = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         }
         #expect(try stateFingerprint(paths) == before)
 
@@ -230,12 +250,12 @@ import PercolatorClient
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let first = try await Daemon(paths: paths, version: "test")
+        let first = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await first.start()
         await first.stop()
         // A stale socket file (e.g. after a crash) is simply replaced once the lock is ours.
         try "stale".write(to: paths.socket, atomically: true, encoding: .utf8)
-        let second = try await Daemon(paths: paths, version: "test")
+        let second = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await second.start()
         defer { await second.stop() }
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
@@ -248,7 +268,7 @@ import PercolatorClient
         defer { temp.remove() }
         let root = temp.url.appending(path: "home", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-        let daemon = try await Daemon(paths: PercolatorPaths(root: root), version: "test")
+        let daemon = try await Daemon(paths: PercolatorPaths(root: root), version: "test", environment: StubClaude.environment)
         defer { await daemon.stop() }
         let attributes = try FileManager.default.attributesOfItem(atPath: root.path)
         #expect((attributes[.posixPermissions] as? Int) == 0o700)
@@ -302,7 +322,7 @@ import PercolatorClient
     private func startedDaemon() async throws -> (Daemon, PercolatorPaths, TempDir) {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let daemon = try await Daemon(paths: paths, version: "test")
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await daemon.start()
         return (daemon, paths, temp)
     }
@@ -326,13 +346,13 @@ import PercolatorClient
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createDirectories()
-        let daemon = try await Daemon(paths: paths, version: "test")
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await daemon.start()
         async let first: Void = daemon.stop()
         async let second: Void = daemon.stop()
         _ = await (first, second)
         await daemon.stop()
-        let next = try await Daemon(paths: paths, version: "test")
+        let next = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         await next.stop()
     }
 
@@ -341,7 +361,7 @@ import PercolatorClient
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let daemon = try await Daemon(paths: paths, version: "test")
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await daemon.start()
         defer { await daemon.stop() }
 
@@ -363,7 +383,7 @@ import PercolatorClient
         let folder = temp.url.appending(path: "notes", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let daemon = try await Daemon(paths: paths, version: "test")
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await daemon.start()
         defer { await daemon.stop() }
 
@@ -432,7 +452,7 @@ import PercolatorClient
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let registry = ProcessGroupRegistry()
         let daemon = try await Daemon(
-            paths: paths, version: "test", terminalShell: nil, registry: registry, ledger: ProcessGroupLedger(url: paths.processGroupsFile)
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: registry, ledger: ProcessGroupLedger(url: paths.processGroupsFile)
         )
         try await daemon.start()
         // Something the daemon doesn't supervise (and so can't stop) is in the registry when it shuts down.
@@ -457,7 +477,7 @@ import PercolatorClient
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let registry = ProcessGroupRegistry()
         let daemon = try await Daemon(
-            paths: paths, version: "test", terminalShell: nil, registry: registry,
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: registry,
             ledger: ProcessGroupLedger(url: paths.processGroupsFile), heartbeatInterval: .milliseconds(20)
         )
         try await daemon.start()
@@ -474,7 +494,7 @@ import PercolatorClient
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         let registry = ProcessGroupRegistry()
-        let daemon = try await Daemon(paths: paths, version: "test", terminalShell: nil, registry: registry)
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: registry)
         try await daemon.start()
         let stray = try ManagedProcess.launch(ProcessConfiguration(
             executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["60"], environment: [:], currentDirectory: URL(fileURLWithPath: "/")
@@ -500,7 +520,7 @@ import PercolatorClient
         defer { temp.remove() }
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let first = try await Daemon(paths: paths, version: "test")
+        let first = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await first.start()
 
         let (alice, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
@@ -522,7 +542,7 @@ import PercolatorClient
         await alice.close()
         await bob.close()
         await first.stop()
-        let second = try await Daemon(paths: paths, version: "test")
+        let second = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
         try await second.start()
         defer { await second.stop() }
         let (carol, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)

@@ -42,7 +42,7 @@ import PercolatorClient
         for await streamed in events { if case .turnCompleted = streamed.event { break } }
         let (peek, afterTurn) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         await peek.close()
-        let claudeID = try #require(afterTurn.snapshot.sessions.first { $0.id == session.id }?.agents.first?.claudeSessionID)
+        let claudeID = try #require(afterTurn.snapshot.sessions.first { $0.id == session.id }?.agents.first?.conversationID)
         let transcript = claudeHome.appending(path: "projects/\(ClaudeTranscripts.folderName(forWorkspace: repo))/\(claudeID).jsonl")
         try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: transcript)

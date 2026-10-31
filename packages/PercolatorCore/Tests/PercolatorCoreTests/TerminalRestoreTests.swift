@@ -78,8 +78,9 @@ private struct Rig {
     func start(ledger: ProcessGroupLedger? = nil) async throws -> (daemon: Daemon, registry: ProcessGroupRegistry) {
         let registry = ProcessGroupRegistry()
         let home = temp.url.path
+        let path = try StubClaude.path(in: temp.url)
         let daemon = try await Daemon(
-            paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },
+            paths: paths, version: "test", environment: { ["PATH": path, "HOME": home] },
             terminalShell: shell.executable, registry: registry, ledger: ledger
         )
         try await daemon.start()

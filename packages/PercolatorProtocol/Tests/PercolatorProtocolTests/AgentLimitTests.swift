@@ -37,17 +37,17 @@ struct AgentLimitTests {
     }
 
     @Test func agentWithoutLimitDecodes() throws {
-        let json = #"{"id":"h:a","previousClaudeSessionIDs":[]}"#
+        let json = #"{"id":"h:a","previousConversationIDs":[]}"#
         let agent = try PercolatorJSON.decoder().decode(Agent.self, from: Data(json.utf8))
         #expect(agent.limit == nil)
     }
 
     @Test func agentLimitRoundTripsAndBadLimitReadsAsNil() throws {
         let id = AgentID(host: HostID(rawValue: "h"), local: "a")
-        let agent = Agent(id: id, claudeSessionID: nil, previousClaudeSessionIDs: [], limit: AgentLimit(kind: .session, resetsAt: reset))
+        let agent = Agent(id: id, conversationID: nil, previousConversationIDs: [], limit: AgentLimit(kind: .session, resetsAt: reset))
         let data = try PercolatorJSON.encoder().encode(agent)
         #expect(try PercolatorJSON.decoder().decode(Agent.self, from: data) == agent)
-        let bad = #"{"id":"h:a","previousClaudeSessionIDs":[],"limit":"nonsense"}"#
+        let bad = #"{"id":"h:a","previousConversationIDs":[],"limit":"nonsense"}"#
         #expect(try PercolatorJSON.decoder().decode(Agent.self, from: Data(bad.utf8)).limit == nil)
     }
 

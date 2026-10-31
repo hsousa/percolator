@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 
 /// The agent providers this daemon knows, by `ProviderID`.
 struct AgentProviders: Sendable {
@@ -20,6 +21,21 @@ struct AgentProviders: Sendable {
 
     /// The provider registered under `id`, nil for an unknown one.
     subscript(id: ProviderID) -> (any AgentProvider)? { byID[id] }
+
+    /// What clients are told about `id`: its provider's `info`, or `ProviderInfo.unknown` when none is registered.
+    func info(for id: ProviderID, config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
+        guard let provider = byID[id] else { return .unknown(id) }
+        return await provider.info(config: config, environment: environment)
+    }
+
+    /// Every registered provider's `info`, in registration order.
+    func infos(config: ResolvedConfig, environment: [String: String]) async -> [ProviderInfo] {
+        var infos: [ProviderInfo] = []
+        for id in ids {
+            infos.append(await info(for: id, config: config, environment: environment))
+        }
+        return infos
+    }
 
     /// What the daemon ships with: Claude.
     static let `default` = AgentProviders([ClaudeProvider()])

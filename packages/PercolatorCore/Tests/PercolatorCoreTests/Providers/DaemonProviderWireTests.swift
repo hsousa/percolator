@@ -1,0 +1,184 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+import PercolatorClient
+@testable import PercolatorCore
+
+/// The provider surface of a real daemon over its socket (#220): what a client sees in the Welcome, the refusal of an
+/// unknown provider, and the legacy files (conversation keys, cache, project slash commands) read as Claude's.
+@Suite(.serialized) struct DaemonProviderWireTests {
+    private struct Rig {
+        let temp: TempDir
+        let paths: PercolatorPaths
+        let environment: [String: String]
+
+        func daemon() async throws -> Daemon {
+            let environment = environment
+            let daemon = try await Daemon(paths: paths, version: "test", environment: { environment })
+            try await daemon.start()
+            return daemon
+        }
+    }
+
+    private func rig() throws -> Rig {
+        let temp = try TempDir()
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createRoot()
+        let path = try StubClaude.path(in: temp.url)
+        return Rig(temp: temp, paths: paths, environment: ["PATH": path, "HOME": temp.url.path])
+    }
+
+    private func folder(_ name: String, in temp: TempDir) throws -> String {
+        let url = temp.url.appending(path: name, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url.path
+    }
+
+    private func rewrite(_ url: URL, _ change: (inout [String: Any]) -> Void) throws {
+        var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        change(&object)
+        try JSONSerialization.data(withJSONObject: object).write(to: url)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theWelcomeCarriesClaudesInfoWithItsModesAndEfforts() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let daemon = try await r.daemon()
+        defer { await daemon.stop() }
+        let (client, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        let claude = try #require(welcome.snapshot.providers.first)
+        #expect(welcome.snapshot.providers.map(\.id) == [.claude])
+        #expect(claude.available)
+        #expect(claude.permissionModes.map(\.value) == AgentSettings.permissionModes)
+        #expect(claude.effortLevels == AgentSettings.effortLevels)
+        #expect(claude.permissionModes.first { $0.value == "bypassPermissions" }?.dangerous == true)
+    }
+
+    /// A login shell that never answers delays neither the start nor a welcome: both use the environment known now.
+    @Test(.timeLimit(.minutes(1)))
+    func aShellCaptureThatNeverEndsDelaysNeitherStartNorWelcome() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let start = ContinuousClock.now
+        let daemon = try await Daemon(
+            paths: r.paths, version: "test",
+            environment: {
+                try? await Task.sleep(for: .seconds(3600))
+                return [:]
+            },
+            knownEnvironment: { KnownEnvironment(environment: ["PATH": "/nonexistent-bin"], isCurrent: false) },
+            terminalShell: nil, registry: ProcessGroupRegistry()
+        )
+        try await daemon.start()
+        defer { await daemon.stop() }
+        let (client, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        #expect(ContinuousClock.now - start < TestTiming.prompt)
+        #expect(welcome.snapshot.providers.map(\.id) == [.claude])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnknownProviderIsRefusedOverTheWireAndCreatesNothing() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let daemon = try await r.daemon()
+        defer { await daemon.stop() }
+        let (client, _) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: try folder("notes", in: r.temp)))) else {
+            Issue.record("expected project"); return
+        }
+        var create = SessionCreateParams(projectID: project.id, name: "Nope", workspace: .root)
+        create.provider = "from-the-future"
+        guard case let .failure(error) = try await client.request(.sessionCreate(create)) else {
+            Issue.record("expected providerUnavailable"); return
+        }
+        #expect(error.code == .providerUnavailable)
+        let (other, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        defer { Task { await other.close() } }
+        #expect(welcome.snapshot.sessions.map(\.name) == [project.name])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func legacyConversationKeysOnDiskShowAsNeutralFieldsInTheSnapshot() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        var daemon = try await r.daemon()
+        let (client, _) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: try folder("notes", in: r.temp)))) else {
+            Issue.record("expected project"); await daemon.stop(); return
+        }
+        let create = SessionCreateParams(projectID: project.id, name: "Work", workspace: .root)
+        guard case let .sessionCreated(created) = try await client.request(.sessionCreate(create)) else {
+            Issue.record("expected session"); await daemon.stop(); return
+        }
+        #expect(created.session.agents.first?.provider == ProviderID.claude)
+        await client.close()
+        await daemon.stop()
+
+        let file = r.paths.projectDirectory(project.id).appending(path: "sessions.json")
+        try rewrite(file) { object in
+            var sessions = object["sessions"] as? [[String: Any]] ?? []
+            for index in sessions.indices where sessions[index]["name"] as? String == "Work" {
+                var agents = sessions[index]["agents"] as? [[String: Any]] ?? []
+                agents[0]["conversationID"] = nil
+                agents[0]["previousConversationIDs"] = nil
+                agents[0]["claudeSessionID"] = "conv-1"
+                agents[0]["previousClaudeSessionIDs"] = ["conv-0"]
+                sessions[index]["agents"] = agents
+            }
+            object["sessions"] = sessions
+        }
+
+        daemon = try await r.daemon()
+        defer { await daemon.stop() }
+        let (again, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        defer { Task { await again.close() } }
+        let agent = try #require(welcome.snapshot.sessions.first { $0.name == "Work" }?.agents.first)
+        #expect(agent.conversationID == "conv-1")
+        #expect(agent.previousConversationIDs == ["conv-0"])
+        #expect(agent.provider == ProviderID.claude)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLegacyCacheFileShowsAsClaudesCatalogAndCommands() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let legacy = #"{"version":1,"usage":{},"modelCatalog":[{"value":"old-model","displayName":"Old"}],"slashCommands":["old-cmd"]}"#
+        try Data(legacy.utf8).write(to: r.paths.claudeCacheFile)
+        let daemon = try await r.daemon()
+        defer { await daemon.stop() }
+        let (client, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        #expect(welcome.snapshot.modelCatalogs[.claude]?.map(\.value) == ["old-model"])
+        #expect(welcome.snapshot.slashCommands[.claude] == ["old-cmd"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLegacyProjectSlashCommandArrayLoadsAsClaudes() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        var daemon = try await r.daemon()
+        let (client, _) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: try folder("notes", in: r.temp)))) else {
+            Issue.record("expected project"); await daemon.stop(); return
+        }
+        await client.close()
+        await daemon.stop()
+
+        let file = r.paths.projectDirectory(project.id).appending(path: "project.json")
+        try rewrite(file) { object in
+            var stored = object["project"] as? [String: Any] ?? [:]
+            stored["slashCommands"] = ["deploy", "review"]
+            object["project"] = stored
+        }
+
+        daemon = try await r.daemon()
+        defer { await daemon.stop() }
+        let (again, welcome) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        defer { Task { await again.close() } }
+        #expect(welcome.snapshot.projects.first?.slashCommands == [.claude: ["deploy", "review"]])
+    }
+}

@@ -68,7 +68,7 @@ extension SessionManager {
         guard current.status != .archived else {
             throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
         }
-        guard !current.agents.contains(where: { $0.claudeSessionID != nil }) else {
+        guard !current.agents.contains(where: { $0.conversationID != nil }) else {
             throw ProtocolError(code: .accountLocked, message: "\(current.name) already has a conversation; its account can't change.")
         }
         let updated: Session

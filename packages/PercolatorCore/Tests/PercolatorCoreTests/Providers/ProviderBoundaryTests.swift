@@ -4,7 +4,7 @@ import Testing
 
 /// Only a provider's folder knows its agent's format: no PercolatorCore source outside `Agents/Providers/Claude/` names
 /// Claude's own types (comments included). The runner, supervisor, catalog prober, accounts and terminals go through
-/// `AgentProvider` / `ProviderConnection`; `ClaudeProvider`, `ClaudeConnection` and `ClaudeModel` (the wire's model
+/// `AgentProvider` / `ProviderConnection`; `ClaudeProvider`, `ClaudeConnection` and `ModelInfo` (the wire's model
 /// type) may be named elsewhere.
 @Suite struct ProviderBoundaryTests {
     /// The types only `Agents/Providers/Claude/` may name.
@@ -80,6 +80,6 @@ import Testing
         #expect(Self.mentions(in: "// LimitDetector and AccountIdentityReader") == ["LimitDetector", "AccountIdentityReader"])
         #expect(Self.mentions(in: "x: ClaudeOutput, y: AuthFailureDetector.self, ClaudeTranscripts.folderName") ==
             ["ClaudeTranscripts", "ClaudeOutput", "AuthFailureDetector"])
-        #expect(Self.mentions(in: "ClaudeProvider(), ClaudeConnection(), ClaudeModel, ClaudeAdapters, MyClaudeLaunch").isEmpty)
+        #expect(Self.mentions(in: "ClaudeProvider(), ClaudeConnection(), ModelInfo, ClaudeAdapters, MyClaudeLaunch").isEmpty)
     }
 }

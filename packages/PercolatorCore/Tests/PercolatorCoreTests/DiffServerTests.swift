@@ -16,7 +16,8 @@ import PercolatorClient
             let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
             let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
             let home = temp.url.path
-            let daemon = try await Daemon(paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] })
+            let path = try StubClaude.path(in: temp.url)
+            let daemon = try await Daemon(paths: paths, version: "test", environment: { ["PATH": path, "HOME": home] })
             try await daemon.start()
             return Rig(temp: temp, paths: paths, daemon: daemon, repo: repo)
         }

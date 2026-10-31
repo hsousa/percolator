@@ -10,7 +10,7 @@ import Testing
         Session(
             id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n",
             workspace: .root, status: .idle,
-            agents: [Agent(id: AgentID(host: host, local: "a"), claudeSessionID: nil, previousClaudeSessionIDs: [])],
+            agents: [Agent(id: AgentID(host: host, local: "a"), conversationID: nil, previousConversationIDs: [])],
             terminals: [
                 TerminalInfo(
                     id: terminal, name: "build", command: "make", cwd: "/", state: terminalState,

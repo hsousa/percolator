@@ -39,6 +39,11 @@ import Testing
             == "That branch is already checked out in another worktree. (in /w)")
     }
 
+    @Test func providerUnavailableNamesTheReason() {
+        #expect(UserMessage.text(for: ProtocolError(code: .providerUnavailable, message: "codex not found"))
+            == "That agent isn't available on this Mac. (codex not found)")
+    }
+
     @Test func accountInUseHasItsOwnText() {
         #expect(UserMessage.text(for: ProtocolError(code: .accountInUse, message: "2 sessions use this account"))
             == "Sessions still use this account. (2 sessions use this account)")

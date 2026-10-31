@@ -114,7 +114,7 @@ private func tui(_ f: ManagerFixture) -> TerminalProgram {
         }
 
         let claudeID = "11111111-2222-3333-4444-555555555555"
-        let updated = try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = claudeID }
+        let updated = try await f.store.updateSession(session.id) { $0.agents[0].conversationID = claudeID }
         let agent = try #require(updated.agents.first { $0.id == agentID })
         let program = try await f.agents.terminalCommand(for: agent, in: updated, project: project)
         #expect(program == TerminalProgram(

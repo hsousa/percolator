@@ -97,8 +97,9 @@ actor CatalogProber {
         Self.logger.info("startup probe: \(probed) account(s) probed, \(answered) answered")
     }
 
-    /// Probes one account and records its plan (nil clears a stored one), the catalog and the slash commands: the default
-    /// account's always, a stored account's only while the cache has none (the host-wide ones are the default account's).
+    /// Probes one account and records its plan (nil clears a stored one), the catalog and the slash commands under the
+    /// probed provider: the default account's always, a stored account's only while the cache has none for that provider
+    /// (the host-wide ones are the default account's).
     /// Returns false when the CLI gave no answer.
     @discardableResult
     func probe(_ account: AccountID) async -> Bool {
@@ -109,13 +110,15 @@ actor CatalogProber {
         guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else { return false }
         let configuration = provider.probeConfiguration(binary: binary, config: config, baseEnvironment: base, accountOverlay: overlay, home: home)
         guard let result = await provider.probe(configuration, timeout: timeout, registry: registry) else { return false }
-        let hasCatalog = await hostCache.hasCatalog()
-        let hasCommands = await hostCache.hasSlashCommands()
+        // Under the provider probed: another provider's catalog and commands are never touched.
+        let providerID = provider.id
+        let hasCatalog = await hostCache.hasCatalog(provider: providerID)
+        let hasCommands = await hostCache.hasSlashCommands(provider: providerID)
         if account == Account.defaultID || !hasCatalog {
-            await hostCache.recordCatalog(result.models)
+            await hostCache.recordCatalog(result.models, provider: providerID)
         }
         if account == Account.defaultID || !hasCommands {
-            await hostCache.recordSlashCommands(result.commands)
+            await hostCache.recordSlashCommands(result.commands, provider: providerID)
         }
         await hostCache.recordPlan(result.plan, account: account, at: now())
         return true

@@ -30,8 +30,9 @@ private struct HostsHome {
 
     func daemon() async throws -> Daemon {
         let home = temp.url.path
+        let path = try StubClaude.path(in: temp.url)
         let daemon = try await Daemon(
-            paths: paths, version: "test", environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, terminalShell: nil, registry: ProcessGroupRegistry()
+            paths: paths, version: "test", environment: { ["PATH": path, "HOME": home] }, terminalShell: nil, registry: ProcessGroupRegistry()
         )
         try await daemon.start()
         return daemon

@@ -13,14 +13,16 @@ actor RecordingHostCache: HostCaching {
     }
 
     private(set) var usage: [Usage] = []
-    private(set) var catalogs: [[ClaudeModel]] = []
+    /// Every catalog recorded, with the provider it was recorded under.
+    private(set) var catalogRecords: [(provider: ProviderID, models: [ModelInfo])] = []
+    var catalogs: [[ModelInfo]] { catalogRecords.map(\.models) }
 
     func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) {
         usage.append(Usage(fiveHour: fiveHour, sevenDay: sevenDay, account: account, at: date))
     }
 
-    func recordCatalog(_ models: [ClaudeModel]) {
-        catalogs.append(models)
+    func recordCatalog(_ models: [ModelInfo], provider: ProviderID) {
+        catalogRecords.append((provider, models))
     }
 
     private(set) var plans: [(plan: String?, account: AccountID)] = []
@@ -29,8 +31,8 @@ actor RecordingHostCache: HostCaching {
         plans.append((plan, account))
     }
 
-    /// Set by a test to say a catalog is already stored.
-    var storedCatalog = false
+    /// Set by a test to say a catalog is already stored, per provider.
+    var storedCatalogs: Set<ProviderID> = []
 
     /// Windows by model; `recordContextWindow` stores here too.
     private(set) var windows: [String: Int] = [:]
@@ -39,19 +41,27 @@ actor RecordingHostCache: HostCaching {
 
     func contextWindow(for model: String) -> Int? { windows[model] }
 
-    func setStoredCatalog(_ stored: Bool) { storedCatalog = stored }
+    func setStoredCatalog(_ stored: Bool, provider: ProviderID = .claude) {
+        if stored { storedCatalogs.insert(provider) } else { storedCatalogs.remove(provider) }
+    }
 
-    func hasCatalog() -> Bool { storedCatalog || !catalogs.isEmpty }
+    func hasCatalog(provider: ProviderID) -> Bool { storedCatalogs.contains(provider) || catalogRecords.contains { $0.provider == provider } }
 
-    private(set) var commandLists: [[String]] = []
-    /// Set by a test to say a slash command list is already stored.
-    var storedCommands = false
+    /// Every slash command list recorded, with its provider.
+    private(set) var commandRecords: [(provider: ProviderID, names: [String])] = []
+    var commandLists: [[String]] { commandRecords.map(\.names) }
+    /// Set by a test to say a slash command list is already stored, per provider.
+    var storedCommands: Set<ProviderID> = []
 
-    func setStoredCommands(_ stored: Bool) { storedCommands = stored }
+    func setStoredCommands(_ stored: Bool, provider: ProviderID = .claude) {
+        if stored { storedCommands.insert(provider) } else { storedCommands.remove(provider) }
+    }
 
-    func recordSlashCommands(_ names: [String]) { commandLists.append(names) }
+    func recordSlashCommands(_ names: [String], provider: ProviderID) { commandRecords.append((provider, names)) }
 
-    func hasSlashCommands() -> Bool { storedCommands || commandLists.contains { !$0.isEmpty } }
+    func hasSlashCommands(provider: ProviderID) -> Bool {
+        storedCommands.contains(provider) || commandRecords.contains { $0.provider == provider && !$0.names.isEmpty }
+    }
 }
 
 /// `agent.setSettings` and `project.setAgentDefaults`: validation, storage, and the live, launch and terminal paths.
@@ -219,7 +229,7 @@ actor RecordingHostCache: HostCaching {
         let session = try await f.rootSession()
         try await f.store.updateSession(session.id) {
             $0.agents[0].mode = .terminal
-            $0.agents[0].claudeSessionID = Self.claudeID
+            $0.agents[0].conversationID = Self.claudeID
         }
         let agent = try await f.manager.setAgentSettings(
             SetAgentSettingsParams(agentID: session.agents[0].id, settings: AgentSettings(model: "opus", permissionMode: "bypassPermissions"))
@@ -245,7 +255,7 @@ actor RecordingHostCache: HostCaching {
         let id = session.agents[0].id
         try await f.store.updateSession(session.id) {
             $0.agents[0].mode = .terminal
-            $0.agents[0].claudeSessionID = Self.claudeID
+            $0.agents[0].conversationID = Self.claudeID
             $0.agents[0].effective = AgentSettings(model: "claude-test", permissionMode: "default")
         }
         let pick = AgentSettings(model: "opus", permissionMode: "bypassPermissions")
@@ -267,7 +277,7 @@ actor RecordingHostCache: HostCaching {
         let reported = AgentSettings(model: "claude-test", effort: "high", permissionMode: "plan")
         try await f.store.updateSession(session.id) {
             $0.agents[0].mode = .terminal
-            $0.agents[0].claudeSessionID = Self.claudeID
+            $0.agents[0].conversationID = Self.claudeID
             $0.agents[0].effective = reported
         }
         let returned = try await f.manager.returnAgentToRendered(AgentTarget(agentID: id))
@@ -445,7 +455,7 @@ actor RecordingHostCache: HostCaching {
         #expect(await TerminalProbe.eventually { await f.store.session(session.id)?.agents[0].context == expected })
         #expect(await TerminalProbe.eventually { await cache.usage.count == 1 })
         #expect(await cache.usage == [RecordingHostCache.Usage(
-            fiveHour: UsageWindow(utilization: 0.25, resetsAt: Date(timeIntervalSince1970: 1_792_191_600)), sevenDay: nil,
+            fiveHour: UsageWindow(utilization: 0.25, resetsAt: Date(timeIntervalSince1970: 1_792_191_600), durationMinutes: 300), sevenDay: nil,
             account: Account.defaultID, at: ManagerFixture.now
         )])
         await f.agents.stop([session.agents[0].id])
@@ -473,7 +483,7 @@ actor RecordingHostCache: HostCaching {
         await f.agents.recordForTesting(.effective(AgentSettings(effort: "high")), agent: id, session: session.id)
         #expect(await f.store.session(session.id)?.agents[0].effective == AgentSettings(model: "opus", effort: "high", permissionMode: "default"))
 
-        let models = [ClaudeModel(value: "opus", displayName: "Opus")]
+        let models = [ModelInfo(value: "opus", displayName: "Opus")]
         await f.agents.recordForTesting(.catalog(models), agent: id, session: session.id)
         await f.agents.recordForTesting(.usageWindows(fiveHour: nil, sevenDay: UsageWindow(utilization: 0.5)), agent: id, session: session.id)
         #expect(await cache.catalogs == [models])
@@ -493,7 +503,7 @@ actor RecordingHostCache: HostCaching {
         let account = try await f.accounts.create(label: "Work")
         try await f.store.updateSession(session.id) { $0.accountID = account.id }
         try f.fake.enqueue([
-            "#control " + FakeLine.initializeResponse(models: [ClaudeModel(value: "opus", displayName: "Opus")], mode: "default", plan: "Claude Max"),
+            "#control " + FakeLine.initializeResponse(models: [ModelInfo(value: "opus", displayName: "Opus")], mode: "default", plan: "Claude Max"),
             "#control-silent",
             "#await", FakeLine.initialize(), FakeLine.result("ok"),
         ])

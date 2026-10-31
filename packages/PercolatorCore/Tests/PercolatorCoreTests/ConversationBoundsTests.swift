@@ -5,7 +5,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 @Suite struct ConversationBoundsTests {
-    static let claudeSessionID = "00000000-0000-4000-8000-0000000000aa"
+    static let conversationID = "00000000-0000-4000-8000-0000000000aa"
 
     /// A synthetic Claude transcript (not a recorded fixture): `turns` prompt/answer pairs in the line shapes
     /// `ClaudeAdapter` reads in transcript mode, each answer `answerLength` characters.
@@ -21,8 +21,8 @@ import PercolatorProtocol
 
     /// Points the session's agent at `transcript` as its Claude session.
     static func install(_ transcript: Data, for session: Session, in f: ManagerFixture) async throws {
-        try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = claudeSessionID }
-        let url = f.transcriptURL(for: claudeSessionID)
+        try await f.store.updateSession(session.id) { $0.agents[0].conversationID = conversationID }
+        let url = f.transcriptURL(for: conversationID)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try transcript.write(to: url)
     }

@@ -12,7 +12,7 @@ import Testing
     }
 
     static let full = Conversation(
-        info: AgentSessionInfo(claudeSessionID: "c", model: "m", cwd: nil, permissionMode: nil, slashCommands: ["compact", "review"], agentVersion: nil),
+        info: AgentSessionInfo(conversationID: "c", model: "m", cwd: nil, permissionMode: nil, slashCommands: ["compact", "review"], agentVersion: nil),
         items: [.user(UserMessage(id: "u", text: "hi", parentToolUseID: nil))],
         pendingRequests: [PermissionRequest(id: "r1", toolName: "Bash", toolUseID: nil, input: .null, description: nil, questions: nil)],
         tasks: [task("a")], baseIndex: 4

@@ -1,5 +1,12 @@
 import Foundation
 
+/// An environment known without waiting on a login shell (`ShellEnvironment.known()`): `isCurrent` false means a capture
+/// is due (none yet, a stale one, or one in flight).
+struct KnownEnvironment: Sendable {
+    var environment: [String: String]
+    var isCurrent: Bool
+}
+
 /// The user's login-shell environment, so agents get the same PATH and tools as a terminal. It is captured on first use
 /// and kept until a shell startup file changes (or `maxAge` passes; a fallback only lasts `retryAfter`), so a profile edit reaches terminals and agents
 /// started afterwards without restarting the daemon. Files a startup file merely sources aren't watched; `maxAge` bounds that.
@@ -54,11 +61,23 @@ actor ShellEnvironment {
         return result
     }
 
+    private func isCurrent(_ capture: Capture) -> Bool {
+        now() - capture.at < (capture.failed ? retryAfter : maxAge) && capture.fingerprint == fingerprint()
+    }
+
+    /// What is known without running the shell: the last capture (current while `environment()` would return it as is),
+    /// else `fallback()`, never current. A caller that can't wait (a hello, startup) uses this and, when it isn't current,
+    /// captures in the background.
+    func known() -> KnownEnvironment {
+        guard let cached else { return KnownEnvironment(environment: Self.fallback(), isCurrent: false) }
+        return KnownEnvironment(environment: cached.environment, isCurrent: inFlight == nil && isCurrent(cached))
+    }
+
     /// The captured environment, or `fallback()` if the shell failed or took longer than `timeout`. Captured again when a
     /// startup file changed since, or the capture is older than `maxAge`
     /// (a failed capture's fallback is only kept for `retryAfter`, so a transient failure heals).
     func environment() async -> [String: String] {
-        if let cached, now() - cached.at < (cached.failed ? retryAfter : maxAge), cached.fingerprint == fingerprint() { return cached.environment }
+        if let cached, isCurrent(cached) { return cached.environment }
         if let inFlight { return await inFlight.value.environment }
         // The fingerprint is taken before the capture: an edit that lands while the shell runs triggers another capture.
         let before = fingerprint()

@@ -5,6 +5,18 @@ import Testing
 @testable import PercolatorUI
 
 @Suite struct TurnFooterTextTests {
+    @Test func theCostIsLeftOutWhenTheProviderReportsNone() {
+        let result = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 6200, costUSD: 0.03)
+        #expect(TurnFooterText.text(for: result, showsCost: false) == "6.2s")
+        #expect(TurnFooterText.text(for: result, showsCost: true) == "6.2s · $0.03")
+        #expect(TurnFooterText.text(for: result) == "6.2s · $0.03")
+        // No cost and no duration: Done, whichever way.
+        let bare = TurnResult(isError: false, subtype: "success", text: nil, durationMs: nil, costUSD: 0.03)
+        #expect(TurnFooterText.text(for: bare, showsCost: false) == "Done")
+        let free = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1000, costUSD: nil)
+        #expect(TurnFooterText.text(for: free, showsCost: true) == "1.0s")
+    }
+
     @Test func successShowsDurationAndCost() {
         let result = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 6200, costUSD: 0.0312)
         #expect(TurnFooterText.text(for: result) == "6.2s · $0.03")

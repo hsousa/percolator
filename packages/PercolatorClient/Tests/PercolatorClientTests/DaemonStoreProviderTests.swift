@@ -52,6 +52,20 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func slashCommandsForAProviderFollowTheMirror() async throws {
+        let (store, link) = await connected(try Self.welcome(commands: [.claude: ["compact"]]))
+        #expect(store.slashCommands(for: nil) == ["compact"])
+        #expect(store.slashCommands(for: .claude) == ["compact"])
+        #expect(store.slashCommands(for: Self.codex).isEmpty)
+        #expect(store.slashCommands(for: "gemini").isEmpty)
+        link.emit(1, .slashCommandsUpdated(provider: Self.codex, names: ["init"]))
+        await waitUntil { store.lastSeq == 1 }
+        #expect(store.slashCommands(for: Self.codex) == ["init"])
+        #expect(store.slashCommands(for: nil) == ["compact"])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func anUnknownProviderIsUnavailable() async throws {
         let (store, _) = await connected(try Self.welcome(providers: [Self.claudeInfo]))
         let info = store.providerInfo(for: "gemini")

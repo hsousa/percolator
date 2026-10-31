@@ -8,6 +8,9 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var app = app
         TabView(selection: $app.settingsTab) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general) {
+                GeneralPane()
+            }
             Tab("Accounts", systemImage: "person.2", value: SettingsTab.accounts) {
                 AccountsPane()
             }

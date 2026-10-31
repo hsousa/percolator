@@ -15,6 +15,8 @@ struct LimitBanner: View {
     let accountChoices: [AccountPickerEntry]
     let onSwitchAccount: ((AccountID?) -> Void)?
     let onOpenURL: (URL) -> Void
+    /// Where Get more usage goes; nil (a provider with no usage page) hides the button.
+    var usageURL: URL? = LimitBannerModel.claudeUsageURL
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -37,8 +39,10 @@ struct LimitBanner: View {
                 }
             }
             Spacer()
-            Button { onOpenURL(LimitBannerModel.usageURL) } label: { Text("Get more usage", bundle: .module) }
-                .accessibilityIdentifier("limit-usage")
+            if let usageURL {
+                Button { onOpenURL(usageURL) } label: { Text("Get more usage", bundle: .module) }
+                    .accessibilityIdentifier("limit-usage")
+            }
             if model.showsSwitchAccount, let onSwitchAccount {
                 Menu {
                     ForEach(accountChoices) { entry in

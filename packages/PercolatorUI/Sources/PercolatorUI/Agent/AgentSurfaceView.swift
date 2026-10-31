@@ -23,8 +23,10 @@ public struct AgentSurfaceView: View {
     let onClear: (() async throws -> Void)?
     let projectCommands: [String]?
     let hostCommands: [String]
+    let providerID: String
     let startError: String?
     let onSent: () -> Void
+    let provider: ProviderInfo?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
@@ -46,7 +48,8 @@ public struct AgentSurfaceView: View {
     /// commands, united with the agent's own) and `hostCommands` (used while both are empty) feed the composer's known
     /// list (`SlashCommandSource.known`, #197).
     /// `startError` (why the session's first prompt couldn't start) shows above the composer; `onSent` runs on every
-    /// prompt sent from the composer (the host clears the error then).
+    /// prompt sent from the composer (the host clears the error then). `provider` is what gates the tasks chip, the turn
+    /// cost and the usage link (`ProviderInfo.effective`: nil is Claude's capabilities).
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
@@ -56,11 +59,13 @@ public struct AgentSurfaceView: View {
         onOpenTasks: ((String?) -> Void)? = nil,
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
-        projectCommands: [String]? = nil, hostCommands: [String] = [],
-        startError: String? = nil, onSent: @escaping () -> Void = {}
+        projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
+        startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil
     ) {
+        self.provider = provider
         self.projectCommands = projectCommands
         self.hostCommands = hostCommands
+        self.providerID = providerID
         self.startError = startError
         self.onSent = onSent
         self.onOpenTasks = onOpenTasks
@@ -103,8 +108,8 @@ public struct AgentSurfaceView: View {
                 .transformEnvironment(\.messageActionContext) { [queue = queueActions] context in context.queue = queue }
             }
             TodoStrip(
-                items: TodoState.current(in: conversation), chip: TasksChipModel(tasks: conversation.tasks),
-                onOpenTasks: onOpenTasks.map { open in { open(nil) } })
+                items: TodoState.current(in: conversation), chip: TasksGating.gated(TasksChipModel(tasks: conversation.tasks), provider: provider),
+                onOpenTasks: TasksGating.gated(onOpenTasks.map { open in { open(nil) } }, provider: provider))
             ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in
                 PendingRequestView(
                     request: request,
@@ -119,7 +124,8 @@ public struct AgentSurfaceView: View {
             if let limit = LimitBannerModel.bannerLimit(for: activity) {
                 LimitBanner(
                     limit: limit, accountName: limitAccountName, accountChoices: accountChoices,
-                    onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL
+                    onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL,
+                    usageURL: LimitBannerModel.usageURL(for: provider)
                 )
             }
             if let startError {
@@ -137,7 +143,8 @@ public struct AgentSurfaceView: View {
                 initialText: draft, onSend: { followRequest += 1; onSent() }, onDraftChange: onDraftChange,
                 statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
                 insertion: composerInsertion, onEmptyChange: { composerEmpty = $0 },
-                projectCommands: projectCommands, hostCommands: hostCommands
+                projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
+                providerSlashCommands: ProviderInfo.effective(provider).slashCommands
             )
             // A click in the composer chooses it even when SwiftUI's focus state never left it (another surface took
             // first responder behind its back, e.g. the terminal opened by ⌘T), so `composerFocused` doesn't change.
@@ -168,7 +175,8 @@ public struct AgentSurfaceView: View {
         .overlay {
             if session.phase == .loading && conversation.items.isEmpty { DelayedProgressView() }
         }
-        .environment(\.openTask, onOpenTasks.map { open in { key in open(key) } })
+        .environment(\.providerInfo, provider)
+        .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))
         .environment(\.taskKeysByToolUse, Dictionary(
             conversation.tasks.compactMap { task in task.toolUseID.map { ($0, task.key) } }, uniquingKeysWith: { _, newer in newer }
         ))

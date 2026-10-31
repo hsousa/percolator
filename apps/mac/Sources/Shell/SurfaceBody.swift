@@ -75,7 +75,8 @@ private struct AgentTab: View {
                     limitAccountName: LimitBannerModel.accountName(for: activity.limit, in: host.store.accounts),
                     // Switching is offered only while the daemon would allow it (no agent has a Claude conversation).
                     accountChoices: LimitBannerModel.switchChoices(
-                        accounts: host.store.accounts, current: session.accountID,
+                        accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: host.store.accounts),
+                        current: session.accountID,
                         isLocked: AccountDisplay.isLocked(session)),
                     onSwitchAccount: { [scene, store = host.store, sessionID = session.id] id in
                         SessionAccountMenu.setAccount(id, for: sessionID, store: store, scene: scene)
@@ -85,7 +86,7 @@ private struct AgentTab: View {
                         guard AccountLoginFlow.opensInBrowser(url, isUITesting: isUITesting) else { return }
                         NSWorkspace.shared.open(url)
                     },
-                    onOpenTasks: { [scene, store = host.store, sessionID = session.id] key in
+                    onOpenTasks: !providerInfo.backgroundTasks ? nil : { [scene, store = host.store, sessionID = session.id] key in
                         // The session as it is when clicked, not as it was when this body ran.
                         Task {
                             guard let current = store.session(sessionID) else { return }
@@ -96,7 +97,7 @@ private struct AgentTab: View {
                     onPick: { [scene, store = host.store, agentID] settings in
                         await StatusBarPicks.apply(settings, agentID: agentID, store: store, scene: scene)
                     },
-                    onOpenTerminal: { [scene, store = host.store, sessionID = session.id, agentID] in
+                    onOpenTerminal: !providerInfo.terminalHandoff ? nil : { [scene, store = host.store, sessionID = session.id, agentID] in
                         // The session as it is when run, not as it was when this body ran. A running turn asks first
                         // (`scene.handoffConfirmation`); other refusals end in the window's alert.
                         Task {
@@ -108,11 +109,13 @@ private struct AgentTab: View {
                         // A refusal (`turnActive`, `inTerminal`, …) throws into the composer, which shows it inline.
                         try await store.clearAgent(agentID)
                     },
-                    projectCommands: host.store.projects.first { $0.id == session.projectID }?.slashCommands?[.claude],
-                    hostCommands: host.store.slashCommands,
+                    projectCommands: providerInfo.slashCommands ? host.store.projects.first { $0.id == session.projectID }?.slashCommands?[provider] : nil,
+                    hostCommands: providerInfo.slashCommands ? host.store.slashCommands(for: provider) : [],
+                    providerID: provider.rawValue,
                     // New Session's first prompt couldn't start: said above the composer until the next send.
                     startError: startErrorSlot.message,
-                    onSent: startErrorSlot.onSent
+                    onSent: startErrorSlot.onSent,
+                    provider: providerInfo
                 )
                 .id(agentID)
             }
@@ -132,6 +135,13 @@ private struct AgentTab: View {
     /// New Session's first-prompt error for this agent and the hook that clears it on the next send.
     private var startErrorSlot: SceneModel.StartErrorSlot { scene.startErrorSlot(for: agentID) }
 
+    /// The agent's provider (Claude for an agent no longer in the session).
+    private var provider: ProviderID { session.agents.first { $0.id == agentID }?.provider ?? .claude }
+
+    /// What the agent's provider supports (`ProviderInfo.effective`, the one rule: Claude while unreported or unavailable
+    /// keeps every built-in feature). The gates here, the surface's chip, cost and usage link and the Add menu all read it.
+    private var providerInfo: ProviderInfo { .effective(host.store.providerInfo(for: provider)) }
+
     /// The status bar's input from the host's store: the agent, its project's defaults, the catalog and the session's
     /// account's usage. Nil while the agent isn't in the session (it is being removed).
     private var statusBarInput: StatusBarModel.Input? {
@@ -143,7 +153,8 @@ private struct AgentTab: View {
             catalog: store.modelCatalog(for: agent.provider),
             usage: store.usage[session.accountID ?? Account.defaultID],
             accountName: AccountDisplay.label(for: session.accountID, in: store.accounts),
-            limitActive: agent.limit?.isActive(at: .now) ?? false)
+            limitActive: agent.limit?.isActive(at: .now) ?? false,
+            provider: store.providerInfo(for: agent.resolvedProvider))
     }
 }
 

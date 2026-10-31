@@ -25,29 +25,33 @@ struct NewSessionSheet: View {
     /// The Existing branch picker's pick; nil while nothing can be picked.
     @State private var existing: String?
     @State private var branches = BranchList.loading
-    /// nil is Default. Starts at the project's default account, else the global default.
+    /// The provider that runs the session; the project's default while available, else Claude.
+    @State private var provider: ProviderID
+    /// nil is Default. Starts at the project's default account (if it is the provider's), else the provider's global default.
     @State private var accountID: AccountID?
     @State private var isCreating = false
     @State private var errorMessage: String?
     @State private var hints: NewSessionHints
     @FocusState private var promptFocused: Bool
-    private let globalDefault: AccountID?
 
-    /// `accounts` and `globalDefault` are the daemon's when the sheet opens: a default whose account is gone starts on
-    /// Default instead.
+    /// `providers`, `accounts` and `globalDefaults` are the daemon's when the sheet opens: a default whose account is gone
+    /// starts on Default instead.
     init(
-        project: Project, host: HostScope, accounts: [Account], globalDefault: AccountID?,
+        project: Project, host: HostScope, providers: [ProviderInfo], accounts: [Account],
+        globalDefaults: [ProviderID: AccountID],
         onCreated: @escaping (CreatedSession, String?) -> Void
     ) {
         self.project = project
         self.host = host
-        self.globalDefault = globalDefault
         self.onCreated = onCreated
         self._hints = State(initialValue: NewSessionHints(isGitRepository: project.isGitRepository))
         // Through `State(initialValue:)`: an optional `@State` has an implicit nil initial value, and assigning the
         // property itself in init doesn't replace it (SDK 27's `@State` macro), so the sheet would always open on Default.
-        self._accountID = State(initialValue: AccountPickerModel.newSessionSelection(
-            projectDefault: project.defaultAccountID, globalDefault: globalDefault, accounts: accounts))
+        let provider = NewSessionHints.initialProvider(
+            projectDefault: project.defaultProvider, available: NewSessionHints.availableProviders(providers))
+        self._provider = State(initialValue: provider)
+        self._accountID = State(initialValue: NewSessionHints.accountSelection(
+            provider: provider, projectDefault: project.defaultAccountID, globalDefaults: globalDefaults, accounts: accounts))
     }
 
     var body: some View {
@@ -56,9 +60,18 @@ struct NewSessionSheet: View {
             Section {
                 nameRows
                 workspaceRows
-                if AccountPickerModel.offersChoice(
-                    accounts: host.store.accounts, projectDefault: project.defaultAccountID, globalDefault: globalDefault) {
-                    AccountPicker(accounts: host.store.accounts, selection: $accountID)
+                if offersProvider {
+                    Picker("Provider", selection: $provider) {
+                        ForEach(availableProviders) { info in
+                            Text(ProviderDisplay.name(for: info)).tag(info.id)
+                        }
+                    }
+                    .transition(.opacity)
+                    .accessibilityIdentifier("new-session-provider")
+                }
+                if offersAccountChoice {
+                    AccountPicker(accounts: providerAccounts, selection: $accountID)
+                        .transition(.opacity)
                         .accessibilityIdentifier("account-picker")
                 }
             }
@@ -78,6 +91,19 @@ struct NewSessionSheet: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: promptProblem)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: branches.error)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: errorMessage)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: offersProvider)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: offersAccountChoice)
+        .onChange(of: provider) {
+            accountID = NewSessionHints.accountSelection(
+                provider: provider, projectDefault: project.defaultAccountID, globalDefaults: host.store.defaultAccountIDs,
+                accounts: host.store.accounts)
+        }
+        // The picked provider went away, or the providers arrived after the sheet opened: start again from the opening
+        // choice (the account follows through `onChange(of: provider)`).
+        .onChange(of: availableProviders) { previous, available in
+            provider = NewSessionHints.reseededProvider(
+                current: provider, projectDefault: project.defaultProvider, previous: previous, available: available)
+        }
         .onChange(of: query) { errorMessage = nil }
         .task(id: query) { await refreshPreview(query) }
         .task { await loadBranches() }
@@ -211,6 +237,18 @@ struct NewSessionSheet: View {
         .init(name: name, prompt: prompt, choice: choice, branch: branch, base: base, existing: existing)
     }
 
+    private var availableProviders: [ProviderInfo] { NewSessionHints.availableProviders(host.store.providers) }
+
+    private var offersProvider: Bool { availableProviders.count >= 2 }
+
+    private var providerAccounts: [Account] { NewSessionHints.accounts(for: provider, in: host.store.accounts) }
+
+    private var offersAccountChoice: Bool {
+        NewSessionHints.offersAccountChoice(
+            provider: provider, projectDefault: project.defaultAccountID, globalDefaults: host.store.defaultAccountIDs,
+            accounts: host.store.accounts)
+    }
+
     private var branchProblem: String? { NewSessionHints.branchProblem(choice: choice, branch: branch) }
 
     private var promptProblem: String? { NewSessionHints.promptProblem(prompt) }
@@ -260,7 +298,8 @@ struct NewSessionSheet: View {
                 let created = try await host.store.createSession(
                     projectID: project.id, name: name, prompt: sent, workspace: workspace,
                     // Default is sent explicitly: nil would mean the project's default account.
-                    accountID: accountID ?? Account.defaultID
+                    accountID: accountID ?? Account.defaultID,
+                    provider: NewSessionHints.providerToSend(provider, pickerShown: offersProvider)
                 )
                 onCreated(created, sent)
                 dismiss()

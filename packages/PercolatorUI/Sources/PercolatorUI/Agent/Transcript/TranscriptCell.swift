@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PercolatorProtocol
 import SwiftUI
 
 /// A row's cell: the row's SwiftUI view in a hosting controller of its own, so the same hosted view that shows the row
@@ -54,12 +55,13 @@ struct TranscriptCellContent: View {
     let openTask: ((String) -> Void)?
     let taskKeys: [String: String]
     let messageActionContext: MessageActionContext
+    var providerInfo: ProviderInfo?
     /// Where the laid-out size goes (nil for a cell measured once, off the table).
     let report: ((CGSize) -> Void)?
 
     static let empty = TranscriptCellContent(
         item: .bottom, version: 0, isLoadingOlder: false, rowState: nil, retry: nil, loadEarlier: {}, openTask: nil, taskKeys: [:],
-        messageActionContext: MessageActionContext(), report: nil
+        messageActionContext: MessageActionContext(), providerInfo: nil, report: nil
     )
 
     var body: some View {
@@ -71,6 +73,7 @@ struct TranscriptCellContent: View {
             .environment(\.openTask, openTask)
             .environment(\.taskKeysByToolUse, taskKeys)
             .environment(\.messageActionContext, messageActionContext)
+            .environment(\.providerInfo, providerInfo)
             // A cell holds one top-level item, so its prompt or reply gets the action strip.
             .environment(\.messageActionsEnabled, true)
     }

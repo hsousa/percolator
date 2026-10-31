@@ -113,16 +113,16 @@ enum SlashSettingsResolver {
                 Option(value: $0.value, label: $0.displayName, aliases: [], settings: status.pickModel($0.value))
             }
             return outcome(argument, command: "model", noun: String(localized: "model", bundle: #bundle), options: options) {
-                isFullModelID($0) ? status.pickModel($0) : nil
+                status.isClaude && isFullModelID($0) ? status.pickModel($0) : nil
             }
         case .effort(let argument):
             return outcome(argument, command: "effort", noun: String(localized: "effort level", bundle: #bundle), options: status.effortLevels.map {
                 Option(value: $0, label: StatusBarModel.effortLabel($0), aliases: [], settings: status.pickEffort($0))
             })
         case .permissions(let argument):
-            return outcome(argument, command: "permissions", noun: String(localized: "permission mode", bundle: #bundle), options: StatusBarModel.modes.map {
+            return outcome(argument, command: "permissions", noun: String(localized: "permission mode", bundle: #bundle), options: status.modes.map {
                 Option(
-                    value: $0, label: StatusBarModel.modeLabel($0), aliases: $0 == "manual" ? ["default"] : [],
+                    value: $0, label: status.label(forMode: $0), aliases: status.isClaude && $0 == "manual" ? ["default"] : [],
                     settings: status.pickMode($0))
             })
         case .terminal, .clear:
@@ -132,7 +132,7 @@ enum SlashSettingsResolver {
 
     /// A full Claude model id the catalog doesn't list (a dated or newer model, `claude-opus-4-1-20250805`, `claude-sonnet-4-5[1m]`):
     /// `claude-` (lowercase) then one or more ASCII letters, digits, `.`, `_`, `-`, `[` or `]`, nothing else (no spaces).
-    /// `/model` applies it as typed; claude itself refuses one it doesn't know.
+    /// `/model` applies it as typed for Claude only (claude itself refuses one it doesn't know); other providers need the id in their catalog.
     static func isFullModelID(_ text: String) -> Bool {
         text.wholeMatch(of: /claude-[A-Za-z0-9._\[\]-]+/) != nil
     }

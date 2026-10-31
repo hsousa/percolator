@@ -5,7 +5,12 @@ public enum AccountRowAction: Hashable, Sendable { case rename, relogin, refresh
 
 public struct AccountRowModel: Sendable {
     public var account: Account?
-    public init(account: Account?) { self.account = account }
+    /// Where the Default row's provider keeps its own login (`ProviderDisplay.home`).
+    public var defaultHome: String
+    public init(account: Account?, defaultHome: String = "~/.claude") {
+        self.account = account
+        self.defaultHome = defaultHome
+    }
 
     /// The Default row (nil account) offers nothing: the daemon has no entry to rename, refresh or remove.
     /// The login action appears while the account has never signed in (no email) or its login needs renewing.
@@ -23,7 +28,7 @@ public struct AccountRowModel: Sendable {
     /// The caption under the label: "Uses ~/.claude" for Default, else whichever of email, organisation and subscription
     /// are known, joined with " · " (nil when none is).
     var detail: String? {
-        guard let account else { return String(localized: "Uses ~/.claude", bundle: #bundle) }
+        guard let account else { return String(localized: "Uses \(defaultHome)", bundle: #bundle) }
         let parts = [account.email, account.orgName, account.subscriptionType].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -40,10 +45,10 @@ public struct AccountRow: View {
     private let onRemove: () -> Void
 
     public init(
-        account: Account?, onRename: @escaping () -> Void, onRelogin: @escaping () -> Void,
+        account: Account?, defaultHome: String = "~/.claude", onRename: @escaping () -> Void, onRelogin: @escaping () -> Void,
         onRefresh: @escaping () -> Void, onRemove: @escaping () -> Void
     ) {
-        self.model = AccountRowModel(account: account)
+        self.model = AccountRowModel(account: account, defaultHome: defaultHome)
         self.onRename = onRename
         self.onRelogin = onRelogin
         self.onRefresh = onRefresh

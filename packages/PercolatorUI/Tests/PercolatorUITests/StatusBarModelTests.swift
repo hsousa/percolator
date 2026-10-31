@@ -27,12 +27,13 @@ import Testing
 
     static func model(
         _ agent: Agent = agent(), projectDefaults: AgentSettings? = nil, catalog: [ModelInfo] = catalog,
-        usage: AccountUsage? = nil, accountName: String = "Personal", limitActive: Bool = false, now: Date = now
+        usage: AccountUsage? = nil, accountName: String = "Personal", limitActive: Bool = false, now: Date = now,
+        provider: ProviderInfo? = nil
     ) -> StatusBarModel {
         StatusBarModel(
             StatusBarModel.Input(
                 agent: agent, projectDefaults: projectDefaults, catalog: catalog, usage: usage, accountName: accountName,
-                limitActive: limitActive),
+                limitActive: limitActive, provider: provider),
             now: now, locale: locale, timeZone: utc)
     }
 
@@ -460,5 +461,135 @@ import Testing
         #expect(Self.model(Self.agent(effective: AgentSettings(model: "claude-next-3"))).checkedModel == nil)
         // A pick the catalog lacks checks nothing either.
         #expect(Self.model(Self.agent(settings: AgentSettings(model: "claude-next-1"))).checkedModel == nil)
+    }
+
+    // MARK: Providers
+
+    static let claudeInfo = ProviderInfo(
+        id: .claude, displayName: "Claude", available: true,
+        permissionModes: AgentSettings.permissionModes.map { ModeInfo(value: $0, label: $0.capitalized, dangerous: $0 == "bypassPermissions") },
+        effortLevels: AgentSettings.effortLevels, usageWindows: true)
+
+    static let otherInfo = ProviderInfo(
+        id: "codex", displayName: "Codex", available: true,
+        permissionModes: [ModeInfo(value: "default", label: "Ask me"), ModeInfo(value: "yolo", label: "Full access", dangerous: true)],
+        effortLevels: [], usageWindows: false)
+
+    @Test func claudeInfoMatchesNoProvider() {
+        let usage = Self.usage(
+            fiveHour: UsageWindow(utilization: 0.2, resetsAt: Self.now.addingTimeInterval(3600)),
+            sevenDay: UsageWindow(utilization: 0.4, resetsAt: Self.now.addingTimeInterval(86400 * 2)), plan: "Claude Pro")
+        let agent = Self.agent(effective: AgentSettings(model: "opus", effort: "high", permissionMode: "default"))
+        let none = Self.model(agent, usage: usage)
+        let claude = Self.model(agent, usage: usage, provider: Self.claudeInfo)
+        #expect(claude == none)
+        #expect(claude.modes == StatusBarModel.claudeModes)
+        #expect(!claude.modes.contains("dontAsk") && claude.modes.count == 5)
+        #expect(claude.label(forMode: "plan") == none.label(forMode: "plan"))
+        #expect(claude.effortLevels == none.effortLevels)
+        #expect(claude.showsEffort && claude.showsUsage)
+        #expect(claude.limitsHeader == "Plan usage limits · Pro")
+        #expect(claude.fiveHour?.title == "5-hour limit" && claude.sevenDay?.title == "Weekly limit")
+    }
+
+    @Test func aClaudeNotYetReportedKeepsItsBuiltInLists() {
+        let model = Self.model(provider: .unknown(.claude))
+        #expect(model.modes == StatusBarModel.claudeModes)
+        #expect(model.showsEffort && model.showsUsage)
+        #expect(model.effortLevels == AgentSettings.effortLevels)
+    }
+
+    @Test func anotherProviderOffersItsOwnModesAndLabels() {
+        let model = Self.model(
+            Self.agent(effective: AgentSettings(permissionMode: "default")), catalog: [], provider: Self.otherInfo)
+        #expect(model.modes == ["default", "yolo"])
+        #expect(model.modeLabel == "Ask me")
+        #expect(model.checkedMode == "default")
+        #expect(model.label(forMode: "yolo") == "Full access")
+        #expect(model.pickMode("yolo").permissionMode == "yolo")
+    }
+
+    @Test func emptyEffortsHideTheEffortMenuAndUsageCanBeHidden() {
+        let model = Self.model(provider: Self.otherInfo)
+        #expect(model.effortLevels.isEmpty)
+        #expect(!model.showsEffort)
+        #expect(!model.showsUsage)
+    }
+
+    @Test func anotherProviderHasNoClaudeModelSplitOrBuiltInAliases() {
+        let catalog = [ModelInfo(value: "gpt-5", displayName: "GPT 5"), ModelInfo(value: "claude-lookalike", displayName: "Lookalike")]
+        let model = Self.model(catalog: catalog, provider: Self.otherInfo)
+        #expect(model.primaryModels.map(\.value) == ["gpt-5", "claude-lookalike"])
+        #expect(model.otherModels.isEmpty)
+        #expect(Self.model(catalog: [], provider: Self.otherInfo).models.isEmpty)
+    }
+
+    @Test func anotherProviderKeepsItsPlanName() {
+        let usage = Self.usage(fiveHour: UsageWindow(utilization: 0.1), plan: "Claude Max")
+        #expect(Self.model(usage: usage, provider: Self.otherInfo).limitsHeader == "Plan usage limits · Claude Max")
+    }
+
+    @Test func anUnknownProviderOffersNothingAndDoesNotCrash() {
+        let model = Self.model(Self.agent(effective: AgentSettings(model: "x", effort: "high", permissionMode: "plan")), provider: .unknown("mystery"))
+        #expect(model.modes.isEmpty)
+        #expect(!model.showsEffort && !model.showsUsage)
+        #expect(model.effortLevels.isEmpty)
+        #expect(model.modeLabel == "plan")
+    }
+
+    @Test func theModeMenuIsHiddenWithoutModes() {
+        #expect(Self.model(provider: .unknown("mystery")).showsModes == false)
+        #expect(Self.model(provider: Self.otherInfo).showsModes)
+        #expect(Self.model().showsModes && Self.model(provider: Self.claudeInfo).showsModes)
+    }
+
+    @Test func theModelMenuIsHiddenWithoutModels() {
+        // Another provider with no catalog has no built-in aliases to offer.
+        #expect(Self.model(catalog: [], provider: Self.otherInfo).showsModels == false)
+        #expect(Self.model(provider: Self.otherInfo).showsModels)
+        // Claude keeps its built-in aliases while the catalog is unknown.
+        #expect(Self.model(catalog: []).showsModels)
+        #expect(Self.model(catalog: [], provider: Self.claudeInfo).showsModels)
+    }
+
+    @Test func absurdWindowLengthsDoNotTrapAndFallBack() {
+        for minutes in [Int.max, Int.max / 60 + 1, Int.min, -5, 0, StatusBarModel.maxWindowMinutes + 1] {
+            let usage = Self.usage(
+                fiveHour: UsageWindow(utilization: 0.3, resetsAt: Self.now.addingTimeInterval(3600), durationMinutes: minutes))
+            let row = Self.model(usage: usage).fiveHour
+            #expect(row?.title == "5-hour limit")
+            #expect(row?.elapsed.map { (0...1).contains($0) } == true)
+        }
+        let seven = Self.usage(sevenDay: UsageWindow(utilization: 0.3, durationMinutes: Int.max))
+        #expect(Self.model(usage: seven).sevenDay?.title == "Weekly limit")
+    }
+
+    @Test func dayWordingDoesNotGroupBigNumbers() {
+        let usage = Self.usage(fiveHour: UsageWindow(utilization: 0.1, durationMinutes: 1440 * 365))
+        #expect(Self.model(usage: usage).fiveHour?.title == "365-day limit")
+        let big = Self.usage(fiveHour: UsageWindow(utilization: 0.1, durationMinutes: 1440 * 366))
+        #expect(Self.model(usage: big).fiveHour?.title == "366-day limit")
+    }
+
+    @Test func windowTitlesFollowTheirLength() {
+        func title(_ minutes: Int?) -> String? {
+            Self.model(usage: Self.usage(fiveHour: UsageWindow(utilization: 0.1, durationMinutes: minutes))).fiveHour?.title
+        }
+        #expect(title(300) == "5-hour limit")
+        #expect(title(10_080) == "Weekly limit")
+        #expect(title(120) == "2-hour limit")
+        #expect(title(4320) == "3-day limit")
+        #expect(title(90) == "90-minute limit")
+        #expect(title(nil) == "5-hour limit")
+        #expect(title(0) == "5-hour limit")
+        #expect(title(-5) == "5-hour limit")
+        let weekly = Self.model(usage: Self.usage(sevenDay: UsageWindow(utilization: 0.1))).sevenDay
+        #expect(weekly?.title == "Weekly limit")
+    }
+
+    @Test func aWindowsLengthDrivesItsElapsedFraction() throws {
+        let reset = Self.now.addingTimeInterval(3600)
+        let row = try #require(Self.model(usage: Self.usage(fiveHour: UsageWindow(utilization: 0.1, resetsAt: reset, durationMinutes: 120))).fiveHour)
+        #expect(try #require(row.elapsed) == 0.5)
     }
 }

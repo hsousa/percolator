@@ -14,6 +14,7 @@ struct AccountsPane: View {
     }
 
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loginSheet: AccountLoginSheet.Start?
     @State private var renaming: Account?
     @State private var renameText = ""
@@ -21,41 +22,24 @@ struct AccountsPane: View {
     @State private var pinnedRemoval: PinnedRemoval?
     @State private var errorMessage: String?
 
+    private var groups: [AccountsGrouping.Group] {
+        AccountsGrouping.groups(accounts: app.store.accounts, providers: app.store.providers)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let grouped = groups.count >= 2
+        return VStack(alignment: .leading, spacing: 0) {
             Form {
-                Section {
-                    defaultAccountPicker
-                } header: {
-                    Text("Default for New Sessions")
-                } footer: {
-                    Text("Projects can choose their own default from their sidebar menu.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Section {
-                    AccountRow(account: nil, onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
-                        .accessibilityIdentifier("account-row-default")
-                    ForEach(app.store.accounts) { account in
-                        AccountRow(
-                            account: account,
-                            onRename: {
-                                renameText = account.label
-                                renaming = account
-                            },
-                            onRelogin: { loginSheet = .relogin(account.id) },
-                            onRefresh: { refresh(account.id) },
-                            onRemove: { removing = account }
-                        )
-                        .accessibilityIdentifier("account-row-\(account.id)")
-                    }
-                } footer: {
-                    Text("Each account keeps its own Claude login. Sessions pin an account when they're created.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if grouped {
+                    ForEach(groups) { group in providerSection(group) }
+                        .transition(.opacity)
+                } else {
+                    singleList
+                        .transition(.opacity)
                 }
             }
             .formStyle(.grouped)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: grouped)
             HStack {
                 Button("Add Account…") { loginSheet = .add }
                     .accessibilityIdentifier("add-account-button")
@@ -92,25 +76,88 @@ struct AccountsPane: View {
         }
     }
 
-    /// The host-wide default (nil is Default): what new sessions start on in a project without its own default. The
-    /// selection follows the daemon's `accounts.default` event, not the answer.
-    private var defaultAccountPicker: some View {
+    /// Today's layout: one default picker and one list, for a host with one provider.
+    @ViewBuilder private var singleList: some View {
+        let provider = AccountsGrouping.soleProvider(groups: groups)
+        Section {
+            defaultAccountPicker(provider: provider)
+        } header: {
+            Text("Default for New Sessions")
+        } footer: {
+            Text("Projects can choose their own default from their sidebar menu.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        Section {
+            AccountRow(account: nil, defaultHome: AccountsGrouping.defaultHome(for: provider), onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
+                .accessibilityIdentifier("account-row-default")
+            ForEach(app.store.accounts) { account in accountRow(account) }
+        } footer: {
+            Text("Each account keeps its own \(ProviderDisplay.name(for: app.store.providerInfo(for: provider))) login. Sessions pin an account when they're created.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// One provider's section: its default for new sessions, its Default row and its accounts.
+    private func providerSection(_ group: AccountsGrouping.Group) -> some View {
+        let id = group.provider.id
+        return Section {
+            Picker("Default for New Sessions", selection: Binding<AccountID?>(
+                get: { AccountsGrouping.defaultSelection(provider: id, defaultAccountIDs: app.store.defaultAccountIDs, accounts: group.accounts) },
+                set: { setDefault($0, provider: id) }
+            )) {
+                ForEach(AccountPickerModel.entries(accounts: group.accounts)) { entry in
+                    AccountPickerEntryRow(entry: entry, showsSubtitle: false).tag(entry.accountID)
+                }
+            }
+            .accessibilityIdentifier("accounts-default-picker-\(id.rawValue)")
+            AccountRow(account: nil, defaultHome: AccountsGrouping.defaultHome(for: id), onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
+                .accessibilityIdentifier("account-row-default-\(id.rawValue)")
+            ForEach(group.accounts) { account in accountRow(account) }
+        } header: {
+            Text(ProviderDisplay.name(for: group.provider))
+        } footer: {
+            Text("Each account keeps its own \(ProviderDisplay.name(for: group.provider)) login. Sessions pin an account when they're created.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func accountRow(_ account: Account) -> some View {
+        AccountRow(
+            account: account,
+            onRename: {
+                renameText = account.label
+                renaming = account
+            },
+            onRelogin: { loginSheet = .relogin(account.id) },
+            onRefresh: { refresh(account.id) },
+            onRemove: { removing = account }
+        )
+        .accessibilityIdentifier("account-row-\(account.id)")
+    }
+
+    /// The host-wide default of the list's provider (nil is Default): what new sessions start on in a project without its
+    /// own default. The selection follows the daemon's `accounts.default` event, not the answer.
+    private func defaultAccountPicker(provider: ProviderID) -> some View {
+        let current = AccountsGrouping.singleListDefault(provider: provider, defaultAccountIDs: app.store.defaultAccountIDs)
         let selection = Binding<AccountID?>(
-            get: { AccountPickerModel.tag(for: app.store.defaultAccountID) },
-            set: { id in setDefault(id) }
+            get: { current },
+            set: { id in setDefault(id, provider: AccountsGrouping.defaultProviderToSend(provider)) }
         )
         return Picker("Account", selection: selection) {
             // A default whose account is gone still has a tag (an "Unavailable account" entry) until another is picked.
-            ForEach(AccountPickerModel.entries(accounts: app.store.accounts, selection: app.store.defaultAccountID)) { entry in
+            ForEach(AccountPickerModel.entries(accounts: app.store.accounts, selection: current)) { entry in
                 AccountPickerEntryRow(entry: entry, showsSubtitle: false).tag(entry.accountID)
             }
         }
         .accessibilityIdentifier("accounts-default-picker")
     }
 
-    private func setDefault(_ id: AccountID?) {
+    private func setDefault(_ id: AccountID?, provider: ProviderID? = nil) {
         Task {
-            do { try await app.store.setDefaultAccount(id) } catch {
+            do { try await app.store.setDefaultAccount(id, provider: provider) } catch {
                 errorMessage = UserMessage.text(for: error)
             }
         }

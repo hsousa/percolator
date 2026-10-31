@@ -126,8 +126,14 @@ struct RootView: View {
             .accessibilityIdentifier("return-confirm")
             Button("Cancel", role: .cancel) { scene.returnConfirmation = nil }
         } message: {
-            Text("This ends the Claude session running in the terminal.")
+            Text("This ends the \(returnProviderName) session running in the terminal.")
         }
+    }
+
+    /// The provider of the agent whose hand-off the person is returning from.
+    private var returnProviderName: String {
+        let provider = scene.returnConfirmation.flatMap { ProviderDisplay.provider(ofAgent: $0, in: host.store.sessions) }
+        return ProviderDisplay.name(for: host.store.providerInfo(for: provider))
     }
 
     private func archive(_ session: Session, removeWorktree: Bool, force: Bool) {

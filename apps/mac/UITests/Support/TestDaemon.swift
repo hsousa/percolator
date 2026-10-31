@@ -54,6 +54,9 @@ final class TestDaemon: @unchecked Sendable {
     /// Whether the daemon names prompt-first sessions with a `claude -p` one-shot (`PERCOLATOR_AUTONAME`, DEBUG daemons
     /// only). Off unless a suite asks: every other suite's daemon then never starts an extra `claude` for naming.
     let autoName: Bool
+    /// Extra provider ids the daemon registers (`PERCOLATOR_TEST_PROVIDERS`, DEBUG daemons only): each is Claude under
+    /// another id (`TestAliasProvider`, "Codex"-shaped capabilities), launched through the same stub `claude`.
+    let extraProviders: [String]
     private let binary: URL
     private let shell: URL
     private let log: URL
@@ -66,16 +69,19 @@ final class TestDaemon: @unchecked Sendable {
     /// `remoteOffPort` leaves remote access off but names the port (`config.json` has `remote.port` and no bind), so
     /// the app's Settings > Devices toggle can turn it on, on This Mac only, at a port the harness knows is free.
     ///
+    /// `extraProviders` registers those ids as second providers (see the property).
+    ///
     /// `autoName` leaves the daemon's session naming on (`NewSessionUITests`); off by default (`PERCOLATOR_AUTONAME=0`).
     init(
         remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil, protocolVersion: Int? = nil,
-        autoName: Bool = false
+        autoName: Bool = false, extraProviders: [String] = []
     ) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
         self.remotePort = remotePort
         self.protocolVersion = protocolVersion
         self.autoName = autoName
+        self.extraProviders = extraProviders
         binary = URL(fileURLWithPath: path)
         home = URL(fileURLWithPath: "/tmp/pct-\(UUID().uuidString.prefix(6).lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -143,6 +149,7 @@ final class TestDaemon: @unchecked Sendable {
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
         ]
+        if !extraProviders.isEmpty { process.environment?["PERCOLATOR_TEST_PROVIDERS"] = extraProviders.joined(separator: ",") }
         if let protocolVersion { process.environment?["PERCOLATOR_PROTOCOL_VERSION_OVERRIDE"] = String(protocolVersion) }
         let output = try FileHandle(forWritingTo: log)
         logHandle = output
@@ -377,6 +384,31 @@ final class TestDaemon: @unchecked Sendable {
             }
             return Seed(project: project, home: home, sessions: [home] + worktrees, repo: repo)
         }
+    }
+
+    /// A new-worktree session in `project` run by `provider` (nil: the project's default), created through a client.
+    func createSession(in project: Project, name: String, provider: String? = nil) async throws -> Session {
+        try await withConnection { client, _ in
+            let params = SessionCreateParams(
+                projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil), provider: provider.map { ProviderID($0) })
+            guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
+            return created.session
+        }
+    }
+
+    /// Registers an account for `provider` (nil: Claude) through a client, returning its id.
+    func createAccount(_ label: String, provider: String? = nil) async throws -> AccountID {
+        try await withConnection { client, _ in
+            guard case let .account(account) = try await client.request(.accountCreate(AccountCreateParams(label: label, provider: provider.map { ProviderID($0) }))) else {
+                throw ClientError.unexpectedResponse
+            }
+            return account.id
+        }
+    }
+
+    /// The daemon's current sessions, read from a fresh Welcome.
+    func sessions() async throws -> [Session] {
+        try await withConnection { _, welcome in welcome.snapshot.sessions }
     }
 
     /// Archives a session (`session.archive`, as the sidebar's Archive… does), keeping any worktree.

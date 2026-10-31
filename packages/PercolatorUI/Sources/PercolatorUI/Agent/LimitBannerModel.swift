@@ -6,7 +6,10 @@ import PercolatorProtocol
 /// account. Pure, so the wording is tested; `now`, `locale` and `timeZone` are injected for that.
 public struct LimitBannerModel: Equatable, Sendable {
     /// Claude's plan usage page ("Get more usage").
-    public static let usageURL = URL(string: "https://claude.ai/settings/usage")!
+    public static let claudeUsageURL = URL(string: "https://claude.ai/settings/usage")!
+
+    /// The page "Get more usage" opens for a provider (`ProviderInfo.effective`): nil hides the button.
+    public static func usageURL(for provider: ProviderInfo?) -> URL? { ProviderInfo.effective(provider).usageURL }
 
     public let title: String
     /// "Resets in 2 h 10 min (3:00 PM)"; nil when the reset time is unknown or already past.

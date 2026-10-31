@@ -19,6 +19,13 @@ enum ComposerNotice: Equatable {
         case .unknownCommand, nil: false
         }
     }
+
+    /// The unknown-command note: it points at the terminal only when "Open in terminal" is offered.
+    static func unknownCommandMessage(_ name: String, canOpenTerminal: Bool) -> String {
+        canOpenTerminal
+            ? String(localized: "/\(name) isn't a command this agent lists. It was sent as a message; the terminal may know it.", bundle: .module)
+            : String(localized: "/\(name) isn't a command this agent lists. It was sent as a message.", bundle: .module)
+    }
 }
 
 struct ComposerNoticeView: View {
@@ -32,7 +39,7 @@ struct ComposerNoticeView: View {
         case .unknownCommand(let name):
             HStack(spacing: Spacing.m) {
                 Label {
-                    Text("/\(name) isn't a command this agent lists. It was sent as a message; the terminal may know it.", bundle: .module)
+                    Text(verbatim: ComposerNotice.unknownCommandMessage(name, canOpenTerminal: onOpenTerminal != nil))
                 } icon: {
                     Image(systemName: "info.circle")
                 }

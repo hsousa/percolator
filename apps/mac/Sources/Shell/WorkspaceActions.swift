@@ -62,6 +62,9 @@ struct WorkspaceActions {
 
     /// Opens the agent's Tasks tab, or focuses it when it is open already, optionally with one task selected.
     func openTasks(agent: AgentID, selecting key: String? = nil, in session: Session) async {
+        // A provider without background tasks has no Tasks tab to open.
+        let provider = session.agents.first { $0.id == agent }?.resolvedProvider
+        guard TasksGating.isEnabled(provider: store.providerInfo(for: provider)) else { return }
         let surface = Surface.tasks(agent)
         var target = session
         let ops = TasksOpening.ops(for: surface, in: session.effectiveLayout)

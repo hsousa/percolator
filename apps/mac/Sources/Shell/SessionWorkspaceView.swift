@@ -67,12 +67,14 @@ struct SessionWorkspaceView: View {
                         Task { await actions.openDiff(in: session) }
                     }
                     .accessibilityIdentifier("add-diff")
-                    Button(tasksTitle, systemImage: "list.bullet.rectangle") {
-                        guard let agent = tasksAgent else { return }
-                        Task { await actions.openTasks(agent: agent, in: session) }
+                    if tasksSupported {
+                        Button(tasksTitle, systemImage: "list.bullet.rectangle") {
+                            guard let agent = tasksAgent else { return }
+                            Task { await actions.openTasks(agent: agent, in: session) }
+                        }
+                        .disabled(tasksAgent == nil)
+                        .accessibilityIdentifier("add-tasks")
                     }
-                    .disabled(tasksAgent == nil)
-                    .accessibilityIdentifier("add-tasks")
                 }
                 .help("Add a tab (⌘T for a terminal, ⌘D for the diff)")
                 .accessibilityIdentifier("toolbar-add")
@@ -101,6 +103,14 @@ struct SessionWorkspaceView: View {
     }
 
     private var tasksAgent: AgentID? { session.tasksAgent(selection: scene.state.selection(in: session)) }
+
+    /// The Tasks entry is offered only when the tasks agent's provider has background tasks (no agent: as before, a
+    /// disabled entry).
+    private var tasksSupported: Bool {
+        guard let agent = tasksAgent,
+              let provider = ProviderDisplay.provider(ofAgent: agent, in: [session]) else { return true }
+        return TasksGating.isEnabled(provider: host.store.providerInfo(for: provider))
+    }
 
     private var tasksTitle: String {
         let running = tasksAgent.flatMap { host.agentSessions.existing($0) }?.tasks.filter(\.isRunning).count ?? 0

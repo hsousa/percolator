@@ -47,6 +47,21 @@ import Testing
         #expect(TabCloseConfirmation(closing: .agent(AgentID(host: Self.host, local: "gone")), in: session) == nil)
     }
 
+    @Test func theHandOffMessageNamesTheProvider() {
+        let session = Self.session(mode: .terminal)
+        let claude = TabCloseConfirmation(closing: .terminal(Self.handoff), in: session)
+        #expect(claude?.message == "This ends the Claude session running in the terminal. The conversation goes back to the agent's tab.")
+        #expect(claude?.providerName == "Claude")
+        var codexSession = session
+        codexSession.agents[0].provider = "codex"
+        let codex = TabCloseConfirmation(
+            closing: .terminal(Self.handoff), in: codexSession, providerName: { $0 == "codex" ? "Codex" : "Claude" })
+        #expect(codex?.message == "This ends the Codex session running in the terminal. The conversation goes back to the agent's tab.")
+        // The agent's own tab does not name a provider in its text.
+        let tab = TabCloseConfirmation(closing: .agent(Self.agent), in: codexSession, providerName: { _ in "Codex" })
+        #expect(tab?.message == "The agent keeps its conversation, but its tab can't be opened again yet.")
+    }
+
     @Test func eachKindHasItsOwnWording() {
         let kinds = [
             TabCloseConfirmation(closing: .agent(Self.agent), in: Self.session()),

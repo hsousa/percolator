@@ -159,6 +159,7 @@ import Testing
 
     @Test func theDefaultRowsDetailIsItsDirectory() {
         #expect(AccountRowModel(account: nil).detail == "Uses ~/.claude")
+        #expect(AccountRowModel(account: nil, defaultHome: "~/.codex").detail == "Uses ~/.codex")
     }
 
     @Test func rowActionsDefaultHasNone() {

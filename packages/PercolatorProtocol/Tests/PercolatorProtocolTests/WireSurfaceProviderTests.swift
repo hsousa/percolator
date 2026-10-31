@@ -10,7 +10,7 @@ extension WireSurfaceTests {
         39: [
             "ProviderInfo": [
                 "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "id", "liveSettings", "loginNeedsCode",
-                "permissionModes", "slashCommands", "terminalHandoff", "unavailableReason", "usageWindows", "version",
+                "permissionModes", "slashCommands", "terminalHandoff", "unavailableReason", "usageURL", "usageWindows", "version",
             ],
             "ModeInfo": ["dangerous", "label", "value"],
             "UsageWindow": ["durationMinutes", "resetsAt", "utilization"],
@@ -29,7 +29,8 @@ extension WireSurfaceTests {
         }
         let info = ProviderInfo(
             id: .claude, displayName: "Claude", available: false, unavailableReason: "r", version: "1",
-            permissionModes: [ModeInfo(value: "v", label: "l", dangerous: true)], effortLevels: ["low"]
+            permissionModes: [ModeInfo(value: "v", label: "l", dangerous: true)], effortLevels: ["low"],
+            usageURL: URL(string: "https://example.com/usage")
         )
         let current = try [
             "ProviderInfo": keys(info),

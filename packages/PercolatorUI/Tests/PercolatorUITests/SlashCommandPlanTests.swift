@@ -135,4 +135,48 @@ import Testing
         guard case .choose(_, let choices) = plan("/permissions") else { Issue.record("expected choices"); return }
         #expect(choices.map(\.id) == StatusBarModel.modes)
     }
+
+    // MARK: Other providers (#222)
+
+    func other() -> StatusBarModel {
+        let info = StatusBarModelTests.otherInfo
+        return StatusBarModelTests.model(
+            catalog: [ModelInfo(value: "gpt-5", displayName: "GPT 5")], provider: info)
+    }
+
+    @Test func aFullClaudeIDIsNotAppliedUnlistedForAnotherProvider() {
+        guard case .reject = plan("/model claude-x", status: other()) else { Issue.record("expected a rejection"); return }
+        #expect(plan("/model gpt-5", status: other()) == .apply(AgentSettings(model: "gpt-5")))
+        #expect(plan("/model GPT 5", status: other()) == .apply(AgentSettings(model: "gpt-5")))
+    }
+
+    @Test func permissionsOffersTheProvidersModes() {
+        guard case .choose(_, let choices) = plan("/permissions", status: other()) else { Issue.record("expected choices"); return }
+        #expect(choices.map(\.id) == ["default", "yolo"])
+        #expect(plan("/permissions yolo", status: other()) == .apply(AgentSettings(permissionMode: "yolo")))
+        #expect(plan("/permissions Full access", status: other()) == .apply(AgentSettings(permissionMode: "yolo")))
+        #expect(plan("/permissions default", status: other()) == .apply(AgentSettings(permissionMode: "default")))
+        guard case .reject = plan("/permissions plan", status: other()) else { Issue.record("expected a rejection"); return }
+    }
+
+    @Test func claudeRejectsDontAsk() {
+        guard case .reject = plan("/permissions dontAsk") else { Issue.record("expected a rejection"); return }
+        let claude = StatusBarModelTests.model(provider: StatusBarModelTests.claudeInfo)
+        guard case .reject = plan("/permissions dontAsk", status: claude) else { Issue.record("expected a rejection"); return }
+        #expect(plan("/model claude-opus-4-1-20250805", status: claude) == .apply(AgentSettings(model: "claude-opus-4-1-20250805")))
+    }
+
+    @Test func terminalWithoutItsHookIsSentAsAPromptWhateverTheProvider() {
+        #expect(plan("/terminal", status: other(), terminal: false) == .send)
+        #expect(plan("/terminal", status: other(), terminal: false, clear: true) == .send)
+        #expect(plan("/clear", status: other()) == .clear)
+    }
+
+    @Test func anEmptyKnownListPassesEveryWordThroughWithNoNotice() {
+        let action = SlashCommandPlan.action(for: "/anything", known: [], status: other(), canOpenTerminal: false, canClear: true)
+        #expect(action == .send)
+        #expect(SlashCommandPlan.action(for: "/CLEAR", known: [], status: other(), canOpenTerminal: false, canClear: true) == .clear)
+        #expect(SlashCommandPlan.action(for: "/Model GPT 5", known: [], status: other(), canOpenTerminal: false, canClear: true)
+            == .apply(AgentSettings(model: "gpt-5")))
+    }
 }

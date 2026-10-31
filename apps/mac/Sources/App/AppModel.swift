@@ -596,7 +596,7 @@ final class AppModel {
 
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable {
-    case accounts, hosts, devices
+    case general, accounts, hosts, devices
 }
 
 /// Which host and session each window is showing, shared with the notification controllers (which are built before

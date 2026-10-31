@@ -42,8 +42,12 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
         openAccountsPane()
         XCTAssertTrue(element("account-row-default").exists)
+        // A Claude-only host keeps the single list: one default picker, no provider sections.
+        XCTAssertTrue(element("accounts-default-picker").exists)
+        XCTAssertFalse(element("accounts-default-picker-claude").exists)
 
         addAccount("Work")
+        XCTAssertFalse(element("add-account-provider").exists, "a Claude-only host asks for the provider")
         XCTAssertTrue(element("account-login-waiting").waitForExistence(timeout: 20))
         XCTAssertTrue(element("account-login-open").exists)
         XCTAssertTrue(element("account-login-copy").exists)
@@ -175,5 +179,43 @@ final class AccountsUITests: PercolatorUITestCase {
         let choice = app.menuItems["Work"]
         XCTAssertTrue(choice.waitForExistence(timeout: 10))
         XCTAssertFalse(choice.isEnabled)
+    }
+}
+
+/// Settings > Accounts on a host with a second provider (`extraProviders`: Claude-backed "Codex", #222): a section per
+/// provider, each with its own default picker and Default row, and Add Account asks for the provider.
+final class AccountsTwoProvidersUITests: PercolatorUITestCase {
+    override func makeDaemon() throws -> TestDaemon { try TestDaemon(extraProviders: ["codex"]) }
+
+    func testEachProviderHasItsOwnSectionAndDefault() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let codexAccount = try await daemon.createAccount("Cx", provider: "codex")
+        launchApp()
+        XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
+        openSettings(tab: "Accounts", pane: "accounts-pane")
+
+        for id in ["claude", "codex"] {
+            XCTAssertTrue(element("accounts-default-picker-\(id)").waitForExistence(timeout: 10), "no \(id) default picker")
+            XCTAssertTrue(element("account-row-default-\(id)").exists, "no \(id) Default row")
+        }
+        XCTAssertFalse(element("accounts-default-picker").exists, "the single list's picker shows beside the sections")
+        XCTAssertTrue(element("account-row-\(codexAccount)").exists)
+
+        // Codex's picker sets Codex's default, not Claude's.
+        let picker = app.popUpButtons.matching(identifier: "accounts-default-picker-codex").firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        picker.click()
+        app.menuItems["Cx"].click()
+        let defaults = try await daemon.poll("codex's default", timeout: .seconds(10)) { () -> [ProviderID: AccountID]? in
+            let (client, welcome) = try await daemon.connect()
+            await client.close()
+            let ids = welcome.snapshot.defaultAccountIDs
+            return ids[ProviderID("codex")] == codexAccount ? ids : nil
+        }
+        XCTAssertNil(defaults[.claude], "picking Codex's default changed Claude's")
+
+        element("add-account-button").click()
+        XCTAssertTrue(element("add-account-provider").waitForExistence(timeout: 5), "Add Account doesn't ask for the provider")
+        element("account-login-cancel").click()
     }
 }

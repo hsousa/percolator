@@ -113,14 +113,17 @@ public final class Daemon: Sendable {
     ///     for (the executable passes `AutoNameSwitch.isEnabled()`); without it a session keeps its placeholder name.
     ///   - protocolVersion: The protocol this daemon speaks: hellos at any other version are refused, and Welcome states
     ///     it. Only the DEBUG executable passes another (`ProtocolVersionOverride`, for UI tests of a mismatch).
+    ///   - testProviders: Ids registered as Claude-backed `TestAliasProvider`s after Claude (`TestProviderSwitch.ids()`,
+    ///     DEBUG executables only, for UI tests that need a second provider).
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
-        protocolVersion: Int = ProtocolVersion.current
+        protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = []
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
-            catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion
+            catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion,
+            testProviders: testProviders
         )
     }
 
@@ -136,7 +139,7 @@ public final class Daemon: Sendable {
         knownEnvironment: (@Sendable () async -> KnownEnvironment)? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
-        autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current
+        autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = []
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -168,7 +171,7 @@ public final class Daemon: Sendable {
         let shell = ShellEnvironment()
         let inherited = environment ?? { await shell.environment() }
         let accountsRoot = paths.accountsRoot
-        let providers = AgentProviders.default
+        let providers = testProviders.isEmpty ? AgentProviders.default : AgentProviders([ClaudeProvider()] + testProviders.map { TestAliasProvider($0) })
         let accountsProvider = AgentProviders.accountsProvider
         // A daemon started from an account's terminal must not run default-account agents and terminals under that account.
         let base: @Sendable () async -> [String: String] = {

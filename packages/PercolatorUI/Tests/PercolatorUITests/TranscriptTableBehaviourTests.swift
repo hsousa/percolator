@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 import Testing
@@ -65,6 +66,20 @@ import Testing
         model.reader = nil
         probe.settle()
         #expect(Self.firstCell(probe)?.rootView.messageActionContext.reader == nil)
+    }
+
+    @Test func changingTheProviderInfoRefreshesExistingCells() throws {
+        let codex = ProviderInfo(id: ProviderID("codex"), displayName: "Codex", available: true, cost: false)
+        let model = Model(Self.rows(), hasMore: false)
+        model.providerInfo = codex
+        let probe = Probe(model)
+        try #require(Self.firstCell(probe)?.rootView.providerInfo == codex)
+        model.providerInfo = nil
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.providerInfo == nil)
+        model.providerInfo = codex
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.providerInfo == codex)
     }
 
     private static func queueActions(canEdit: Bool, revision: Int) -> QueueActions {

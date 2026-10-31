@@ -46,7 +46,9 @@ struct EditorTabStrip: View {
 
     /// Closes at once, or asks first (the window's alert) when closing would lose an agent's tab or end a hand-off.
     private func requestClose(_ surface: Surface) {
-        if let confirmation = TabCloseConfirmation(closing: surface, in: session) {
+        if let confirmation = TabCloseConfirmation(closing: surface, in: session, providerName: { [store = host.store] id in
+            ProviderDisplay.name(for: store.providerInfo(for: id))
+        }) {
             scene.closeConfirmation = confirmation
         } else {
             Task { await actions.close(surface, in: session) }

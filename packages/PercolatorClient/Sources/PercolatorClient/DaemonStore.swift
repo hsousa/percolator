@@ -67,6 +67,8 @@ public final class DaemonStore {
 
     /// The models a provider offers on this host (nil is Claude); empty until known.
     public func modelCatalog(for id: ProviderID?) -> [ModelInfo] { modelCatalogs[id ?? .claude] ?? [] }
+    /// The host's slash commands for a provider (nil = Claude); empty until that provider's list arrives.
+    public func slashCommands(for id: ProviderID?) -> [String] { slashCommandsByProvider[id ?? .claude] ?? [] }
     /// Browser sign-ins by account, from `startAccountLogin`'s answer and the `account.loginNeedsCode`/`account.loginResult`
     /// events. Cleared on every (re)connect: a sign-in doesn't survive the daemon, and its events may have been missed.
     public private(set) var accountLogins: [AccountID: AccountLoginState] = [:]

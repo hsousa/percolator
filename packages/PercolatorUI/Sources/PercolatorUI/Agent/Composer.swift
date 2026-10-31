@@ -21,6 +21,12 @@ enum ComposerState {
     /// Nothing but whitespace: nothing a queued message's Edit would overwrite.
     static func isEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    /// The agent's own reported commands, only while its provider has slash commands (a provider without them may
+    /// still report a list, which must not make its `/word`s prompts).
+    static func liveCommands(_ live: [String], providerSlashCommands: Bool) -> [String] {
+        providerSlashCommands ? live : []
+    }
+
     /// The field once a queued message's text is taken back into it: the text alone in an empty field; after whatever
     /// was typed while the take was answered, with a blank line between, so nothing is lost.
     static func text(afterTaking taken: String, current: String) -> String {
@@ -70,6 +76,10 @@ struct Composer: View {
     var projectCommands: [String]?
     /// The host's commands, known only while the agent's and the project's lists are both empty (#197).
     var hostCommands: [String] = []
+    /// The agent's provider id, which the popover marks non-native commands with.
+    var providerID = "claude"
+    /// The provider has slash commands: without them the agent's own reported list is ignored too.
+    var providerSlashCommands = true
     @State private var text: String
     @State private var draftTask: Task<Void, Never>?
     @State private var isSending = false
@@ -82,7 +92,8 @@ struct Composer: View {
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
         insertion: ComposerInsertion? = nil, onEmptyChange: @escaping (Bool) -> Void = { _ in },
-        projectCommands: [String]? = nil, hostCommands: [String] = []
+        projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
+        providerSlashCommands: Bool = true
     ) {
         self.session = session
         self.isTurnActive = isTurnActive
@@ -98,20 +109,24 @@ struct Composer: View {
         self.onEmptyChange = onEmptyChange
         self.projectCommands = projectCommands
         self.hostCommands = hostCommands
+        self.providerID = providerID
+        self.providerSlashCommands = providerSlashCommands
         _text = State(initialValue: initialText)
     }
 
     private var hasSettingsCommands: Bool { statusBar != nil && onPick != nil }
 
     private var knownCommands: [String] {
-        SlashCommandSource.known(live: session.slashCommands, project: projectCommands, host: hostCommands)
+        SlashCommandSource.known(
+            live: ComposerState.liveCommands(session.slashCommands, providerSlashCommands: providerSlashCommands),
+            project: projectCommands, host: hostCommands)
     }
 
     /// The popover's entries while it shows: a `/word` is being typed, something matches and no answering notice is up.
     private var slashMatches: [SlashCommandEntry]? {
         guard !ComposerNotice.hidesSlashPopover(notice), let query = SlashCommands.query(in: text) else { return nil }
         let matches = SlashCommands.entries(
-            for: query, claude: knownCommands,
+            for: query, provider: providerID, commands: knownCommands,
             native: SlashCommandRouter.availableNames(
                 hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil))
         return matches.isEmpty ? nil : matches

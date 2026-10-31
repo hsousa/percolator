@@ -207,6 +207,7 @@ import Testing
         var offersRetry = true
         var reader: MessageReader?
         var queue: QueueActions?
+        var providerInfo: ProviderInfo?
         var showsTranscript = true
 
         init(_ rows: [TranscriptRow], hasMore: Bool) {
@@ -233,6 +234,7 @@ import Testing
                 }
             }
                 .environment(\.messageActionContext, MessageActionContext(reader: model.reader, queue: model.queue))
+                .environment(\.providerInfo, model.providerInfo)
                 .frame(width: model.width, height: model.height)
                 .frame(width: 764, height: 502, alignment: .top)
         }

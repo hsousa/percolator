@@ -171,7 +171,9 @@ private struct SessionSettingsSection: View {
                     .transition(.opacity)
             }
             Picker(selection: accountSelection) {
-                AccountChoices(accounts: host.store.accounts, selection: session.accountID)
+                AccountChoices(
+                    accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: host.store.accounts),
+                    selection: session.accountID)
             } label: {
                 Text("Account")
                 if model.accountLocked { Text("Locked after the first prompt") }
@@ -237,7 +239,9 @@ private struct ProjectSettingsSection: View {
                     .accessibilityIdentifier("settings-tint")
             }
             Picker("Default Account", selection: defaultAccountSelection) {
-                AccountChoices(accounts: host.store.accounts, selection: project.defaultAccountID)
+                AccountChoices(
+                    accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: host.store.accounts),
+                    selection: project.defaultAccountID)
             }
             .accessibilityIdentifier("settings-default-account")
         } footer: {
@@ -286,9 +290,11 @@ private struct AgentDefaultsSection: View {
     var body: some View {
         let defaults = project.agentDefaults
         let catalog = host.store.modelCatalog(for: project.defaultProvider)
-        let models = SettingsModel.modelChoices(
-            catalog.isEmpty ? StatusBarModel.builtInModels : catalog, current: defaults?.model
-        )
+        let info = host.store.providerInfo(for: project.defaultProvider)
+        let choices = ProviderChoices(provider: info)
+        let models = SettingsModel.modelChoices(choices.models(catalog: catalog), current: defaults?.model)
+        let efforts = choices.efforts
+        let modes = choices.defaultModes
         Section {
             Picker("Model", selection: selection(.model, defaults?.model)) {
                 Text("Default").tag(String?.none)
@@ -297,22 +303,22 @@ private struct AgentDefaultsSection: View {
             .accessibilityIdentifier("settings-default-model")
             Picker("Effort", selection: selection(.effort, defaults?.effort)) {
                 Text("Default").tag(String?.none)
-                ForEach(SettingsModel.choices(AgentSettings.effortLevels, current: defaults?.effort), id: \.self) { level in
+                ForEach(SettingsModel.choices(efforts, current: defaults?.effort), id: \.self) { level in
                     Text(verbatim: StatusBarModel.effortLabel(level)).tag(String?.some(level))
                 }
             }
             .accessibilityIdentifier("settings-default-effort")
             Picker("Permission Mode", selection: selection(.permissionMode, defaults?.permissionMode)) {
                 Text("Default").tag(String?.none)
-                ForEach(SettingsModel.choices(AgentSettings.permissionModes, current: defaults?.permissionMode), id: \.self) { mode in
-                    Text(verbatim: StatusBarModel.modeLabel(mode)).tag(String?.some(mode))
+                ForEach(SettingsModel.choices(modes, current: defaults?.permissionMode), id: \.self) { mode in
+                    Text(verbatim: choices.label(forMode: mode)).tag(String?.some(mode))
                 }
             }
             .accessibilityIdentifier("settings-default-mode")
         } header: {
             Text("Agent Defaults")
         } footer: {
-            Text("Default uses the host's setting, then Claude's own.")
+            Text("Default uses the host's setting, then \(ProviderDisplay.name(for: info))'s own.")
         }
     }
 

@@ -28,7 +28,7 @@ import Testing
     }
 
     @Test func entriesListNativeCommandsFirstAndClaudesAfterWithoutDuplicates() {
-        let entries = SlashCommands.entries(for: "c", claude: ["compact", "clear", "context", "review"], native: ["clear", "model"])
+        let entries = SlashCommands.entries(for: "c", provider: "claude", commands: ["compact", "clear", "context", "review"], native: ["clear", "model"])
         #expect(entries == [
             SlashCommandEntry(name: "clear", isNative: true),
             SlashCommandEntry(name: "compact", isNative: false),
@@ -36,9 +36,15 @@ import Testing
         ])
     }
 
+    @Test func nonNativeEntriesCarryTheProviderID() {
+        let entries = SlashCommands.entries(for: "", provider: "codex", commands: ["review"], native: ["clear"])
+        #expect(entries.map(\.accessibilityValue) == ["builtIn", "codex"])
+        #expect(SlashCommands.entries(for: "", provider: "claude", commands: ["review"], native: []).map(\.accessibilityValue) == ["claude"])
+    }
+
     @Test func aNativeNameThatIsNotAvailableStaysClaudes() {
-        #expect(SlashCommands.entries(for: "mod", claude: ["model"], native: []) == [SlashCommandEntry(name: "model", isNative: false)])
-        #expect(SlashCommands.entries(for: "", claude: [], native: ["terminal", "clear"]).map(\.name) == ["clear", "terminal"])
-        #expect(SlashCommands.entries(for: "zzz", claude: ["compact"], native: ["clear"]).isEmpty)
+        #expect(SlashCommands.entries(for: "mod", provider: "claude", commands: ["model"], native: []) == [SlashCommandEntry(name: "model", isNative: false)])
+        #expect(SlashCommands.entries(for: "", provider: "claude", commands: [], native: ["terminal", "clear"]).map(\.name) == ["clear", "terminal"])
+        #expect(SlashCommands.entries(for: "zzz", provider: "claude", commands: ["compact"], native: ["clear"]).isEmpty)
     }
 }

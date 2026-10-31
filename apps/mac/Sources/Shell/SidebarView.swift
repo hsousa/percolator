@@ -9,25 +9,39 @@ import UniformTypeIdentifiers
 private struct SidebarSessionRow: View {
     let row: SidebarModel.Row
     let store: DaemonStore
+    @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
 
     var body: some View {
         SessionRow(
             name: row.name, kind: row.kind, badge: row.badge,
             sharedWorkspace: row.sharedWorkspace, isArchived: row.isArchived,
-            account: accountBadge(for: store.session(row.id)), runningTasks: row.runningTasks
+            account: accountBadge(for: store.session(row.id)), runningTasks: row.runningTasks,
+            providerBadge: providerBadge(for: store.session(row.id), store: store, modeRaw: providerBadgeMode)
         )
     }
 
     private func accountBadge(for session: Session?) -> SessionRow.AccountBadge? {
         guard let session else { return nil }
         let projectDefault = store.projects.first { $0.id == session.projectID }?.defaultAccountID
-        guard AccountDisplay.showsBadge(for: session.accountID, projectDefault: projectDefault, globalDefault: store.defaultAccountID, in: store.accounts)
+        guard ProviderAccounts.showsBadge(
+            for: session, projectDefault: projectDefault, globalDefaults: store.defaultAccountIDs, in: store.accounts)
         else { return nil }
         return SessionRow.AccountBadge(
             label: AccountDisplay.label(for: session.accountID, in: store.accounts),
-            needsAttention: AccountDisplay.status(for: session.accountID, in: store.accounts) != .ok
+            needsAttention: AccountDisplay.status(for: session.accountID, in: store.accounts) != .ok,
+            providerName: ProviderDisplay.name(for: store.providerInfo(for: ProviderDisplay.badgeProvider(
+                accountID: session.accountID, accounts: store.accounts, agents: session.agents)))
         )
     }
+}
+
+/// The provider badge of `session` under the stored mode: nil when none qualifies.
+@MainActor
+private func providerBadge(for session: Session?, store: DaemonStore, modeRaw: String) -> ProviderBadge.Label? {
+    guard let session else { return nil }
+    let project = store.projects.first { $0.id == session.projectID }
+    guard let provider = ProviderBadge.provider(for: session, project: project, mode: ProviderBadgeMode(stored: modeRaw)) else { return nil }
+    return ProviderBadge.label(for: provider, info: store.providerInfo(for: provider))
 }
 
 /// What animates the project list: the order of the projects and whether they are grouped.
@@ -45,6 +59,7 @@ struct SidebarView: View {
     /// The grouping just chosen and not yet confirmed by the daemon's `projects.order` event, so the toggle shows the
     /// choice at once instead of snapping back until the event arrives.
     @State private var pendingGrouping: ProjectGrouping?
+    @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -138,7 +153,8 @@ struct SidebarView: View {
         }
         .sheet(item: newSessionProjectBinding(in: store)) { project in
             NewSessionSheet(
-                project: project, host: host, accounts: store.accounts, globalDefault: store.defaultAccountID
+                project: project, host: host, providers: store.providers, accounts: store.accounts,
+                globalDefaults: store.defaultAccountIDs
             ) { created, prompt in
                 scene.didCreate(created, prompt: prompt)
             }
@@ -232,7 +248,10 @@ struct SidebarView: View {
             .accessibilityValue(project?.tint ?? "default")
             Spacer()
             if let home = section.home {
-                SessionStatusAccessories(badge: home.badge, runningTasks: home.runningTasks)
+                SessionStatusAccessories(
+                    badge: home.badge, runningTasks: home.runningTasks,
+                    providerBadge: providerBadge(for: store.session(home.id), store: store, modeRaw: providerBadgeMode)
+                )
             }
             Button("New Session", systemImage: "plus") { scene.newSessionProject = section.id }
                 .labelStyle(.iconOnly)
@@ -253,7 +272,9 @@ struct SidebarView: View {
                 Button(archiveToggleTitle(section)) { toggleArchived(section.id) }
             }
             if let project, AccountPickerModel.offersChoice(
-                accounts: store.accounts, projectDefault: project.defaultAccountID, globalDefault: store.defaultAccountID) {
+                accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: store.accounts),
+                projectDefault: project.defaultAccountID,
+                globalDefault: ProviderAccounts.globalDefault(for: ProviderAccounts.provider(of: project), in: store.defaultAccountIDs)) {
                 defaultAccountPicker(project, store: store)
             }
             if host.trust.needsReview(section.id), let status = host.trust.status(for: section.id) {
@@ -306,8 +327,11 @@ struct SidebarView: View {
         )
         return Picker("Default Account", selection: selection) {
             // A default whose account is gone still has a tag (an "Unavailable account" entry) until another is picked.
+            // The project's provider's accounts and global default only: the daemon refuses another provider's.
+            let provider = ProviderAccounts.provider(of: project)
             let entries = AccountPickerModel.projectEntries(
-                accounts: store.accounts, selection: project.defaultAccountID, global: store.defaultAccountID)
+                accounts: ProviderAccounts.accounts(for: provider, in: store.accounts), selection: project.defaultAccountID,
+                global: ProviderAccounts.globalDefault(for: provider, in: store.defaultAccountIDs))
             ForEach(entries) { entry in
                 AccountPickerEntryRow(entry: entry, showsSubtitle: false).tag(entry.accountID)
             }
@@ -336,7 +360,8 @@ struct SidebarView: View {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                 }
             }
-            if !store.accounts.isEmpty || session.accountID != nil {
+            if !ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts).isEmpty
+                || session.accountID != nil {
                 SessionAccountMenu(session: session, scene: scene, host: host)
             }
             Button("Session Settings…") { openSettings(of: session, store: store) }

@@ -15,6 +15,7 @@ struct StatusBar: View {
     let onPick: (AgentSettings) async -> Void
     @State private var pending: Field?
     @State private var showsUsage = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -24,12 +25,25 @@ struct StatusBar: View {
 
     private func content(_ model: StatusBarModel) -> some View {
         HStack(spacing: Self.itemSpacing) {
-            modeMenu(model).overlay(alignment: .leading) { spinner(.mode) }
+            if model.showsModes {
+                modeMenu(model).overlay(alignment: .leading) { spinner(.mode) }
+                    .transition(.opacity)
+            }
             Spacer(minLength: Spacing.m)
-            usageButton(model)
-            modelMenu(model).overlay(alignment: .leading) { spinner(.model) }
-            effortMenu(model).overlay(alignment: .leading) { spinner(.effort) }
+            if model.showsUsage { usageButton(model).transition(.opacity) }
+            if model.showsModels {
+                modelMenu(model).overlay(alignment: .leading) { spinner(.model) }
+                    .transition(.opacity)
+            }
+            if model.showsEffort {
+                effortMenu(model).overlay(alignment: .leading) { spinner(.effort) }
+                    .transition(.opacity)
+            }
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModes)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsUsage)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModels)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsEffort)
         .font(.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, Spacing.xl)
@@ -52,9 +66,9 @@ struct StatusBar: View {
 
     private func modeMenu(_ model: StatusBarModel) -> some View {
         Menu {
-            ForEach(StatusBarModel.modes, id: \.self) { mode in
+            ForEach(model.modes, id: \.self) { mode in
                 item(isOn: model.checkedMode == mode, id: "status-mode-\(mode)", field: .mode, pick: model.pickMode(mode)) {
-                    Text(verbatim: StatusBarModel.modeLabel(mode))
+                    Text(verbatim: model.label(forMode: mode))
                 }
             }
         } label: {

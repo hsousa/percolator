@@ -16,11 +16,15 @@ public struct StatusBarModel: Equatable, Sendable {
         public var accountName: String
         /// The agent's usage limit is in force.
         public var limitActive: Bool
+        /// What the agent's provider supports (`DaemonStore.providerInfo(for:)`); nil, and Claude's own entry while it is
+        /// unavailable (not yet reported), mean Claude's built-in modes, efforts, models and usage windows.
+        public var provider: ProviderInfo?
 
         public init(
             agent: Agent, projectDefaults: AgentSettings?, catalog: [ModelInfo], usage: AccountUsage?, accountName: String,
-            limitActive: Bool
+            limitActive: Bool, provider: ProviderInfo? = nil
         ) {
+            self.provider = provider
             self.agent = agent
             self.projectDefaults = projectDefaults
             self.catalog = catalog
@@ -63,8 +67,11 @@ public struct StatusBarModel: Equatable, Sendable {
         public var accessibilityLabel: String { StatusBarModel.spokenLabel(title, spoken) }
     }
 
-    /// The modes the mode menu offers (Claude's `default` is `manual`; `dontAsk` isn't offered).
-    public static let modes = ["manual", "acceptEdits", "plan", "auto", "bypassPermissions"]
+    /// The modes Claude's mode menu offers (Claude's `default` is `manual`; `dontAsk` isn't offered).
+    public static let claudeModes = ["manual", "acceptEdits", "plan", "auto", "bypassPermissions"]
+    /// Claude's modes under the old name, for callers without a model instance; an instance's `modes` is the one to use,
+    /// since another provider's differ.
+    public static var modes: [String] { claudeModes }
     /// The aliases offered while the host's catalog is unknown.
     public static let builtInModels = [
         ModelInfo(value: defaultModelValue, displayName: "Default"),
@@ -87,6 +94,19 @@ public struct StatusBarModel: Equatable, Sendable {
     public let primaryModels: [ModelInfo]
     public let otherModels: [ModelInfo]
     public let effortLevels: [String]
+    /// The mode values the mode menu offers: the provider's own (Claude's built-in list without a provider).
+    public let modes: [String]
+    /// The effort menu is shown (the provider has effort levels).
+    public let showsEffort: Bool
+    /// The usage gauge and its popover are shown (the provider reports usage windows).
+    public let showsUsage: Bool
+    /// The provider is Claude (or unknown yet, which behaves as Claude).
+    public let isClaude: Bool
+    /// The mode menu has entries (a non-Claude provider that is unavailable or unknown offers none, so the menu is hidden).
+    public var showsModes: Bool { !modes.isEmpty }
+    /// The model menu has entries (a provider without a catalog and without built-in aliases offers none, so it is hidden).
+    public var showsModels: Bool { !models.isEmpty }
+    private let choices: ProviderChoices
     /// The model menu's checked value: the pick, else what runs (Default when nothing is picked or known to run); nil
     /// when the catalog can't name it.
     public let checkedModel: String?
@@ -122,22 +142,31 @@ public struct StatusBarModel: Equatable, Sendable {
         let resolved = (input.agent.settings ?? AgentSettings()).over(input.projectDefaults)
         agentSettings = input.agent.settings ?? AgentSettings()
 
-        let models = input.catalog.isEmpty ? Self.builtInModels : input.catalog
+        let choices = ProviderChoices(provider: input.provider)
+        let isClaude = choices.isClaude
+        self.isClaude = isClaude
+        self.choices = choices
+        modes = choices.modes
+        let providerEfforts = choices.efforts
+        showsEffort = !providerEfforts.isEmpty
+        showsUsage = choices.usageWindows
+
+        let models = choices.models(catalog: input.catalog)
         self.models = models
-        primaryModels = models.filter { !Self.isFullName($0.value) }
-        otherModels = models.filter { Self.isFullName($0.value) }
+        primaryModels = models.filter { !(isClaude && Self.isFullName($0.value)) }
+        otherModels = models.filter { isClaude && Self.isFullName($0.value) }
 
         let checked = Self.checkedModel(pick: resolved.model, running: effective.model, in: models)
         checkedModel = checked
         modelLabel = Self.modelLabel(running: effective.model, pick: resolved.model, in: models)
         let entry = checked.flatMap { value in models.first { $0.value == value } }
-        effortLevels = entry?.effortLevels.flatMap { $0.isEmpty ? nil : $0 } ?? AgentSettings.effortLevels
+        effortLevels = providerEfforts.isEmpty ? [] : (entry?.effortLevels.flatMap { $0.isEmpty ? nil : $0 } ?? providerEfforts)
         let effort = effective.effort ?? resolved.effort
         checkedEffort = effort
         effortLabel = effort.map { Self.effortLabel($0) } ?? Self.dash
-        let mode = (effective.permissionMode ?? resolved.permissionMode).map { Self.normalizedMode($0) }
+        let mode = (effective.permissionMode ?? resolved.permissionMode).map { choices.normalized(mode: $0) }
         checkedMode = mode
-        modeLabel = mode.map { Self.modeLabel($0) } ?? Self.dash
+        modeLabel = mode.map { choices.label(forMode: $0) } ?? Self.dash
 
         let context = input.agent.context
         contextFraction = context.flatMap { usage in
@@ -154,13 +183,13 @@ public struct StatusBarModel: Equatable, Sendable {
 
         let usage = input.usage
         fiveHour = usage?.fiveHour.map {
-            Self.row($0, title: Self.fiveHourTitle, window: Self.fiveHourWindow, now: now, locale: locale, timeZone: timeZone)
+            Self.row($0, fallbackTitle: Self.fiveHourTitle, fallbackLength: Self.fiveHourWindow, now: now, locale: locale, timeZone: timeZone)
         }
         sevenDay = usage?.sevenDay.map {
-            Self.row($0, title: Self.sevenDayTitle, window: Self.sevenDayWindow, now: now, locale: locale, timeZone: timeZone)
+            Self.row($0, fallbackTitle: Self.sevenDayTitle, fallbackLength: Self.sevenDayWindow, now: now, locale: locale, timeZone: timeZone)
         }
         hasWindows = fiveHour != nil || sevenDay != nil
-        limitsHeader = Self.limitsHeader(plan: usage?.plan)
+        limitsHeader = Self.limitsHeader(plan: usage?.plan, stripClaude: isClaude)
         accountName = input.accountName
 
         // A window past its reset no longer says anything about usage.
@@ -208,6 +237,11 @@ public struct StatusBarModel: Equatable, Sendable {
         case "max": String(localized: "Max", bundle: #bundle)
         default: level
         }
+    }
+
+    /// The mode's menu label: the provider's own for a non-Claude provider, Claude's wording otherwise.
+    public func label(forMode mode: String) -> String {
+        choices.label(forMode: mode)
     }
 
     public static func modeLabel(_ mode: String) -> String {
@@ -268,16 +302,16 @@ public struct StatusBarModel: Equatable, Sendable {
     }
 
     /// "Plan usage limits · Pro" from "Claude Pro"; just "Plan usage limits" without a plan.
-    static func limitsHeader(plan: String?) -> String {
-        guard let name = planName(plan) else { return String(localized: "Plan usage limits", bundle: #bundle) }
+    static func limitsHeader(plan: String?, stripClaude: Bool = true) -> String {
+        guard let name = planName(plan, stripClaude: stripClaude) else { return String(localized: "Plan usage limits", bundle: #bundle) }
         return String(localized: "Plan usage limits · \(name)", bundle: #bundle)
     }
 
     /// The plan without a leading "Claude " ("Claude Max (5x)" is "Max (5x)"); nil when nothing is left.
-    static func planName(_ plan: String?) -> String? {
+    static func planName(_ plan: String?, stripClaude: Bool = true) -> String? {
         guard let plan else { return nil }
         let prefix = "Claude "
-        let name = (plan.hasPrefix(prefix) ? String(plan.dropFirst(prefix.count)) : plan).trimmingCharacters(in: .whitespaces)
+        let name = (stripClaude && plan.hasPrefix(prefix) ? String(plan.dropFirst(prefix.count)) : plan).trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? nil : name
     }
 
@@ -291,7 +325,7 @@ public struct StatusBarModel: Equatable, Sendable {
     /// A full model name ("claude-…") rather than an alias: listed under Other models.
     private static func isFullName(_ value: String) -> Bool { value.hasPrefix("claude-") }
 
-    private static func normalizedMode(_ mode: String) -> String { mode == "default" ? "manual" : mode }
+    static func normalizedMode(_ mode: String) -> String { mode == "default" ? "manual" : mode }
 
     private static func percent(_ fraction: Double) -> String { "\(Int((fraction * 100).rounded()))%" }
 
@@ -320,9 +354,25 @@ public struct StatusBarModel: Equatable, Sendable {
         return dash
     }
 
+    /// A window's title from its length: "5-hour limit", "Weekly limit", "2-hour limit", "3-day limit", "90-minute limit".
+    /// Without a usable length the caller's title.
+    /// The longest window length taken at its word (a year); anything beyond is a bad figure and gets the fallback.
+    static let maxWindowMinutes = 366 * 1440
+
+    static func windowTitle(minutes: Int?, fallback: String) -> String {
+        guard let minutes, minutes > 0, minutes <= maxWindowMinutes else { return fallback }
+        if minutes == 300 { return fiveHourTitle }
+        if minutes == 10_080 { return sevenDayTitle }
+        if minutes % 1440 == 0 { return String(localized: "\(String(minutes / 1440))-day limit", bundle: #bundle) }
+        if minutes % 60 == 0 { return String(localized: "\(String(minutes / 60))-hour limit", bundle: #bundle) }
+        return String(localized: "\(String(minutes))-minute limit", bundle: #bundle)
+    }
+
     private static func row(
-        _ window: UsageWindow, title: String, window length: TimeInterval, now: Date, locale: Locale, timeZone: TimeZone
+        _ window: UsageWindow, fallbackTitle: String, fallbackLength: TimeInterval, now: Date, locale: Locale, timeZone: TimeZone
     ) -> WindowRow {
+        let title = windowTitle(minutes: window.durationMinutes, fallback: fallbackTitle)
+        let length = window.durationMinutes.flatMap { $0 > 0 && $0 <= maxWindowMinutes ? TimeInterval($0) * 60 : nil } ?? fallbackLength
         let fraction = min(1, max(0, window.utilization))
         let elapsed = window.resetsAt.map { min(1, max(0, (length - $0.timeIntervalSince(now)) / length)) }
         let isPastReset = window.resetsAt.map { $0 <= now } ?? false
@@ -348,6 +398,6 @@ public struct StatusBarModel: Equatable, Sendable {
     ) -> String {
         var style = Duration.UnitsFormatStyle(allowedUnits: units, width: .condensedAbbreviated, maximumUnitCount: maximumUnitCount)
         style.locale = locale
-        return Duration.seconds(minutes * 60).formatted(style)
+        return Duration.seconds(Double(minutes) * 60).formatted(style)
     }
 }

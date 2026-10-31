@@ -97,7 +97,18 @@ import Testing
         #expect(!LimitBannerModel.canSwitchAccount(hasHandler: true, choices: []))
     }
 
+    @Test func theUsageLinkFollowsTheProvider() {
+        let claude = LimitBannerModel.claudeUsageURL
+        #expect(LimitBannerModel.usageURL(for: nil) == claude)
+        // An unreported or unavailable Claude keeps its link.
+        #expect(LimitBannerModel.usageURL(for: .unknown(.claude)) == claude)
+        let codex = ProviderInfo(id: "codex", displayName: "Codex", available: true)
+        #expect(LimitBannerModel.usageURL(for: codex) == nil)
+        let withPage = ProviderInfo(id: "codex", displayName: "Codex", available: true, usageURL: URL(string: "https://example.com/usage"))
+        #expect(LimitBannerModel.usageURL(for: withPage)?.absoluteString == "https://example.com/usage")
+    }
+
     @Test func theUsageURLIsThePlanUsagePage() {
-        #expect(LimitBannerModel.usageURL.absoluteString == "https://claude.ai/settings/usage")
+        #expect(LimitBannerModel.claudeUsageURL.absoluteString == "https://claude.ai/settings/usage")
     }
 }

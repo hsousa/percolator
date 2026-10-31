@@ -113,4 +113,16 @@ import Testing
         #expect(states.map(\.canEdit) == [true, false, false, false])
         #expect(Set(states.map(\.revision)).count == states.count)
     }
+
+    @Test func theAgentsLiveCommandsCountOnlyForAProviderWithSlashCommands() {
+        #expect(ComposerState.liveCommands(["review", "init"], providerSlashCommands: true) == ["review", "init"])
+        #expect(ComposerState.liveCommands(["review", "init"], providerSlashCommands: false).isEmpty)
+    }
+
+    @Test func theUnknownCommandNoticeMentionsTheTerminalOnlyWhenOneCanOpen() {
+        #expect(ComposerNotice.unknownCommandMessage("foo", canOpenTerminal: true)
+            == "/foo isn't a command this agent lists. It was sent as a message; the terminal may know it.")
+        #expect(ComposerNotice.unknownCommandMessage("foo", canOpenTerminal: false)
+            == "/foo isn't a command this agent lists. It was sent as a message.")
+    }
 }

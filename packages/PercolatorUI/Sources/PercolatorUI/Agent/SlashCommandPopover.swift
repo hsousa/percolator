@@ -20,7 +20,7 @@ struct SlashCommandPopover: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("slash-command-\(command.name)")
-                    .accessibilityValue(command.isNative ? "builtIn" : "claude")
+                    .accessibilityValue(command.accessibilityValue)
                 }
             }
             .padding(Spacing.m)

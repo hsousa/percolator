@@ -16,7 +16,9 @@ struct SessionAccountMenu: View {
         let isLocked = AccountDisplay.isLocked(session)
         Menu("Account") {
             Picker("Account", selection: selection) {
-                ForEach(AccountPickerModel.entries(accounts: store.accounts, selection: session.accountID)) { entry in
+                // The session's provider's accounts only: the daemon refuses another provider's.
+                let accounts = ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts)
+                ForEach(AccountPickerModel.entries(accounts: accounts, selection: session.accountID)) { entry in
                     AccountPickerEntryRow(entry: entry).tag(entry.accountID)
                 }
             }

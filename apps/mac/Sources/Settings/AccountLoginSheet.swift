@@ -33,8 +33,11 @@ struct AccountLoginSheet: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let start: Start
     @State private var label = ""
+    /// The provider picked for a new account (nil until picked: the first available one).
+    @State private var chosenProvider: ProviderID?
     @State private var nameError: String?
     @State private var phase: Phase = .naming
     /// The account being signed in (created by this sheet for `.add`).
@@ -64,9 +67,27 @@ struct AccountLoginSheet: View {
         )
     }
 
+    /// The providers a new account can be for: the available ones, Claude first.
+    private var availableProviders: [ProviderInfo] { AccountsGrouping.loginProviders(app.store.providers) }
+
+    private var showsProviderPicker: Bool { AccountsGrouping.showsProviderPicker(isAdd: start == .add, available: availableProviders) }
+
+    /// The provider this account signs in to (`AccountsGrouping.loginProvider`).
+    private var loginProvider: ProviderID {
+        var existing: Account?
+        if case .relogin(let id) = start { existing = app.store.accounts.first { $0.id == id } }
+        return AccountsGrouping.loginProvider(existing: existing, chosen: chosenProvider, available: availableProviders)
+    }
+
+    private var loginProviderName: String {
+        ProviderDisplay.name(for: app.store.providerInfo(for: loginProvider))
+    }
+
     var body: some View {
         Form { content }
             .formStyle(.grouped)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: loginProvider)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsProviderPicker)
             .frame(width: 440)
             .navigationTitle(start == .add && phase == .naming ? Text("Add Account") : Text("Sign In"))
             .toolbar {
@@ -93,10 +114,17 @@ struct AccountLoginSheet: View {
     @ViewBuilder private var content: some View {
         switch phase {
         case .naming:
+            if showsProviderPicker {
+                Picker("Provider", selection: Binding(get: { loginProvider }, set: { chosenProvider = $0 })) {
+                    ForEach(availableProviders) { Text(ProviderDisplay.name(for: $0)).tag($0.id) }
+                }
+                .accessibilityIdentifier("add-account-provider")
+                .transition(.opacity)
+            }
             TextField("Name", text: $label, prompt: Text("Work"))
                 .accessibilityIdentifier("account-label")
                 .onSubmit { Task { await add() } }
-            Text("Your browser opens next to sign this account in to Claude.")
+            Text("Your browser opens next to sign this account in to \(loginProviderName).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let nameError {
@@ -165,7 +193,7 @@ struct AccountLoginSheet: View {
         phase = .starting
         nameError = nil
         do {
-            let created = try await app.store.createAccount(label: label).id
+            let created = try await app.store.createAccount(label: label, provider: AccountsGrouping.createProvider(loginProvider, pickerShown: showsProviderPicker)).id
             if isClosed {
                 // Cancelled while the account was being created: nothing will sign it in.
                 try? await app.store.removeAccount(created, force: true)

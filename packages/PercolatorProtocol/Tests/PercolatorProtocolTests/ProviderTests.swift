@@ -75,6 +75,32 @@ import Testing
         #expect(!info.terminalHandoff && !info.liveSettings && !info.usageWindows)
     }
 
+    @Test func usageURLRoundTrips() throws {
+        let url = try #require(URL(string: "https://example.com/usage"))
+        var info = Self.codex
+        info.usageURL = url
+        let decoded = try Self.roundTrip(info)
+        #expect(decoded == info)
+        #expect(decoded.usageURL == url)
+        let object = try #require(try Self.json(info) as? [String: Any])
+        #expect(object["usageURL"] as? String == "https://example.com/usage")
+    }
+
+    @Test func aMissingOrNullUsageURLIsNil() throws {
+        #expect(try Self.decode(ProviderInfo.self, #"{"id":"codex"}"#).usageURL == nil)
+        #expect(try Self.decode(ProviderInfo.self, #"{"id":"codex","usageURL":null}"#).usageURL == nil)
+        #expect(Self.codex.usageURL == nil)
+    }
+
+    @Test(arguments: ["5", "true", "[]", "{}", "\"\"", "\"not a url\"", "\"ftp://example.com/x\"", "\"https://\""])
+    func aMalformedUsageURLDecodesAsNilWithoutFailingTheInfo(_ value: String) throws {
+        let info = try Self.decode(ProviderInfo.self, "{\"id\":\"codex\",\"displayName\":\"Codex\",\"available\":true,\"usageURL\":\(value)}")
+        #expect(info.usageURL == nil)
+        #expect(info.id == "codex")
+        #expect(info.displayName == "Codex")
+        #expect(info.available)
+    }
+
     @Test func modeInfoWithoutDangerousIsSafe() throws {
         #expect(try Self.decode(ModeInfo.self, #"{"value":"auto","label":"Auto"}"#) == ModeInfo(value: "auto", label: "Auto", dangerous: false))
     }

@@ -1,10 +1,11 @@
+import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
 enum TurnFooterText {
     /// `limit` is set only for the turn that hit the usage limit still in force (`TranscriptBuilder`): a wait, said
     /// plainly instead of Claude's raw error text.
-    static func text(for result: TurnResult, limit: AgentLimit? = nil) -> String {
+    static func text(for result: TurnResult, limit: AgentLimit? = nil, showsCost: Bool = true) -> String {
         if limit != nil { return String(localized: "Limit reached", bundle: #bundle) }
         if result.isError {
             // Claude reports a user interrupt as an execution error.
@@ -15,7 +16,7 @@ enum TurnFooterText {
         }
         var parts: [String] = []
         if let ms = result.durationMs { parts.append(String(format: "%.1fs", Double(ms) / 1000)) }
-        if let cost = result.costUSD { parts.append(String(format: "$%.2f", cost)) }
+        if showsCost, let cost = result.costUSD { parts.append(String(format: "$%.2f", cost)) }
         return parts.isEmpty ? String(localized: "Done", bundle: #bundle) : parts.joined(separator: " · ")
     }
 }
@@ -24,6 +25,7 @@ enum TurnFooterText {
 struct TurnFooter: View {
     let result: TurnResult
     var limit: AgentLimit?
+    @Environment(\.providerInfo) private var provider
 
     var body: some View {
         HStack(spacing: Spacing.s) {
@@ -33,7 +35,7 @@ struct TurnFooter: View {
             } else if result.isError {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusError).accessibilityHidden(true)
             }
-            Text(verbatim: TurnFooterText.text(for: result, limit: limit))
+            Text(verbatim: TurnFooterText.text(for: result, limit: limit, showsCost: ProviderInfo.showsCost(provider)))
                 .monospacedDigit().foregroundStyle(style)
         }
         .font(.caption)

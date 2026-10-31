@@ -7,9 +7,12 @@ import SwiftUI
 public struct TasksView: View {
     let session: AgentSession
     let model: TasksModel
+    let providerName: String
 
-    public init(session: AgentSession, model: TasksModel) {
+    /// `providerName` is the agent's provider (`ProviderDisplay.name`), said in the empty state.
+    public init(session: AgentSession, model: TasksModel, providerName: String = ProviderDisplay.claudeName) {
         self.session = session
+        self.providerName = providerName
         self.model = model
     }
 
@@ -33,7 +36,7 @@ public struct TasksView: View {
             ContentUnavailableView {
                 Label { Text("No background tasks", bundle: .module) } icon: { Image(systemName: "list.bullet.rectangle") }
             } description: {
-                Text("Subagents and commands Claude runs in the background appear here.", bundle: .module)
+                Text("Subagents and commands \(providerName) runs in the background appear here.", bundle: .module)
             }
             .accessibilityIdentifier("tasks-empty")
         } else {

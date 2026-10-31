@@ -20,7 +20,7 @@ import Testing
     }
 
     private func create(_ f: ManagerFixture, in project: Project, name: String, account: AccountID? = nil) async throws -> Session {
-        try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root, accountID: account))
+        try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root, accountID: account)).session
     }
 
     private func setProjectDefault(_ f: ManagerFixture, _ project: Project, _ id: AccountID?) async throws {

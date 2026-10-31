@@ -299,7 +299,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dirty", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dirty", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
         let agent = session.agents[0].id
         try f.fake.enqueue(FakeLine.textTurn(reply: "ok"))

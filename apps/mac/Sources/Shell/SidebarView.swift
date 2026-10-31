@@ -47,6 +47,7 @@ struct SidebarView: View {
     let host: HostScope
     @State private var showsFolderPicker = false
     @State private var confirmingArchive: Session?
+    @State private var renaming: Session?
     @State private var dirtyArchive: PendingArchive?
     /// The grouping just chosen and not yet confirmed by the daemon's `projects.order` event, so the toggle shows the
     /// choice at once instead of snapping back until the event arrives.
@@ -146,9 +147,12 @@ struct SidebarView: View {
         .sheet(item: newSessionProjectBinding(in: store)) { project in
             NewSessionSheet(
                 project: project, host: host, accounts: store.accounts, globalDefault: store.defaultAccountID
-            ) { created in
-                scene.selectedSessionID = created.id
+            ) { created, prompt in
+                scene.didCreate(created, prompt: prompt)
             }
+        }
+        .sheet(item: $renaming) { session in
+            RenameSessionSheet(session: session, host: host)
         }
         .confirmationDialog("Archive this session?", item: $confirmingArchive) { session in
             Button("Archive") { archive(session, removeWorktree: false, force: false) }
@@ -323,6 +327,9 @@ struct SidebarView: View {
     @ViewBuilder
     private func rowMenu(_ row: SidebarModel.Row, store: DaemonStore) -> some View {
         if let session = store.session(row.id), !row.isArchived {
+            Button("Rename…") { renaming = session }
+                .disabled(!RenameSessionModel.canRename(session))
+                .accessibilityIdentifier("session-menu-rename")
             Button("New Session…") { scene.newSessionProject = session.projectID }
             if let agent = session.agents.first {
                 Button("Open Agent in Terminal") {
@@ -394,7 +401,7 @@ struct SidebarView: View {
         Task {
             do {
                 try await host.store.archiveSession(session.id, removeWorktree: removeWorktree, force: force)
-                scene.didArchive(session.id)
+                scene.didArchive(session.id, agents: session.agents.map(\.id))
             } catch let error as ProtocolError where error.code == .workspaceDirty {
                 dirtyArchive = PendingArchive(session: session, removeWorktree: removeWorktree)
             } catch {

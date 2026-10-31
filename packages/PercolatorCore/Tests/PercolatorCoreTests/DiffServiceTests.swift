@@ -69,7 +69,7 @@ private struct Rig {
         let root = try await rig.f.rootSession()
         let worktree = try await rig.f.manager.createSession(
             SessionCreateParams(projectID: project.id, name: "wt", workspace: .newWorktree(branch: nil, baseRef: nil))
-        )
+        ).session
         _ = try await rig.service.subscribe(root.id)
         _ = try await rig.service.subscribe(worktree.id)
 
@@ -160,7 +160,7 @@ private struct Rig {
         let folder = rig.f.temp.url.appending(path: "notes", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let project = try await rig.f.manager.addProject(path: folder.path)
-        let session = try await rig.f.manager.createSession(SessionCreateParams(projectID: project.id, name: "n", workspace: .root))
+        let session = try await rig.f.manager.createSession(SessionCreateParams(projectID: project.id, name: "n", workspace: .root)).session
 
         do {
             _ = try await rig.service.subscribe(session.id)

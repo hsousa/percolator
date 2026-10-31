@@ -7,14 +7,14 @@ public actor SessionManager {
     static let logger = Logger(subsystem: "dev.percolator.daemon", category: "sessions")
 
     let store: StateStore
-    private let worktrees: WorktreeService
-    private let configs: ProjectConfigs
+    let worktrees: WorktreeService
+    let configs: ProjectConfigs
     let agents: AgentSupervisor
     private let terminals: TerminalSupervisor
     let accounts: AccountStore
-    private let paths: PercolatorPaths
-    private let hostID: HostID
-    private let now: @Sendable () -> Date
+    let paths: PercolatorPaths
+    let hostID: HostID
+    let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
     private(set) var shuttingDown = false
     /// Agents whose Send now interrupted their turn, with the prompt it was for: that turn's end starts it whatever its
@@ -31,6 +31,19 @@ public actor SessionManager {
     private var operationWaiters: [SessionID: [CheckedContinuation<Void, Never>]] = [:]
     /// Test seam: runs after archive stopped the agents and halted the terminals, before the final dirty recheck.
     private var afterStop: (@Sendable () async -> Void)?
+    /// Test seam: runs with the target name after a rename found the branch free, right before git renames it.
+    var beforeBranchRename: (@Sendable (String) async -> Void)?
+    /// The most candidates (the name, then `-2`…) a generated branch tries before `branchExists`; lowered by tests.
+    var maxBranchSuffix = 100
+    /// Names prompt-first sessions; nil names nothing (the placeholder stays, `namePending` until the next start).
+    private(set) var namer: (any SessionNaming)?
+    /// Projects with a create planning or making its worktree: creates in one project take turns there, so two of them
+    /// can't both pick the same free slug (planning awaits git, and the actor is reentrant across those awaits).
+    /// Touched only by `beginCreate`/`endCreate`.
+    private var creatingIn: Set<ProjectID> = []
+    private var createWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
+    /// Test seam: runs with the planned directory after a create planned its worktree, right before git makes it.
+    var beforeWorktreeAdd: (@Sendable (URL) async -> Void)?
 
     init(
         store: StateStore,
@@ -224,164 +237,24 @@ public actor SessionManager {
 
     // MARK: Sessions
 
-    /// What `createSession` would make for the same parameters, without making it: no worktree, no state change.
-    /// Shares `planWorkspace` with `createSession`, so the two cannot drift. An empty name previews as the empty slug's
-    /// placeholder (`Slug.make`). Advisory only: a concurrent create can take the name, and create re-runs the collision check.
-    public func previewWorkspace(_ params: SessionPreviewParams) async throws -> WorkspacePreview {
-        guard let project = await store.project(params.projectID) else {
-            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+    func setNamer(_ namer: (any SessionNaming)?) { self.namer = namer }
+
+    func setBeforeWorktreeAddForTesting(_ hook: (@Sendable (URL) async -> Void)?) { beforeWorktreeAdd = hook }
+
+    /// Waits for the project's create slot (FIFO-ish; a waiter re-checks once woken). Pair with `endCreate(in:)` in a `defer`.
+    func beginCreate(in project: ProjectID) async {
+        while creatingIn.contains(project) {
+            await withCheckedContinuation { createWaiters[project, default: []].append($0) }
         }
-        let name = params.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let config = await configs.config(for: project)
-        switch try await planWorkspace(project: project, name: name, request: params.workspace, config: config) {
-        case .root:
-            return WorkspacePreview(kind: .root)
-        case let .newWorktree(directory, branch, _):
-            return WorkspacePreview(kind: .worktree, branch: branch, directoryName: directory.lastPathComponent)
-        case let .existingWorktree(path, branch):
-            return WorkspacePreview(kind: .worktree, branch: branch, directoryName: URL(fileURLWithPath: path).lastPathComponent)
-        }
+        creatingIn.insert(project)
     }
 
-    /// Where a new session's workspace will be, decided but not made.
-    private enum WorkspacePlan {
-        case root
-        case newWorktree(directory: URL, branch: String, baseRef: String)
-        case existingWorktree(path: String, branch: String?)
-    }
-
-    /// The default (`useRoot` / `request`) and the worktree branch/directory selection (slug, collision suffix,
-    /// explicit branch), shared by `createSession` and `previewWorkspace`. Creates nothing.
-    private func planWorkspace(project: Project, name: String, request: WorkspaceRequest?, config: ResolvedConfig) async throws -> WorkspacePlan {
-        let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
-        let useRoot = config.defaultWorkspace == .root || !project.isGitRepository
-        switch request ?? (useRoot ? .root : .newWorktree(branch: nil, baseRef: nil)) {
-        case .root:
-            return .root
-
-        case let .newWorktree(branch, baseRef):
-            guard project.isGitRepository else {
-                throw ProtocolError(code: .invalidRequest, message: "\(project.name) is not a git repository")
-            }
-            let slug = Slug.make(name)
-            let base = baseRef ?? config.baseRef
-            let worktreeRoot = config.worktreeDirectory(projectName: project.name, paths: paths)
-            let branchName: String
-            let directory: URL
-            if let branch {
-                if let violation = BranchNameRules.violation(branch) {
-                    throw ProtocolError(code: .invalidBranchName, message: "Invalid branch name \"\(branch)\": \(violation)")
-                }
-                branchName = branch
-                directory = worktreeRoot.appending(path: slug, directoryHint: .isDirectory)
-                guard !FileManager.default.fileExists(atPath: directory.path) else {
-                    throw ProtocolError(code: .invalidRequest, message: "Worktree path already exists: \(directory.path)")
-                }
-            } else {
-                // Same-named (or all-non-ASCII, so all-"session") sessions share a slug: the first suffix that frees
-                // both the directory and the derived branch is used for both, so they stay matched.
-                var suffix = 1
-                while true {
-                    let candidate = suffix == 1 ? slug : "\(slug)-\(suffix)"
-                    let candidateDirectory = worktreeRoot.appending(path: candidate, directoryHint: .isDirectory)
-                    let candidateBranch = config.branchPrefix + candidate
-                    // A branch name git can't check is left to validateBranchName below, which reports it.
-                    let branchTaken = try? await worktrees.branchExists(repository: projectURL, branch: candidateBranch)
-                    if !FileManager.default.fileExists(atPath: candidateDirectory.path), branchTaken != true {
-                        directory = candidateDirectory
-                        branchName = candidateBranch
-                        break
-                    }
-                    suffix += 1
-                }
-            }
-            do {
-                try await worktrees.validateBranchName(branchName, repository: projectURL)
-            } catch let error as GitError where WorktreeService.isInvalidNameVerdict(error) {
-                let reason = error.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                throw ProtocolError(
-                    code: .invalidBranchName, message: "Invalid branch name \"\(branchName)\"" + (reason.isEmpty ? "" : " (\(reason))")
-                )
-            } catch let error as GitError {
-                // git itself failed (not a repository, ...): not a verdict on the name.
-                throw ProtocolError(code: .gitFailed, message: error.description)
-            } catch let error as CocoaError {
-                throw ProtocolError(code: .gitFailed, message: error.localizedDescription)
-            }
-            return .newWorktree(directory: directory, branch: branchName, baseRef: base)
-
-        case let .existingWorktree(path):
-            guard project.isGitRepository else {
-                throw ProtocolError(code: .invalidRequest, message: "\(project.name) is not a git repository")
-            }
-            let target = URL(fileURLWithPath: path, isDirectory: true).canonicalized.path
-            let match = try await mappingGitErrors { try await worktrees.list(repository: projectURL) }.first {
-                URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path == target
-            }
-            guard let match else {
-                throw ProtocolError(code: .notFound, message: "No worktree of \(project.name) at \(path)")
-            }
-            return .existingWorktree(path: target, branch: match.branch)
-        }
-    }
-
-    public func createSession(_ params: SessionCreateParams) async throws -> Session {
-        guard let project = await store.project(params.projectID) else {
-            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
-        }
-        let name = params.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
-            throw ProtocolError(code: .invalidRequest, message: "Session name is empty")
-        }
-        // Before any worktree exists: a refused pin leaves nothing behind.
-        // Request, then project (`"default"` is an explicit Default), then the host-wide default; a dangling one fails.
-        let global = await accounts.defaultAccountID
-        let accountID = try await validatedAccount(params.accountID ?? project.defaultAccountID ?? global)
-        let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
-        let config = await configs.config(for: project)
-
-        let workspace: Workspace
-        switch try await planWorkspace(project: project, name: name, request: params.workspace, config: config) {
-        case .root:
-            workspace = .root
-        case let .newWorktree(directory, branchName, base):
-            try await mappingGitErrors {
-                try await worktrees.add(repository: projectURL, path: directory, branch: branchName, baseRef: base)
-            }
-            workspace = .worktree(path: directory.canonicalized.path, branch: branchName, baseRef: base, owned: true)
-        case let .existingWorktree(path, branch):
-            workspace = .worktree(path: path, branch: branch, baseRef: nil, owned: false)
-        }
-
-        let timestamp = now()
-        let session = Session(
-            id: SessionID(host: hostID),
-            projectID: project.id,
-            name: name,
-            workspace: workspace,
-            status: .idle,
-            agents: [Agent(id: AgentID(host: hostID), claudeSessionID: nil, previousClaudeSessionIDs: [])],
-            createdAt: timestamp,
-            lastActivityAt: timestamp,
-            accountID: accountID
-        )
-        do {
-            try await store.insert(session)
-        } catch {
-            // Don't leave a worktree and branch behind that no session knows about.
-            if case let .worktree(path, branch?, _, true) = workspace {
-                await removeOrphanedWorktree(repository: projectURL, path: URL(fileURLWithPath: path, isDirectory: true), branch: branch)
-            }
-            throw error
-        }
-        return session
-    }
-
-    /// Best effort: the caller is already failing, and a leftover worktree is no worse than before.
-    private func removeOrphanedWorktree(repository: URL, path: URL, branch: String) async {
-        try? await worktrees.remove(repository: repository, path: path, force: true)
-        try? await worktrees.prune(repository: repository)
-        try? await worktrees.deleteBranch(repository: repository, branch: branch, force: true)
+    func endCreate(in project: ProjectID) {
+        creatingIn.remove(project)
+        guard var waiters = createWaiters[project], !waiters.isEmpty else { return }
+        let next = waiters.removeFirst()
+        createWaiters[project] = waiters.isEmpty ? nil : waiters
+        next.resume()
     }
 
     /// Claims `id` for one operation; a concurrent one gets `sessionBusy`. Pair with `endOperation(on:)` in a `defer`.
@@ -461,20 +334,35 @@ public actor SessionManager {
     }
 
     public func archiveSession(_ params: SessionArchiveParams) async throws -> Session {
-        guard let session = await store.session(params.sessionID),
-              let project = await store.project(session.projectID) else {
+        let archived = try await archive(params)
+        // A name still being generated would be dropped anyway (an archived session isn't renamed): stop spending on it.
+        if archived.status == .archived { await namer?.cancel(session: archived.id) }
+        return archived
+    }
+
+    private func archive(_ params: SessionArchiveParams) async throws -> Session {
+        guard await store.session(params.sessionID) != nil else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
-        try await beginOperation(on: session.id)
-        defer { endOperation(on: session.id) }
+        try await beginOperation(on: params.sessionID)
+        defer { endOperation(on: params.sessionID) }
+        // Re-read under the guard: a rename (the namer's, say) may have moved the branch since the lookup.
+        guard let session = await store.session(params.sessionID), let project = await store.project(session.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
         // Already archived: nothing to do, and no git checks that could fail on a gone worktree.
-        if let current = await store.session(session.id), current.status == .archived { return current }
+        if session.status == .archived { return session }
         let agentIDs = session.agents.map(\.id)
         // A working agent is never killed by a plain archive; `force` is the explicit way to discard its turn.
         if !params.force, await agents.isBusy(agentIDs) {
             throw ProtocolError(code: .sessionBusy, message: "\(session.name)'s agent is working; interrupt it first or force-archive.")
         }
-        if params.removeWorktree, case let .worktree(path, branch?, _, owned) = session.workspace, owned {
+        if params.removeWorktree, case let .worktree(path, storedBranch, baseRef, owned) = session.workspace, owned {
+            // Owned with a nil baseRef is a worktree whose branch isn't ours (an existing branch's, or one the worktree
+            // switched to): the worktree goes, the branch is the person's. With no branch (detached HEAD) only the
+            // worktree goes.
+            let branch = storedBranch ?? ""
+            let ownsBranch = baseRef != nil && storedBranch != nil
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
             // Another live session working in this worktree (it adopted it) would lose its workspace; not even `force` overrides that.
@@ -492,7 +380,8 @@ public actor SessionManager {
             }
             try await mappingGitErrors {
                 // A branch deleted outside Percolator is already gone: nothing to check as merged, nothing to delete.
-                let branchExists = try await worktrees.branchExists(repository: repository, branch: branch)
+                // A branch that isn't ours is neither checked nor deleted: its commits stay on it.
+                let branchExists = ownsBranch ? try await worktrees.branchExists(repository: repository, branch: branch) : false
                 // Read-only refusals first, with the agents untouched: a refused archive must not kill anything,
                 // and a failure must not leave the worktree removed but the session un-archived.
                 if !params.force {
@@ -874,7 +763,7 @@ public actor SessionManager {
     }
 
     /// Surfaces git failures (and launch failures such as a missing working directory) as the protocol's `gitFailed` domain error.
-    private func mappingGitErrors<T>(_ body: () async throws -> T) async throws -> T {
+    func mappingGitErrors<T>(_ body: () async throws -> T) async throws -> T {
         do {
             return try await body()
         } catch let error as GitError {
@@ -889,6 +778,10 @@ public actor SessionManager {
     /// and worktrees may have been deleted or restored outside Percolator.
     public func reconcile() async throws {
         let timestamp = now()
+        // An archived session is never renamed again: a name still pending there is cleared too.
+        for session in await store.snapshot.sessions where session.status == .archived && session.namePending != nil {
+            try await store.updateSession(session.id) { $0.namePending = nil }
+        }
         for session in await store.snapshot.sessions where session.status != .archived {
             var worktreeExists: Bool?
             if case let .worktree(path, _, _, _) = session.workspace {
@@ -897,6 +790,8 @@ public actor SessionManager {
             try await store.updateSession(session.id) { [worktreeExists] session in
                 // Re-check against the stored copy: it may have been archived since the snapshot.
                 guard session.status != .archived else { return }
+                // A name the previous daemon was still generating is lost with it: the placeholder stays.
+                session.namePending = nil
                 // Read before the worktree check below can change the status: a turn that died with the previous daemon
                 // is interrupted whether or not the worktree survived.
                 let statusWasActive = session.status == .running || session.status == .waiting

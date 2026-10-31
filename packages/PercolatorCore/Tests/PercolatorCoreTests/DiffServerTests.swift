@@ -23,7 +23,7 @@ import PercolatorClient
 
         func session(_ client: DaemonClient, folder: URL? = nil) async throws -> Session {
             guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: (folder ?? repo).path))),
-                  case let .session(session) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+                  case let .sessionCreated(sessionCreated) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
                 throw ClientError.unexpectedResponse
             }
             return session

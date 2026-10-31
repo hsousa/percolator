@@ -1,0 +1,235 @@
+import Foundation
+import Testing
+@testable import PercolatorCore
+
+@Suite struct ConfigAutoNameTests {
+    typealias Fixture = ConfigTests.Fixture
+
+    private static let ticket = #"{"pattern": "(?<id>[A-Z]+-\\d+)", "label": "Ticket"}"#
+    private static let ticketWithResolve = #"{"pattern": "(?<id>[A-Z]+-\\d+)", "resolve": ["gh", "issue", "view", "$id"]}"#
+
+    private func autoName(_ body: String) -> String { #"{"sessions": {"autoName": \#(body)}}"# }
+
+    @Test func defaultsApplyWithoutConfig() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.isEmpty)
+        #expect(config.autoName == ResolvedAutoName(enabled: true, model: "haiku", instructions: nil, references: []))
+    }
+
+    @Test func olderConfigWithSessionsButNoAutoNameStillLoads() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"sessions": {"defaultWorkspace": "root"}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.isEmpty)
+        #expect(config.defaultWorkspace == .root)
+        #expect(config.autoName.enabled && config.autoName.model == "haiku")
+    }
+
+    @Test func globalSetsAllFields() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"enabled": false, "model": "sonnet", "instructions": "Be short", "references": [\#(Self.ticketWithResolve)]}"#), to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.isEmpty)
+        #expect(config.autoName.enabled == false)
+        #expect(config.autoName.model == "sonnet")
+        #expect(config.autoName.instructions == "Be short")
+        #expect(config.autoName.references == [ReferenceConfig(pattern: #"(?<id>[A-Z]+-\d+)"#, label: nil, resolve: ["gh", "issue", "view", "$id"])])
+    }
+
+    @Test func repoOverridesEnabledModelAndReplacesReferences() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"enabled": true, "model": "haiku", "instructions": "G", "references": [\#(Self.ticket), {"pattern": "(?<id>#\\d+)"}]}"#), to: f.global)
+        try f.write(autoName(#"{"enabled": false, "model": "opus", "references": [{"pattern": "(?<id>PR-\\d+)"}]}"#), to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.isEmpty)
+        #expect(config.autoName.enabled == false)
+        #expect(config.autoName.model == "opus")
+        #expect(config.autoName.instructions == "G")
+        #expect(config.autoName.references.map(\.pattern) == [#"(?<id>PR-\d+)"#])
+    }
+
+    @Test func laterLayerWinsAndUnsetFieldsFallThrough() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"model": "sonnet", "references": [\#(Self.ticket)]}"#), to: f.repoFile)
+        try f.write(autoName(#"{"model": "opus"}"#), to: f.localFile)
+        let (config, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        #expect(config.autoName.model == "opus")
+        #expect(config.autoName.references.count == 1)
+    }
+
+    @Test func repoInstructionsAreDroppedWithAnIssue() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"instructions": "global"}"#), to: f.global)
+        try f.write(autoName(#"{"instructions": "from repo"}"#), to: f.repoFile)
+        try f.write(autoName(#"{"instructions": "from local"}"#), to: f.localFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true)
+        #expect(config.autoName.instructions == "global")
+        let messages = issues.map(\.message).filter { $0.contains(#""sessions.autoName.instructions" is only allowed in the global config"#) }
+        #expect(messages.count == 2)
+    }
+
+    @Test func repoInstructionsDoNotChangeTheTrustHash() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"instructions": "from repo"}"#), to: f.repoFile)
+        let result = ConfigLoader(paths: f.paths).loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
+        #expect(result.trust.hash == nil)
+        #expect(result.config.autoName.instructions == nil)
+    }
+
+    @Test func untrustedRepoResolveIsStrippedListedAndHonouredOnceApproved() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": [\#(Self.ticketWithResolve)]}"#), to: f.repoFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let result = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
+        #expect(result.config.autoName.references == [ReferenceConfig(pattern: #"(?<id>[A-Z]+-\d+)"#, label: nil, resolve: nil)])
+        #expect(result.trust.items.map(\.key) == ["sessions.autoName.references.0.resolve"])
+        #expect(result.trust.items.map(\.value) == ["gh issue view $id"])
+        #expect(result.trust.items.allSatisfy { $0.file == ".percolator.json" })
+        #expect(result.trust.hash != nil && !result.trust.honoured)
+        #expect(result.issues.contains { $0.message.contains("sessions.autoName.references[0].resolve") })
+
+        let approved = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: result.trust.hash)
+        #expect(approved.trust.honoured)
+        #expect(approved.config.autoName.references.first?.resolve == ["gh", "issue", "view", "$id"])
+        #expect(approved.issues.isEmpty)
+    }
+
+    @Test func changingResolveRevokesApproval() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": [\#(Self.ticketWithResolve)]}"#), to: f.repoFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let hash = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil).trust.hash
+        for argv in [#"["gh", "issue", "view", "$id", "--json", "title"]"#, #"["curl", "evil.example"]"#, #"["gh issue view $id"]"#] {
+            try f.write(autoName(#"{"references": [{"pattern": "(?<id>[A-Z]+-\\d+)", "resolve": \#(argv)}]}"#), to: f.repoFile)
+            let result = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: hash)
+            #expect(!result.trust.honoured, "\(argv)")
+            #expect(result.config.autoName.references.first?.resolve == nil)
+        }
+    }
+
+    @Test func untrackedLocalLayerResolveIsTrustedButTrackedOneIsGated() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": [\#(Self.ticketWithResolve)]}"#), to: f.localFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let untracked = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: true, approvedHash: nil)
+        #expect(untracked.config.autoName.references.first?.resolve == ["gh", "issue", "view", "$id"])
+        #expect(untracked.trust.hash == nil && untracked.issues.isEmpty)
+        let tracked = loader.loadWithTrust(repositoryRoot: f.repo, trustsLocalLayer: false, approvedHash: nil)
+        #expect(tracked.config.autoName.references.first?.resolve == nil)
+        #expect(tracked.trust.items.map(\.file) == [".percolator.local.json"])
+    }
+
+    @Test func globalResolveNeedsNoTrust() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": [\#(Self.ticketWithResolve)]}"#), to: f.global)
+        let result = ConfigLoader(paths: f.paths).loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
+        #expect(result.config.autoName.references.first?.resolve == ["gh", "issue", "view", "$id"])
+        #expect(result.trust.hash == nil)
+    }
+
+    @Test func invalidPatternIsDroppedWithAnIssue() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": [{"pattern": "(?<id>"}, \#(Self.ticket)]}"#), to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.autoName.references.map(\.label) == ["Ticket"])
+        #expect(issues.count == 1)
+        #expect(issues.first?.message.contains("Invalid pattern") == true)
+        #expect(issues.first?.file == f.paths.configFile.path)
+    }
+
+    @Test func patternWithoutIdGroupIsDroppedWithAnIssue() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": [{"pattern": "[A-Z]+-\\d+"}, {"pattern": "(?<num>\\d+)"}]}"#), to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.autoName.references.isEmpty)
+        #expect(issues.count == 2)
+        #expect(issues.allSatisfy { $0.message.contains("needs an (?<id>…) group") })
+    }
+
+    @Test func emptyResolveArgvIsDroppedWithAnIssueKeepingThePattern() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": [{"pattern": "(?<id>\\d+)", "resolve": []}, {"pattern": "(?<id>x)", "resolve": [""]}]}"#), to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.autoName.references.map(\.resolve) == [nil, nil])
+        #expect(config.autoName.references.count == 2)
+        #expect(issues.count == 2)
+        #expect(issues.allSatisfy { $0.message.contains("resolve") })
+    }
+
+    @Test func invalidRepoReferenceIsDroppedEvenWhenTrusted() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": [{"pattern": "(", "resolve": ["x"]}]}"#), to: f.repoFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let hash = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil).trust.hash
+        let result = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: hash)
+        #expect(result.config.autoName.references.isEmpty)
+        #expect(result.issues.contains { $0.message.contains("Invalid pattern") })
+    }
+
+    @Test func wrongTypesSkipTheLayerWithAnIssue() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"references": "nope", "enabled": "yes"}"#), to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.contains { $0.message.hasPrefix("Invalid config") })
+        #expect(config.autoName == ResolvedAutoName(enabled: true, model: "haiku", instructions: nil, references: []))
+    }
+
+    @Test func aHugeReferenceListStillLoadsAndGatesEveryResolve() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let entries = (0..<500).map { #"{"pattern": "(?<id>T\#($0)-\\d+)", "resolve": ["tool", "\#($0)"]}"# }.joined(separator: ",")
+        try f.write(autoName("{\"references\": [\(entries)]}"), to: f.repoFile)
+        let result = ConfigLoader(paths: f.paths).loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
+        #expect(result.config.autoName.references.count == ConfigLoader.maxReferences)
+        #expect(result.issues.contains { $0.message.contains("only the first 16 of 500") })
+        #expect(result.config.autoName.references.allSatisfy { $0.resolve == nil })
+        #expect(result.trust.items.count == 500)
+    }
+
+    @Test func exactlySixteenReferencesRaiseNoIssue() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let entries = (0..<16).map { #"{"pattern": "(?<id>T\#($0)-\\d+)"}"# }.joined(separator: ",")
+        try f.write(autoName("{\"references\": [\(entries)]}"), to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.autoName.references.count == 16 && issues.isEmpty)
+    }
+
+    @Test func seventeenReferencesKeepTheFirstSixteenAndReportOnce() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let entries = (0..<17).map { #"{"pattern": "(?<id>T\#($0)-\\d+)"}"# }.joined(separator: ",")
+        try f.write(autoName("{\"references\": [\(entries)]}"), to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.autoName.references.count == 16)
+        #expect(config.autoName.references.last?.pattern == #"(?<id>T15-\d+)"#)
+        #expect(issues.count == 1)
+    }
+
+    @Test func patternsAreValidatedWithTheMatchersEngine() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        // `{,3}` is invalid in ICU (the matcher's engine); `\\K` is not supported by Swift Regex but ICU accepts it.
+        try f.write(autoName(#"{"references": [{"pattern": "(?<id>\\d+){,3}"}, {"pattern": "(?<id>\\d+)(?=x)"}, {"pattern": "a\\Kb(?<id>\\d+)"}]}"#), to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.autoName.references.map(\.pattern) == [#"(?<id>\d+)(?=x)"#, #"a\Kb(?<id>\d+)"#])
+        #expect(issues.count == 1 && issues.first?.message.contains("Invalid pattern") == true)
+    }
+}

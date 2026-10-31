@@ -35,7 +35,7 @@ struct AgentDaemon {
     func connectWithSession() async throws -> (client: DaemonClient, session: Session) {
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: folder.path))),
-              case let .session(session) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+              case let .sessionCreated(sessionCreated) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             throw ClientError.unexpectedResponse
         }
         return (client, session)
@@ -261,7 +261,7 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         try await daemon.start()
         let (client, first) = try await setup.connectWithSession()
         defer { Task { await client.close() } }
-        guard case let .session(second) = try await client.request(.sessionCreate(SessionCreateParams(projectID: first.projectID, name: "other", workspace: .root))) else {
+        guard case let .sessionCreated(secondCreated) = try await client.request(.sessionCreate(SessionCreateParams(projectID: first.projectID, name: "other", workspace: .root))), case let second = secondCreated.session else {
             Issue.record("expected a session"); return
         }
         try setup.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])

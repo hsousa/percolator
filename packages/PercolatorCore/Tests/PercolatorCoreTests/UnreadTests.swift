@@ -79,7 +79,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
-        let other = try await f.manager.createSession(SessionCreateParams(projectID: session.projectID, name: "other", workspace: .root))
+        let other = try await f.manager.createSession(SessionCreateParams(projectID: session.projectID, name: "other", workspace: .root)).session
         try f.fake.enqueue(FakeLine.textTurn(reply: "Hi"))
         var events = f.hub.subscribe().makeAsyncIterator()
         try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "hello"))

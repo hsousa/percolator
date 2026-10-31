@@ -644,7 +644,7 @@ actor LateHostCache: HostCaching {
         defer { f.temp.remove() }
         await late.set(HostCacheStore(url: f.paths.claudeCacheFile, state: f.store))
         let pinned = try await f.rootSession(named: "pinned")
-        let loose = try await f.manager.createSession(SessionCreateParams(projectID: pinned.projectID, name: "loose", workspace: .root))
+        let loose = try await f.manager.createSession(SessionCreateParams(projectID: pinned.projectID, name: "loose", workspace: .root)).session
         let work = try await f.accounts.create(label: "Work")
         #expect(work.id == "work")
         try await f.store.updateSession(pinned.id) { $0.accountID = "work" }

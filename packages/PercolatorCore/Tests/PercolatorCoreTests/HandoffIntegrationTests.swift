@@ -32,7 +32,7 @@ import PercolatorClient
         let first = try await daemon()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
-              case let .session(session) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+              case let .sessionCreated(sessionCreated) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("setup failed"); return
         }
         let agent = session.agents[0].id

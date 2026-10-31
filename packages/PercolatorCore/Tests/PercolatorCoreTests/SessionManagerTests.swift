@@ -63,7 +63,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
         #expect(session.workspace == .root)
         #expect(session.status == .idle)
         #expect(session.agents.count == 1)
@@ -76,7 +76,7 @@ import PercolatorProtocol
         try #"{"worktrees": {"branchPrefix": "hugo/"}}"#.write(to: f.repo.appending(path: ".percolator.local.json"), atomically: true, encoding: .utf8)
         let project = try await f.manager.addProject(path: f.repo.path)
 
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: nil))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: nil)).session
         guard case let .worktree(path, branch, baseRef, owned) = session.workspace else {
             Issue.record("expected a worktree workspace")
             return
@@ -92,9 +92,9 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dup", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dup", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         await #expect(throws: ProtocolError.self) {
-            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dup", workspace: .newWorktree(branch: "other", baseRef: nil)))
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dup", workspace: .newWorktree(branch: "other", baseRef: nil))).session
         }
     }
 
@@ -153,9 +153,9 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         let params = SessionCreateParams(projectID: project.id, name: "x", workspace: .newWorktree(branch: nil, baseRef: nil))
-        let first = try await f.manager.createSession(params)
-        let second = try await f.manager.createSession(params)
-        let third = try await f.manager.createSession(params)
+        let first = try await f.manager.createSession(params).session
+        let second = try await f.manager.createSession(params).session
+        let third = try await f.manager.createSession(params).session
         #expect(first.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x").path, branch: "x", baseRef: "HEAD", owned: true))
         #expect(second.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x-2").path, branch: "x-2", baseRef: "HEAD", owned: true))
         #expect(third.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x-3").path, branch: "x-3", baseRef: "HEAD", owned: true))
@@ -167,7 +167,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         var paths: Set<String> = []
         for name in ["日本", "한국"] {
-            let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil)))
+            let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil))).session
             guard case let .worktree(path, _, _, _) = session.workspace else {
                 Issue.record("expected a worktree workspace")
                 return
@@ -183,7 +183,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         let leftover = f.paths.worktreesRoot.appending(path: "snout/y", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "y", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "y", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         #expect(session.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/y-2").path, branch: "y-2", baseRef: "HEAD", owned: true))
     }
 
@@ -193,7 +193,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         try await Git().run(["branch", "z"], in: f.repo)
         try await Git().run(["branch", "z-2"], in: f.repo)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "z", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "z", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         // The suffix is shared: the directory follows the branch so the two stay matched.
         #expect(session.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/z-3").path, branch: "z-3", baseRef: "HEAD", owned: true))
     }
@@ -204,7 +204,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         try await Git().run(["branch", "taken"], in: f.repo)
         await #expect(throws: ProtocolError.self) {
-            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "w", workspace: .newWorktree(branch: "taken", baseRef: nil)))
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "w", workspace: .newWorktree(branch: "taken", baseRef: nil))).session
         }
         #expect(try await Git().run(["branch", "--list", "taken-2"], in: f.repo).isEmpty)
         #expect(await f.store.snapshot.sessions.isEmpty)
@@ -217,7 +217,7 @@ import PercolatorProtocol
         try await WorktreeService().add(repository: f.repo, path: external, branch: "external", baseRef: "HEAD")
         let project = try await f.manager.addProject(path: f.repo.path)
 
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "external", workspace: .existingWorktree(path: external.path)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "external", workspace: .existingWorktree(path: external.path))).session
         #expect(session.workspace == .worktree(path: external.path, branch: "external", baseRef: nil, owned: false))
     }
 
@@ -229,7 +229,7 @@ import PercolatorProtocol
         try await Git().run(["worktree", "add", "--detach", detached.path, "HEAD"], in: f.repo)
         let session = try await f.manager.createSession(SessionCreateParams(
             projectID: project.id, name: "Detached", workspace: .existingWorktree(path: detached.path)
-        ))
+        )).session
         #expect(session.workspace == .worktree(path: detached.canonicalized.path, branch: nil, baseRef: nil, owned: false))
     }
 
@@ -243,7 +243,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         await #expect(throws: ProtocolError.self) {
-            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "inject", workspace: workspace))
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "inject", workspace: workspace)).session
         }
         #expect(await f.store.snapshot.sessions.isEmpty)
         let branches = try await Git().run(["branch", "--list"], in: f.repo)
@@ -259,9 +259,9 @@ import PercolatorProtocol
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let project = try await f.manager.addProject(path: folder.path)
         await #expect(throws: ProtocolError.self) {
-            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "x", workspace: .newWorktree(branch: nil, baseRef: nil)))
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "x", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         }
-        let defaulted = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "y", workspace: nil))
+        let defaulted = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "y", workspace: nil)).session
         #expect(defaulted.workspace == .root)
     }
 
@@ -269,7 +269,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "temp", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "temp", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
 
         let archived = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false))
@@ -283,7 +283,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "temp", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "temp", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         let params = SessionArchiveParams(sessionID: session.id, removeWorktree: true, force: false)
         let first = try await f.manager.archiveSession(params)
         let second = try await f.manager.archiveSession(params)
@@ -295,7 +295,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dirty", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dirty", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
         try "wip\n".write(toFile: path + "/wip.txt", atomically: true, encoding: .utf8)
 
@@ -311,7 +311,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "unmerged", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "unmerged", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
         let worktree = URL(fileURLWithPath: path, isDirectory: true)
         try "work\n".write(toFile: path + "/work.txt", atomically: true, encoding: .utf8)
@@ -340,7 +340,7 @@ import PercolatorProtocol
         let project = try await f.manager.addProject(path: f.repo.path)
         try FileManager.default.removeItem(at: f.repo)
         do {
-            _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "x", workspace: .existingWorktree(path: f.temp.url.path)))
+            _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "x", workspace: .existingWorktree(path: f.temp.url.path))).session
             Issue.record("expected a throw")
         } catch let error as ProtocolError {
             #expect(error.code == .gitFailed || error.code == .notFound)
@@ -351,8 +351,8 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
-        let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+        let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil))).session
+        let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
         let root = try await f.store.updateSession(created.id) { $0.status = .running; $0.agents[0].claudeSessionID = "c1" }
         guard case let .worktree(path, _, _, _) = wt.workspace else { Issue.record("expected worktree"); return }
         try FileManager.default.removeItem(atPath: path)
@@ -368,7 +368,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+        let created = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
         let idleAgent = Agent(id: AgentID(host: ManagerFixture.host, local: "idle"), claudeSessionID: "c2", previousClaudeSessionIDs: [])
         try await f.store.updateSession(created.id) {
             $0.status = .waiting
@@ -389,7 +389,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let wt = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         try await f.store.updateSession(wt.id) { $0.status = .running; $0.agents[0].claudeSessionID = "c1"; $0.agents[0].turn = .running }
         guard case let .worktree(path, _, _, _) = wt.workspace else { Issue.record("expected worktree"); return }
         try FileManager.default.removeItem(atPath: path)
@@ -406,7 +406,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let events = f.hub.subscribe()
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next()?.event == .projectUpserted(project))
         #expect(await iterator.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])))
@@ -427,7 +427,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Busy", workspace: .root))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Busy", workspace: .root)).session
         try await f.manager.beginOperation(on: session.id)
         await #expect(throws: ProtocolError(code: .sessionBusy, message: "Busy is busy with another operation")) {
             _ = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
@@ -441,7 +441,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         guard case let .worktree(path, branch?, _, _) = session.workspace else { Issue.record("expected worktree"); return }
         // Someone removed the worktree and its branch with plain git.
         try await Git().run(["worktree", "remove", "--force", path], in: f.repo)
@@ -456,7 +456,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "gone", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         guard case let .worktree(path, branch?, _, _) = session.workspace else { Issue.record("expected worktree"); return }
         // Someone removed the worktree and its branch with plain git.
         try await Git().run(["worktree", "remove", "--force", path], in: f.repo)
@@ -471,9 +471,9 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let owner = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "owner", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let owner = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "owner", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         guard case let .worktree(path, _, _, _) = owner.workspace else { Issue.record("expected worktree"); return }
-        let adopter = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "adopter", workspace: .existingWorktree(path: path)))
+        let adopter = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "adopter", workspace: .existingWorktree(path: path))).session
 
         for force in [false, true] {
             await #expect(throws: ProtocolError.self) {
@@ -499,7 +499,7 @@ import PercolatorProtocol
         defer { chmod(directory.path, 0o700) }
 
         await #expect(throws: (any Error).self) {
-            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "orphan", workspace: .newWorktree(branch: nil, baseRef: nil)))
+            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "orphan", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         }
         #expect(FileManager.default.fileExists(atPath: f.paths.worktreesRoot.appending(path: "snout/orphan").path) == false)
         #expect(try await Git().run(["branch", "--list", "orphan"], in: f.repo).isEmpty)
@@ -512,12 +512,12 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         let params = SessionCreateParams(projectID: project.id, name: "twin", workspace: .newWorktree(branch: nil, baseRef: nil))
-        _ = try await f.manager.createSession(params)
+        _ = try await f.manager.createSession(params).session
         let directory = f.paths.projectDirectory(project.id)
         #expect(chmod(directory.path, 0o500) == 0)
         defer { chmod(directory.path, 0o700) }
 
-        await #expect(throws: (any Error).self) { try await f.manager.createSession(params) }
+        await #expect(throws: (any Error).self) { try await f.manager.createSession(params).session }
         #expect(FileManager.default.fileExists(atPath: f.paths.worktreesRoot.appending(path: "snout/twin-2").path) == false)
         #expect(FileManager.default.fileExists(atPath: f.paths.worktreesRoot.appending(path: "snout/twin").path))
         #expect(try await Git().run(["branch", "--list", "twin-2"], in: f.repo).isEmpty)
@@ -528,7 +528,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "late", workspace: .newWorktree(branch: nil, baseRef: nil)))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "late", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         guard case let .worktree(path, _, _, _) = session.workspace else { Issue.record("expected worktree"); return }
         let terminal = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
         // Dirty the tree after the terminals were stopped, before the final recheck.
@@ -565,7 +565,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         try writeRepoConfig(f, #"{"terminals": [{"name": "build", "command": "make"}]}"#)
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)).session
 
         // Untrusted: listed, ignored, the project keeps working.
         let untrusted = try await f.manager.projectTrust(ProjectTarget(projectID: project.id))

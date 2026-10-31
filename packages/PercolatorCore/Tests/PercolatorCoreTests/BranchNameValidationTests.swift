@@ -7,7 +7,7 @@ import PercolatorProtocol
     private func create(_ f: ManagerFixture, _ project: Project, branch: String?) async throws -> Session {
         try await f.manager.createSession(
             SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: .newWorktree(branch: branch, baseRef: nil))
-        )
+        ).session
     }
 
     @Test(arguments: ["bad name", "a..b", "-x", "x.lock", "a~b", "@", "a//b", "trailing."])

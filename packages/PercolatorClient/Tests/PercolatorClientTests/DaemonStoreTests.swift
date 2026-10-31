@@ -356,7 +356,7 @@ import PercolatorProtocol
     func anIntentReturnsTheDaemonsAnswerAndInsertsItOnlyIfTheEventHasNotArrived() async throws {
         let created = Fixtures.session("created", in: Self.project)
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [Self.project], seq: 1)) { request in
-            if case .sessionCreate = request { return .session(created) }
+            if case .sessionCreate = request { return .sessionCreated(SessionCreated(session: created)) }
             return .accepted
         }
         let connector = ScriptedConnector()
@@ -365,7 +365,7 @@ import PercolatorProtocol
         store.start()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
 
-        let session = try await store.createSession(projectID: Self.project.id, name: "created", workspace: .root)
+        let session = try await store.createSession(projectID: Self.project.id, name: "created", workspace: .root).session
         #expect(session == created)
         #expect(store.session(created.id) == created)
 

@@ -244,8 +244,8 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make(agentClock: clock)
         defer { f.temp.remove() }
         let past = try await f.rootSession(named: "past")
-        let future = try await f.manager.createSession(SessionCreateParams(projectID: past.projectID, name: "future", workspace: .root))
-        let unknown = try await f.manager.createSession(SessionCreateParams(projectID: past.projectID, name: "unknown", workspace: .root))
+        let future = try await f.manager.createSession(SessionCreateParams(projectID: past.projectID, name: "future", workspace: .root)).session
+        let unknown = try await f.manager.createSession(SessionCreateParams(projectID: past.projectID, name: "unknown", workspace: .root)).session
         let ahead = AgentLimit(kind: .weekly, resetsAt: ManagerFixture.now.addingTimeInterval(90))
         try await f.store.updateSession(past.id) { $0.agents[0].limit = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(-1)) }
         try await f.store.updateSession(future.id) { $0.agents[0].limit = ahead }
@@ -325,7 +325,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make(agentClock: clock)
         defer { f.temp.remove() }
         let past = try await f.rootSession(named: "past")
-        let future = try await f.manager.createSession(SessionCreateParams(projectID: past.projectID, name: "future", workspace: .root))
+        let future = try await f.manager.createSession(SessionCreateParams(projectID: past.projectID, name: "future", workspace: .root)).session
         let passed = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(-1))
         let ahead = AgentLimit(kind: .weekly, resetsAt: ManagerFixture.now.addingTimeInterval(90))
         try await f.store.updateSession(past.id) { $0.agents[0].limit = passed; $0.status = .archived }

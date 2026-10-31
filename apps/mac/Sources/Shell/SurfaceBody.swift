@@ -107,7 +107,10 @@ private struct AgentTab: View {
                         try await store.clearAgent(agentID)
                     },
                     projectCommands: host.store.projects.first { $0.id == session.projectID }?.slashCommands,
-                    hostCommands: host.store.slashCommands
+                    hostCommands: host.store.slashCommands,
+                    // New Session's first prompt couldn't start: said above the composer until the next send.
+                    startError: startErrorSlot.message,
+                    onSent: startErrorSlot.onSent
                 )
                 .id(agentID)
             }
@@ -123,6 +126,9 @@ private struct AgentTab: View {
             held.release()
         }
     }
+
+    /// New Session's first-prompt error for this agent and the hook that clears it on the next send.
+    private var startErrorSlot: SceneModel.StartErrorSlot { scene.startErrorSlot(for: agentID) }
 
     /// The status bar's input from the host's store: the agent, its project's defaults, the catalog and the session's
     /// account's usage. Nil while the agent isn't in the session (it is being removed).

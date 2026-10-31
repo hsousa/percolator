@@ -647,4 +647,106 @@ import Testing
         model.didOpenTerminal(opened, in: session)
         #expect(model.hasFocus(.terminal(opened), in: session))
     }
+
+    private static func created(promptError: ProtocolError? = nil) -> (CreatedSession, AgentID) {
+        let agent = AgentID(host: host, local: "core")
+        var session = Self.session
+        session.agents = [Agent(id: agent, claudeSessionID: nil, previousClaudeSessionIDs: [])]
+        return (CreatedSession(session: session, promptError: promptError), agent)
+    }
+
+    @Test func aCreatedSessionIsSelectedWithNoStartError() {
+        let model = SceneModel()
+        let (created, agent) = Self.created()
+        model.didCreate(created, prompt: "Fix it")
+        #expect(model.selectedSessionID == created.session.id)
+        #expect(model.startErrors.isEmpty)
+        #expect(model.state.draft(for: agent) == "")
+    }
+
+    @Test func aPromptThatCouldNotStartIsSeededIntoTheDraftWithItsError() {
+        let model = SceneModel()
+        let error = ProtocolError(code: .accountUnavailable, message: "")
+        let (created, agent) = Self.created(promptError: error)
+        let prompt = "  Fix the login crash\n"
+        model.didCreate(created, prompt: prompt)
+        #expect(model.selectedSessionID == created.session.id)
+        #expect(model.state.draft(for: agent) == prompt)
+        #expect(model.startErrors[agent] == UserMessage.text(for: error))
+        model.clearStartError(agent)
+        #expect(model.startErrors[agent] == nil)
+        // The draft stays until the person sends or edits it.
+        #expect(model.state.draft(for: agent) == prompt)
+        model.clearStartError(agent)  // clearing twice is harmless
+        #expect(model.startErrors.isEmpty)
+    }
+
+    @Test func aStartErrorWithoutAPromptOrAgentSeedsNothing() {
+        let model = SceneModel()
+        let error = ProtocolError(code: .accountUnavailable, message: "")
+        let (created, agent) = Self.created(promptError: error)
+        model.didCreate(created, prompt: nil)
+        #expect(model.state.draft(for: agent) == "")
+        #expect(model.startErrors[agent] == UserMessage.text(for: error))
+        var noAgent = created
+        noAgent.session.agents = []
+        let other = SceneModel()
+        other.didCreate(noAgent, prompt: "Fix it")
+        #expect(other.selectedSessionID == created.session.id)
+        #expect(other.startErrors.isEmpty)
+        #expect(other.state.drafts.isEmpty)
+    }
+
+    @Test func seedDraftKeepsTheTextAsADraft() {
+        let model = SceneModel()
+        let agent = AgentID(host: Self.host, local: "a")
+        model.seedDraft("/ptr:issue 209", for: agent)
+        #expect(model.state.draft(for: agent) == "/ptr:issue 209")
+    }
+
+    @Test func archivingASessionClearsOnlyItsAgentsStartErrors() {
+        let model = SceneModel()
+        let error = ProtocolError(code: .accountUnavailable, message: "")
+        let (created, agent) = Self.created(promptError: error)
+        let other = AgentID(host: Self.host, local: "other")
+        model.didCreate(created, prompt: "Fix it")
+        model.startErrors[other] = "kept"
+        model.didArchive(created.session.id, agents: [agent])
+        #expect(model.startErrors == [other: "kept"])
+        #expect(model.state.draft(for: agent) == "Fix it")  // drafts follow their own rules
+    }
+
+    @Test func reconcilingDropsStartErrorsOfGoneOrArchivedAgents() {
+        let model = SceneModel()
+        let error = ProtocolError(code: .accountUnavailable, message: "")
+        let (created, agent) = Self.created(promptError: error)
+        model.didCreate(created, prompt: "Fix it")
+        model.reconcile(with: [created.session])
+        #expect(model.startErrors[agent] != nil)
+        var archived = created.session
+        archived.status = .archived
+        model.reconcile(with: [archived])
+        #expect(model.startErrors.isEmpty)
+        model.startErrors[agent] = "again"
+        model.reconcile(with: [])
+        #expect(model.startErrors.isEmpty)
+    }
+
+    @Test func theAgentTabsSlotShowsTheStartErrorAndItsSendClearsIt() {
+        let model = SceneModel()
+        let error = ProtocolError(code: .accountUnavailable, message: "")
+        let (created, agent) = Self.created(promptError: error)
+        let other = AgentID(host: Self.host, local: "other")
+        #expect(model.startErrorSlot(for: agent).message == nil)
+        model.didCreate(created, prompt: "Fix it")
+        model.startErrors[other] = "kept"
+        let slot = model.startErrorSlot(for: agent)
+        #expect(slot.message == UserMessage.text(for: error))
+        slot.onSent()
+        #expect(model.startErrors[agent] == nil)
+        #expect(model.startErrorSlot(for: agent).message == nil)
+        #expect(model.startErrors[other] == "kept")
+        slot.onSent()  // a later send is harmless
+        #expect(model.startErrors == [other: "kept"])
+    }
 }

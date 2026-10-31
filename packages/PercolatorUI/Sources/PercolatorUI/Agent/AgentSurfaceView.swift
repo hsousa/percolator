@@ -23,6 +23,9 @@ public struct AgentSurfaceView: View {
     let onClear: (() async throws -> Void)?
     let projectCommands: [String]?
     let hostCommands: [String]
+    let startError: String?
+    let onSent: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
@@ -42,6 +45,8 @@ public struct AgentSurfaceView: View {
     /// inline in the composer); nil hides/sends those commands as prompts. `projectCommands` (the project's last known slash
     /// commands, united with the agent's own) and `hostCommands` (used while both are empty) feed the composer's known
     /// list (`SlashCommandSource.known`, #197).
+    /// `startError` (why the session's first prompt couldn't start) shows above the composer; `onSent` runs on every
+    /// prompt sent from the composer (the host clears the error then).
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
@@ -51,10 +56,13 @@ public struct AgentSurfaceView: View {
         onOpenTasks: ((String?) -> Void)? = nil,
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
-        projectCommands: [String]? = nil, hostCommands: [String] = []
+        projectCommands: [String]? = nil, hostCommands: [String] = [],
+        startError: String? = nil, onSent: @escaping () -> Void = {}
     ) {
         self.projectCommands = projectCommands
         self.hostCommands = hostCommands
+        self.startError = startError
+        self.onSent = onSent
         self.onOpenTasks = onOpenTasks
         self.statusBar = statusBar
         self.onPick = onPick
@@ -114,9 +122,19 @@ public struct AgentSurfaceView: View {
                     onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL
                 )
             }
+            if let startError {
+                Text(startError)
+                    .font(.callout)
+                    .foregroundStyle(.statusError)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AgentSurfaceRules.blockInset)
+                    .padding(.vertical, Spacing.xs)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("composer-start-error")
+            }
             Composer(
                 session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal,
-                initialText: draft, onSend: { followRequest += 1 }, onDraftChange: onDraftChange,
+                initialText: draft, onSend: { followRequest += 1; onSent() }, onDraftChange: onDraftChange,
                 statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
                 insertion: composerInsertion, onEmptyChange: { composerEmpty = $0 },
                 projectCommands: projectCommands, hostCommands: hostCommands
@@ -128,6 +146,7 @@ public struct AgentSurfaceView: View {
                 StatusBar(input: statusBar, onPick: onPick)
             }
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)
         .onChange(of: composerFocused) { _, focused in
             if focused { onFocusGained?() }
         }

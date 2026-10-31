@@ -35,7 +35,8 @@ public struct WorktreeService: Sendable {
     /// Throws `GitError` unless `name` is a plain, valid branch name (not an option, `@{-1}` shorthand, etc.).
     public func validateBranchName(_ name: String, repository: URL) async throws {
         let resolved = try await git.run(["check-ref-format", "--branch", name], in: repository)
-        guard resolved.trimmingCharacters(in: .whitespacesAndNewlines) == name else {
+        // `@` alone passes `check-ref-format --branch` but is the alias for HEAD, so it is never a usable branch name.
+        guard resolved.trimmingCharacters(in: .whitespacesAndNewlines) == name, name != "@" else {
             throw GitError(arguments: ["check-ref-format", "--branch", name], status: 1, stderr: "'\(name)' is not a valid branch name")
         }
     }
@@ -52,6 +53,53 @@ public struct WorktreeService: Sendable {
         try await git.run(
             ["worktree", "add", "-b", branch, "--end-of-options", path.path, baseRef], in: repository, timeout: .seconds(600)
         )
+    }
+
+    /// Checks out the existing local branch `branch` in a new worktree at `path`. A branch another worktree (or the
+    /// main checkout) holds fails with a `GitError` for which `isAlreadyCheckedOut` is true.
+    public func addExisting(repository: URL, path: URL, branch: String) async throws {
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // `--end-of-options` ends option parsing, so a branch named `-x` is a branch, never a flag.
+        try await git.run(
+            ["worktree", "add", "--end-of-options", path.path, branch], in: repository, timeout: .seconds(600)
+        )
+    }
+
+    /// Renames the local branch `from` to `to`; a worktree that has it checked out follows. Fails when `to` exists
+    /// or is not a valid branch name.
+    public func renameBranch(repository: URL, from: String, to: String) async throws {
+        try await validateBranchName(to, repository: repository)
+        try await git.run(["branch", "-m", "--end-of-options", from, to], in: repository)
+    }
+
+    /// True when `error` is `git branch` refusing a name because that branch already exists (the `renameBranch` race).
+    static func isBranchAlreadyExists(_ error: GitError) -> Bool {
+        error.arguments.first == "branch" && error.stderr.contains("already exists")
+    }
+
+    /// The short name of the branch checked out in `worktree`; nil when HEAD is detached.
+    public func currentBranch(worktree: URL) async throws -> String? {
+        do {
+            let output = try await git.run(["symbolic-ref", "--quiet", "HEAD"], in: worktree)
+            let ref = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A HEAD outside refs/heads is not a branch; the full ref keeps a same-named tag from being confused with it.
+            guard ref.hasPrefix("refs/heads/") else { return nil }
+            let name = String(ref.dropFirst("refs/heads/".count))
+            return name.isEmpty ? nil : name
+        } catch let error as GitError where error.status == 1 {
+            return nil
+        }
+    }
+
+    /// Local branch names (`refs/heads`), sorted; empty for a repository with no commits.
+    public func localBranches(repository: URL) async throws -> [String] {
+        let output = try await git.run(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], in: repository)
+        return output.split(separator: "\n").map(String.init).sorted()
+    }
+
+    /// True when `error` is git refusing to check a branch out because another worktree already holds it.
+    static func isAlreadyCheckedOut(_ error: GitError) -> Bool {
+        error.stderr.contains("already checked out") || error.stderr.contains("is already used by worktree")
     }
 
     public func remove(repository: URL, path: URL, force: Bool) async throws {

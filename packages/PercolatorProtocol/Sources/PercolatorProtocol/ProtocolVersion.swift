@@ -33,6 +33,7 @@
 /// 34: account.setDefault, the defaultAccount result, the accounts.default event; DefaultAccount, SetDefaultAccountParams, Snapshot.defaultAccountID; Project.defaultAccountID "default" is an explicit Default, nil inherits (#142)
 /// 35: Project.slashCommands, Snapshot.slashCommands, the slashCommands event (#197)
 /// 36: daemon.shutdown, the daemon.stopping event; DaemonShutdownParams, DaemonStopping (#110)
+/// 37: session.create prompt/autoName answered by sessionCreated, session.rename, project.branches (branches result), WorkspaceRequest.existingBranch, SessionPreviewParams.prompt, WorkspacePreview.name/autoNamed, Session.namePending; error codes branchExists, branchCheckedOut (#209)
 public enum ProtocolVersion {
-    public static let current = 36
+    public static let current = 37
 }

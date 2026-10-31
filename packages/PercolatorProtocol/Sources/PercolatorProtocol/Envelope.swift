@@ -11,6 +11,10 @@ public enum Request: Sendable, Equatable {
     case sessionCreate(SessionCreateParams)
     case sessionPreviewWorkspace(SessionPreviewParams)
     case sessionArchive(SessionArchiveParams)
+    /// `session.rename`: change the name and/or worktree branch; answered with `.session`. Added in 37.
+    case sessionRename(SessionRenameParams)
+    /// `project.branches`: the project's local branches; answered with `.branches`. Added in 37.
+    case projectBranches(ProjectBranchesParams)
     case layoutApply(LayoutApplyParams)
     case sessionMarkSeen(SessionTarget)
     case agentPrompt(AgentPromptParams)
@@ -79,6 +83,8 @@ public enum Request: Sendable, Equatable {
         case .sessionCreate: "session.create"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
         case .sessionArchive: "session.archive"
+        case .sessionRename: "session.rename"
+        case .projectBranches: "project.branches"
         case .layoutApply: "layout.apply"
         case .sessionMarkSeen: "session.markSeen"
         case .agentPrompt: "agent.prompt"
@@ -143,6 +149,8 @@ public enum Request: Sendable, Equatable {
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionPreviewWorkspace(let params): try container.encode(params, forKey: key)
         case .sessionArchive(let params): try container.encode(params, forKey: key)
+        case .sessionRename(let params): try container.encode(params, forKey: key)
+        case .projectBranches(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
         case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
         case .agentPrompt(let params): try container.encode(params, forKey: key)
@@ -200,6 +208,8 @@ public enum Request: Sendable, Equatable {
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.previewWorkspace": .sessionPreviewWorkspace(try container.decode(SessionPreviewParams.self, forKey: key))
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
+        case "session.rename": .sessionRename(try container.decode(SessionRenameParams.self, forKey: key))
+        case "project.branches": .projectBranches(try container.decode(ProjectBranchesParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
@@ -264,9 +274,13 @@ public enum Response: Sendable, Equatable {
     case defaultAccount(DefaultAccount)
     case projectTrust(ProjectTrustStatus)
     case session(Session)
+    /// `session.create`'s answer. Added in 37.
+    case sessionCreated(SessionCreated)
     /// `agent.setSettings`'s answer: the agent with its new settings (and what it runs with once they were applied). Added in 24.
     case agent(Agent)
     case workspacePreview(WorkspacePreview)
+    /// `project.branches`'s answer. Added in 37.
+    case branches(ProjectBranches)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -311,11 +325,17 @@ public enum Response: Sendable, Equatable {
         case .session(let value):
             try container.encode("session", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .sessionCreated(let value):
+            try container.encode("sessionCreated", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .agent(let value):
             try container.encode("agent", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .workspacePreview(let value):
             try container.encode("workspacePreview", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .branches(let value):
+            try container.encode("branches", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
@@ -380,8 +400,10 @@ public enum Response: Sendable, Equatable {
         case "defaultAccount": .defaultAccount(try container.decode(DefaultAccount.self, forKey: key))
         case "projectTrust": .projectTrust(try container.decode(ProjectTrustStatus.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
+        case "sessionCreated": .sessionCreated(try container.decode(SessionCreated.self, forKey: key))
         case "agent": .agent(try container.decode(Agent.self, forKey: key))
         case "workspacePreview": .workspacePreview(try container.decode(WorkspacePreview.self, forKey: key))
+        case "branches": .branches(try container.decode(ProjectBranches.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))

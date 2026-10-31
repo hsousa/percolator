@@ -116,12 +116,91 @@ import PercolatorProtocol
         #expect(error.code == .notFound)
     }
 
+    @Test func sessionCreateAnswersSessionCreatedWithoutAPromptError() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))) else {
+            Issue.record("expected project"); return
+        }
+        let response = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root)))
+        guard case let .sessionCreated(created) = response else { Issue.record("expected sessionCreated, got \(response)"); return }
+        #expect(created.promptError == nil)
+        #expect(created.session.name == "main")
+    }
+
+    @Test func sessionRenameAnswersTheRenamedSession() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let h = handler(f)
+        let session = try await f.rootSession(named: "before")
+        guard case let .session(renamed) = await h.handle(.sessionRename(SessionRenameParams(sessionID: session.id, name: "after"))) else {
+            Issue.record("expected session"); return
+        }
+        #expect(renamed.name == "after")
+        guard case let .failure(error) = await h.handle(.sessionRename(SessionRenameParams(sessionID: session.id))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.code == .invalidRequest)
+    }
+
+    @Test func projectBranchesAnswersBranches() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))) else {
+            Issue.record("expected project"); return
+        }
+        guard case let .branches(answer) = await h.handle(.projectBranches(ProjectBranchesParams(projectID: project.id))) else {
+            Issue.record("expected branches"); return
+        }
+        #expect(answer == ProjectBranches(branches: [BranchInfo(name: "main", checkedOutIn: f.repo.path)], defaultBase: "HEAD"))
+    }
+
+    @Test func sessionCreateOnAnExistingBranchAndItsPreviewAgree() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        _ = try await Git().run(["branch", "feature/b"], in: f.repo)
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))) else {
+            Issue.record("expected project"); return
+        }
+        let workspace = WorkspaceRequest.existingBranch(name: "feature/b")
+        guard case let .workspacePreview(preview) = await h.handle(
+            .sessionPreviewWorkspace(SessionPreviewParams(projectID: project.id, name: "n", workspace: workspace))
+        ) else { Issue.record("expected workspacePreview"); return }
+        #expect(preview == WorkspacePreview(kind: .worktree, branch: "feature/b", directoryName: "feature-b"))
+        guard case let .sessionCreated(created) = await h.handle(
+            .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: workspace))
+        ) else { Issue.record("expected sessionCreated"); return }
+        guard case let .worktree(path, branch, baseRef, owned) = created.session.workspace else { Issue.record("expected a worktree"); return }
+        #expect(URL(fileURLWithPath: path).lastPathComponent == "feature-b")
+        #expect(branch == "feature/b")
+        #expect(baseRef == nil)
+        #expect(owned)
+    }
+
+    @Test func sessionCreateAnswersAPromptErrorAndKeepsTheSession() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        try ManagerFixture.writeConfig(paths: f.paths, fake: f.fake, claudeHome: f.claudeHome, binaryPath: "/nonexistent/claude")
+        let h = handler(f)
+        guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))) else {
+            Issue.record("expected project"); return
+        }
+        let response = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "", workspace: .root, prompt: "go")))
+        guard case let .sessionCreated(created) = response else { Issue.record("expected sessionCreated, got \(response)"); return }
+        #expect(created.promptError?.code == .launchFailed)
+        #expect(created.session.name == "go")
+        #expect(await f.store.session(created.session.id) != nil)
+    }
+
     @Test func layoutApplyReturnsTheUpdatedSession() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let h = handler(f)
         guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
-              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+              case let .sessionCreated(sessionCreated) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected project and session"); return
         }
         guard case let .session(updated) = await h.handle(.layoutApply(LayoutApplyParams(sessionID: session.id, op: .openTab(.diff, in: .main, at: nil)))) else {
@@ -135,7 +214,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let h = handler(f)
         guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
-              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+              case let .sessionCreated(sessionCreated) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected project and session"); return
         }
         let ops: [LayoutOp] = [.openTab(.diff, in: .main, at: nil), .setCollapsed(.side, false)]
@@ -151,7 +230,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let h = handler(f)
         guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
-              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+              case let .sessionCreated(sessionCreated) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected project and session"); return
         }
         for ops in [[], Array(repeating: LayoutOp.setCollapsed(.side, true), count: LayoutApplyParams.maxOps + 1)] {
@@ -168,7 +247,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let h = handler(f)
         guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
-              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+              case let .sessionCreated(sessionCreated) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected project and session"); return
         }
         let ghost = TerminalID(host: ManagerFixture.host, local: "ghost")
@@ -193,7 +272,7 @@ import PercolatorProtocol
         defer { f.temp.remove() }
         let h = handler(f)
         guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))),
-              case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))),
+              case let .sessionCreated(sessionCreated) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session,
               case let .session(archived) = await h.handle(.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))) else {
             Issue.record("expected project, session and archive"); return
         }
@@ -210,7 +289,7 @@ import PercolatorProtocol
         guard case let .project(project) = await h.handle(.projectAdd(ProjectAddParams(path: f.repo.path))) else {
             Issue.record("expected project"); return
         }
-        guard case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+        guard case let .sessionCreated(sessionCreated) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected session"); return
         }
         guard case let .session(archived) = await h.handle(.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))) else {

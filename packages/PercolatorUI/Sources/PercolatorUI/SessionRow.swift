@@ -43,6 +43,8 @@ public struct SessionRow: View {
             Text(name)
                 .lineLimit(1)
                 .foregroundStyle(isArchived ? .secondary : .primary)
+                .contentTransition(.opacity)
+                .animation(Motion.toggle(reduceMotion: reduceMotion), value: name)
             Spacer(minLength: Spacing.s)
             if sharedWorkspace {
                 Image(systemName: "square.on.square")

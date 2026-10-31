@@ -77,6 +77,13 @@ public final class Daemon: Sendable {
     private let accountService: AccountService
     /// The background `initialize` probes (startup, and after a sign-in).
     private let prober: CatalogProber
+    /// Names prompt-first sessions in the background (killed at shutdown); nil with `autoName` off.
+    private let namer: SessionNamer?
+
+    /// Whether this daemon names prompt-first sessions (tests).
+    var hasNamer: Bool {
+        get async { await manager.namer != nil }
+    }
     /// Internal for tests (watch counts).
     let diffs: DiffService
     /// Internal for tests.
@@ -102,16 +109,18 @@ public final class Daemon: Sendable {
     ///   - catalogProbe: Whether `start` probes Claude's `initialize` in the background (catalog and plans before any
     ///     turn) and each account once after it signs in. Off unless asked for (the executable passes
     ///     `CatalogProbeSwitch.isEnabled()`), so a test daemon never starts an extra `claude`.
+    ///   - autoName: Whether prompt-first sessions are named by a `claude -p` one-shot (`SessionNamer`). Off unless asked
+    ///     for (the executable passes `AutoNameSwitch.isEnabled()`); without it a session keeps its placeholder name.
     ///   - protocolVersion: The protocol this daemon speaks: hellos at any other version are refused, and Welcome states
     ///     it. Only the DEBUG executable passes another (`ProtocolVersionOverride`, for UI tests of a mismatch).
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
-        ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false,
+        ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
         protocolVersion: Int = ProtocolVersion.current
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
-            catalogProbe: catalogProbe, protocolVersion: protocolVersion
+            catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion
         )
     }
 
@@ -124,7 +133,7 @@ public final class Daemon: Sendable {
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProbe.defaultTimeout,
-        protocolVersion: Int = ProtocolVersion.current
+        autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -194,6 +203,20 @@ public final class Daemon: Sendable {
             enabled: catalogProbe, probe: CatalogProbe(timeout: catalogProbeTimeout, registry: registry), accounts: accounts,
             hostCache: hostCache, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: paths.root
         )
+        // Prompt-first sessions get their names in the background, from a `claude -p` one-shot under the session's account.
+        // Off (`autoName: false`): no namer at all, so a prompt-first session keeps its placeholder and no `claude` starts.
+        var namer: SessionNamer?
+        if autoName {
+            let made = SessionNamer(
+                manager: manager,
+                generator: NameOneShot(
+                    accounts: accounts, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: paths.root, registry: registry
+                ),
+                resolver: ReferenceResolver(environment: base)
+            )
+            await manager.setNamer(made)
+            namer = made
+        }
         let accountService = AccountService(
             store: accounts, state: store, sessions: manager,
             logins: AccountLoginService(store: accounts, binary: claudeBinary, environment: base, registry: registry),
@@ -221,6 +244,7 @@ public final class Daemon: Sendable {
         self.terminals = terminals
         self.accountService = accountService
         self.prober = prober
+        self.namer = namer
         self.diffs = diffs
         self.remote = remote
         let server = DaemonServer(
@@ -354,7 +378,8 @@ public final class Daemon: Sendable {
         async let loginsDone: Void = accountService.shutdown()
         async let remoteDone: Void = remote.shutdown()
         async let probesDone: Void = prober.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone, probesDone)
+        async let namesDone: Void? = namer?.shutdown()
+        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone, probesDone, namesDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }

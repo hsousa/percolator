@@ -287,7 +287,7 @@ import PercolatorProtocol
     func createSessionFiresTheNewSessionsKeyTheDictionaryAndTheSidebar() async throws {
         let created = Fixtures.session("created", in: Self.project)
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [Self.project], sessions: [Self.a], seq: 1)) { request in
-            if case .sessionCreate = request { return .session(created) }
+            if case .sessionCreate = request { return .sessionCreated(SessionCreated(session: created)) }
             return .accepted
         }
         let connector = ScriptedConnector()

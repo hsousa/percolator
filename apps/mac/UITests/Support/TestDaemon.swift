@@ -46,6 +46,9 @@ final class TestDaemon: @unchecked Sendable {
     /// The protocol the daemon speaks and reports instead of the real one (`PERCOLATOR_PROTOCOL_VERSION_OVERRIDE`, DEBUG
     /// daemons only), to stand in for an older or newer daemon than the app.
     let protocolVersion: Int?
+    /// Whether the daemon names prompt-first sessions with a `claude -p` one-shot (`PERCOLATOR_AUTONAME`, DEBUG daemons
+    /// only). Off unless a suite asks: every other suite's daemon then never starts an extra `claude` for naming.
+    let autoName: Bool
     private let binary: URL
     private let shell: URL
     private let log: URL
@@ -57,11 +60,17 @@ final class TestDaemon: @unchecked Sendable {
     ///
     /// `remoteOffPort` leaves remote access off but names the port (`config.json` has `remote.port` and no bind), so
     /// the app's Settings > Devices toggle can turn it on, on This Mac only, at a port the harness knows is free.
-    init(remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil, protocolVersion: Int? = nil) throws {
+    ///
+    /// `autoName` leaves the daemon's session naming on (`NewSessionUITests`); off by default (`PERCOLATOR_AUTONAME=0`).
+    init(
+        remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil, protocolVersion: Int? = nil,
+        autoName: Bool = false
+    ) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
         self.remotePort = remotePort
         self.protocolVersion = protocolVersion
+        self.autoName = autoName
         binary = URL(fileURLWithPath: path)
         home = URL(fileURLWithPath: "/tmp/pct-\(UUID().uuidString.prefix(6).lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -116,6 +125,8 @@ final class TestDaemon: @unchecked Sendable {
             "PERCOLATOR_TERMINAL_SHELL": shell.path,
             // No startup `initialize` probe: a scripted claude's scenarios are for the test's own turns.
             "PERCOLATOR_CATALOG_PROBE": "0",
+            // No naming one-shot either, unless the suite tests naming (`autoName`).
+            "PERCOLATOR_AUTONAME": autoName ? "1" : "0",
             // The throwaway home too: the first terminal's login-shell capture then reads no dotfiles of the real user.
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
@@ -336,7 +347,7 @@ final class TestDaemon: @unchecked Sendable {
             var sessions: [Session] = []
             for (index, name) in names.enumerated() {
                 let workspace: WorkspaceRequest = index == 0 ? .root : .newWorktree(branch: nil, baseRef: nil)
-                guard case let .session(session) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: name, workspace: workspace))) else {
+                guard case let .sessionCreated(sessionCreated) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: name, workspace: workspace))), case let session = sessionCreated.session else {
                     throw ClientError.unexpectedResponse
                 }
                 sessions.append(session)
@@ -374,6 +385,11 @@ final class TestDaemon: @unchecked Sendable {
         guard Self.waitForExit(process, timeout: timeout) else { return false }
         self.process = nil
         return true
+    }
+
+    /// Adds a local branch `name` at the repo's HEAD (not checked out anywhere), for the branch pickers and renames.
+    func seedBranch(_ name: String, in repo: URL) throws {
+        try git(["branch", name], in: repo)
     }
 
     private func git(_ arguments: [String], in directory: URL) throws {

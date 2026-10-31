@@ -119,6 +119,8 @@ public enum WorkspaceRequest: Codable, Hashable, Sendable {
     case root
     case newWorktree(branch: String?, baseRef: String?)
     case existingWorktree(path: String)
+    /// Check out an existing local branch in a new worktree. Added in 37.
+    case existingBranch(name: String)
 }
 
 public struct SessionCreateParams: Codable, Hashable, Sendable {
@@ -127,12 +129,33 @@ public struct SessionCreateParams: Codable, Hashable, Sendable {
     public var workspace: WorkspaceRequest?
     /// Nil means the project's default account (else the default account).
     public var accountID: AccountID?
+    /// The first prompt, sent to the new session's core agent right after creation. Added in 37.
+    public var prompt: String?
+    /// Let the daemon's one-shot name the session (and its worktree branch) from `prompt`. Added in 37.
+    public var autoName: Bool?
 
-    public init(projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil) {
+    public init(
+        projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil, prompt: String? = nil, autoName: Bool? = nil
+    ) {
         self.projectID = projectID
         self.name = name
         self.workspace = workspace
         self.accountID = accountID
+        self.prompt = prompt
+        self.autoName = autoName
+    }
+
+    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, accountID, prompt, autoName }
+
+    /// Tolerant: an older client's request has no `accountID`, `prompt` or `autoName`.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectID = try container.decode(ProjectID.self, forKey: .projectID)
+        name = try container.decode(String.self, forKey: .name)
+        workspace = try container.decodeIfPresent(WorkspaceRequest.self, forKey: .workspace)
+        accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
+        prompt = try container.decodeIfPresent(String.self, forKey: .prompt)
+        autoName = try container.decodeIfPresent(Bool.self, forKey: .autoName)
     }
 }
 
@@ -141,11 +164,24 @@ public struct SessionPreviewParams: Codable, Hashable, Sendable {
     public var projectID: ProjectID
     public var name: String
     public var workspace: WorkspaceRequest?
+    /// The prompt the session would be created with, so the daemon can preview the name it would derive. Added in 37.
+    public var prompt: String?
 
-    public init(projectID: ProjectID, name: String, workspace: WorkspaceRequest?) {
+    public init(projectID: ProjectID, name: String, workspace: WorkspaceRequest?, prompt: String? = nil) {
         self.projectID = projectID
         self.name = name
         self.workspace = workspace
+        self.prompt = prompt
+    }
+
+    private enum CodingKeys: String, CodingKey { case projectID, name, workspace, prompt }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectID = try container.decode(ProjectID.self, forKey: .projectID)
+        name = try container.decode(String.self, forKey: .name)
+        workspace = try container.decodeIfPresent(WorkspaceRequest.self, forKey: .workspace)
+        prompt = try container.decodeIfPresent(String.self, forKey: .prompt)
     }
 }
 
@@ -160,12 +196,63 @@ public struct WorkspacePreview: Codable, Hashable, Sendable {
     public var kind: Kind
     public var branch: String?
     public var directoryName: String?
+    /// The session name the daemon would use. Added in 37.
+    public var name: String?
+    /// True when `name` (and `branch`) come from the prompt rather than the typed name. Added in 37.
+    public var autoNamed: Bool?
 
-    public init(kind: Kind, branch: String? = nil, directoryName: String? = nil) {
+    public init(kind: Kind, branch: String? = nil, directoryName: String? = nil, name: String? = nil, autoNamed: Bool? = nil) {
         self.kind = kind
         self.branch = branch
         self.directoryName = directoryName
+        self.name = name
+        self.autoNamed = autoNamed
     }
+
+    private enum CodingKeys: String, CodingKey { case kind, branch, directoryName, name, autoNamed }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(Kind.self, forKey: .kind)
+        branch = try container.decodeIfPresent(String.self, forKey: .branch)
+        directoryName = try container.decodeIfPresent(String.self, forKey: .directoryName)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        autoNamed = try container.decodeIfPresent(Bool.self, forKey: .autoNamed)
+    }
+}
+
+/// `session.create`'s answer (37): the session always; `promptError` when the first turn couldn't start (the session is kept).
+public struct SessionCreated: Codable, Hashable, Sendable {
+    public var session: Session
+    public var promptError: ProtocolError?
+    public init(session: Session, promptError: ProtocolError? = nil) { self.session = session; self.promptError = promptError }
+}
+
+/// `session.rename` (37): only the present fields change. `branch` is for worktree sessions only.
+public struct SessionRenameParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var name: String?
+    public var branch: String?
+    public init(sessionID: SessionID, name: String? = nil, branch: String? = nil) { self.sessionID = sessionID; self.name = name; self.branch = branch }
+}
+
+public struct ProjectBranchesParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public init(projectID: ProjectID) { self.projectID = projectID }
+}
+
+/// A local branch; `checkedOutIn` is the worktree path holding it (the project folder included), nil when free.
+public struct BranchInfo: Codable, Hashable, Sendable {
+    public var name: String
+    public var checkedOutIn: String?
+    public init(name: String, checkedOutIn: String? = nil) { self.name = name; self.checkedOutIn = checkedOutIn }
+}
+
+public struct ProjectBranches: Codable, Hashable, Sendable {
+    public var branches: [BranchInfo]
+    /// The configured base for a new worktree (`worktrees.baseRef`, default `HEAD`).
+    public var defaultBase: String
+    public init(branches: [BranchInfo], defaultBase: String) { self.branches = branches; self.defaultBase = defaultBase }
 }
 
 public struct SessionArchiveParams: Codable, Hashable, Sendable {
@@ -187,6 +274,7 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case accountLocked, accountUnavailable, accountExists, accountInUse
         case pairingBusy, notPaired
         case invitationInvalid, invitationExpired, invitationUsed, remoteUnavailable, invalidBranchName
+        case branchExists, branchCheckedOut
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

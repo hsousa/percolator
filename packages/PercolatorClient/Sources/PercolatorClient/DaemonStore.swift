@@ -3,6 +3,16 @@ import Observation
 import OSLog
 import PercolatorProtocol
 
+/// `createSession`'s result: the session always; `promptError` when its first prompt couldn't be started (the session is kept).
+public struct CreatedSession: Sendable, Equatable {
+    public var session: Session
+    public var promptError: ProtocolError?
+    public init(session: Session, promptError: ProtocolError? = nil) {
+        self.session = session
+        self.promptError = promptError
+    }
+}
+
 /// The app's mirror of one daemon's state: the Welcome snapshot plus events, kept current across reconnects.
 /// State changes only from a Welcome or an event; an intent's own answer is inserted only if its event hasn't arrived.
 /// Conversation and terminal streams are not here: views subscribe to them through `client`.
@@ -511,19 +521,40 @@ public final class DaemonStore {
         return project
     }
 
-    /// What `createSession` with the same parameters would make (branch, directory), without making it.
-    public func previewWorkspace(projectID: ProjectID, name: String, workspace: WorkspaceRequest?) async throws -> WorkspacePreview {
-        let params = SessionPreviewParams(projectID: projectID, name: name, workspace: workspace)
+    /// What `createSession` with the same parameters would make (branch, directory, name), without making it.
+    public func previewWorkspace(projectID: ProjectID, name: String, prompt: String? = nil, workspace: WorkspaceRequest?) async throws -> WorkspacePreview {
+        let params = SessionPreviewParams(projectID: projectID, name: name, workspace: workspace, prompt: prompt)
         guard case .workspacePreview(let preview) = try await send(.sessionPreviewWorkspace(params)) else { throw ClientError.unexpectedResponse }
         return preview
     }
 
+    /// Creates a session. With a `prompt` the daemon sends it to the new session's core agent; if that first turn can't
+    /// start, `promptError` says why and the session is kept. The answer's session is inserted only if its event hasn't
+    /// arrived, so a newer event is never overwritten.
     @discardableResult
-    public func createSession(projectID: ProjectID, name: String, workspace: WorkspaceRequest?, accountID: AccountID? = nil) async throws -> Session {
-        let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace, accountID: accountID)
-        guard case .session(let session) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
-        if sessionStore[session.id] == nil { setSession(session) }
+    public func createSession(
+        projectID: ProjectID, name: String, prompt: String? = nil, workspace: WorkspaceRequest?, accountID: AccountID? = nil, autoName: Bool? = nil
+    ) async throws -> CreatedSession {
+        let params = SessionCreateParams(projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName)
+        guard case .sessionCreated(let created) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
+        if sessionStore[created.session.id] == nil { setSession(created.session) }
+        return CreatedSession(session: created.session, promptError: created.promptError)
+    }
+
+    /// Renames a session and/or (worktree sessions) its branch; nil leaves a field alone. The answer is upserted into a
+    /// session the mirror knows, like `setSessionAccount`'s; the daemon's `sessionUpserted` event carries the same value.
+    /// A refusal (`invalidRequest`, `invalidBranchName`, `branchExists`, ...) throws and leaves the mirror untouched.
+    @discardableResult
+    public func renameSession(_ id: SessionID, name: String?, branch: String?) async throws -> Session {
+        guard case .session(let session) = try await send(.sessionRename(SessionRenameParams(sessionID: id, name: name, branch: branch))) else { throw ClientError.unexpectedResponse }
+        if sessionStore[session.id] != nil { setSession(session) }
         return session
+    }
+
+    /// The project's local branches and the base a new worktree starts from.
+    public func projectBranches(_ projectID: ProjectID) async throws -> ProjectBranches {
+        guard case .branches(let branches) = try await send(.projectBranches(ProjectBranchesParams(projectID: projectID))) else { throw ClientError.unexpectedResponse }
+        return branches
     }
 
     @discardableResult

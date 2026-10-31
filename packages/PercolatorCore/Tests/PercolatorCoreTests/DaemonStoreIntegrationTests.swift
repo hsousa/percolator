@@ -20,7 +20,7 @@ import PercolatorProtocol
         await waitUntil { if case .connected = store.connection { true } else { false } }
 
         let project = try await store.addProject(path: repo.path)
-        let session = try await store.createSession(projectID: project.id, name: "main", workspace: .root)
+        let session = try await store.createSession(projectID: project.id, name: "main", workspace: .root).session
         await waitUntil { store.session(session.id) != nil }
         _ = try await store.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)
         await waitUntil { store.session(session.id)?.layout?.main.last == .diff }

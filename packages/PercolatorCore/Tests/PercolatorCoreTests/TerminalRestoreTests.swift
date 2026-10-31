@@ -94,7 +94,7 @@ private struct Rig {
         guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
             throw ClientError.unexpectedResponse
         }
-        guard case let .session(session) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "work", workspace: workspace))) else {
+        guard case let .sessionCreated(sessionCreated) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "work", workspace: workspace))), case let session = sessionCreated.session else {
             throw ClientError.unexpectedResponse
         }
         return session

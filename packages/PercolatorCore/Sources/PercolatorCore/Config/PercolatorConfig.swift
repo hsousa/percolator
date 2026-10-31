@@ -5,8 +5,25 @@ public enum WorkspaceKind: String, Codable, Sendable, Equatable {
     case root, worktree
 }
 
+/// A pattern in the prompt that names an outside thing (a ticket, a PR). `pattern` needs an `(?<id>…)` group. `resolve`
+/// is an argv run by the daemon to fetch the thing's text; from a repo layer it is trust-gated like a terminal command.
+public struct ReferenceConfig: Codable, Sendable, Equatable {
+    public var pattern: String
+    public var label: String?
+    public var resolve: [String]?
+}
+
+/// `sessions.autoName`: naming a new session from its first prompt. `instructions` is global-only.
+public struct AutoNameConfig: Codable, Sendable, Equatable {
+    public var enabled: Bool?
+    public var model: String?
+    public var instructions: String?
+    public var references: [ReferenceConfig]?
+}
+
 public struct SessionsConfig: Codable, Sendable, Equatable {
     public var defaultWorkspace: WorkspaceKind?
+    public var autoName: AutoNameConfig?
 }
 
 public struct WorktreesConfig: Codable, Sendable, Equatable {
@@ -92,6 +109,12 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             report("agent.env")
             copy.agent?.env = nil
         }
+        if let references = sessions?.autoName?.references {
+            for (index, reference) in references.enumerated() where reference.resolve != nil {
+                report("sessions.autoName.references[\(index)].resolve")
+                copy.sessions?.autoName?.references?[index].resolve = nil
+            }
+        }
         if let terminals {
             for terminal in terminals where terminal.command != nil {
                 issues.append(ConfigIssue(
@@ -106,6 +129,16 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         return copy
     }
 
+    /// The argv as one line, space-separated, with any argument that isn't plain single-quoted, so two different argvs
+    /// never read (or hash) the same: `["gh", "issue view"]` is not `["gh", "issue", "view"]`.
+    static func displayed(argv: [String]) -> String {
+        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./-_$")
+        return argv.map { argument in
+            !argument.isEmpty && argument.unicodeScalars.allSatisfy(plain.contains)
+                ? argument : "'" + argument.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        }.joined(separator: " ")
+    }
+
     /// Everything `removingTrustedOnlyKeys` would drop, as the items a person is asked to approve. Sorted, so the same
     /// config always lists (and hashes) the same.
     func trustGatedItems(file: String) -> [TrustItem] {
@@ -115,6 +148,9 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         if let mode = agent?.permissionMode { add("agent.permissionMode", mode) }
         if let prompt = agent?.appendSystemPrompt { add("agent.appendSystemPrompt", prompt) }
         for (name, value) in agent?.env ?? [:] { add("agent.env.\(name)", value) }
+        for (index, reference) in (sessions?.autoName?.references ?? []).enumerated() {
+            if let resolve = reference.resolve { add("sessions.autoName.references.\(index).resolve", Self.displayed(argv: resolve)) }
+        }
         for terminal in terminals ?? [] {
             if let command = terminal.command { add("terminals.\(terminal.name).command", command) }
         }
@@ -126,7 +162,13 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         PercolatorConfig(
             version: overlay.version ?? version,
             sessions: SessionsConfig(
-                defaultWorkspace: overlay.sessions?.defaultWorkspace ?? sessions?.defaultWorkspace
+                defaultWorkspace: overlay.sessions?.defaultWorkspace ?? sessions?.defaultWorkspace,
+                autoName: AutoNameConfig(
+                    enabled: overlay.sessions?.autoName?.enabled ?? sessions?.autoName?.enabled,
+                    model: overlay.sessions?.autoName?.model ?? sessions?.autoName?.model,
+                    instructions: overlay.sessions?.autoName?.instructions ?? sessions?.autoName?.instructions,
+                    references: overlay.sessions?.autoName?.references ?? sessions?.autoName?.references
+                )
             ),
             worktrees: WorktreesConfig(
                 directory: overlay.worktrees?.directory ?? worktrees?.directory,

@@ -116,7 +116,9 @@ public enum Workspace: Codable, Hashable, Sendable {
     /// The project root folder.
     case root
     /// A git worktree. `owned` is true when Percolator created it (and may remove it on archive).
-    /// `branch` is nil for a detached HEAD.
+    /// `branch` is nil for a detached HEAD. `baseRef` is what Percolator branched from: an owned worktree with a nil
+    /// `baseRef` was made on the person's existing branch (`WorkspaceRequest.existingBranch`), so archive removes the
+    /// worktree but never deletes (or checks) that branch.
     case worktree(path: String, branch: String?, baseRef: String?, owned: Bool)
 }
 
@@ -245,6 +247,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var unread: Bool
     /// The account this session's agents run under; nil means the default account.
     public var accountID: AccountID?
+    /// True while the daemon's one-shot may still rename the session; added in 37.
+    public var namePending: Bool?
 
     public init(
         id: SessionID,
@@ -258,7 +262,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         lastActivityAt: Date,
         layout: SessionLayout? = nil,
         unread: Bool = false,
-        accountID: AccountID? = nil
+        accountID: AccountID? = nil,
+        namePending: Bool? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -272,10 +277,11 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.layout = layout
         self.unread = unread
         self.accountID = accountID
+        self.namePending = namePending
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID
+        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -293,6 +299,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         layout = try container.decodeIfPresent(SessionLayout.self, forKey: .layout)
         unread = try container.decodeIfPresent(Bool.self, forKey: .unread) ?? false
         accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
+        namePending = try container.decodeIfPresent(Bool.self, forKey: .namePending)
     }
 }
 

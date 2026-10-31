@@ -34,6 +34,8 @@ public struct Git: Sendable {
         var environment = ProcessInfo.processInfo.environment
         environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["GIT_OPTIONAL_LOCKS"] = "0"
+        // English messages: callers match stderr text (`WorktreeService.isAlreadyCheckedOut`).
+        environment["LC_ALL"] = "C"
         return environment
     }
 

@@ -33,6 +33,12 @@ import Testing
         #expect(UserMessage.text(for: ProtocolError(code: .invalidBranchName, message: "")) == "That isn't a valid branch name.")
     }
 
+    @Test func branchCodesHaveTheirOwnText() {
+        #expect(UserMessage.text(for: ProtocolError(code: .branchExists, message: "")) == "A branch with that name already exists.")
+        #expect(UserMessage.text(for: ProtocolError(code: .branchCheckedOut, message: "in /w"))
+            == "That branch is already checked out in another worktree. (in /w)")
+    }
+
     @Test func accountInUseHasItsOwnText() {
         #expect(UserMessage.text(for: ProtocolError(code: .accountInUse, message: "2 sessions use this account"))
             == "Sessions still use this account. (2 sessions use this account)")

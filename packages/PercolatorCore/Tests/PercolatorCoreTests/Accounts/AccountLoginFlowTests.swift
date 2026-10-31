@@ -161,7 +161,7 @@ final class GatedRunner: CommandRunning {
         _ = try await f.accounts.update(signedIn.id) { $0.email = "ada@example.com" }
         let pinned = try await service.create(label: "Home")
         let project = try await f.manager.addProject(path: f.repo.path)
-        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "s", workspace: .root, accountID: pinned.id))
+        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "s", workspace: .root, accountID: pinned.id)).session
 
         for id in [signedIn.id, pinned.id] {
             try f.fake.enqueue([FakeLine.loginURL, "#waitfile \(id)", "#exit 1"])
@@ -389,7 +389,7 @@ final class GatedRunner: CommandRunning {
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 1"])
         _ = try await service.login(work.id, isNewAccount: true, connection: nil)
         let project = try await f.manager.addProject(path: f.repo.path)
-        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "s", workspace: .root, accountID: work.id))
+        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "s", workspace: .root, accountID: work.id)).session
         var events = f.hub.subscribe().makeAsyncIterator()
 
         try f.fake.touch("done")

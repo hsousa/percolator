@@ -219,7 +219,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let live = try await f.rootSession(named: "live")
-        let archived = try await f.manager.createSession(SessionCreateParams(projectID: live.projectID, name: "archived", workspace: .root))
+        let archived = try await f.manager.createSession(SessionCreateParams(projectID: live.projectID, name: "archived", workspace: .root)).session
         try await f.store.updateSession(live.id) { $0.agents[0].runningTasks = 2 }
         try await f.store.updateSession(archived.id) {
             $0.agents[0].runningTasks = 1

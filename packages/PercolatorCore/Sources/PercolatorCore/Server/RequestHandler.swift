@@ -90,7 +90,11 @@ public struct RequestHandler: RequestHandling {
             case .projectSetTrust(let params):
                 return .project(try await manager.setProjectTrust(params))
             case .sessionCreate(let params):
-                return .session(try await manager.createSession(params))
+                return .sessionCreated(try await manager.createSession(params))
+            case .sessionRename(let params):
+                return .session(try await manager.renameSession(params))
+            case .projectBranches(let params):
+                return .branches(try await manager.projectBranches(params))
             case .sessionPreviewWorkspace(let params):
                 return .workspacePreview(try await manager.previewWorkspace(params))
             case .sessionArchive(let params):
@@ -108,8 +112,8 @@ public struct RequestHandler: RequestHandling {
                 return .accepted
             case .agentHistory(let params):
                 return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
-            case .agentSubscribe, .agentUnsubscribe:
-                // Connection-scoped; DaemonServer handles these itself (Task 9).
+            case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .sub, .unsub:
+                // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
@@ -121,12 +125,6 @@ public struct RequestHandler: RequestHandling {
             case .terminalResize(let params):
                 try await terminals.resize(params.terminalID, cols: params.cols, rows: params.rows)
                 return .accepted
-            case .terminalSubscribe, .terminalUnsubscribe:
-                // Connection-scoped; DaemonServer handles these itself.
-                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
-            case .diffSubscribe, .diffUnsubscribe, .sub, .unsub:
-                // Connection-scoped; DaemonServer handles these itself.
-                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             case .sessionMarkSeen(let target):
                 return .session(try await manager.markSeen(target))
             case .diffFile(let params):

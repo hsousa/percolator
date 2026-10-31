@@ -125,7 +125,7 @@ private func isBlocked(_ store: DaemonStore) -> Bool {
         guard case .project(let project) = try await local.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
             Issue.record("expected a project"); return
         }
-        guard case .session(let session) = try await local.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "work", workspace: .root))) else {
+        guard case let .sessionCreated(sessionCreated) = try await local.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "work", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected a session"); return
         }
         #expect(await eventually { added.store.projects.map(\.id) == [project.id] && added.store.sessions.map(\.id) == [session.id] })

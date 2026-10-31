@@ -69,6 +69,12 @@ public struct ConfigLoader: Sendable {
                 issues.append(ConfigIssue(file: layer.url.path, message: #""remote" is only allowed in the global config; ignored"#))
                 config.remote = nil
             }
+            if layer.isRepository, config.sessions?.autoName?.instructions != nil {
+                issues.append(ConfigIssue(
+                    file: layer.url.path, message: #""sessions.autoName.instructions" is only allowed in the global config; ignored"#
+                ))
+                config.sessions?.autoName?.instructions = nil
+            }
             if !layer.isTrusted && !honoured {
                 config = config.removingTrustedOnlyKeys(file: layer.url.path, issues: &issues)
             }
@@ -76,6 +82,9 @@ public struct ConfigLoader: Sendable {
         }
         if let settings = merged.claude?.settings {
             merged.claude?.settings = validatedClaudeSettings(settings, issues: &issues)
+        }
+        if let references = merged.sessions?.autoName?.references {
+            merged.sessions?.autoName?.references = validatedReferences(references, issues: &issues)
         }
         if merged.remote?.enabled == true, merged.remote?.bind?.isEmpty ?? true {
             issues.append(ConfigIssue(file: paths.configFile.path, message: Self.remoteWithoutBind))
@@ -114,6 +123,39 @@ public struct ConfigLoader: Sendable {
             issues.append(ConfigIssue(file: url.path, message: "Invalid config: \(error.localizedDescription)"))
             return nil
         }
+    }
+
+    /// Drops references whose pattern doesn't compile or has no `(?<id>…)` group, and the `resolve` of one whose argv is
+    /// empty or starts with an empty program (the pattern stays), reporting each.
+    static let maxReferences = 16
+
+    private func validatedReferences(_ references: [ReferenceConfig], issues: inout [ConfigIssue]) -> [ReferenceConfig] {
+        let file = paths.configFile.path
+        var kept: [ReferenceConfig] = []
+        if references.count > Self.maxReferences {
+            issues.append(ConfigIssue(file: file, message: #""sessions.autoName.references": only the first \#(Self.maxReferences) of \#(references.count) are used; the rest are ignored"#))
+        }
+        for (index, reference) in references.prefix(Self.maxReferences).enumerated() {
+            let name = "sessions.autoName.references[\(index)]"
+            do {
+                // The engine that matches prompts (ReferenceMatcher uses ICU), so what passes here is what runs.
+                _ = try NSRegularExpression(pattern: reference.pattern)
+            } catch {
+                issues.append(ConfigIssue(file: file, message: #""\#(name)": Invalid pattern "\#(reference.pattern)": \#(error.localizedDescription); ignored"#))
+                continue
+            }
+            guard reference.pattern.contains("(?<id>") else {
+                issues.append(ConfigIssue(file: file, message: #""\#(name)": pattern "\#(reference.pattern)" needs an (?<id>…) group; ignored"#))
+                continue
+            }
+            var reference = reference
+            if let resolve = reference.resolve, resolve.first?.isEmpty ?? true {
+                issues.append(ConfigIssue(file: file, message: #""\#(name).resolve" is empty; ignored"#))
+                reference.resolve = nil
+            }
+            kept.append(reference)
+        }
+        return kept
     }
 
     /// Drops `claude.settings` entries whose folder or file isn't an absolute path (they'd resolve against the daemon's

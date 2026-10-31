@@ -203,14 +203,56 @@ final class SceneModel {
     }
 
     /// The selected session was archived: nothing is selected any more.
-    func didArchive(_ id: SessionID) {
+    /// `agents` are the archived session's: their start errors go with it.
+    func didArchive(_ id: SessionID, agents: [AgentID] = []) {
         if selectedSessionID == id { selectedSessionID = nil }
+        for agent in agents { clearStartError(agent) }
     }
 
     /// Keeps the agent's unsent composer text; restored with the window and when the agent's tab comes back.
     func setDraft(_ text: String, for agent: AgentID) {
         guard state.draft(for: agent) != text else { return }
         state.setDraft(text, for: agent)
+    }
+
+    /// Puts `text` in the agent's composer draft (the composer takes it when its tab appears): a first prompt that
+    /// couldn't start goes back where the person can send it again.
+    func seedDraft(_ text: String, for agent: AgentID) { setDraft(text, for: agent) }
+
+    /// Why an agent's first prompt (sent by New Session) couldn't start, shown above its composer until the next send.
+    /// Transient: never restored.
+    var startErrors: [AgentID: String] = [:]
+
+    func clearStartError(_ agent: AgentID) {
+        guard startErrors[agent] != nil else { return }
+        startErrors[agent] = nil
+    }
+
+    /// What the agent tab hands its surface: the agent's start error, and the composer's send hook that clears it.
+    struct StartErrorSlot {
+        let message: String?
+        let onSent: () -> Void
+    }
+
+    func startErrorSlot(for agent: AgentID) -> StartErrorSlot {
+        StartErrorSlot(message: startErrors[agent]) { [weak self] in self?.clearStartError(agent) }
+    }
+
+    /// Drops the start errors of agents no live (unarchived) session in `sessions` has; nothing else changes.
+    func pruneStartErrors(keeping sessions: [Session]) {
+        guard !startErrors.isEmpty else { return }
+        let live = Set(sessions.filter { $0.status != .archived }.flatMap { $0.agents.map(\.id) })
+        let kept = startErrors.filter { live.contains($0.key) }
+        if kept.count != startErrors.count { startErrors = kept }
+    }
+
+    /// New Session made `created`: select it; if its first prompt couldn't start, seed the prompt into the core agent's
+    /// draft and say why above the composer. The session is kept either way.
+    func didCreate(_ created: CreatedSession, prompt: String?) {
+        selectedSessionID = created.session.id
+        guard let error = created.promptError, let agent = created.session.coreAgentID else { return }
+        if let prompt { seedDraft(prompt, for: agent) }
+        startErrors[agent] = UserMessage.text(for: error)
     }
 
     enum Detail: Equatable {
@@ -234,6 +276,7 @@ final class SceneModel {
 
     func reconcile(with sessions: [Session]) {
         state = state.reconciled(with: sessions)
+        pruneStartErrors(keeping: sessions)
     }
 
     func selectedSession(in store: DaemonStore) -> Session? {

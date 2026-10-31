@@ -45,6 +45,8 @@ enum UserMessage {
         case .invitationUsed: String(localized: "That pairing invitation was already used.")
         case .remoteUnavailable: String(localized: "Remote access isn't available on this Mac.")
         case .invalidBranchName: String(localized: "That isn't a valid branch name.")
+        case .branchExists: String(localized: "A branch with that name already exists.")
+        case .branchCheckedOut: String(localized: "That branch is already checked out in another worktree.")
         }
     }
 

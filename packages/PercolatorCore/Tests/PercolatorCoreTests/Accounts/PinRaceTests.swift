@@ -30,7 +30,7 @@ import PercolatorProtocol
         for iteration in 0 ..< 25 {
             let session = try await f.manager.createSession(
                 SessionCreateParams(projectID: project.id, name: "race-\(iteration)", workspace: .root, accountID: work.id)
-            )
+            ).session
             let agent = session.agents[0].id
             if !queued { try f.fake.enqueue(FakeLine.textTurn(reply: "Hi")); queued = true }
 

@@ -39,7 +39,7 @@ import Testing
             Issue.record("expected a project"); return
         }
         #expect(defaulted.defaultAccountID == work.id)
-        guard case let .session(session) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+        guard case let .sessionCreated(sessionCreated) = await h.handle(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected a session"); return
         }
         #expect(session.accountID == work.id)

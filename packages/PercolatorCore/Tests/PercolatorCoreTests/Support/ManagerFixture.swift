@@ -97,7 +97,7 @@ struct ManagerFixture {
     /// A root session in `repo`, ready for prompts.
     func rootSession(named name: String = "main") async throws -> Session {
         let project = try await manager.addProject(path: repo.path)
-        return try await manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root))
+        return try await manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root)).session
     }
 
     /// Where Claude would keep `claudeSessionID`'s transcript for a session working in `repo`.

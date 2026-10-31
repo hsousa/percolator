@@ -20,10 +20,18 @@ final class SidebarUITests: PercolatorUITestCase {
 
         XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
         element("new-session-demo").click()
+        // Prompt first (#209); a name alone still creates a session (no prompt is sent).
+        let prompt = element("new-session-prompt")
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
         let name = element("new-session-name")
         XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertLessThan(prompt.frame.minY, name.frame.minY, "the prompt isn't above the name")
+        XCTAssertFalse(element("new-session-create").isEnabled, "Create is enabled with neither a prompt nor a name")
         name.click()
         name.typeText("scratch")
+        // Return in a field doesn't create (⌘↩ does): the sheet stays until Create.
+        name.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(element("new-session-create").exists, "plain Return created the session")
         element("new-session-create").click()
 
         XCTAssertTrue(element("session-row-scratch").waitForExistence(timeout: 20))
@@ -36,10 +44,14 @@ final class SidebarUITests: PercolatorUITestCase {
 
         XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
         element("new-session-demo").click()
+        // A prompt and no name: the name and the branch are previewed from the prompt.
+        let prompt = element("new-session-prompt")
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        prompt.click()
+        prompt.typeText("Fix login")
         let name = element("new-session-name")
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        name.click()
-        name.typeText("Fix login")
+        let named = expectation(for: NSPredicate(format: "placeholderValue == 'Fix login'"), evaluatedWith: name)
+        await fulfillment(of: [named], timeout: 10)
 
         let hint = element("new-session-workspace-hint")
         XCTAssertTrue(hint.waitForExistence(timeout: 10))

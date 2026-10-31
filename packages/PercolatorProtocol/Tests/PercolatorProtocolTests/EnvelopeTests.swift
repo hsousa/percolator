@@ -16,7 +16,7 @@ import Testing
 
     @Test func helloRequestGolden() throws {
         let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":36},"type":"req"}"#)
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":37},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -113,6 +113,87 @@ import Testing
     @Test func unknownTypeFailsToDecode() {
         let data = Data(#"{"type":"zzz"}"#.utf8)
         #expect(throws: DecodingError.self) { try PercolatorJSON.decoder().decode(Envelope.self, from: data) }
+    }
+
+    @Test func sessionRenameRoundTrips() throws {
+        let session = SessionID(host: HostID(rawValue: "studio"), local: "s1")
+        let envelope = Envelope.request(id: 4, .sessionRename(SessionRenameParams(sessionID: session, name: "Fix It", branch: nil)))
+        #expect(try json(envelope) == #"{"id":4,"method":"session.rename","params":{"name":"Fix It","sessionID":"studio:s1"},"type":"req"}"#)
+        #expect(try roundTrip(envelope) == envelope)
+        let both = Envelope.request(id: 5, .sessionRename(SessionRenameParams(sessionID: session, name: "n", branch: "feature/x")))
+        #expect(try roundTrip(both) == both)
+        let neither = Envelope.request(id: 6, .sessionRename(SessionRenameParams(sessionID: session)))
+        #expect(try roundTrip(neither) == neither)
+    }
+
+    @Test func sessionCreateWithoutPromptStillDecodes() throws {
+        let data = Data(#"{"projectID":"studio:p","name":"n"}"#.utf8)
+        let params = try JSONDecoder().decode(SessionCreateParams.self, from: data)
+        #expect(params.prompt == nil && params.autoName == nil && params.accountID == nil && params.workspace == nil)
+    }
+
+    @Test func sessionCreateWithPromptAndAutoNameRoundTrips() throws {
+        let params = SessionCreateParams(
+            projectID: Self.project.id, name: "Fix it", workspace: .existingBranch(name: "feature/x"), accountID: "work", prompt: "Fix it now", autoName: true
+        )
+        let envelope = Envelope.request(id: 7, .sessionCreate(params))
+        #expect(try roundTrip(envelope) == envelope)
+        let decoded = try JSONDecoder().decode(SessionCreateParams.self, from: JSONEncoder().encode(params))
+        #expect(decoded.prompt == "Fix it now" && decoded.autoName == true && decoded.accountID == "work")
+    }
+
+    @Test func sessionCreatedCarriesThePromptError() throws {
+        let created = SessionCreated(session: WireSurfaceTests.session, promptError: ProtocolError(code: .accountUnavailable, message: "gone"))
+        let decoded = try JSONDecoder().decode(SessionCreated.self, from: JSONEncoder().encode(created))
+        #expect(decoded == created)
+        let envelope = Envelope.response(id: 8, .sessionCreated(created))
+        #expect(try roundTrip(envelope) == envelope)
+    }
+
+    @Test func sessionCreatedWithoutPromptErrorDecodes() throws {
+        let created = SessionCreated(session: WireSurfaceTests.session)
+        let data = try JSONEncoder().encode(created)
+        #expect(!String(decoding: data, as: UTF8.self).contains("promptError"))
+        #expect(try JSONDecoder().decode(SessionCreated.self, from: data).promptError == nil)
+    }
+
+    @Test func existingBranchRequestRoundTrips() throws {
+        let request = WorkspaceRequest.existingBranch(name: "feature/x")
+        #expect(try JSONDecoder().decode(WorkspaceRequest.self, from: JSONEncoder().encode(request)) == request)
+        let older = WorkspaceRequest.newWorktree(branch: nil, baseRef: nil)
+        #expect(try JSONDecoder().decode(WorkspaceRequest.self, from: JSONEncoder().encode(older)) == older)
+    }
+
+    @Test func sessionWithoutNamePendingDecodesAsNil() throws {
+        var session = WireSurfaceTests.session
+        session.namePending = nil
+        let data = try JSONEncoder().encode(session)
+        #expect(!String(decoding: data, as: UTF8.self).contains("namePending"))
+        #expect(try JSONDecoder().decode(Session.self, from: data).namePending == nil)
+        session.namePending = true
+        #expect(try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session)).namePending == true)
+    }
+
+    @Test func projectBranchesRoundTrips() throws {
+        let request = Envelope.request(id: 9, .projectBranches(ProjectBranchesParams(projectID: Self.project.id)))
+        #expect(try json(request) == #"{"id":9,"method":"project.branches","params":{"projectID":"studio:p1"},"type":"req"}"#)
+        #expect(try roundTrip(request) == request)
+        let branches = ProjectBranches(
+            branches: [BranchInfo(name: "main", checkedOutIn: "/Users/me/snout"), BranchInfo(name: "feature/x")], defaultBase: "HEAD"
+        )
+        let response = Envelope.response(id: 9, .branches(branches))
+        #expect(try roundTrip(response) == response)
+        let empty = Envelope.response(id: 10, .branches(ProjectBranches(branches: [], defaultBase: "main")))
+        #expect(try roundTrip(empty) == empty)
+    }
+
+    @Test func newErrorCodesRoundTripAndAnOlderPeerReadsThemAsInternal() throws {
+        for code in [ProtocolError.Code.branchExists, .branchCheckedOut] {
+            let envelope = Envelope.response(id: 1, .failure(ProtocolError(code: code, message: "m")))
+            #expect(try roundTrip(envelope) == envelope)
+        }
+        let unknown = Data(#"{"code":"somethingNew","message":"m"}"#.utf8)
+        #expect(try JSONDecoder().decode(ProtocolError.self, from: unknown).code == .internalError)
     }
 }
 

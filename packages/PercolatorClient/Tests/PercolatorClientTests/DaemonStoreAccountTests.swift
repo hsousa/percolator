@@ -39,7 +39,7 @@ import PercolatorProtocol
             case .accountRemove: .accepted
             case .sessionSetAccount: .session(session)
             case .projectSetDefaultAccount: .project(project)
-            case .sessionCreate: .session(session)
+            case .sessionCreate: .sessionCreated(SessionCreated(session: session))
             default: .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
             }
         }

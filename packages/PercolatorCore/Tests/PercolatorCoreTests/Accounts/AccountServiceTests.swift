@@ -68,7 +68,7 @@ extension ManagerFixture {
         let work = try await service.create(label: "Work")
         let project = try await f.manager.addProject(path: f.repo.path)
         for name in ["a", "b", "c"] {
-            _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root, accountID: work.id))
+            _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root, accountID: work.id)).session
         }
         // An archived session doesn't count.
         let archived = try #require(await f.store.sessions(in: project.id).first { $0.name == "c" })
@@ -118,7 +118,7 @@ extension ManagerFixture {
         let service = f.accountService()
         let work = try await service.create(label: "Work")
         let project = try await f.manager.addProject(path: f.repo.path)
-        let pinned = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "work", workspace: .root, accountID: work.id))
+        let pinned = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "work", workspace: .root, accountID: work.id)).session
         let agent = pinned.agents[0].id
         try f.fake.enqueue(["#await", FakeLine.initialize(), "#hang"])
         var events = f.hub.subscribe().makeAsyncIterator()

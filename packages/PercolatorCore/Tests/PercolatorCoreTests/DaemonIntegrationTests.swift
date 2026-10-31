@@ -64,7 +64,7 @@ import PercolatorClient
             Issue.record("expected project"); return
         }
         let create = SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: .newWorktree(branch: nil, baseRef: nil))
-        guard case let .session(session) = try await alice.request(.sessionCreate(create)) else {
+        guard case let .sessionCreated(sessionCreated) = try await alice.request(.sessionCreate(create)), case let session = sessionCreated.session else {
             Issue.record("expected session"); return
         }
         guard case let .worktree(path, branch, _, owned) = session.workspace else {
@@ -144,8 +144,8 @@ import PercolatorClient
         try await first.start()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: folder.path))),
-              case let .session(session) = try await client.request(
-                .sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+              case let .sessionCreated(sessionCreated) = try await client.request(
+                .sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("setup failed"); await client.close(); await first.stop(); return
         }
         await client.close()
@@ -342,7 +342,7 @@ import PercolatorClient
         #expect(welcome.snapshot.projects == [project])
 
         var bobEvents = bob.events.makeAsyncIterator()
-        guard case let .session(session) = try await alice.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "s", workspace: .root))) else {
+        guard case let .sessionCreated(sessionCreated) = try await alice.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "s", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected session"); return
         }
         #expect(await bobEvents.next() == SequencedEvent(seq: start + 3, event: .sessionUpserted(session)))
@@ -449,7 +449,7 @@ import PercolatorClient
     }
 
     private static func createRootSession(_ client: DaemonClient, project: Project) async throws -> Session {
-        guard case let .session(session) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))) else {
+        guard case let .sessionCreated(sessionCreated) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "main", workspace: .root))), case let session = sessionCreated.session else {
             throw ProtocolError(code: .internalError, message: "expected session")
         }
         return session

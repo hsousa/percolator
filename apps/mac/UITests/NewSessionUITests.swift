@@ -1,0 +1,192 @@
+import XCTest
+
+/// The prompt-first New Session sheet (#209): a prompt alone starts a session under the prompt's excerpt that the naming
+/// one-shot renames, a typed name is kept, an existing branch is checked out, the composer's built-ins are refused and a
+/// first prompt that can't start goes back into the composer. The daemon names sessions here (`autoName`); the recorded
+/// fake `claude` answers both the turn and the one-shot (`installRecordedFakeClaude`), so no real `claude` ever runs.
+/// Text lookups are scoped to the transcript (a whole-app `staticTexts` query is slow).
+final class NewSessionUITests: PercolatorUITestCase {
+    /// Five words, so its excerpt (the placeholder name) is the prompt itself.
+    private static let prompt = "the keychain crash on launch"
+
+    override func makeDaemon() throws -> TestDaemon { try TestDaemon(autoName: true) }
+
+    private func openSheet(seedBranches: [String] = []) async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        for branch in seedBranches { try daemon.seedBranch(branch, in: seed.repo) }
+        launchApp()
+        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
+        element("new-session-demo").click()
+        XCTAssertTrue(element("new-session-prompt").waitForExistence(timeout: 5))
+    }
+
+    private func type(_ text: String, into identifier: String) {
+        let field = element(identifier)
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no \(identifier)")
+        field.click()
+        field.typeText(text)
+    }
+
+    private func create() {
+        let create = element("new-session-create")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: create)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "Create never enabled")
+        create.click()
+        waitUntilGone("new-session-create", timeout: 20)
+    }
+
+    private func transcript() -> XCUIElement { app.scrollViews["transcript"].firstMatch }
+
+    private func reply() -> XCUIElement {
+        transcript().staticTexts.matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch
+    }
+
+    private func promptBubble() -> XCUIElement {
+        transcript().descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'prompt-bubble-'")).firstMatch
+    }
+
+    private func waitForWindowTitle(containing text: String, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title CONTAINS %@", text), object: window)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [shown], timeout: timeout), .completed, "window title is \"\(window.title)\", without \"\(text)\"",
+            file: file, line: line)
+    }
+
+    private func picks(_ item: String, in picker: String) {
+        element(picker).click()
+        let entry = app.menuItems[item]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "\(picker) has no \(item)")
+        entry.click()
+    }
+
+    func testAPromptOnlySessionStartsAndIsRenamedFromTheOneShot() async throws {
+        // The one-shot's answer waits for `releaseNaming()`, so the placeholder can be seen before the rename.
+        try installRecordedFakeClaude(gatedNaming: true)
+        try await openSheet()
+        type(Self.prompt, into: "new-session-prompt")
+        create()
+
+        XCTAssertTrue(element("session-row-\(Self.prompt)").waitForExistence(timeout: 20), "the session isn't named from the prompt's excerpt")
+        waitForWindowTitle(Self.prompt)
+        XCTAssertTrue(promptBubble().waitForExistence(timeout: 20), "the prompt isn't in the transcript")
+        XCTAssertTrue(
+            transcript().staticTexts.matching(NSPredicate(format: "value CONTAINS %@", Self.prompt)).firstMatch.waitForExistence(timeout: 10),
+            "the transcript doesn't show the prompt's text")
+        XCTAssertTrue(reply().waitForExistence(timeout: 20), "the first turn never ran")
+
+        let asked = XCTNSPredicateExpectation(predicate: NSPredicate { [namingStartedMarker] _, _ in
+            FileManager.default.fileExists(atPath: namingStartedMarker.path)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [asked], timeout: 20), .completed, "the daemon never ran the naming one-shot")
+        XCTAssertTrue(element("session-row-\(Self.prompt)").exists, "renamed before the one-shot answered")
+        releaseNaming()
+
+        XCTAssertTrue(element("session-row-\(Self.generatedTitle)").waitForExistence(timeout: 20), "the one-shot's title never arrived")
+        waitUntilGone("session-row-\(Self.prompt)")
+        waitForWindowTitle(Self.generatedTitle)
+        // The worktree's branch is renamed with it (Project default is a new worktree in a git repo).
+        waitForWindowTitle(containing: "· \(Self.generatedBranch)")
+    }
+
+    func testATypedNameIsKept() async throws {
+        try installRecordedFakeClaude()
+        try await openSheet()
+        type(Self.prompt, into: "new-session-prompt")
+        type("Keep Mine", into: "new-session-name")
+        create()
+
+        XCTAssertTrue(element("session-row-Keep Mine").waitForExistence(timeout: 20))
+        XCTAssertTrue(promptBubble().waitForExistence(timeout: 20), "the prompt wasn't sent")
+        XCTAssertTrue(reply().waitForExistence(timeout: 20), "the first turn never ended")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: namingStartedMarker.path), "a typed name still ran the naming one-shot")
+        XCTAssertTrue(element("session-row-Keep Mine").exists, "the typed name was replaced")
+        XCTAssertFalse(element("session-row-\(Self.generatedTitle)").exists)
+        waitForWindowTitle("Keep Mine")
+    }
+
+    func testAnExistingBranchIsCheckedOut() async throws {
+        try await openSheet(seedBranches: ["feature-x"])
+        type("checkout", into: "new-session-name")
+        picks("Existing branch", in: "new-session-workspace-picker")
+        XCTAssertTrue(element("new-session-existing-hint").waitForExistence(timeout: 10))
+        picks("feature-x", in: "new-session-existing-branch")
+        create()
+
+        XCTAssertTrue(element("session-row-checkout").waitForExistence(timeout: 20))
+        waitForWindowTitle("checkout")
+        waitForWindowTitle(containing: "· feature-x")
+    }
+
+    /// The project folder holds `main`: it is listed (saying where), can't be picked, and Create stays disabled.
+    func testABranchCheckedOutElsewhereCantBeCreatedFrom() async throws {
+        try await openSheet()
+        type("checkout", into: "new-session-name")
+        picks("Existing branch", in: "new-session-workspace-picker")
+        XCTAssertTrue(element("new-session-existing-hint").waitForExistence(timeout: 10))
+        let create = element("new-session-create")
+        XCTAssertFalse(create.isEnabled, "Create is enabled with no branch to check out")
+
+        element("new-session-existing-branch").click()
+        let held = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'main — checked out in'")).firstMatch
+        XCTAssertTrue(held.waitForExistence(timeout: 5), "the checked-out branch isn't listed with where it is in use")
+        let selectable = held.isEnabled
+        if selectable {
+            held.click()
+        } else {
+            // A disabled item can't be chosen: the menu stays open until Esc closes it (the sheet stays).
+            app.typeKey(.escape, modifierFlags: [])
+            let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: held)
+            XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 5), .completed, "the branch menu didn't close")
+        }
+        XCTAssertTrue(create.waitForExistence(timeout: 5), "the sheet closed")
+        XCTAssertFalse(create.isEnabled, "Create is enabled for a branch checked out in the project folder")
+        XCTAssertFalse(selectable, "the checked-out branch is listed but not disabled")
+    }
+
+    func testABuiltInCommandIsRefusedInTheSheet() async throws {
+        try await openSheet()
+        type("/clear", into: "new-session-prompt")
+
+        XCTAssertTrue(element("new-session-prompt-error").waitForExistence(timeout: 5), "/clear wasn't refused")
+        XCTAssertFalse(element("new-session-create").isEnabled)
+    }
+
+    func testAPromptThatCannotStartIsKeptInTheComposer() async throws {
+        // A claude that isn't there: the session is created, its first turn can't start.
+        try writeConfig(binary: daemon.home.appending(path: "no-such-claude"))
+        try await openSheet()
+        type(Self.prompt, into: "new-session-prompt")
+        create()
+
+        XCTAssertTrue(element("session-row-\(Self.prompt)").waitForExistence(timeout: 20), "the session wasn't kept")
+        XCTAssertTrue(element("composer-start-error").waitForExistence(timeout: 20), "no start error above the composer")
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let seeded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", Self.prompt), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [seeded], timeout: 10), .completed, "the composer holds \"\(field.value ?? "")\", not the prompt")
+
+        // The error stays only until the next send (whatever that send's outcome).
+        let send = element("composer-send")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: send)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "send never enabled")
+        send.click()
+        waitUntilGone("composer-start-error")
+    }
+
+    /// The prompt has the sheet's focus as it opens (typing goes straight into it), and ⌘↩ creates.
+    func testThePromptHasFocusAndCommandReturnCreates() async throws {
+        try installRecordedFakeClaude()
+        try await openSheet()
+        let prompt = element("new-session-prompt")
+        app.typeText(Self.prompt)
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", Self.prompt), object: prompt)
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "the prompt didn't have focus: it holds \"\(prompt.value ?? "")\"")
+        XCTAssertEqual(element("new-session-name").value as? String ?? "", "", "typing went into the name")
+
+        app.typeKey(.return, modifierFlags: .command)
+        waitUntilGone("new-session-create", timeout: 20)
+        XCTAssertTrue(promptBubble().waitForExistence(timeout: 20), "⌘↩ didn't create the session")
+        XCTAssertTrue(element("session-row-\(Self.generatedTitle)").waitForExistence(timeout: 20))
+    }
+}

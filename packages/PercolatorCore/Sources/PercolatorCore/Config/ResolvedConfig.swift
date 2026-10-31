@@ -10,6 +10,13 @@ public struct ResolvedRemote: Sendable, Equatable {
     public static let defaultPort: UInt16 = 7777
 }
 
+public struct ResolvedAutoName: Sendable, Equatable {
+    public var enabled: Bool
+    public var model: String
+    public var instructions: String?
+    public var references: [ReferenceConfig]
+}
+
 /// Config with every default applied. Produced by `ConfigLoader`.
 public struct ResolvedConfig: Sendable, Equatable {
     public var defaultWorkspace: WorkspaceKind
@@ -31,8 +38,13 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var claudeBinaryPath: String?
     public var claudeSettings: [String: String]
     public var remote: ResolvedRemote
+    public var autoName: ResolvedAutoName
 
     init(_ config: PercolatorConfig) {
+        let auto = config.sessions?.autoName
+        autoName = ResolvedAutoName(
+            enabled: auto?.enabled ?? true, model: auto?.model ?? "haiku", instructions: auto?.instructions, references: auto?.references ?? []
+        )
         defaultWorkspace = config.sessions?.defaultWorkspace ?? .worktree
         worktreeDirectoryTemplate = config.worktrees?.directory
         baseRef = config.worktrees?.baseRef ?? "HEAD"

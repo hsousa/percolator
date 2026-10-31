@@ -18,17 +18,50 @@ extension PercolatorUITestCase {
     /// The Claude config dir `writeConfig(binary:isolatingClaudeConfig:)` sets: inside the test's throwaway home.
     var claudeConfigDirectory: URL { daemon.home.appending(path: "claude-config", directoryHint: .isDirectory) }
 
+    /// The title and branch the fake naming one-shot answers (`namingOneShot`).
+    static let generatedTitle = "Fix Keychain Crash"
+    static let generatedBranch = "fix-keychain-crash"
+
+    /// Created by the fake naming one-shot as it starts: the daemon asked for a name.
+    var namingStartedMarker: URL { daemon.home.appending(path: "naming-started") }
+    /// What a gated naming one-shot waits for before it answers (`releaseNaming()`).
+    var namingReleaseMarker: URL { daemon.home.appending(path: "naming-release") }
+
+    /// Lets a gated naming one-shot answer.
+    func releaseNaming() {
+        FileManager.default.createFile(atPath: namingReleaseMarker.path, contents: nil)
+    }
+
+    /// zsh for the daemon's naming one-shot (#209): argv has `--output-format` followed by `json` (an agent's is
+    /// `stream-json`). It marks that it ran, waits for `namingReleaseMarker` when `gated`, prints Claude's `-p` JSON
+    /// answer naming the session `generatedTitle` on `generatedBranch`, and exits 0. Any other launch falls through.
+    func namingOneShot(gated: Bool) -> String {
+        let wait = gated ? "while [[ ! -e \(namingReleaseMarker.path) ]]; do sleep 0.1; done\n" : ""
+        let answer = #"{"is_error":false,"result":"{\"title\":\"\#(Self.generatedTitle)\",\"branch\":\"\#(Self.generatedBranch)\"}"}"#
+        return """
+        for (( i = 1; i < $#; i++ )); do
+        if [[ ${argv[i]} == --output-format && ${argv[i+1]} == json ]]; then
+        : > \(namingStartedMarker.path)
+        \(wait)print -r -- '\(answer)'
+        exit 0
+        fi
+        done
+
+        """
+    }
+
     /// The recorded text turn (`Hello from Claude.`) replayed by a fake `claude` (reads the prompt, past the daemon's
-    /// unanswered control requests, prints the turn, idles).
+    /// unanswered control requests, prints the turn, idles). It also answers the daemon's naming one-shot
+    /// (`namingOneShot`), which only a daemon with `autoName` runs; `gatedNaming` holds that answer until `releaseNaming()`.
     /// `claude.binaryPath` is global-only, so it goes in the daemon home's `config.json`.
-    func installRecordedFakeClaude() throws {
+    func installRecordedFakeClaude(gatedNaming: Bool = false) throws {
         let fixture = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/text-turn.jsonl")
         let turn = daemon.home.appending(path: "turn.jsonl")
         try FileManager.default.copyItem(at: fixture, to: turn)
         let script = daemon.home.appending(path: "fake-claude")
-        try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
+        try "#!/bin/zsh -f\n\(namingOneShot(gated: gatedNaming))\(Self.awaitPrompt)\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)

@@ -63,7 +63,7 @@ import PercolatorProtocol
         let previewed = try await preview(f, project, "Fix Sync")
         #expect(previewed == WorkspacePreview(kind: .worktree, branch: "fix-sync-2", directoryName: "fix-sync-2"))
 
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: nil))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: nil)).session
         let made = try created(session)
         #expect(made.branch == previewed.branch)
         #expect(made.directoryName == previewed.directoryName)
@@ -79,7 +79,7 @@ import PercolatorProtocol
         let previewed = try await preview(f, project, "Fix Sync")
         #expect(previewed == WorkspacePreview(kind: .worktree, branch: "fix-sync-2", directoryName: "fix-sync-2"))
 
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: nil))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: nil)).session
         let made = try created(session)
         #expect(made.branch == previewed.branch)
         #expect(made.directoryName == previewed.directoryName)
@@ -89,7 +89,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dup", workspace: nil))
+        _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "dup", workspace: nil)).session
         #expect(try await preview(f, project, "dup") == WorkspacePreview(kind: .worktree, branch: "dup-2", directoryName: "dup-2"))
     }
 
@@ -101,7 +101,7 @@ import PercolatorProtocol
         let previewed = try await preview(f, project, "Fix Sync", request)
         #expect(previewed == WorkspacePreview(kind: .worktree, branch: "feature/mine", directoryName: "fix-sync"))
 
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: request))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: request)).session
         let made = try created(session)
         #expect(made.branch == previewed.branch)
         #expect(made.directoryName == previewed.directoryName)
@@ -118,7 +118,7 @@ import PercolatorProtocol
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "other", workspace: nil))
+        let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "other", workspace: nil)).session
         guard case let .worktree(path, branch, _, _) = session.workspace else {
             Issue.record("expected a worktree")
             return

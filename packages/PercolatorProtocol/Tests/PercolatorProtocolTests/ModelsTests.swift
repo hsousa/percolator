@@ -98,6 +98,20 @@ import Testing
         }
     }
 
+    @Test func workspacePreviewWithoutNameAndAutoNamedDecodes() throws {
+        let preview = try PercolatorJSON.decoder().decode(WorkspacePreview.self, from: Data(#"{"kind":"worktree","branch":"b","directoryName":"d"}"#.utf8))
+        #expect(preview.name == nil && preview.autoNamed == nil)
+        let full = WorkspacePreview(kind: .worktree, branch: "b", directoryName: "d", name: "Fix it", autoNamed: true)
+        #expect(try PercolatorJSON.decoder().decode(WorkspacePreview.self, from: PercolatorJSON.encoder().encode(full)) == full)
+    }
+
+    @Test func sessionPreviewParamsWithoutPromptDecodes() throws {
+        let params = try PercolatorJSON.decoder().decode(SessionPreviewParams.self, from: Data(#"{"projectID":"h:p","name":"n"}"#.utf8))
+        #expect(params.prompt == nil && params.workspace == nil)
+        let full = SessionPreviewParams(projectID: params.projectID, name: "n", workspace: .existingBranch(name: "b"), prompt: "p")
+        #expect(try PercolatorJSON.decoder().decode(SessionPreviewParams.self, from: PercolatorJSON.encoder().encode(full)) == full)
+    }
+
     @Test func workspacePreviewDecodesWithUnknownExtraFields() throws {
         let preview = try PercolatorJSON.decoder().decode(
             WorkspacePreview.self, from: Data(#"{"kind":"worktree","branch":"b","directoryName":"d","baseRef":"main","future":{"x":1}}"#.utf8)

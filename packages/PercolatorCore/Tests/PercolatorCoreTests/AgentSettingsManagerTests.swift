@@ -279,8 +279,8 @@ actor RecordingHostCache: HostCaching {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let a = try await f.rootSession(named: "a")
-        let b = try await f.manager.createSession(SessionCreateParams(projectID: a.projectID, name: "b", workspace: .root))
-        let c = try await f.manager.createSession(SessionCreateParams(projectID: a.projectID, name: "c", workspace: .root))
+        let b = try await f.manager.createSession(SessionCreateParams(projectID: a.projectID, name: "b", workspace: .root)).session
+        let c = try await f.manager.createSession(SessionCreateParams(projectID: a.projectID, name: "c", workspace: .root)).session
         _ = try await f.manager.setAgentSettings(SetAgentSettingsParams(agentID: b.agents[0].id, settings: AgentSettings(model: "opus")))
         try await Self.runTurn(f, session: a, extra: ["#control {}", "#control " + FakeLine.settingsResponse(model: "claude-sonnet-5", effort: nil)])
         try await Self.runTurn(f, session: b)

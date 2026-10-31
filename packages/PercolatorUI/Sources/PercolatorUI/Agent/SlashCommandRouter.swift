@@ -10,7 +10,14 @@ enum NativeCommand: Equatable, Sendable {
     case clear
 
     /// The names, alphabetical.
-    static let names = ["clear", "effort", "model", "permissions", "terminal"]
+    static let names = ComposerCommands.builtIn
+}
+
+/// The composer's own commands, for hosts that must recognise them outside a composer (a New Session prompt can't be
+/// one: they act on a running session).
+public enum ComposerCommands {
+    /// The names without the slash, alphabetical.
+    public static let builtIn = ["clear", "effort", "model", "permissions", "terminal"]
 }
 
 /// What a composer text is: one of the composer's own commands, a command claude lists (sent as a prompt), another

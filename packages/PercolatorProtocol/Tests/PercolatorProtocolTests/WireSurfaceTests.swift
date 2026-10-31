@@ -1383,7 +1383,10 @@ extension WireSurfaceTests {
                 "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
                 "trustedConfigHash",
             ],
-            "Snapshot": ["accounts", "defaultAccountID", "modelCatalogs", "projectGrouping", "projects", "providers", "sessions", "slashCommands", "usage"],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "modelCatalogs", "projectGrouping", "projects", "providers", "sessions",
+                "slashCommands", "usage",
+            ],
         ],
     ]
 
@@ -1398,7 +1401,7 @@ extension WireSurfaceTests {
         )
         let snapshot = Snapshot(
             projects: [project], sessions: [], accounts: [], usage: [:], providers: [ProviderInfo.unknown("x")], modelCatalogs: [.claude: []],
-            projectGrouping: .default, defaultAccountID: "work", slashCommands: [.claude: ["compact"]]
+            projectGrouping: .default, defaultAccountID: "work", defaultAccountIDs: [.claude: "work"], slashCommands: [.claude: ["compact"]]
         )
         let current = try ["Project": keys(project), "Snapshot": keys(snapshot)]
         #expect(Self.projectAndSnapshotFields[ProtocolVersion.current] == current)

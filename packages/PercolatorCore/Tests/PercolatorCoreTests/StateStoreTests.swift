@@ -407,14 +407,14 @@ import PercolatorProtocol
         defer { temp.remove() }
         let events = hub.subscribe()
         let accounts = [Account(id: "work", label: "Work", createdAt: Date(timeIntervalSince1970: 1))]
-        await store.setAccounts(accounts, defaultAccountID: nil, revision: 1)
+        await store.setAccounts(accounts, defaultAccountIDs: [:], revision: 1)
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next() == SequencedEvent(seq: 1, event: .accountsUpdated(accounts)))
         let state = await store.welcomeState()
         #expect(state.seq == 1)
         #expect(state.snapshot.accounts == accounts)
         // The same list again changes nothing and publishes nothing.
-        await store.setAccounts(accounts, defaultAccountID: nil, revision: 1)
+        await store.setAccounts(accounts, defaultAccountIDs: [:], revision: 1)
         #expect(hub.lastSeq == 1)
     }
 
@@ -426,13 +426,13 @@ import PercolatorProtocol
         let older = [Account(id: "work", label: "Work", createdAt: Date(timeIntervalSince1970: 1))]
         var newer = older
         newer[0].needsReauth = true
-        await store.setAccounts(newer, defaultAccountID: nil, revision: 5)
+        await store.setAccounts(newer, defaultAccountIDs: [:], revision: 5)
         let seq = hub.lastSeq
-        await store.setAccounts(older, defaultAccountID: nil, revision: 4)
+        await store.setAccounts(older, defaultAccountIDs: [:], revision: 4)
         #expect(await store.welcomeState().snapshot.accounts == newer)
         #expect(hub.lastSeq == seq)
         // A later revision still applies.
-        await store.setAccounts(older, defaultAccountID: nil, revision: 6)
+        await store.setAccounts(older, defaultAccountIDs: [:], revision: 6)
         #expect(await store.welcomeState().snapshot.accounts == older)
     }
 

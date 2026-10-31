@@ -4,19 +4,41 @@ import PercolatorProtocol
 
 /// Accounts: what a session or project pins, and what a removed account leaves behind.
 extension SessionManager {
-    /// The pin to store for a requested account: nil for none or the default account (the person's own login), the id
-    /// for a registered account, and `accountUnavailable` for anything else (a pin never falls back to the default).
-    func validatedAccount(_ id: AccountID?) async throws -> AccountID? {
+    /// The pin to store for a requested account of a session running `provider`: nil for none or the default account (the
+    /// person's own login), the id for a registered account of that provider, and `accountUnavailable` for anything else,
+    /// another provider's account included (a pin never falls back to the default).
+    func validatedAccount(_ id: AccountID?, provider: ProviderID) async throws -> AccountID? {
         guard let id, id != Account.defaultID else { return nil }
-        guard await accounts.account(id) != nil else {
+        guard let account = await accounts.account(id) else {
             throw ProtocolError(code: .accountUnavailable, message: "Account \(id) doesn't exist.")
+        }
+        guard account.provider == provider.rawValue else {
+            throw ProtocolError(code: .accountUnavailable, message: "Account \(id) is not a \(provider) account.")
         }
         return id
     }
 
-    /// A project default to store: nil (inherit the global), `"default"` (explicit Default), a registered id, else `accountUnavailable`.
-    func validatedProjectDefault(_ id: AccountID?) async throws -> AccountID? {
-        id == Account.defaultID ? id : try await validatedAccount(id)
+    /// A project default to store: nil (inherit the global), `"default"` (explicit Default), a registered id of the
+    /// project's provider (`Project.defaultProvider`, else Claude), else `accountUnavailable`.
+    func validatedProjectDefault(_ id: AccountID?, provider: ProviderID) async throws -> AccountID? {
+        id == Account.defaultID ? id : try await validatedAccount(id, provider: provider)
+    }
+
+    /// The pin a new session of `provider` gets: the request's account, else the project's default when it is `"default"`
+    /// or an account of `provider` (one of another provider is skipped, not an error), else `provider`'s host-wide
+    /// default. A named or stored account that doesn't exist, or the request's of another provider, is
+    /// `accountUnavailable`; nothing falls back to the Default account.
+    func accountForNewSession(request: AccountID?, project: Project, provider: ProviderID) async throws -> AccountID? {
+        if let request { return try await validatedAccount(request, provider: provider) }
+        if let projectDefault = project.defaultAccountID {
+            if projectDefault == Account.defaultID { return nil }
+            // A dangling project default still fails (validatedAccount); only a real account of another provider is skipped.
+            if let account = await accounts.account(projectDefault), account.provider != provider.rawValue {
+                return try await validatedAccount(await accounts.defaultAccountID(for: provider), provider: provider)
+            }
+            return try await validatedAccount(projectDefault, provider: provider)
+        }
+        return try await validatedAccount(await accounts.defaultAccountID(for: provider), provider: provider)
     }
 
     /// After `id` has been removed from the registry: projects defaulting to it inherit the global again, and the agents of
@@ -39,10 +61,10 @@ extension SessionManager {
     /// Sets the account new sessions in the project pin unless they ask for another: nil inherits the global default,
     /// `"default"` is explicitly the Default account (`validatedProjectDefault`).
     public func setProjectDefaultAccount(_ params: SetProjectAccountParams) async throws -> Project {
-        guard await store.project(params.projectID) != nil else {
+        guard let current = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
-        let account = try await validatedProjectDefault(params.accountID)
+        let account = try await validatedProjectDefault(params.accountID, provider: current.defaultProvider ?? .claude)
         let project: Project
         do {
             project = try await store.updateProject(params.projectID) { $0.defaultAccountID = account }
@@ -59,7 +81,8 @@ extension SessionManager {
         guard await store.session(params.sessionID) != nil else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
-        let account = try await validatedAccount(params.accountID)
+        let provider = await store.session(params.sessionID)?.agents.first?.resolvedProvider ?? .claude
+        let account = try await validatedAccount(params.accountID, provider: provider)
         try await beginOperation(on: params.sessionID)
         defer { endOperation(on: params.sessionID) }
         guard let current = await store.session(params.sessionID) else {

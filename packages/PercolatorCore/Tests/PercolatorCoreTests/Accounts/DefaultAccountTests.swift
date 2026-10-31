@@ -189,28 +189,28 @@ import Testing
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let accounts = [Account(id: "work", label: "Work", createdAt: Date(timeIntervalSince1970: 1))]
-        await f.store.setAccounts(accounts, defaultAccountID: nil, revision: 1)
+        await f.store.setAccounts(accounts, defaultAccountIDs: [:], revision: 1)
         var events = f.hub.subscribe().makeAsyncIterator()
         let start = f.hub.lastSeq
 
-        await f.store.setAccounts(accounts, defaultAccountID: "work", revision: 2)
+        await f.store.setAccounts(accounts, defaultAccountIDs: [.claude: "work"], revision: 2)
         #expect(await events.next()?.event == .accountsDefault(DefaultAccount(accountID: "work")))
         #expect(f.hub.lastSeq == start + 1)
         #expect(await f.store.defaultAccountID == "work")
         #expect(await f.store.welcomeState().snapshot.defaultAccountID == "work")
 
         // The same value again publishes nothing.
-        await f.store.setAccounts(accounts, defaultAccountID: "work", revision: 3)
+        await f.store.setAccounts(accounts, defaultAccountIDs: [.claude: "work"], revision: 3)
         #expect(f.hub.lastSeq == start + 1)
 
         // An older revision is dropped.
-        await f.store.setAccounts(accounts, defaultAccountID: nil, revision: 2)
+        await f.store.setAccounts(accounts, defaultAccountIDs: [:], revision: 2)
         #expect(await f.store.defaultAccountID == "work")
         #expect(f.hub.lastSeq == start + 1)
 
         // Accounts and default changing together publish both, the default first.
         let more = accounts + [Account(id: "home", label: "Home", createdAt: Date(timeIntervalSince1970: 2))]
-        await f.store.setAccounts(more, defaultAccountID: "home", revision: 4)
+        await f.store.setAccounts(more, defaultAccountIDs: [.claude: "home"], revision: 4)
         #expect(await events.next()?.event == .accountsDefault(DefaultAccount(accountID: "home")))
         #expect(await events.next()?.event == .accountsUpdated(more))
     }

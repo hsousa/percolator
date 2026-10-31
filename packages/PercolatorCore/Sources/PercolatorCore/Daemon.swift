@@ -160,7 +160,7 @@ public final class Daemon: Sendable {
         )
         try await accounts.load()
         let listing = await accounts.listing()
-        await store.setAccounts(listing.accounts, defaultAccountID: listing.defaultAccountID, revision: listing.revision)
+        await store.setAccounts(listing.accounts, defaultAccountIDs: listing.defaultAccountIDs, revision: listing.revision)
         let hostCache = HostCacheStore(url: paths.claudeCacheFile, state: store, isKnownAccount: { id in
             await accounts.account(id) != nil
         })

@@ -981,7 +981,7 @@ actor AgentSupervisor {
         do {
             _ = try await accounts.update(id) { $0.needsReauth = true }
             let listing = await accounts.listing()
-            await store.setAccounts(listing.accounts, defaultAccountID: listing.defaultAccountID, revision: listing.revision)
+            await store.setAccounts(listing.accounts, defaultAccountIDs: listing.defaultAccountIDs, revision: listing.revision)
         } catch {
             Self.logger.error("Couldn't flag account \(id, privacy: .public) for a new login: \(error.localizedDescription, privacy: .public)")
         }

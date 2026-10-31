@@ -55,7 +55,7 @@ import Testing
         let work = try await f.accounts.create(label: "Work")
         _ = try await f.accounts.setDefault(work.id)
         let listing = await f.accounts.listing()
-        await f.store.setAccounts(listing.accounts, defaultAccountID: listing.defaultAccountID, revision: listing.revision)
+        await f.store.setAccounts(listing.accounts, defaultAccountIDs: listing.defaultAccountIDs, revision: listing.revision)
         let session = try await pinnedSession(f, to: work.id)
         try f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.text(Self.expired), FakeLine.errorResult(Self.expired)])
         var events = f.hub.subscribe().makeAsyncIterator()

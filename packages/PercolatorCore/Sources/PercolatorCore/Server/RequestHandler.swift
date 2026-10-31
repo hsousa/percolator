@@ -198,7 +198,7 @@ public struct RequestHandler: RequestHandling {
         case .accountList:
             return .accounts(await accounts.list())
         case .accountCreate(let params):
-            return .account(try await accounts.create(label: params.label))
+            return .account(try await accounts.create(label: params.label, provider: params.provider))
         case .accountRename(let params):
             return .account(try await accounts.rename(params.accountID, label: params.label))
         case .accountRemove(let params):

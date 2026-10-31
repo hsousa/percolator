@@ -48,8 +48,9 @@ actor AccountService {
 
     func list() async -> [Account] { await store.list() }
 
-    func create(label: String) async throws -> Account {
-        let account = try await store.create(label: label)
+    /// Registers an account for `provider` (nil is Claude); `invalidRequest` for a provider that isn't a safe directory name.
+    func create(label: String, provider: ProviderID? = nil) async throws -> Account {
+        let account = try await store.create(label: label, provider: provider ?? .claude)
         await publish()
         return account
     }
@@ -60,12 +61,14 @@ actor AccountService {
         return account
     }
 
-    /// Sets the host-wide default account new sessions use when neither the request nor the project names one; nil or
-    /// `"default"` is the Default account, an unregistered id is `accountUnavailable`. Publishes `accounts.default`.
+    /// Sets the provider's (nil is Claude) host-wide default account new sessions use when neither the request nor the
+    /// project names one; nil or `"default"` is its Default account, an unregistered id or another provider's account is
+    /// `accountUnavailable`. Publishes `accounts.default`. The answer names the provider unless it is Claude.
     func setDefault(_ params: SetDefaultAccountParams) async throws -> DefaultAccount {
-        let stored = try await store.setDefault(params.accountID)
+        let provider = params.provider ?? .claude
+        let stored = try await store.setDefault(params.accountID, provider: provider)
         await publish()
-        return DefaultAccount(accountID: stored)
+        return DefaultAccount(accountID: stored, provider: provider == .claude ? nil : provider)
     }
 
     /// Refused with `accountInUse` while non-archived sessions pin the account, unless `force`: those pins then dangle
@@ -139,7 +142,7 @@ actor AccountService {
 
     private func publish() async {
         let listing = await store.listing()
-        await state.setAccounts(listing.accounts, defaultAccountID: listing.defaultAccountID, revision: listing.revision)
+        await state.setAccounts(listing.accounts, defaultAccountIDs: listing.defaultAccountIDs, revision: listing.revision)
     }
 
     // MARK: Browser sign-in

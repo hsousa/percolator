@@ -38,6 +38,9 @@ public struct Snapshot: Codable, Hashable, Sendable {
     public var projectGrouping: ProjectGrouping?
     /// The host-wide default account; nil is the Default account (and what a daemon that predates it sends). Added in 33.
     public var defaultAccountID: AccountID?
+    /// Each provider's host-wide default account; a provider with none (the Default account) has no entry, and
+    /// `"default"` is never stored. Claude's entry equals `defaultAccountID`. Added in 39 (#221).
+    public var defaultAccountIDs: [ProviderID: AccountID]
     /// Each provider's host slash commands (the startup probe's, without any project's own); a provider is missing
     /// until known. Added in 35; per provider since 39.
     public var slashCommands: [ProviderID: [String]]
@@ -45,7 +48,8 @@ public struct Snapshot: Codable, Hashable, Sendable {
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
         providers: [ProviderInfo] = [], modelCatalogs: [ProviderID: [ModelInfo]] = [:], projectGrouping: ProjectGrouping? = nil,
-        defaultAccountID: AccountID? = nil, slashCommands: [ProviderID: [String]] = [:]
+        defaultAccountID: AccountID? = nil, defaultAccountIDs: [ProviderID: AccountID] = [:],
+        slashCommands: [ProviderID: [String]] = [:]
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -55,11 +59,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.modelCatalogs = modelCatalogs
         self.projectGrouping = projectGrouping
         self.defaultAccountID = defaultAccountID
+        self.defaultAccountIDs = defaultAccountIDs
         self.slashCommands = slashCommands
     }
 
     private enum CodingKeys: String, CodingKey {
-        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, slashCommands
+        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, defaultAccountIDs, slashCommands
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -73,6 +78,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         modelCatalogs = try container.decodeIfPresent([ProviderID: [ModelInfo]].self, forKey: .modelCatalogs) ?? [:]
         projectGrouping = try container.decodeIfPresent(ProjectGrouping.self, forKey: .projectGrouping)
         defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
+        defaultAccountIDs = try container.decodeIfPresent([ProviderID: AccountID].self, forKey: .defaultAccountIDs) ?? [:]
         slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands) ?? [:]
     }
 }
@@ -538,7 +544,13 @@ public struct SetTintParams: Codable, Hashable, Sendable {
 /// `account.create`: registers a new account (a config directory) under this label.
 public struct AccountCreateParams: Codable, Hashable, Sendable {
     public var label: String
-    public init(label: String) { self.label = label }
+    /// Whose account this is; nil is Claude. Added in 39 (#221).
+    public var provider: ProviderID?
+
+    public init(label: String, provider: ProviderID? = nil) {
+        self.label = label
+        self.provider = provider
+    }
 }
 
 public struct AccountRenameParams: Codable, Hashable, Sendable {
@@ -640,9 +652,12 @@ public struct SetProjectAccountParams: Codable, Hashable, Sendable {
 /// `account.setDefault`: the host-wide default account; nil is the Default account. Answers `DefaultAccount`. Added in 33.
 public struct SetDefaultAccountParams: Codable, Hashable, Sendable {
     public var accountID: AccountID?
+    /// Whose default changes; nil is Claude. Added in 39 (#221).
+    public var provider: ProviderID?
 
-    public init(accountID: AccountID?) {
+    public init(accountID: AccountID?, provider: ProviderID? = nil) {
         self.accountID = accountID
+        self.provider = provider
     }
 }
 
@@ -650,9 +665,12 @@ public struct SetDefaultAccountParams: Codable, Hashable, Sendable {
 public struct DefaultAccount: Codable, Hashable, Sendable {
     /// nil is the Default account.
     public var accountID: AccountID?
+    /// Whose default this is; nil is Claude (and what a daemon that predates it sends). Added in 39 (#221).
+    public var provider: ProviderID?
 
-    public init(accountID: AccountID?) {
+    public init(accountID: AccountID?, provider: ProviderID? = nil) {
         self.accountID = accountID
+        self.provider = provider
     }
 }
 

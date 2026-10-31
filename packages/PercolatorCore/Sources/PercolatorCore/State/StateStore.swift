@@ -46,9 +46,12 @@ public actor StateStore {
     private var sessionsByID: [SessionID: Session] = [:]
     /// Mirrors `AccountStore`'s registry for snapshots; persisted there, not here.
     public private(set) var accounts: [Account] = []
-    /// Mirrors `AccountStore.defaultAccountID` (the host-wide default; nil is the Default account) for snapshots.
-    public private(set) var defaultAccountID: AccountID?
-    /// The `AccountStore` revision `accounts` and `defaultAccountID` came from (`setAccounts`).
+    /// Mirrors `AccountStore.defaultAccountIDs` (each provider's host-wide default; no entry is that provider's Default
+    /// account) for snapshots.
+    public private(set) var defaultAccountIDs: [ProviderID: AccountID] = [:]
+    /// Claude's host-wide default (the only one before #221).
+    public var defaultAccountID: AccountID? { defaultAccountIDs[.claude] }
+    /// The `AccountStore` revision `accounts` and `defaultAccountIDs` came from (`setAccounts`).
     private var accountsRevision: UInt64 = 0
     /// Mirrors `HostCacheStore` for snapshots; persisted there, not here.
     public private(set) var usage: [AccountID: AccountUsage] = [:]
@@ -236,7 +239,7 @@ public actor StateStore {
         Snapshot(
             projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts,
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, projectGrouping: projectGrouping,
-            defaultAccountID: defaultAccountID, slashCommands: slashCommands
+            defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands
         )
     }
 
@@ -318,17 +321,23 @@ public actor StateStore {
         try applyLayout([op], to: id)
     }
 
-    /// Replaces the account list and the host-wide default mirrored for clients (`AccountStore` owns them), publishing
-    /// `accounts.default` when the default changed and `accounts` when the list did, in that order, so removing the
+    /// Replaces the account list and the host-wide defaults mirrored for clients (`AccountStore` owns them), publishing
+    /// `accounts.default` (naming the provider) for each default that changed (providers in id order) and `accounts` when
+    /// the list did, in that order, so removing the
     /// default account never leaves clients with a list that lacks the account their global still names.
     /// `revision` is `AccountStore.listing()`'s: a listing older than the last one applied is dropped, since publishers
     /// read it on the store's actor and apply it here, and two of them can arrive out of order.
-    public func setAccounts(_ accounts: [Account], defaultAccountID: AccountID?, revision: UInt64) async {
+    public func setAccounts(_ accounts: [Account], defaultAccountIDs: [ProviderID: AccountID], revision: UInt64) async {
         guard revision >= accountsRevision else { return }
         accountsRevision = revision
-        if defaultAccountID != self.defaultAccountID {
-            self.defaultAccountID = defaultAccountID
-            hub.publish(.accountsDefault(DefaultAccount(accountID: defaultAccountID)))
+        let before = self.defaultAccountIDs
+        if defaultAccountIDs != before {
+            self.defaultAccountIDs = defaultAccountIDs
+            for provider in Set(before.keys).union(defaultAccountIDs.keys).sorted() where before[provider] != defaultAccountIDs[provider] {
+                // Claude's event keeps its original shape (no provider), another provider's names it.
+                let named: ProviderID? = provider == .claude ? nil : provider
+                hub.publish(.accountsDefault(DefaultAccount(accountID: defaultAccountIDs[provider], provider: named)))
+            }
         }
         if accounts != self.accounts {
             self.accounts = accounts

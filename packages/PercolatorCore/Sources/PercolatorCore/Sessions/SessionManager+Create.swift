@@ -191,8 +191,9 @@ extension SessionManager {
         }
         // Before any worktree exists: a refused pin leaves nothing behind.
         // Request, then project (`"default"` is an explicit Default), then the host-wide default; a dangling one fails.
-        let global = await accounts.defaultAccountID
-        let accountID = try await validatedAccount(params.accountID ?? project.defaultAccountID ?? global)
+        // The account must belong to the provider the session will run, so that is read first (it is only resolved below).
+        let providerID = params.provider ?? project.defaultProvider ?? .claude
+        let accountID = try await accountForNewSession(request: params.accountID, project: project, provider: providerID)
         // Also before any worktree: stored explicitly, so a later project default never changes what this agent runs.
         let provider = requiringAvailableProvider
             ? try await resolveProvider(request: params.provider, project: project)

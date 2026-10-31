@@ -39,8 +39,11 @@ public final class DaemonStore {
     public private(set) var projects: [Project] = []
     public private(set) var projectGrouping: ProjectGrouping = .default
     public private(set) var accounts: [Account] = []
-    /// The account new sessions start on when their project names none (nil: Default). Changes only from Welcome or the `accounts.default` event.
-    public private(set) var defaultAccountID: AccountID?
+    /// Each provider's account new sessions start on when their project names none; a provider with no entry uses its
+    /// Default account. Changes only from Welcome or the `accounts.default` event (#221).
+    public private(set) var defaultAccountIDs: [ProviderID: AccountID] = [:]
+    /// Claude's entry of `defaultAccountIDs` (nil: Default).
+    public var defaultAccountID: AccountID? { defaultAccountIDs[.claude] }
     /// Claude usage windows per account (empty until the daemon reports them, or for an older daemon).
     public private(set) var usage: [AccountID: AccountUsage] = [:]
     /// The providers this host knows, available or not (Welcome, then the `providers` event, which replaces the list) (#220).
@@ -438,7 +441,9 @@ public final class DaemonStore {
         projects = welcome.snapshot.projects
         projectGrouping = welcome.snapshot.projectGrouping ?? .default
         accounts = welcome.snapshot.accounts
-        defaultAccountID = welcome.snapshot.defaultAccountID
+        defaultAccountIDs = welcome.snapshot.defaultAccountIDs
+        // A daemon that predates the map sends only Claude's.
+        if defaultAccountIDs[.claude] == nil, let legacy = welcome.snapshot.defaultAccountID { defaultAccountIDs[.claude] = legacy }
         usage = welcome.snapshot.usage
         providers = welcome.snapshot.providers
         modelCatalogs = welcome.snapshot.modelCatalogs
@@ -465,7 +470,7 @@ public final class DaemonStore {
         switch sequenced.event {
         case .projectUpserted(let project): upsert(project)
         case .projectsOrder(let order): reorder(order)
-        case .accountsDefault(let value): defaultAccountID = value.accountID
+        case .accountsDefault(let value): defaultAccountIDs[value.provider ?? .claude] = value.accountID
         case .sessionUpserted(let session): setSession(session)
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let provider, let models): modelCatalogs[provider] = models
@@ -778,8 +783,8 @@ public final class DaemonStore {
     // MARK: Accounts (the list itself changes only through the `accounts` event)
 
     @discardableResult
-    public func createAccount(label: String) async throws -> Account {
-        guard case .account(let account) = try await send(.accountCreate(AccountCreateParams(label: label))) else { throw ClientError.unexpectedResponse }
+    public func createAccount(label: String, provider: ProviderID? = nil) async throws -> Account {
+        guard case .account(let account) = try await send(.accountCreate(AccountCreateParams(label: label, provider: provider))) else { throw ClientError.unexpectedResponse }
         return account
     }
 
@@ -846,9 +851,9 @@ public final class DaemonStore {
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
     }
 
-    /// Sets the global default account (nil: Default). The mirror follows the daemon's `accounts.default` event.
-    public func setDefaultAccount(_ id: AccountID?) async throws {
-        guard case .defaultAccount = try await send(.accountSetDefault(SetDefaultAccountParams(accountID: id))) else { throw ClientError.unexpectedResponse }
+    /// Sets a provider's (nil: Claude's) global default account (nil id: Default). The mirror follows the daemon's `accounts.default` event.
+    public func setDefaultAccount(_ id: AccountID?, provider: ProviderID? = nil) async throws {
+        guard case .defaultAccount = try await send(.accountSetDefault(SetDefaultAccountParams(accountID: id, provider: provider))) else { throw ClientError.unexpectedResponse }
     }
 
     // MARK: Agent settings (model, effort, permission mode)

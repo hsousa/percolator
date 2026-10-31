@@ -42,6 +42,8 @@ public struct SidebarModel: Equatable, Sendable {
     public struct ProjectSection: Identifiable, Equatable, Sendable {
         public let id: ProjectID
         public let name: String
+        /// The project's home session (`Project.homeSessionID`) when it names a live session of the project; it is not in `rows`.
+        public let home: Row?
         public let rows: [Row]
         public let archivedCount: Int
         /// The parent folder (home shown as `~`), on the first section of each run of projects with the same parent
@@ -52,6 +54,23 @@ public struct SidebarModel: Equatable, Sendable {
         /// The section's group is collapsed: its projects are not listed (the group's header stays), and its sessions are
         /// not quick-switch targets. Never set when the sidebar is not grouped or a filter is active.
         public let isCollapsed: Bool
+
+        /// The header row's selection tag: the home's id, else an id no session has (its local part is not a UUID), so
+        /// the header always carries a plain `SessionID` tag. A `List(selection: Binding<SessionID?>)` matches only
+        /// `SessionID` tags; an `Optional` one (`home?.id`) never selects. Without a home the row is selection-disabled.
+        public var headerTag: SessionID {
+            home?.id ?? SessionID(host: id.host, local: "project-header/\(id.local)")
+        }
+
+        /// The home (first) and the rows whose badge is `badge`: what an attention list (the menu bar) shows.
+        public func rows(with badge: Badge) -> [Row] {
+            ([home].compactMap { $0 } + rows).filter { $0.badge == badge }
+        }
+
+        /// "<project> · <session>" for an attention list; the home (named after the project) reads "<project> · Home".
+        public func attentionLabel(for row: Row) -> String {
+            "\(name) · \(row.id == home?.id ? String(localized: "Home") : row.name)"
+        }
     }
 
     public let sections: [ProjectSection]
@@ -73,10 +92,15 @@ public struct SidebarModel: Equatable, Sendable {
             let live = all.filter { $0.status != .archived }
             let shown = showArchived.contains(project.id) ? all : live
             var rows = shown.map { Row(session: $0, shared: Self.isShared($0, among: live), now: now) }
+            var homeRow: Row?
+            if let homeID = project.homeSessionID, let index = rows.firstIndex(where: { $0.id == homeID && !$0.isArchived }) {
+                homeRow = rows.remove(at: index)
+            }
             if !query.isEmpty {
                 let projectMatches = project.name.localizedStandardContains(query)
                 rows = rows.filter { projectMatches || $0.name.localizedStandardContains(query) }
-                if rows.isEmpty { continue }
+                if let candidate = homeRow, !projectMatches, !candidate.name.localizedStandardContains(query) { homeRow = nil }
+                if rows.isEmpty && homeRow == nil { continue }
             }
             rows.sort(by: Self.isOrderedBefore)
             let parent = project.parentPath
@@ -85,7 +109,7 @@ public struct SidebarModel: Equatable, Sendable {
             previousParent = parent
             let collapsed = groupByParent && query.isEmpty && collapsedGroups.contains(parent)
             sections.append(ProjectSection(
-                id: project.id, name: project.name, rows: rows, archivedCount: all.count - live.count, groupHeader: header,
+                id: project.id, name: project.name, home: homeRow, rows: rows, archivedCount: all.count - live.count, groupHeader: header,
                 groupParentPath: startsRun ? parent : nil, isCollapsed: collapsed
             ))
         }
@@ -93,7 +117,12 @@ public struct SidebarModel: Equatable, Sendable {
         let counts = AttentionCounts(sessions: sessions)
         runningCount = counts.running
         waitingCount = counts.waiting
-        quickSwitch = sections.filter { !$0.isCollapsed }.flatMap(\.rows).filter { !$0.isArchived }.prefix(9).map { QuickSwitchItem(id: $0.id, name: $0.name) }
+        quickSwitch = sections
+            .filter { !$0.isCollapsed }
+            .flatMap { [$0.home].compactMap { $0 } + $0.rows }
+            .filter { !$0.isArchived }
+            .prefix(9)
+            .map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }
 
     /// An idle session whose limit is in force at `now` is `.limited` (a wait, shown above unread); every other status wins over it.

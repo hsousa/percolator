@@ -20,6 +20,17 @@ final class SceneModel {
     /// A tab close that asks first (`TabCloseConfirmation`): an agent tab, or a hand-off's terminal.
     var closeConfirmation: TabCloseConfirmation?
     var newSessionProject: ProjectID?
+    /// Archive… was chosen (the sidebar or the Settings tab): asks first, then whether to remove an owned worktree.
+    var confirmingArchive: Session?
+    /// The archive the daemon refused because the worktree has uncommitted changes: asks before forcing it.
+    var dirtyArchive: PendingArchive?
+
+    struct PendingArchive: Identifiable {
+        let session: Session
+        let removeWorktree: Bool
+        var id: SessionID { session.id }
+    }
+
     /// The project whose tint popover is open.
     var tintProject: ProjectID?
     /// The Add Host sheet is open in this window.
@@ -27,6 +38,10 @@ final class SceneModel {
     /// Restored-terminal notices the person dismissed (or that timed out), by the restore they answered: a later
     /// daemon restart restores the terminal again with a new `restoredAt`, so its notice shows again. Transient.
     private var dismissedRestoreNotices: [TerminalID: Date] = [:]
+
+    /// The Settings page picked per session's tab (nil = its default page); transient. The sidebar's Project Settings…
+    /// sets `.project` here, so it takes an open tab to the project's page too.
+    var settingsPages: [SessionID: SettingsModel.Page] = [:]
 
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
 
@@ -104,7 +119,7 @@ final class SceneModel {
     /// Anything window-modal up besides the window's own sheet: an alert, a dialog, New Session, the folder panel.
     var hasOtherPresentation: Bool {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
-            || closeConfirmation != nil || newSessionProject != nil
+            || closeConfirmation != nil || newSessionProject != nil || confirmingArchive != nil || dirtyArchive != nil
     }
 
     /// Whether this window can present the pairing prompt (`showingPairing`: it has it now): it shows it already, or
@@ -157,9 +172,12 @@ final class SceneModel {
     }
 
     /// Drops the transient state that names the previous host's ids (its trust review, New Session and tint
-    /// projects, hand-off, return and close confirmations): never leave it up over another host.
+    /// projects, hand-off, return, close and archive confirmations): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
+        settingsPages.removeAll()
+        confirmingArchive = nil
+        dirtyArchive = nil
         trustReview = nil
         newSessionProject = nil
         tintProject = nil

@@ -94,6 +94,26 @@ class PercolatorUITestCase: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "window title is \"\(window.title)\", not \"\(title) – …\"")
     }
 
+    /// The project's header in the sidebar, which is also its home session's row (`project.add` makes the home).
+    func homeHeader(_ project: String = "demo") -> XCUIElement {
+        element("project-header-\(project)")
+    }
+
+    /// Selects the project's home session by clicking its header, once the header exists.
+    func selectHome(_ project: String = "demo", timeout: TimeInterval = 20) {
+        let header = homeHeader(project)
+        XCTAssertTrue(header.waitForExistence(timeout: timeout), "no header for project \(project)")
+        header.click()
+    }
+
+    /// Waits until the window shows the project's home: its title is "<project> – Home".
+    func waitForHomeTitle(_ project: String = "demo", timeout: TimeInterval = 10) {
+        let window = app.windows.firstMatch
+        let title = "\(project) – Home"
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title BEGINSWITH %@", title), object: window)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "window title is \"\(window.title)\", not \"\(title)\"")
+    }
+
     /// Opens Settings (⌘,) on `tab` (its toolbar button: "Accounts", "Hosts", "Devices") and waits for `pane`.
     func openSettings(tab: String, pane: String) {
         app.typeKey(",", modifierFlags: .command)

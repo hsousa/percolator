@@ -50,6 +50,18 @@ import PercolatorProtocol
         #expect(notify([Self.session(status: .waiting)], [Self.session(status: .waiting)]).isEmpty)
     }
 
+    @Test func theProjectsHomeIsNamedHome() {
+        let home = Self.session(name: "demo", status: .running)
+        var project = Self.project
+        project.homeSessionID = home.id
+        var after = home
+        after.status = .waiting
+        let result = NotificationPolicy.notifications(
+            from: Self.map([home]), to: Self.map([after]), projects: [project], viewing: [], now: Self.now)
+        #expect(result.map(\.sessionName) == ["Home"])
+        #expect(result.map(\.projectName) == ["demo"])
+    }
+
     @Test func aTurnThatFinishesNotifiesWhenUnreadFlipsOn() {
         let result = notify([Self.session(status: .running)], [Self.session(status: .idle, unread: true)])
         #expect(result.map(\.kind) == [.finished])

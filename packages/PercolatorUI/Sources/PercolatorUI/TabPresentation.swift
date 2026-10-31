@@ -22,6 +22,10 @@ public struct TabPresentation: Equatable, Sendable {
             title = info?.name ?? String(localized: "Terminal", bundle: #bundle)
             symbol = "apple.terminal"
             isExited = info?.state == .exited
+        case .settings:
+            title = String(localized: "Settings", bundle: #bundle)
+            symbol = "gearshape"
+            isExited = false
         case .tasks:
             title = String(localized: "Tasks", bundle: #bundle)
             symbol = "list.bullet.rectangle"

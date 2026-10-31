@@ -10,6 +10,7 @@ enum HarnessError: Error, CustomStringConvertible {
     case git(String)
     case alreadyStarted
     case timedOut(String)
+    case noHome(String)
 
     var description: String {
         switch self {
@@ -19,6 +20,7 @@ enum HarnessError: Error, CustomStringConvertible {
         case .git(let message): "git failed: \(message)"
         case .alreadyStarted: "TestDaemon.start() called while the daemon is already running"
         case .timedOut(let what): "timed out waiting for \(what)"
+        case .noHome(let project): "project.add made no home session for \(project)"
         }
     }
 }
@@ -34,6 +36,9 @@ enum HarnessError: Error, CustomStringConvertible {
 final class TestDaemon: @unchecked Sendable {
     struct Seed {
         let project: Project
+        /// The project's home session (the sidebar's project header); also `sessions[0]`.
+        let home: Session
+        /// The home, then one new worktree per name after the first.
         let sessions: [Session]
         let repo: URL
     }
@@ -315,8 +320,8 @@ final class TestDaemon: @unchecked Sendable {
         return info
     }
 
-    /// Calls `check` every 100 ms until it returns a value.
-    private func poll<T>(_ what: String, timeout: Duration, _ check: () async throws -> T?) async throws -> T {
+    /// Calls `check` every 100 ms until it returns a value; throws `HarnessError.timedOut` after `timeout`.
+    func poll<T>(_ what: String, timeout: Duration, _ check: () async throws -> T?) async throws -> T {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if let value = try await check() { return value }
@@ -325,8 +330,11 @@ final class TestDaemon: @unchecked Sendable {
         throw HarnessError.timedOut(what)
     }
 
-    /// A git repo with one commit, registered as a project, with `sessions` created in it: the first as a root session,
-    /// the rest as new worktrees. `committedConfig` is written to a committed `.percolator.json` first.
+    /// A git repo with one commit, registered as a project. `project.add` creates the project's home (a root session
+    /// named after the project, shown as the sidebar's project header): `sessions[0]` (and `home`) is that session,
+    /// whatever `names[0]` says, and the rest of `names` are new worktrees. `project` is read back after the sessions
+    /// are made, so it is current (`homeSessionID` set). `committedConfig` is written to a committed `.percolator.json`
+    /// first.
     func seed(projectName: String = "demo", parent: String = "repos", sessions names: [String] = ["main"], committedConfig: String? = nil) async throws -> Seed {
         let repo = home.appending(path: "\(parent)/\(projectName)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
@@ -340,19 +348,27 @@ final class TestDaemon: @unchecked Sendable {
         try git(["add"] + files, in: repo)
         try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
 
-        return try await withConnection { client, _ in
+        let (added, worktrees) = try await withConnection { client, _ in
             guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
                 throw ClientError.unexpectedResponse
             }
-            var sessions: [Session] = []
-            for (index, name) in names.enumerated() {
-                let workspace: WorkspaceRequest = index == 0 ? .root : .newWorktree(branch: nil, baseRef: nil)
-                guard case let .sessionCreated(sessionCreated) = try await client.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: name, workspace: workspace))), case let session = sessionCreated.session else {
+            var worktrees: [Session] = []
+            for name in names.dropFirst() {
+                let params = SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil))
+                guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)), case let session = created.session else {
                     throw ClientError.unexpectedResponse
                 }
-                sessions.append(session)
+                worktrees.append(session)
             }
-            return Seed(project: project, sessions: sessions, repo: repo)
+            return (project, worktrees)
+        }
+        guard let homeID = added.homeSessionID else { throw HarnessError.noHome(projectName) }
+        return try await withConnection { _, welcome in
+            guard let project = welcome.snapshot.projects.first(where: { $0.id == added.id }),
+                  let home = welcome.snapshot.sessions.first(where: { $0.id == homeID }) else {
+                throw HarnessError.noHome(projectName)
+            }
+            return Seed(project: project, home: home, sessions: [home] + worktrees, repo: repo)
         }
     }
 

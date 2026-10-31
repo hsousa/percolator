@@ -12,11 +12,12 @@ final class CollapseGroupsUITests: PercolatorUITestCase {
         try? FileManager.default.removeItem(at: saved)
     }
 
-    /// work/{zeta, alpha} and play/mid, one session each (distinct names), grouped by folder.
+    /// work/{zeta, alpha} and play/mid, each with its home (the project header) and one worktree session (distinct
+    /// names), grouped by folder.
     private func seedAndGroup() async throws {
-        _ = try await daemon.seed(projectName: "zeta", parent: "work", sessions: ["zs"])
-        _ = try await daemon.seed(projectName: "alpha", parent: "work", sessions: ["as"])
-        _ = try await daemon.seed(projectName: "mid", parent: "play", sessions: ["ms"])
+        _ = try await daemon.seed(projectName: "zeta", parent: "work", sessions: ["home", "zs"])
+        _ = try await daemon.seed(projectName: "alpha", parent: "work", sessions: ["home", "as"])
+        _ = try await daemon.seed(projectName: "mid", parent: "play", sessions: ["home", "ms"])
         launchApp()
         let toggle = element("group-by-folder")
         XCTAssertTrue(toggle.waitForExistence(timeout: 20), "group-by-folder not exposed")

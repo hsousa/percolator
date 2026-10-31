@@ -141,12 +141,13 @@ final class AccountsUITests: PercolatorUITestCase {
 
     func testTheAccountMenuLocksOnceTheSessionHasAConversation() async throws {
         try installRecordedFakeClaude()
-        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        // A worktree session: the account menu is a row's, and the home is the project header, not a row.
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "billing"])
         let account = try await createAccount("Work")
         let (client, _) = try await daemon.connect()
         defer { Task { await client.close() } }
-        _ = try await client.request(.sessionSetAccount(SetAccountParams(sessionID: seed.sessions[0].id, accountID: account)))
-        let agent = seed.sessions[0].agents[0].id
+        _ = try await client.request(.sessionSetAccount(SetAccountParams(sessionID: seed.sessions[1].id, accountID: account)))
+        let agent = seed.sessions[1].agents[0].id
         let (_, events) = try await client.subscribe(agent: agent)
         try await client.prompt("hello", to: agent)
         // Bounded: a turn that never completes fails the test instead of hanging it.
@@ -166,8 +167,8 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertTrue(completed, "the turn didn't complete within 60s")
 
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").rightClick()
+        XCTAssertTrue(element("session-row-billing").waitForExistence(timeout: 20))
+        element("session-row-billing").rightClick()
         let menu = app.menuItems["Account"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         menu.click()

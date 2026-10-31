@@ -5,12 +5,12 @@ final class ReconnectUITests: PercolatorUITestCase {
     func testBannerAppearsWhenTheDaemonDiesAndClearsAfterItComesBack() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         XCTAssertFalse(element("connection-banner").exists)
 
         daemon.kill()
         XCTAssertTrue(element("connection-banner").waitForExistence(timeout: 20))
-        XCTAssertTrue(element("session-row-main").exists, "stale state stays visible while reconnecting")
+        XCTAssertTrue(homeHeader().exists, "stale state stays visible while reconnecting")
 
         try await daemon.start() // stands in for launchd's KeepAlive
         XCTAssertTrue(element("connection-banner").waitForNonExistence(timeout: 40))

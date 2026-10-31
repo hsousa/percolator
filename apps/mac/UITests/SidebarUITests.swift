@@ -5,13 +5,17 @@ final class SidebarUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
 
-        XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
-        XCTAssertTrue(element("session-row-main").exists)
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         XCTAssertTrue(element("session-row-feature").exists)
+        // The home is the header, not a row of its own.
+        XCTAssertFalse(element("session-row-demo").exists)
 
         element("session-row-feature").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         waitForWindowTitle("feature")
+
+        selectHome()
+        waitForHomeTitle()
     }
 
     func testCreatingASessionFromTheProjectHeaderAddsAndSelectsIt() async throws {
@@ -94,7 +98,7 @@ final class SidebarUITests: PercolatorUITestCase {
     }
 
     func testTheSidebarFilterNarrowsTheList() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature", "other"])
         launchApp()
 
         XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
@@ -102,7 +106,9 @@ final class SidebarUITests: PercolatorUITestCase {
         search.click()
         search.typeText("feat")
         XCTAssertTrue(element("session-row-feature").exists)
-        waitUntilGone("session-row-main")
+        waitUntilGone("session-row-other")
+        // The section of a matching row keeps its header.
+        XCTAssertTrue(homeHeader().exists)
     }
 
     func testShowArchivedListsAnArchivedSessionAndHidingItDropsItsSelection() async throws {
@@ -110,7 +116,7 @@ final class SidebarUITests: PercolatorUITestCase {
         try await daemon.archive(seed.sessions[1])
         launchApp()
 
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         XCTAssertFalse(element("session-row-feature").exists)
         let toggle = element("show-archived-demo")
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
@@ -124,6 +130,6 @@ final class SidebarUITests: PercolatorUITestCase {
         element("show-archived-demo").click()
         waitUntilGone("session-row-feature")
         waitUntilGone("workspace")
-        XCTAssertTrue(element("session-row-main").exists)
+        XCTAssertTrue(homeHeader().exists)
     }
 }

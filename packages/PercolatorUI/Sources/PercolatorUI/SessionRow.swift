@@ -66,6 +66,25 @@ public struct SessionRow: View {
                         : Text("Claude account: \(account.label)", bundle: #bundle)
                 )
             }
+            SessionStatusAccessories(badge: badge, runningTasks: runningTasks)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A session's running-tasks capsule and status badge, shared by its sidebar row and a project header that is its home.
+public struct SessionStatusAccessories: View {
+    private let badge: SidebarModel.Badge
+    private let runningTasks: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(badge: SidebarModel.Badge, runningTasks: Int) {
+        self.badge = badge
+        self.runningTasks = runningTasks
+    }
+
+    public var body: some View {
+        HStack(spacing: Spacing.m) {
             if let tasks = RunningTasksPresentation(count: runningTasks) {
                 RunningTasksCapsule(presentation: tasks)
                     .transition(.opacity.combined(with: .scale))
@@ -75,6 +94,5 @@ public struct SessionRow: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: runningTasks)
-        .accessibilityElement(children: .combine)
     }
 }

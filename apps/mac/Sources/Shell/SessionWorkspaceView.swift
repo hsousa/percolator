@@ -53,8 +53,8 @@ struct SessionWorkspaceView: View {
                 selected: selection.side, scene: scene, host: host
             )
         )
-        .navigationTitle(session.name)
-        .navigationSubtitle(subtitle)
+        .navigationTitle(titles.title)
+        .navigationSubtitle(titles.subtitle)
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -76,6 +76,13 @@ struct SessionWorkspaceView: View {
                 }
                 .help("Add a tab (⌘T for a terminal, ⌘D for the diff)")
                 .accessibilityIdentifier("toolbar-add")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Settings", systemImage: "gearshape") {
+                    Task { await actions.openSettings(in: session) }
+                }
+                .help("Show the session's settings")
+                .accessibilityIdentifier("toolbar-settings")
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
@@ -102,10 +109,13 @@ struct SessionWorkspaceView: View {
 
     private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }
 
-    private var subtitle: String {
-        let project = host.store.projects.first { $0.id == session.projectID }?.name ?? ""
-        if case .worktree(_, let branch?, _, _) = session.workspace { return "\(project) · \(branch)" }
-        return project
+    /// The window's title and subtitle: the home reads `<project> – Home`, another session `<session> – <project>`.
+    private var titles: (title: String, subtitle: String) {
+        guard let project = host.store.projects.first(where: { $0.id == session.projectID }) else {
+            return (session.name, "")
+        }
+        let model = SettingsModel(session: session, project: project)
+        return (model.title, model.subtitle)
     }
 
     private func bottomHeight(layout: SessionLayout, total: CGFloat) -> CGFloat {

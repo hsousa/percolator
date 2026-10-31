@@ -97,6 +97,25 @@ struct RootView: View {
         } message: { confirmation in
             Text(confirmation.message)
         }
+        // Archive… from the sidebar or the Settings tab. Archiving acts on the host the window shows.
+        .confirmationDialog("Archive this session?", item: $scene.confirmingArchive) { session in
+            Button("Archive") { archive(session, removeWorktree: false, force: false) }
+            if case .worktree(_, _, _, true) = session.workspace {
+                Button("Archive and Remove Worktree", role: .destructive) {
+                    archive(session, removeWorktree: true, force: false)
+                }
+            }
+        } message: { session in
+            Text("\(session.name) stops its agent and terminals.")
+        }
+        .alert("The worktree has uncommitted changes", item: $scene.dirtyArchive) { pending in
+            Button("Archive Anyway", role: .destructive) {
+                archive(pending.session, removeWorktree: pending.removeWorktree, force: true)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text("Archiving \(pending.session.name) would discard them.")
+        }
         .alert("Return to the rendered view?", isPresented: returnBinding) {
             Button("Return") {
                 guard let agent = scene.returnConfirmation else { return }
@@ -109,6 +128,11 @@ struct RootView: View {
         } message: {
             Text("This ends the Claude session running in the terminal.")
         }
+    }
+
+    private func archive(_ session: Session, removeWorktree: Bool, force: Bool) {
+        let actions = WorkspaceActions(store: host.store, scene: scene)
+        Task { await actions.archive(session, removeWorktree: removeWorktree, force: force) }
     }
 
     /// A sheet dismissing itself clears its own request; the pairing prompt closes only when the request goes or is

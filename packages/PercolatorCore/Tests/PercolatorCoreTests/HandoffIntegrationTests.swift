@@ -42,7 +42,7 @@ import PercolatorClient
         for await streamed in events { if case .turnCompleted = streamed.event { break } }
         let (peek, afterTurn) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         await peek.close()
-        let claudeID = try #require(afterTurn.snapshot.sessions.first?.agents.first?.claudeSessionID)
+        let claudeID = try #require(afterTurn.snapshot.sessions.first { $0.id == session.id }?.agents.first?.claudeSessionID)
         let transcript = claudeHome.appending(path: "projects/\(ClaudeTranscripts.folderName(forWorkspace: repo))/\(claudeID).jsonl")
         try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: transcript)
@@ -56,7 +56,7 @@ import PercolatorClient
         defer { Task { await second.stop() } }
         let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await again.close() } }
-        let restored = try #require(welcome.snapshot.sessions.first)
+        let restored = try #require(welcome.snapshot.sessions.first { $0.id == session.id })
         #expect(restored.agents[0].mode == .terminal)
         let terminal = try #require(restored.terminals.first)
         #expect(terminal.agentID == agent && terminal.state == .running && terminal.restoredAt != nil)

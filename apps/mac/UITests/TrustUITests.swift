@@ -7,8 +7,7 @@ final class TrustUITests: PercolatorUITestCase {
     func testBannerReviewApproveThenChangedAfterTheRepoEditsThenRevoke() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "other"], committedConfig: Self.config)
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        selectHome(timeout: 20)
 
         // Untrusted: banner, review sheet lists what the repo wants to run.
         XCTAssertTrue(element("trust-banner").waitForExistence(timeout: 10))
@@ -32,7 +31,7 @@ final class TrustUITests: PercolatorUITestCase {
             to: seed.repo.appending(path: ".percolator.json"), atomically: true, encoding: .utf8
         )
         element("session-row-other").click()
-        element("session-row-main").click()
+        homeHeader().click()
         XCTAssertTrue(element("trust-banner").waitForExistence(timeout: 10))
         element("trust-review-button").click()
         XCTAssertTrue(element("trust-changed-note").waitForExistence(timeout: 5))
@@ -48,8 +47,7 @@ final class TrustUITests: PercolatorUITestCase {
     func testAProjectWithoutCommittedCommandsShowsNoBanner() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        selectHome(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         // The banner view shows a marker once the daemon has answered; only then is absence meaningful.
         XCTAssertTrue(element("trust-status-loaded").waitForExistence(timeout: 10))

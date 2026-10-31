@@ -10,9 +10,10 @@ final class FocusUITests: PercolatorUITestCase {
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
     }
 
-    /// Opens session `a` with a visible terminal, then returns after the terminal printed its prompt.
+    /// Opens session `a` with a visible terminal, then returns after the terminal printed its prompt. `a` and `b` are
+    /// worktree sessions (rows of their own; the project's home is its header).
     private func openSessionWithTerminal() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["a", "b"])
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "a", "b"])
         launchApp()
         XCTAssertTrue(element("session-row-a").waitForExistence(timeout: 20))
         element("session-row-a").click()

@@ -74,8 +74,14 @@ import PercolatorClient
         #expect(owned)
         #expect(FileManager.default.fileExists(atPath: path))
 
-        #expect(await bobEvents.next()?.event == .projectUpserted(project))
+        // The project arrives bare, then its home session, then the project again pointing at it.
+        var bare = project
+        bare.homeSessionID = nil
+        #expect(await bobEvents.next()?.event == .projectUpserted(bare))
         #expect(await bobEvents.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])))
+        guard case let .sessionUpserted(home)? = await bobEvents.next()?.event else { Issue.record("expected the home session"); return }
+        #expect(home.id == project.homeSessionID)
+        #expect(await bobEvents.next()?.event == .projectUpserted(project))
         #expect(await bobEvents.next()?.event == .sessionUpserted(session))
 
         let failure = try await alice.request(.sessionCreate(SessionCreateParams(projectID: ProjectID(host: daemon.hostID, local: "nope"), name: "x", workspace: .root)))
@@ -129,6 +135,39 @@ import PercolatorClient
         defer { Task { await client.close() } }
         #expect(welcome.snapshot.defaultAccountID == work.id)
         #expect(welcome.snapshot.accounts.map(\.id) == [work.id])
+    }
+
+    /// `project.rename` over the socket (#115): the answer and the stored state carry the new name, the home's too.
+    @Test(.timeLimit(.minutes(1)))
+    func projectRenameRoundTripsAndRenamesTheHome() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let folder = temp.url.appending(path: "notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(paths: paths, version: "test")
+        try await daemon.start()
+        defer { await daemon.stop() }
+        let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: folder.path))) else {
+            Issue.record("expected project"); return
+        }
+        guard case let .project(renamed) = try await client.request(.projectRename(ProjectRenameParams(projectID: project.id, name: "  Journal "))) else {
+            Issue.record("expected project"); return
+        }
+        #expect(renamed.name == "Journal")
+        let homeID = try #require(renamed.homeSessionID)
+        await client.close()
+
+        let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await again.close() } }
+        #expect(welcome.snapshot.projects.map(\.name) == ["Journal"])
+        #expect(welcome.snapshot.sessions.first { $0.id == homeID }?.name == "Journal")
+        guard case let .failure(error) = try await again.request(.projectRename(ProjectRenameParams(projectID: project.id, name: "   "))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.code == .invalidRequest)
     }
 
     /// `start` restores usage limits (#138): one that reset while the daemon was down is gone at the next start.
@@ -338,14 +377,14 @@ import PercolatorClient
         }
         let (bob, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await bob.close() } }
-        #expect(welcome.seq == start + 2)
+        #expect(welcome.seq == start + 4)
         #expect(welcome.snapshot.projects == [project])
 
         var bobEvents = bob.events.makeAsyncIterator()
         guard case let .sessionCreated(sessionCreated) = try await alice.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "s", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected session"); return
         }
-        #expect(await bobEvents.next() == SequencedEvent(seq: start + 3, event: .sessionUpserted(session)))
+        #expect(await bobEvents.next() == SequencedEvent(seq: start + 5, event: .sessionUpserted(session)))
         guard case .failure(let error) = try await bob.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
             Issue.record("expected failure"); return
         }
@@ -471,6 +510,8 @@ import PercolatorClient
         let session = try await Self.createRootSession(alice, project: project)
         _ = await bobEvents.next() // project.upserted
         _ = await bobEvents.next() // projects.order
+        _ = await bobEvents.next() // session.upserted (the home)
+        _ = await bobEvents.next() // project.upserted (with its home)
         _ = await bobEvents.next() // session.upserted
 
         let updated = try await alice.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)
@@ -486,7 +527,7 @@ import PercolatorClient
         defer { await second.stop() }
         let (carol, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await carol.close() } }
-        #expect(welcome.snapshot.sessions.first?.layout == updated.layout)
+        #expect(welcome.snapshot.sessions.first { $0.id == session.id }?.layout == updated.layout)
     }
 
     @Test func startupErrorsReadAsSentencesNotEnumDumps() {

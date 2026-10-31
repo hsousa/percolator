@@ -60,7 +60,7 @@ func expectAccountError(_ code: ProtocolError.Code, sourceLocation: SourceLocati
         defer { f.temp.remove() }
         let project = try await project(f)
         await expectAccountError(.accountUnavailable) { try await create(f, in: project, account: "ghost") }
-        #expect(await f.store.sessions(in: project.id).isEmpty)
+        #expect(await f.nonHomeSessions().isEmpty)
         await expectAccountError(.accountUnavailable) {
             try await f.manager.setProjectDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: "ghost"))
         }

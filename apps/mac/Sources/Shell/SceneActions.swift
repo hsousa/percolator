@@ -52,6 +52,11 @@ struct SceneActions {
         Task { await workspace.openDiff(in: session) }
     }
 
+    func openSettings() {
+        guard let session = current else { return }
+        Task { await workspace.openSettings(in: session) }
+    }
+
     func cycleTab(_ step: Int) {
         guard let session = current else { return }
         scene.cycleMainTab(step, in: session)

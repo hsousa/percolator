@@ -43,11 +43,13 @@ extension SessionManager {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
         let account = try await validatedProjectDefault(params.accountID)
+        let project: Project
         do {
-            return try await store.updateProject(params.projectID) { $0.defaultAccountID = account }
+            project = try await store.updateProject(params.projectID) { $0.defaultAccountID = account }
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's account: \(error.localizedDescription)")
         }
+        return await withHome(project)
     }
 
     /// Re-pins the session. Only until its first prompt: once any agent has a Claude conversation, that conversation

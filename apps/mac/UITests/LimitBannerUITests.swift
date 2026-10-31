@@ -21,10 +21,11 @@ final class LimitBannerUITests: PercolatorUITestCase {
 
     func testAHitLimitShowsTheBannerAndLocksTheAccount() async throws {
         try installLimitFakeClaude()
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        // A worktree session: the row's badge is read below (the home is the project header, not a row).
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "limited"])
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        XCTAssertTrue(element("session-row-limited").waitForExistence(timeout: 20))
+        element("session-row-limited").click()
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -40,7 +41,7 @@ final class LimitBannerUITests: PercolatorUITestCase {
 
         // The sidebar row says so too (its children's labels are the row's AXValue, as for Unread).
         let limited = NSPredicate(format: "value CONTAINS %@", "Limit reached")
-        let row = XCTNSPredicateExpectation(predicate: limited, object: element("session-row-main"))
+        let row = XCTNSPredicateExpectation(predicate: limited, object: element("session-row-limited"))
         XCTAssertEqual(XCTWaiter().wait(for: [row], timeout: 20), .completed)
     }
 }

@@ -8,7 +8,7 @@ final class SessionURLUITests: PercolatorUITestCase {
     func testASessionLinkShowsThatSessionAndAForeignOneIsIgnored() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
 
         // Another host's session and a malformed id: ignored. Links reach the app in order, so the next one deciding
         // the title shows these were handled without opening Add Host or another window.
@@ -19,7 +19,7 @@ final class SessionURLUITests: PercolatorUITestCase {
         XCTAssertFalse(element("add-host-link").exists, "a session link never opens Add Host")
 
         try await openLink(sessionURL(seed.sessions[0].id.description))
-        waitForWindowTitle("main", timeout: 20)
+        waitForHomeTitle(timeout: 20)
         XCTAssertFalse(element("add-host-link").exists, "a session link never opens Add Host")
         let windows = app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main'")).count
         XCTAssertLessThanOrEqual(windows, 1, "a link opened another main window")

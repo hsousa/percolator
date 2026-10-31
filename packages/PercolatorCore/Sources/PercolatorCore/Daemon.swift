@@ -313,6 +313,8 @@ public final class Daemon: Sendable {
         startConversationSweep()
         do {
             try await manager.reconcile()
+            // Every project has a home session; this backfills older state and a lost home.
+            await manager.ensureHomes()
             // Usage limits that reset while the daemon was down go; the rest get their reset timers again.
             await agents.restoreLimits()
             // No task survives a restart, so no stored running count does either.

@@ -730,6 +730,14 @@ public final class DaemonStore {
         return project
     }
 
+    /// Renames the project (and its home session); the answer is upserted.
+    @discardableResult
+    public func renameProject(_ id: ProjectID, name: String) async throws -> Project {
+        guard case .project(let project) = try await send(.projectRename(ProjectRenameParams(projectID: id, name: name))) else { throw ClientError.unexpectedResponse }
+        if projects.contains(where: { $0.id == project.id }) { upsert(project) }
+        return project
+    }
+
     /// Asks the daemon to group the projects by parent folder or not; the mirror changes only when its `projects.order` event arrives.
     @discardableResult
     ///

@@ -38,17 +38,10 @@ private struct GroupingAnimationKey: Equatable {
 }
 
 struct SidebarView: View {
-    private struct PendingArchive {
-        let session: Session
-        let removeWorktree: Bool
-    }
-
     @Bindable var scene: SceneModel
     let host: HostScope
     @State private var showsFolderPicker = false
-    @State private var confirmingArchive: Session?
     @State private var renaming: Session?
-    @State private var dirtyArchive: PendingArchive?
     /// The grouping just chosen and not yet confirmed by the daemon's `projects.order` event, so the toggle shows the
     /// choice at once instead of snapping back until the event arrives.
     @State private var pendingGrouping: ProjectGrouping?
@@ -95,8 +88,7 @@ struct SidebarView: View {
                             .transition(.opacity)
                     }
                     if !section.isCollapsed {
-                        header(section)
-                            .selectionDisabled()
+                        headerRow(section)
                             .transition(.opacity)
                         ForEach(section.rows) { row in
                             SidebarSessionRow(row: row, store: store)
@@ -154,27 +146,8 @@ struct SidebarView: View {
         .sheet(item: $renaming) { session in
             RenameSessionSheet(session: session, host: host)
         }
-        .confirmationDialog("Archive this session?", item: $confirmingArchive) { session in
-            Button("Archive") { archive(session, removeWorktree: false, force: false) }
-            if ownsWorktree(session) {
-                Button("Archive and Remove Worktree", role: .destructive) {
-                    archive(session, removeWorktree: true, force: false)
-                }
-            }
-        } message: { session in
-            Text("\(session.name) stops its agent and terminals.")
-        }
-        .alert("The worktree has uncommitted changes", item: $dirtyArchive) { pending in
-            Button("Archive Anyway", role: .destructive) {
-                archive(pending.session, removeWorktree: pending.removeWorktree, force: true)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text("Archiving \(pending.session.name) would discard them.")
-        }
+        // The archive confirmations are the window's (`SceneModel.confirmingArchive`), presented by `RootView`.
         .reportsPresentation("sidebar-folder-picker", isPresented: showsFolderPicker)
-        .reportsPresentation("sidebar-archive", isPresented: confirmingArchive != nil)
-        .reportsPresentation("sidebar-dirty-archive", isPresented: dirtyArchive != nil)
     }
 
     // MARK: Pieces
@@ -235,6 +208,15 @@ struct SidebarView: View {
 
     private func color(of project: Project?) -> Color { ProjectTint.color(hex: project?.tint) }
 
+    /// The project header: the project's home (selectable, tagged with its session id) when it has one, else a plain
+    /// header. One view chain either way, so its identity (popover, animations) survives a home appearing. The tag must be
+    /// a plain `SessionID` (`headerTag`): the List ignores an `Optional<SessionID>` tag, so the home would never select.
+    private func headerRow(_ section: SidebarModel.ProjectSection) -> some View {
+        header(section)
+            .tag(section.headerTag)
+            .selectionDisabled(section.home == nil)
+    }
+
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
         let store = host.store
         let project = store.projects.first { $0.id == section.id }
@@ -249,6 +231,9 @@ struct SidebarView: View {
             .accessibilityIdentifier("project-header-\(section.name)")
             .accessibilityValue(project?.tint ?? "default")
             Spacer()
+            if let home = section.home {
+                SessionStatusAccessories(badge: home.badge, runningTasks: home.runningTasks)
+            }
             Button("New Session", systemImage: "plus") { scene.newSessionProject = section.id }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -256,6 +241,13 @@ struct SidebarView: View {
                 .accessibilityIdentifier("new-session-\(section.name)")
         }
         .contextMenu {
+            if let home = section.home, let session = store.session(home.id) {
+                Button("Project Settings…") {
+                    scene.settingsPages[session.id] = .project
+                    openSettings(of: session, store: store)
+                }
+                    .accessibilityIdentifier("project-settings-\(section.name)")
+            }
             Button("Tint…") { scene.tintProject = section.id }
             if showsArchiveToggle(section) {
                 Button(archiveToggleTitle(section)) { toggleArchived(section.id) }
@@ -338,7 +330,8 @@ struct SidebarView: View {
                 }
                 .disabled(!session.canOpenAgentInTerminal)
             }
-            if case let .worktree(path, _, _, _) = session.workspace {
+            // The path is on the host's Mac: only This Mac's can be revealed here.
+            if host.ref == .local, case let .worktree(path, _, _, _) = session.workspace {
                 Button("Reveal Worktree in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                 }
@@ -346,12 +339,24 @@ struct SidebarView: View {
             if !store.accounts.isEmpty || session.accountID != nil {
                 SessionAccountMenu(session: session, scene: scene, host: host)
             }
+            Button("Session Settings…") { openSettings(of: session, store: store) }
+                .accessibilityIdentifier("session-settings-\(row.name)")
             Divider()
-            Button("Archive…", role: .destructive) { confirmingArchive = session }
+            // The project's home is never archived from here (it isn't a row, but be defensive).
+            if store.projects.first(where: { $0.id == session.projectID })?.homeSessionID != session.id {
+                Button("Archive…", role: .destructive) { scene.confirmingArchive = session }
+            }
         }
     }
 
     // MARK: Actions
+
+    /// Selects the session and opens its Settings tab.
+    private func openSettings(of session: Session, store: DaemonStore) {
+        scene.selectedSessionID = session.id
+        let actions = WorkspaceActions(store: store, scene: scene)
+        Task { await actions.openSettings(in: session) }
+    }
 
     /// Shows or hides the project's archived sessions; hiding drops an archived selection (and its tab state).
     private func toggleArchived(_ id: ProjectID) {
@@ -378,10 +383,6 @@ struct SidebarView: View {
         id.flatMap { id in store.projects.first { $0.id == id } }
     }
 
-    private func ownsWorktree(_ session: Session) -> Bool {
-        if case .worktree(_, _, _, true) = session.workspace { true } else { false }
-    }
-
     private func addProject(_ result: Result<URL, any Error>) {
         switch result {
         case .success(let url):
@@ -394,19 +395,6 @@ struct SidebarView: View {
             }
         case .failure(let error):
             scene.errorMessage = error.localizedDescription
-        }
-    }
-
-    private func archive(_ session: Session, removeWorktree: Bool, force: Bool) {
-        Task {
-            do {
-                try await host.store.archiveSession(session.id, removeWorktree: removeWorktree, force: force)
-                scene.didArchive(session.id, agents: session.agents.map(\.id))
-            } catch let error as ProtocolError where error.code == .workspaceDirty {
-                dirtyArchive = PendingArchive(session: session, removeWorktree: removeWorktree)
-            } catch {
-                scene.errorMessage = UserMessage.text(for: error)
-            }
         }
     }
 }

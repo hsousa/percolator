@@ -26,6 +26,49 @@ import Testing
         #expect(SceneModel().tasksModel(for: agent) !== SceneModel().tasksModel(for: agent))
     }
 
+    /// A daemon link whose `session.archive` fails with `error` and records what it was asked.
+    private final class ArchiveRefusingLink: DaemonLink, Sendable {
+        let welcome: Welcome
+        let events = AsyncStream<SequencedEvent>.makeStream().stream
+        private let archives = Mutex<[SessionArchiveParams]>([])
+        var archived: [SessionArchiveParams] { archives.withLock { $0 } }
+
+        init(host: HostID) {
+            welcome = Welcome(
+                protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host,
+                snapshot: Snapshot(projects: [], sessions: []), seq: 0
+            )
+        }
+
+        func request(_ request: Request) async throws -> Response {
+            guard case .sessionArchive(let params) = request else { return .accepted }
+            archives.withLock { $0.append(params) }
+            throw ProtocolError(code: .workspaceDirty, message: "dirty")
+        }
+
+        func close() async {}
+    }
+
+    private final class SingleLinkConnector: DaemonConnecting, Sendable {
+        let link: ArchiveRefusingLink
+        init(_ link: ArchiveRefusingLink) { self.link = link }
+        func connect() async throws -> any DaemonLink { link }
+    }
+
+    @Test func aDirtyWorktreeRefusingTheArchiveAsksAgainKeepingTheRemoveChoice() async {
+        let link = ArchiveRefusingLink(host: Self.host)
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        await WorkspaceActions(store: store, scene: model).archive(Self.session, removeWorktree: true, force: false)
+        #expect(model.dirtyArchive?.session.id == Self.session.id)
+        #expect(model.dirtyArchive?.removeWorktree == true)
+        #expect(model.errorMessage == nil)
+        #expect(link.archived.map(\.force) == [false])
+        await store.stop()
+    }
+
     @Test func openingTasksFocusesAnOpenTabWithoutAskingTheDaemon() async {
         let agent = AgentID(host: Self.host, local: "a1")
         var session = Self.session
@@ -89,6 +132,37 @@ import Testing
         let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
         await actions.openTasks(agent: second, in: session)
         #expect(model.errorMessage != nil)
+    }
+
+    @Test func openingSettingsFocusesAnOpenTabWithoutAskingTheDaemon() async {
+        var session = Self.session
+        session.layout = SessionLayout(main: [.diff, .settings])
+        let model = SceneModel()
+        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
+        await actions.openSettings(in: session)
+        #expect(model.state.selection(in: session).main == .settings)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func openingSettingsThatAreNotOpenAsksTheDaemonToOpenOneTab() async {
+        let session = Self.session
+        #expect(TasksOpening.ops(for: .settings, in: session.effectiveLayout) == [.openTab(.settings, in: .main, at: nil)])
+        let model = SceneModel()
+        // The store never connects, so the request fails: the error shows that it was sent, and nothing is selected.
+        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
+        await actions.openSettings(in: session)
+        #expect(model.errorMessage != nil)
+        #expect(model.state.selection(in: session).main != .settings)
+    }
+
+    @Test func anArchiveConfirmationIsWindowModal() {
+        let model = SceneModel()
+        #expect(!model.hasOtherPresentation)
+        model.confirmingArchive = Self.session
+        #expect(model.hasOtherPresentation)
+        model.confirmingArchive = nil
+        model.dirtyArchive = SceneModel.PendingArchive(session: Self.session, removeWorktree: true)
+        #expect(model.hasOtherPresentation)
     }
 
     @Test func quickSwitchChangesOnlyWhenTheItemsDo() {
@@ -413,6 +487,8 @@ import Testing
         model.handoffConfirmation = agent
         model.returnConfirmation = agent
         model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: session)
+        model.confirmingArchive = session
+        model.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: false)
         return model
     }
 
@@ -420,6 +496,7 @@ import Testing
         [
             model.trustReview != nil, model.newSessionProject != nil, model.tintProject != nil,
             model.handoffConfirmation != nil, model.returnConfirmation != nil, model.closeConfirmation != nil,
+            model.confirmingArchive != nil, model.dirtyArchive != nil,
         ]
     }
 

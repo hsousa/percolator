@@ -41,27 +41,26 @@ final class RenameSessionUITests: PercolatorUITestCase {
     }
 
     func testRenamingASessionUpdatesTheSidebar() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
-        openRename("main")
-        XCTAssertFalse(element("rename-session-branch").exists, "a project-folder session has a branch to rename")
+        openRename("feature")
         replace("rename-session-name", with: "Renamed")
         save()
 
         waitUntilGone("rename-session-name")
         XCTAssertTrue(element("session-row-Renamed").waitForExistence(timeout: 20), "the sidebar doesn't show the new name")
-        waitUntilGone("session-row-main")
+        waitUntilGone("session-row-feature")
     }
 
     func testCancelLeavesTheName() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
-        openRename("main")
+        openRename("feature")
         replace("rename-session-name", with: "Never Saved")
         element("rename-session-cancel").click()
 
         waitUntilGone("rename-session-name")
-        XCTAssertTrue(element("session-row-main").exists)
+        XCTAssertTrue(element("session-row-feature").exists)
         XCTAssertFalse(element("session-row-Never Saved").exists)
     }
 

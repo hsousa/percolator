@@ -48,7 +48,7 @@ final class HostsUITests: PercolatorUITestCase {
         let info = try await remote.approveNextPairing()
         XCTAssertEqual(shown, info.code, "the sheet's code isn't the one the host shows")
         XCTAssertTrue(element("add-host-code").waitForNonExistence(timeout: 20), "the sheet didn't close once paired")
-        XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
     }
 
     private func chooseHost(_ name: String) {
@@ -65,37 +65,37 @@ final class HostsUITests: PercolatorUITestCase {
 
     func testAddHostPairsAndShowsRemoteSessions() async throws {
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         XCTAssertFalse(element("host-button").exists, "one host: no host button")
 
         try await addAndPairRemote()
         XCTAssertTrue(element("host-button").waitForExistence(timeout: 10))
-        XCTAssertFalse(element("session-row-main").exists, "the window shows the remote host's sessions only")
+        XCTAssertFalse(homeHeader().exists, "the window shows the remote host's projects only")
     }
 
     func testPopoverSwitchesBetweenHosts() async throws {
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         try await addAndPairRemote()
 
         chooseHost("This Mac")
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("session-row-remote-main").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 10))
+        XCTAssertTrue(homeHeader("remote").waitForNonExistence(timeout: 10))
 
         chooseHost(Self.hostName)
-        XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("session-row-main").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 10))
+        XCTAssertTrue(homeHeader().waitForNonExistence(timeout: 10))
     }
 
     func testOfflineHostShowsStateView() async throws {
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         try await addAndPairRemote()
 
         remote.kill()
         XCTAssertTrue(element("host-state").waitForExistence(timeout: 20))
         XCTAssertTrue(element("host-state-sidebar").exists, "the sidebar shows the state, not stale sessions")
-        XCTAssertFalse(element("session-row-remote-main").exists)
+        XCTAssertFalse(homeHeader("remote").exists)
         let retry = app.buttons["host-state-retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 10))
 
@@ -104,12 +104,12 @@ final class HostsUITests: PercolatorUITestCase {
         // The store's own backoff may get there first; Retry is only clicked while it is still offered.
         if retry.exists { retry.click() }
         XCTAssertTrue(element("host-state").waitForNonExistence(timeout: 30))
-        XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
     }
 
     func testDeniedPairingShowsFailure() async throws {
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         openAddHostFromMenu()
         _ = submitAddHost()
         try await remote.denyNextPairing()
@@ -131,7 +131,7 @@ final class HostsUITests: PercolatorUITestCase {
 
     func testSettingsAddHostWorksWithSingleHost() async throws {
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         XCTAssertFalse(element("host-button").exists)
 
         openSettings(tab: "Hosts", pane: "hosts-pane")

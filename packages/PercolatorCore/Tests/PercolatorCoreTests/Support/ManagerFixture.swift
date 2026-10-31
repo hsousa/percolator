@@ -94,6 +94,12 @@ struct ManagerFixture {
         try json.write(to: paths.configFile, atomically: true, encoding: .utf8)
     }
 
+    /// Every session except the projects' home sessions, which `addProject` now always makes.
+    func nonHomeSessions() async -> [Session] {
+        let homes = Set(await store.projects.compactMap(\.homeSessionID))
+        return await store.snapshot.sessions.filter { !homes.contains($0.id) }
+    }
+
     /// A root session in `repo`, ready for prompts.
     func rootSession(named name: String = "main") async throws -> Session {
         let project = try await manager.addProject(path: repo.path)

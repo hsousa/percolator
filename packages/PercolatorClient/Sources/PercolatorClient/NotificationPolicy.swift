@@ -50,12 +50,14 @@ public enum NotificationPolicy {
         guard let previous else { return [] }
         let previousAt = previousAt ?? now
         let projectNames = Dictionary(projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        // A home is named after its project: it reads "<project> · Home", not the project's name twice.
+        let homes = Dictionary(projects.map { ($0.id, $0.homeSessionID) }, uniquingKeysWith: { first, _ in first })
         var result: [SessionNotification] = []
         for (id, session) in current where !viewing.contains(id) && session.status != .archived {
             guard let before = previous[id] else { continue }
             func make(_ kind: SessionNotification.Kind, detail: String? = nil, resetsAt: Date? = nil, limitKind: AgentLimit.Kind? = nil) -> SessionNotification {
                 SessionNotification(
-                    sessionID: id, kind: kind, sessionName: session.name, projectName: projectNames[session.projectID] ?? "",
+                    sessionID: id, kind: kind, sessionName: homes[session.projectID] == id ? String(localized: "Home") : session.name, projectName: projectNames[session.projectID] ?? "",
                     detail: detail, resetsAt: resetsAt, limitKind: limitKind
                 )
             }

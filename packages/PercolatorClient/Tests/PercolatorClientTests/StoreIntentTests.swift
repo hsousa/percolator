@@ -74,6 +74,28 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func renameProjectSendsTheRequestAndUpsertsTheAnswer() async throws {
+        let project = Fixtures.project()
+        var renamed = project
+        renamed.name = "Renamed"
+        let answer = renamed
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [])) { request in
+            if case .projectRename(let params) = request, params.projectID == project.id, params.name == "Renamed" { return .project(answer) }
+            return .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
+        }
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+
+        let result = try await store.renameProject(project.id, name: "Renamed")
+        #expect(result.name == "Renamed")
+        #expect(store.projects.first?.name == "Renamed")
+        await store.stop()
+    }
+
     @Test func aTurnActiveRefusalComesThroughAsAProtocolError() async throws {
         let project = Fixtures.project()
         let session = Fixtures.session("main", in: project)

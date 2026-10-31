@@ -6,8 +6,7 @@ final class StatusBarUITests: PercolatorUITestCase {
     /// Opens the session's agent surface and sends one prompt, so claude runs and the catalog and usage arrive.
     private func openMainAndSendPrompt() {
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        selectHome(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))

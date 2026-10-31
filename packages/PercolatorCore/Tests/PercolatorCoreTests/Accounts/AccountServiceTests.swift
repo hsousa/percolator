@@ -86,7 +86,7 @@ extension ManagerFixture {
         try await service.remove(work.id, force: true)
         #expect(await service.list().isEmpty)
         // The pins dangle; nothing else is cleared.
-        #expect(await f.store.sessions(in: project.id).allSatisfy { $0.accountID == work.id })
+        #expect(await f.nonHomeSessions().allSatisfy { $0.accountID == work.id })
     }
 
     @Test func removeClearsProjectsDefaultingToTheAccount() async throws {

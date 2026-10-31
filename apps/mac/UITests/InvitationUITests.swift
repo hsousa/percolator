@@ -92,7 +92,7 @@ final class InvitationUITests: PercolatorUITestCase {
         return true
     }
 
-    /// Pairs `remote` from a fresh invitation, as the person would, and waits for its sessions.
+    /// Pairs `remote` from a fresh invitation, as the person would, and waits for its project.
     private func pairFromLink() async throws {
         let invitation = try await remote.createInvitation()
         openAddHostFromMenu()
@@ -102,13 +102,13 @@ final class InvitationUITests: PercolatorUITestCase {
         setName(Self.hostName)
         app.buttons["add-host-connect"].click()
         XCTAssertTrue(element("add-host-cancel").waitForNonExistence(timeout: 30), "the sheet didn't close once paired")
-        XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
     }
 
-    /// An opened link never opens a window: one main window (one sidebar row for `main`), at most one Add Host.
+    /// An opened link never opens a window: one main window (one sidebar header for `demo`), at most one Add Host.
     private func assertOneWindow(file: StaticString = #filePath, line: UInt = #line) {
-        let rows = app.descendants(matching: .any).matching(identifier: "session-row-main").count
-        XCTAssertEqual(rows, 1, "a second main window opened (\(rows) session-row-main)", file: file, line: line)
+        let headers = app.descendants(matching: .any).matching(identifier: "project-header-demo").count
+        XCTAssertEqual(headers, 1, "a second main window opened (\(headers) project-header-demo)", file: file, line: line)
         let sheets = app.descendants(matching: .any).matching(identifier: "add-host-link").count
         XCTAssertLessThanOrEqual(sheets, 1, "\(sheets) Add Host sheets", file: file, line: line)
         let windows = app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main'")).count
@@ -117,7 +117,7 @@ final class InvitationUITests: PercolatorUITestCase {
 
     private func launchShowingThisMac() {
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
         XCTAssertFalse(element("host-button").exists, "one host: no host button")
     }
 
@@ -163,7 +163,7 @@ final class InvitationUITests: PercolatorUITestCase {
             try await Task.sleep(for: .milliseconds(200))
         }
         XCTAssertFalse(element("add-host-cancel").exists, "the sheet didn't close once paired")
-        XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
         XCTAssertTrue(element("host-button").waitForExistence(timeout: 10))
         let devices = try await remote.pairedDevices()
         XCTAssertEqual(devices.count, 1)
@@ -300,7 +300,7 @@ final class InvitationUITests: PercolatorUITestCase {
         XCTAssertFalse(element("add-host-name").exists, "a re-invited host keeps its name")
         app.buttons["add-host-connect"].click()
         XCTAssertTrue(element("add-host-cancel").waitForNonExistence(timeout: 30), "the sheet didn't close once connected")
-        XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
 
         openSettings(tab: "Hosts", pane: "hosts-pane")
         let row = element("hosts-row-\(Self.hostName)")

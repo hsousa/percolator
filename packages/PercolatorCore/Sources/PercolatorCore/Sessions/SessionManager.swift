@@ -44,6 +44,8 @@ public actor SessionManager {
     private var createWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
     /// Test seam: runs with the planned directory after a create planned its worktree, right before git makes it.
     var beforeWorktreeAdd: (@Sendable (URL) async -> Void)?
+    /// One in-flight `ensureHome` per project, so concurrent callers share one result instead of making two homes.
+    var homeTasks: [ProjectID: Task<Session, any Error>] = [:]
 
     init(
         store: StateStore,
@@ -80,9 +82,11 @@ public actor SessionManager {
         // On a case-insensitive volume `/x/Foo` and `/x/foo` are one folder: reuse the stored project's spelling.
         let caseInsensitive = root.isOnCaseInsensitiveVolume
         let key = await store.projects.first { URL.pathsMatch($0.path, root.path, caseInsensitive: caseInsensitive) }?.path ?? root.path
-        return try await store.addProject(at: key) { [hostID] in
+        let project = try await store.addProject(at: key) { [hostID] in
             Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit)
         }
+        await ensureHomeKeepingProject(project.id)
+        return await store.project(project.id) ?? project
     }
 
     /// Sets the host-wide project grouping; every client follows the `projects.order` event it publishes.
@@ -352,6 +356,7 @@ public actor SessionManager {
         }
         // Already archived: nothing to do, and no git checks that could fail on a gone worktree.
         if session.status == .archived { return session }
+        try await refuseHomeArchive(session)
         let agentIDs = session.agents.map(\.id)
         // A working agent is never killed by a plain archive; `force` is the explicit way to discard its turn.
         if !params.force, await agents.isBusy(agentIDs) {

@@ -112,8 +112,7 @@ final class RestoreUITests: PercolatorUITestCase {
     func testRelaunchAfterTheDaemonWasKilledBringsEverythingBack() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        selectHome(timeout: 20)
         app.typeKey("d", modifierFlags: .command)
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
 
@@ -122,8 +121,8 @@ final class RestoreUITests: PercolatorUITestCase {
         try await daemon.start()
         launchApp()
 
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 30))
-        waitForWindowTitle("main", timeout: 20)
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 30))
+        waitForHomeTitle(timeout: 20)
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
         let (client, welcome) = try await daemon.connect()
         defer { Task { await client.close() } }

@@ -8,7 +8,8 @@ import SwiftUI
 /// connected the rows are hidden (they would be stale) and the state shows instead.
 struct MenuBarContent: View {
     private struct Entry: Identifiable {
-        let project: String
+        /// "<project> · <session>", "<project> · Home" for the home.
+        let label: String
         let row: SidebarModel.Row
         var id: SessionID { row.id }
     }
@@ -44,7 +45,7 @@ struct MenuBarContent: View {
 
     private func entries(in summary: SidebarModel, badge: SidebarModel.Badge) -> [Entry] {
         summary.sections.flatMap { section in
-            section.rows.filter { $0.badge == badge }.map { Entry(project: section.name, row: $0) }
+            section.rows(with: badge).map { Entry(label: section.attentionLabel(for: $0), row: $0) }
         }
     }
 
@@ -57,7 +58,7 @@ struct MenuBarContent: View {
                     opener.open(session: entry.row.id)
                 } label: {
                     SessionRow(
-                        name: "\(entry.project) · \(entry.row.name)", kind: entry.row.kind,
+                        name: entry.label, kind: entry.row.kind,
                         badge: entry.row.badge, sharedWorkspace: false, isArchived: false,
                         runningTasks: entry.row.runningTasks)
                 }

@@ -26,6 +26,8 @@ struct SurfaceBody: View {
             DiffTab(session: session, scene: scene, host: host).id(session.id)
         case .terminal(let id)?:
             terminal(id)
+        case .settings?:
+            SettingsSurface(session: session, scene: scene, host: host).id(session.id)
         case .tasks(let id)?:
             TasksTab(agentID: id, scene: scene, host: host).id(id)
         case .unknown(let kind, _, _)?:

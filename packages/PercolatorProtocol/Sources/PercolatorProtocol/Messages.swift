@@ -501,6 +501,17 @@ public struct OpenInTerminalParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `project.rename`: the project's display name (trimmed, non-empty). Added in 38.
+public struct ProjectRenameParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var name: String
+
+    public init(projectID: ProjectID, name: String) {
+        self.projectID = projectID
+        self.name = name
+    }
+}
+
 /// `project.setTint`: `tint` is `#RRGGBB`, or nil to go back to the default (Percolator crimson).
 public struct SetTintParams: Codable, Hashable, Sendable {
     public var projectID: ProjectID

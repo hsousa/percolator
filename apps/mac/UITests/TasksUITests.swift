@@ -1,20 +1,25 @@
 import XCTest
 
 final class TasksUITests: PercolatorUITestCase {
-    /// Opens the seeded session and sends a first prompt, so the fake `claude` starts its tasks.
-    private func startTasks() async throws -> String {
+    /// Opens a seeded session and sends a first prompt, so the fake `claude` starts its tasks: the project's home, or
+    /// with `worktree` a worktree session named "work" (a sidebar row of its own; the home is the project header).
+    private func startTasks(worktree: Bool = false) async throws -> String {
         try installTasksFakeClaude()
-        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let seed = try await daemon.seed(projectName: "demo", sessions: worktree ? ["main", "work"] : ["main"])
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        if worktree {
+            XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
+            element("session-row-work").click()
+        } else {
+            selectHome(timeout: 20)
+        }
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
         field.typeText("build it")
         element("composer-send").click()
-        return seed.sessions[0].agents[0].id.description
+        return seed.sessions[worktree ? 1 : 0].agents[0].id.description
     }
 
     func testTheChipOpensTheTabAndBothKindsDrillDown() async throws {
@@ -58,22 +63,22 @@ final class TasksUITests: PercolatorUITestCase {
         XCTAssertTrue(chip.label.contains("View tasks"), "got \(chip.label)")
     }
 
-    /// The row is one combined element: the capsule's label ("1 running task") joins the row's label ("main, 1 running
+    /// The row is one combined element: the capsule's label ("1 running task") joins the row's label ("work, 1 running
     /// task"; the status badges land in its value instead), so the capsule's own `session-running-tasks` id isn't exposed
     /// and the query reads the row.
     func testTheSidebarRowCountsARunningBackgroundCommand() async throws {
-        _ = try await startTasks()
+        _ = try await startTasks(worktree: true)
         XCTAssertTrue(element("tasks-chip").waitForExistence(timeout: 20))
         // The daemon holds the count (so a failure below is the row's, not the daemon's).
         var stored: Int?
         for _ in 0..<20 {
-            stored = try await daemon.withConnection { _, welcome in welcome.snapshot.sessions.first { $0.name == "main" }?.agents[0].runningTasks }
+            stored = try await daemon.withConnection { _, welcome in welcome.snapshot.sessions.first { $0.name == "work" }?.agents[0].runningTasks }
             if stored == 1 { break }
             try await Task.sleep(for: .milliseconds(500))
         }
         XCTAssertEqual(stored, 1, "the daemon counts the running command")
         let counted = NSPredicate(format: "label CONTAINS %@", "1 running task")
-        let row = element("session-row-main")
+        let row = element("session-row-work")
         let shown = XCTNSPredicateExpectation(predicate: counted, object: row)
         XCTAssertEqual(
             XCTWaiter().wait(for: [shown], timeout: 10), .completed,
@@ -84,7 +89,7 @@ final class TasksUITests: PercolatorUITestCase {
         element("task-stop-cmd1").click()
         waitUntilGone("task-stop-cmd1", timeout: 20)
         let none = NSCompoundPredicate(notPredicateWithSubpredicate: NSPredicate(format: "label CONTAINS %@", "running task"))
-        let gone = XCTNSPredicateExpectation(predicate: none, object: element("session-row-main"))
+        let gone = XCTNSPredicateExpectation(predicate: none, object: element("session-row-work"))
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed, "the capsule leaves once nothing runs")
     }
 
@@ -103,8 +108,7 @@ final class TasksUITests: PercolatorUITestCase {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let tab = "tab-tasks:\(seed.sessions[0].agents[0].id)"
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        selectHome(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
         element("toolbar-add").click()
         XCTAssertTrue(element("add-tasks").waitForExistence(timeout: 5))
@@ -115,8 +119,7 @@ final class TasksUITests: PercolatorUITestCase {
         // The daemon keeps the layout: a fresh app window finds the tab again.
         app.terminate()
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        selectHome(timeout: 20)
         XCTAssertTrue(element(tab).waitForExistence(timeout: 10))
     }
 }

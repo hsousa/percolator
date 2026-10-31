@@ -160,7 +160,7 @@ actor RecordingNamer: SessionNaming {
             _ = await expectCode(.invalidRequest) { try await create(f, project, prompt: "  ", workspace: workspace) }
         }
         try await expectNoWorktreeLeft(f)
-        #expect(await f.store.snapshot.sessions.isEmpty)
+        #expect(await f.nonHomeSessions().isEmpty)
         #expect(await namer.calls.isEmpty)
         #expect(f.fake.launches().isEmpty)
     }
@@ -435,7 +435,7 @@ actor RecordingNamer: SessionNaming {
         let error = await expectCode(.branchCheckedOut) { try await create(f, project, name: "Main", workspace: .existingBranch(name: "main")) }
         #expect(error?.message.contains("main") == true)
         try await expectNoWorktreeLeft(f)
-        #expect(await f.store.snapshot.sessions.isEmpty)
+        #expect(await f.nonHomeSessions().isEmpty)
         let previewError = await #expect(throws: ProtocolError.self) {
             try await preview(f, project, name: "Main", prompt: nil, workspace: .existingBranch(name: "main"))
         }
@@ -452,7 +452,7 @@ actor RecordingNamer: SessionNaming {
         _ = await expectCode(.branchCheckedOut) { try await create(f, project, name: "Again", workspace: .existingBranch(name: branch)) }
         let root = f.paths.worktreesRoot.appending(path: "snout", directoryHint: .isDirectory)
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["other"])
-        #expect(await f.store.snapshot.sessions.count == 1)
+        #expect(await f.nonHomeSessions().count == 1)
     }
 
     @Test func aMissingBranchIsInvalidAndLeavesNothing() async throws {
@@ -463,7 +463,7 @@ actor RecordingNamer: SessionNaming {
         let error = await expectCode(.invalidRequest) { try await create(f, project, name: "Gone", workspace: .existingBranch(name: "nope")) }
         #expect(error?.message.contains("No branch") == true)
         try await expectNoWorktreeLeft(f)
-        #expect(await f.store.snapshot.sessions.isEmpty)
+        #expect(await f.nonHomeSessions().isEmpty)
     }
 
     @Test func anExistingBranchNeedsAGitProject() async throws {
@@ -528,7 +528,7 @@ actor RecordingNamer: SessionNaming {
         }
         try await expectNoWorktreeLeft(f)
         #expect(try await branchExists(f, "feature/login"))
-        #expect(await f.store.snapshot.sessions.isEmpty)
+        #expect(await f.nonHomeSessions().isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -606,7 +606,7 @@ actor RecordingNamer: SessionNaming {
         #expect(!FileManager.default.fileExists(atPath: worktreeDirectory(f, "feature-login").path))
         let root = f.paths.worktreesRoot.appending(path: "snout", directoryHint: .isDirectory)
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).isEmpty)
-        #expect(await f.store.snapshot.sessions.isEmpty)
+        #expect(await f.nonHomeSessions().isEmpty)
         // The other checkout is someone else's: cleanup left it registered and on its branch.
         let list = try await WorktreeService().list(repository: f.repo)
         #expect(list.contains { $0.branch == "feature/login" && URL(fileURLWithPath: $0.path).lastPathComponent == "elsewhere" })
@@ -655,7 +655,7 @@ actor RecordingNamer: SessionNaming {
         let error = await expectCode(.invalidRequest) { try await create(f, project, name: "Login", workspace: .existingBranch(name: "login")) }
         #expect(error?.message.contains("login-2") == true)
         #expect(!FileManager.default.fileExists(atPath: worktreeDirectory(f, "login-3").path))
-        #expect(await f.store.snapshot.sessions.isEmpty)
+        #expect(await f.nonHomeSessions().isEmpty)
     }
 
     // MARK: Preview

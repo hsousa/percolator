@@ -6,6 +6,7 @@ public enum Request: Sendable, Equatable {
     case projectTrust(ProjectTarget)
     case projectSetTrust(SetTrustParams)
     case projectSetTint(SetTintParams)
+    case projectRename(ProjectRenameParams)
     /// `projects.setGrouping`: set the host-wide project grouping; answered with `.projectGrouping`. Added in 26.
     case projectsSetGrouping(ProjectGrouping)
     case sessionCreate(SessionCreateParams)
@@ -79,6 +80,7 @@ public enum Request: Sendable, Equatable {
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
         case .projectSetTint: "project.setTint"
+        case .projectRename: "project.rename"
         case .projectsSetGrouping: "projects.setGrouping"
         case .sessionCreate: "session.create"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
@@ -145,6 +147,7 @@ public enum Request: Sendable, Equatable {
         case .projectTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTint(let params): try container.encode(params, forKey: key)
+        case .projectRename(let params): try container.encode(params, forKey: key)
         case .projectsSetGrouping(let grouping): try container.encode(grouping, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionPreviewWorkspace(let params): try container.encode(params, forKey: key)
@@ -204,6 +207,7 @@ public enum Request: Sendable, Equatable {
         case "project.trust": .projectTrust(try container.decode(ProjectTarget.self, forKey: key))
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "project.setTint": .projectSetTint(try container.decode(SetTintParams.self, forKey: key))
+        case "project.rename": .projectRename(try container.decode(ProjectRenameParams.self, forKey: key))
         case "projects.setGrouping": .projectsSetGrouping(try container.decode(ProjectGrouping.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.previewWorkspace": .sessionPreviewWorkspace(try container.decode(SessionPreviewParams.self, forKey: key))

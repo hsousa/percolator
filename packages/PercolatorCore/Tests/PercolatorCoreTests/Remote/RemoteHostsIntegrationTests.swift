@@ -128,7 +128,7 @@ private func isBlocked(_ store: DaemonStore) -> Bool {
         guard case let .sessionCreated(sessionCreated) = try await local.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "work", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected a session"); return
         }
-        #expect(await eventually { added.store.projects.map(\.id) == [project.id] && added.store.sessions.map(\.id) == [session.id] })
+        #expect(await eventually { added.store.projects.map(\.id) == [project.id] && added.store.sessions.map(\.id).contains(session.id) })
 
         // Relaunch: a new HostsStore over the same file and secrets connects straight away (known device, pin matches).
         await hosts.stopAll()

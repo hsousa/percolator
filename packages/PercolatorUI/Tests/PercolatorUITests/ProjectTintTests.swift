@@ -41,9 +41,17 @@ import PercolatorProtocol
         #expect(ProjectTint.hex(from: ProjectTint.color(hex: "#GGGGGG")) == fallback)
     }
 
-    @Test func thePickerStartsFromTheProjectsTintOrCrimson() {
+    @Test func thePickerStartsFromTheColourInEffect() {
         #expect(ProjectTint.hex(from: ProjectTint.pickerColor(hex: "#1C7ED6")) == "#1C7ED6")
-        #expect(ProjectTint.hex(from: ProjectTint.pickerColor(hex: nil)) == "#B3122E")
-        #expect(ProjectTint.hex(from: ProjectTint.pickerColor(hex: "nope")) == "#B3122E")
+        // No tint (or an invalid one): the default colour the sidebar shows, never a placeholder.
+        let fallback = ProjectTint.hex(from: ProjectTint.color(hex: nil))
+        #expect(ProjectTint.hex(from: ProjectTint.pickerColor(hex: nil)) == fallback)
+        #expect(ProjectTint.hex(from: ProjectTint.pickerColor(hex: "nope")) == fallback)
+    }
+
+    @Test func onlyAMissingOrInvalidTintIsTheDefault() {
+        #expect(ProjectTint.isDefault(nil))
+        #expect(ProjectTint.isDefault("nope"))
+        #expect(!ProjectTint.isDefault("#1C7ED6"))
     }
 }

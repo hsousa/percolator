@@ -238,9 +238,9 @@ enum PairingFixtures {
         scene.newSessionProject = Self.project
         #expect(!scene.canPresentPairing(showingPairing: false))
         scene.newSessionProject = nil
-        scene.setPresenting("sidebar-archive", true)
+        scene.setPresenting("sidebar-folder-picker", true)
         #expect(!scene.canPresentPairing(showingPairing: false))
-        scene.setPresenting("sidebar-archive", false)
+        scene.setPresenting("sidebar-folder-picker", false)
         #expect(scene.canPresentPairing(showingPairing: false))
     }
 

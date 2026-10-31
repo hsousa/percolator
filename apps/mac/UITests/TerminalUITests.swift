@@ -6,8 +6,7 @@ final class TerminalUITests: PercolatorUITestCase {
     func testANewTerminalShowsTheShellsOutputAndTakesTyping() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        selectHome(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
         app.typeKey("t", modifierFlags: .command)
@@ -39,8 +38,7 @@ final class TerminalUITests: PercolatorUITestCase {
     func testTheAddMenuOffersATerminalAndTheDiff() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        selectHome(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
         element("toolbar-add").click()
@@ -79,8 +77,7 @@ final class TerminalUITests: PercolatorUITestCase {
         XCTAssertEqual(ended, .exited)
 
         launchApp()
-        XCTAssertTrue(element("session-row-main").waitForExistence(timeout: 20))
-        element("session-row-main").click()
+        selectHome(timeout: 20)
         // The exited terminal is the session's only bottom tab, so it is selected by default (`SurfaceSelection.resolved`
         // picks a region's first tab); select it anyway if a stored selection says otherwise.
         let tab = element("tab-\(Surface.terminal(terminal.id).id)")

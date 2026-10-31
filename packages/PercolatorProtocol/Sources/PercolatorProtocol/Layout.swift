@@ -16,6 +16,8 @@ public enum LayoutRegion: String, Codable, Hashable, Sendable, CaseIterable {
 public enum Surface: Hashable, Sendable {
     case agent(AgentID)
     case diff
+    /// The session's settings (and, in the home session, the project's). One per session. Added in 38.
+    case settings
     case terminal(TerminalID)
     /// An agent's background tasks. Added in 24.
     case tasks(AgentID)
@@ -28,6 +30,7 @@ extension Surface: Identifiable {
         switch self {
         case .agent(let id): "agent:\(id)"
         case .diff: "diff"
+        case .settings: "settings"
         case .terminal(let id): "terminal:\(id)"
         case .tasks(let id): "tasks:\(id)"
         case .unknown(let kind, let id, _): "unknown:\(kind):\(id ?? "")"
@@ -56,6 +59,8 @@ extension Surface: Codable {
         switch kind {
         case "agent":
             if let rawID, let id = AgentID(string: rawID) { self = .agent(id) } else { self = try Self.unknown(kind, rawID, container) }
+        case "settings":
+            self = .settings
         case "diff":
             self = .diff
         case "terminal":
@@ -81,6 +86,8 @@ extension Surface: Codable {
         case .agent(let id):
             try container.encode("agent", forKey: Self.kindKey)
             try container.encode(id, forKey: Self.idKey)
+        case .settings:
+            try container.encode("settings", forKey: Self.kindKey)
         case .diff:
             try container.encode("diff", forKey: Self.kindKey)
         case .terminal(let id):
@@ -210,7 +217,7 @@ public struct SessionLayout: Codable, Hashable, Sendable {
                 switch surface {
                 case .agent(let id), .tasks(let id): liveAgents.contains(id)
                 case .terminal(let id): liveTerminals.contains(id)
-                case .diff, .unknown: true
+                case .diff, .settings, .unknown: true
                 }
             }, in: region)
         }

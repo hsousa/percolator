@@ -78,6 +78,34 @@ struct WorkspaceActions {
         scene.select(surface, in: target)
     }
 
+    /// Opens the session's Settings tab (one per session), or focuses it when it is open already.
+    func openSettings(in session: Session) async {
+        var target = session
+        let ops = TasksOpening.ops(for: .settings, in: session.effectiveLayout)
+        if !ops.isEmpty {
+            do {
+                target = try await store.applyLayout(ops, to: session.id)
+            } catch {
+                scene.errorMessage = UserMessage.text(for: error)
+                return
+            }
+        }
+        scene.select(.settings, in: target)
+    }
+
+    /// Archives the session (after `scene.confirmingArchive` asked). Uncommitted changes in a worktree being removed
+    /// ask again through `scene.dirtyArchive`; `force` archives anyway.
+    func archive(_ session: Session, removeWorktree: Bool, force: Bool) async {
+        do {
+            _ = try await store.archiveSession(session.id, removeWorktree: removeWorktree, force: force)
+            scene.didArchive(session.id, agents: session.agents.map(\.id))
+        } catch let error as ProtocolError where error.code == .workspaceDirty {
+            scene.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: removeWorktree)
+        } catch {
+            scene.errorMessage = UserMessage.text(for: error)
+        }
+    }
+
     func close(_ surface: Surface, in session: Session) async {
         do {
             if case .terminal(let id) = surface {

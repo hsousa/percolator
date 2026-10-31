@@ -149,6 +149,8 @@ public struct RequestHandler: RequestHandling {
             case .taskStop(let params):
                 try await agents.stopTask(params.agentID, taskID: params.taskID)
                 return .accepted
+            case .projectRename(let params):
+                return .project(try await manager.renameProject(params))
             case .projectSetTint(let params):
                 return .project(try await manager.setProjectTint(params))
             case .sessionSetAccount(let params):

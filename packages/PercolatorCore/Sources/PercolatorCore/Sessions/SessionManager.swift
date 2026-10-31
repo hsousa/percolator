@@ -750,7 +750,7 @@ public actor SessionManager {
     /// A bare 127 means the program couldn't be run: `claude.binaryPath` is the suspect only when claude no longer resolves.
     private func exit127Message(for agent: Agent, in session: Session, project: Project) async -> String {
         let base = "Claude couldn't be started in its terminal (exit status 127)"
-        if await agents.claudeResolves(for: session, project: project) {
+        if await agents.providerResolves(for: agent, in: session, project: project) {
             return base + "; check the working directory and the account's environment."
         }
         return base + "; check claude.binaryPath."

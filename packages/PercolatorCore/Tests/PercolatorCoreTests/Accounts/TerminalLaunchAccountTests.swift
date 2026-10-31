@@ -24,9 +24,9 @@ import Testing
     }
 
     @Test func aHandoffProgramCarriesItsOverlay() {
-        let program = TerminalProgram(executable: URL(fileURLWithPath: "/bin/claude"), arguments: ["--resume", "x"], accountOverlay: ["A": "1"])
+        let program = TerminalProgram(executable: URL(fileURLWithPath: "/bin/claude"), arguments: ["--resume", "x"], accountOverlay: ["A": "1"], strippedVariables: [])
         #expect(program.accountOverlay == ["A": "1"])
         #expect(program.displayCommand == "'/bin/claude' '--resume' 'x'")
-        #expect(TerminalProgram(executable: URL(fileURLWithPath: "/bin/claude"), arguments: []).accountOverlay.isEmpty)
+        #expect(TerminalProgram(executable: URL(fileURLWithPath: "/bin/claude"), arguments: [], strippedVariables: []).accountOverlay.isEmpty)
     }
 }

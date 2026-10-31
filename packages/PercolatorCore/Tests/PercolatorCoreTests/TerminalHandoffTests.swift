@@ -28,7 +28,9 @@ private func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable
 }
 
 /// The fake Claude TUI (`FakeClaude` without `-p`).
-private func tui(_ f: ManagerFixture) -> TerminalProgram { TerminalProgram(executable: f.fake.executable, arguments: ["--resume", "x"]) }
+private func tui(_ f: ManagerFixture) -> TerminalProgram {
+    TerminalProgram(executable: f.fake.executable, arguments: ["--resume", "x"], strippedVariables: ClaudeProvider().strippedVariables)
+}
 
 @Suite struct TerminalHandoffTests {
     @Test(.timeLimit(.minutes(1)))
@@ -45,7 +47,9 @@ private func tui(_ f: ManagerFixture) -> TerminalProgram { TerminalProgram(execu
         let project = try #require(await f.store.project(session.projectID))
         let agent = session.agents[0].id
 
-        let program = TerminalProgram(executable: f.fake.executable, arguments: ["--resume", "x"])
+        let program = TerminalProgram(
+            executable: f.fake.executable, arguments: ["--resume", "x"], strippedVariables: ClaudeProvider().strippedVariables
+        )
         let info = try await f.terminals.openHandoff(agent: agent, program: program, cols: 90, rows: 30, session: session, project: project)
         #expect(info.agentID == agent)
         #expect(info.name == "Claude")
@@ -113,6 +117,8 @@ private func tui(_ f: ManagerFixture) -> TerminalProgram { TerminalProgram(execu
         let updated = try await f.store.updateSession(session.id) { $0.agents[0].claudeSessionID = claudeID }
         let agent = try #require(updated.agents.first { $0.id == agentID })
         let program = try await f.agents.terminalCommand(for: agent, in: updated, project: project)
-        #expect(program == TerminalProgram(executable: f.fake.executable, arguments: ["--resume", claudeID]))
+        #expect(program == TerminalProgram(
+            executable: f.fake.executable, arguments: ["--resume", claudeID], strippedVariables: ClaudeProvider().strippedVariables
+        ))
     }
 }

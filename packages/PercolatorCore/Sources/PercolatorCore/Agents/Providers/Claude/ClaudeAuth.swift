@@ -1,12 +1,5 @@
 import Foundation
 
-/// Who an account is signed in as, as Claude reports it.
-struct AccountIdentity: Equatable, Sendable {
-    var email: String?
-    var orgName: String?
-    var subscriptionType: String?
-}
-
 /// Reads an account's identity from Claude: `claude auth status --json`, or the `oauthAccount` Claude writes to
 /// `<config>/.claude.json` when someone signs in.
 enum AccountIdentityReader {
@@ -26,18 +19,9 @@ enum AccountIdentityReader {
         return identity == AccountIdentity() ? nil : identity
     }
 
-    /// What `claude auth status --json` reported.
-    enum AuthStatus: Equatable {
-        case signedIn(AccountIdentity)
-        /// An explicit `"loggedIn": false`.
-        case signedOut
-        /// Not JSON, or no boolean `loggedIn`.
-        case unreadable
-    }
-
     /// Parses `claude auth status --json` output (`{"loggedIn":true,"email":…,"orgName":…,"subscriptionType":…}`);
     /// tolerant of missing identity keys.
-    static func authStatus(_ data: Data) -> AuthStatus {
+    static func authStatus(_ data: Data) -> AccountAuthStatus {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let loggedIn = object["loggedIn"] as? Bool else { return .unreadable }
         guard loggedIn else { return .signedOut }

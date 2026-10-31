@@ -18,7 +18,7 @@ enum ClaudeFixtures {
             .map { Data($0.utf8) }
     }
 
-    static func decode(_ name: String, mode: ClaudeAdapter.Mode = .stream) throws -> [ClaudeOutput] {
+    static func decode(_ name: String, mode: ClaudeAdapter.Mode = .stream) throws -> [ProviderOutput] {
         var adapter = ClaudeAdapter(mode: mode)
         return try lines(name).flatMap { adapter.decode($0) }
     }

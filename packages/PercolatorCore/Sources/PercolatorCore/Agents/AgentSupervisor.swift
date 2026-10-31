@@ -20,6 +20,10 @@ actor AgentSupervisor {
     /// What usage limit timers sleep on (`now` says when a limit resets, this how long that is).
     private let clock: any Clock<Duration>
     private let registry: ProcessGroupRegistry
+    /// The agent CLIs this host can run, by id (`provider(for:)` picks an agent's).
+    private let providers: AgentProviders
+    /// The provider the account registry belongs to: it builds a session's account overlay.
+    private let accountsProvider: any AgentProvider
     /// Where per-project turn logs live; nil records no turn results.
     private let paths: PercolatorPaths?
     private var books: [AgentID: TaskBook] = [:]
@@ -67,8 +71,11 @@ actor AgentSupervisor {
         now: @escaping @Sendable () -> Date = { Date() }, clock: any Clock<Duration> = ContinuousClock(),
         registry: ProcessGroupRegistry = .shared,
         conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
-        hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache()
+        hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
+        providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider
     ) {
+        self.providers = providers
+        self.accountsProvider = accountsProvider
         self.hostCache = hostCache
         self.paths = paths
         self.hub = hub
@@ -83,7 +90,7 @@ actor AgentSupervisor {
         self.clock = clock
     }
 
-    /// Sends `text` to `agentID`, launching Claude if needed. Returns once the prompt is written.
+    /// Sends `text` to `agentID`, launching its provider's CLI if needed. Returns once the prompt is written.
     /// `SessionManager.prompt` calls this under the session's operation guard.
     func startTurn(_ text: String, agent agentID: AgentID, in session: Session, project: Project) async throws {
         try ensureRunning()
@@ -96,25 +103,26 @@ actor AgentSupervisor {
         do {
             accountOverlay = try await self.accountOverlay(for: session.id)
         } catch let error as ProtocolError where error.code == .accountUnavailable {
-            if await runners[agentID]?.isProcessRunning != true {
-                await record(.exited(AgentExit(reason: .launchFailed, message: error.message, at: now())), agent: agentID, session: session.id)
-            }
-            throw error
+            throw await failedLaunch(error, agent: agentID, session: session.id)
+        }
+        // An unregistered provider fails like a missing binary, before anything is written.
+        guard let provider = provider(for: agent) else {
+            throw await failedLaunch(Self.unregistered(Self.providerID(of: agent)), agent: agentID, session: session.id)
         }
         let config = await configs.config(for: project)
         let shell = await environment()
-        let agentEnvironment = ClaudeLaunch.environment(base: shell, config: config, accountOverlay: accountOverlay)
+        let agentEnvironment = provider.launchEnvironment(base: shell, config: config, accountOverlay: accountOverlay)
         let workspace = Self.workspace(of: session, in: project)
         await loadConversation(of: agent, in: session, workspace: workspace, environment: agentEnvironment)
 
         // A stored ID that isn't a UUID (hand-edited state) is replaced: it must never reach argv or a file path.
-        let storedID = agent.claudeSessionID.flatMap { ClaudeLaunch.isValidSessionID($0) ? $0 : nil }
-        let claudeSessionID = storedID ?? UUID().uuidString.lowercased()
+        let storedID = agent.claudeSessionID.flatMap { provider.isValidConversationID($0) ? $0 : nil }
+        let conversationID = storedID ?? UUID().uuidString.lowercased()
         if storedID == nil {
-            // On disk before Claude starts, so even a crash right after launch knows what to resume.
+            // On disk before the agent starts, so even a crash right after launch knows what to resume.
             try await store.updateSession(session.id) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
-                session.agents[index].claudeSessionID = claudeSessionID
+                session.agents[index].claudeSessionID = conversationID
             }
         }
         do {
@@ -124,50 +132,52 @@ actor AgentSupervisor {
             let fallback = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
             let sessionID = session.id
             let launch: AgentRunner.SettingsLauncher = {
-                guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
-                    throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
+                guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
+                    throw ProtocolError(code: .launchFailed, message: provider.missingBinaryMessage)
                 }
                 // An ID made just now has no transcript anywhere, so the scan of every project folder would only ever miss.
-                let resume = ClaudeTranscripts.find(
-                    sessionID: claudeSessionID, workspace: workspace, environment: agentEnvironment, searchAllFolders: storedID != nil
+                let resume = provider.locateTranscript(
+                    conversationID: conversationID, workspace: workspace, environment: agentEnvironment, searchAllFolders: storedID != nil
                 ) != nil
-                // Read now, at the spawn: a pick or default stored after this is reconciled live once Claude runs
+                // Read now, at the spawn: a pick or default stored after this is reconciled live once the agent runs
                 // (`AgentRunner.reconcile` waits for this launch), and one stored before is in the flags.
                 let settings = await self.storedSettings(agent: agentID, session: sessionID, config: config) ?? fallback
                 await self.runBeforeLaunch()
-                let configuration = ClaudeLaunch.configuration(
-                    binary: binary, claudeSessionID: claudeSessionID, resume: resume, config: config, settings: settings,
+                let configuration = provider.launch(
+                    binary: binary, conversationID: conversationID, resume: resume, config: config, settings: settings,
                     projectPath: project.path, workspace: workspace, baseEnvironment: shell, accountOverlay: accountOverlay
                 )
                 return (configuration, settings)
             }
             // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
-            try await runner(for: agentID, in: session).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launchWithSettings: launch)
+            try await runner(for: agentID, in: session, provider: provider).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launchWithSettings: launch)
         } catch {
             if storedID == nil {
-                await forgetUnusedSessionID(claudeSessionID, agent: agentID, in: session.id, workspace: workspace, environment: agentEnvironment)
+                await forgetUnusedSessionID(
+                    conversationID, agent: agentID, in: session.id, workspace: workspace, environment: agentEnvironment, provider: provider)
             }
             throw error
         }
     }
 
-    /// Undoes the id a first prompt wrote before launching when that prompt failed and Claude never recorded the
+    /// Undoes the id a first prompt wrote before launching when that prompt failed and the CLI never recorded the
     /// conversation (no transcript): an id on an agent locks the session's account pin
     /// (`SessionManager.setSessionAccount`), and a launch that never ran must not. A stored id is never touched, so a
     /// conversation that exists still resumes.
     private func forgetUnusedSessionID(
-        _ claudeSessionID: String, agent agentID: AgentID, in sessionID: SessionID, workspace: URL, environment: [String: String]
+        _ conversationID: String, agent agentID: AgentID, in sessionID: SessionID, workspace: URL, environment: [String: String],
+        provider: any AgentProvider
     ) async {
-        guard ClaudeTranscripts.find(sessionID: claudeSessionID, workspace: workspace, environment: environment) == nil
+        guard provider.locateTranscript(conversationID: conversationID, workspace: workspace, environment: environment) == nil
         else { return }
         do {
             try await store.updateSession(sessionID) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }),
-                      session.agents[index].claudeSessionID == claudeSessionID else { return }
+                      session.agents[index].claudeSessionID == conversationID else { return }
                 session.agents[index].claudeSessionID = nil
             }
         } catch {
-            Self.logger.error("Couldn't forget an unused Claude session id: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Couldn't forget an unused conversation id: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -177,43 +187,82 @@ actor AgentSupervisor {
         guard let session = await store.session(sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(sessionID)")
         }
-        return try await AccountEnvironment.overlay(for: session.accountID, store: accounts)
+        return try await accountsProvider.accountOverlay(for: session.accountID, store: accounts)
     }
 
-    /// The agent environment for reading `sessionID`'s transcripts. A pin to a removed account reads the default
-    /// account's: every account's `projects/` is the shared one, so the transcripts are the same.
-    private func readingEnvironment(for sessionID: SessionID, config: ResolvedConfig) async -> [String: String] {
+    /// The agent environment for reading `sessionID`'s transcripts with `provider`. A pin to a removed account reads the
+    /// default account's: every account's `projects/` is the shared one, so the transcripts are the same.
+    private func readingEnvironment(for sessionID: SessionID, config: ResolvedConfig, provider: any AgentProvider) async -> [String: String] {
         let overlay = (try? await accountOverlay(for: sessionID)) ?? [:]
-        return ClaudeLaunch.environment(base: await environment(), config: config, accountOverlay: overlay)
+        return provider.launchEnvironment(base: await environment(), config: config, accountOverlay: overlay)
+    }
+
+    /// `readingEnvironment(for:config:provider:)` with `agent`'s provider; the plain environment for an unregistered one
+    /// (which reads no transcript).
+    func readingEnvironment(for agent: Agent, in sessionID: SessionID, config: ResolvedConfig) async -> [String: String] {
+        guard let provider = provider(for: agent) else { return await environment() }
+        return await readingEnvironment(for: sessionID, config: config, provider: provider)
     }
 
     private func ensureRunning() throws {
         if shuttingDown { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
     }
 
-    /// What resumes `agent`'s conversation in Claude's TUI: the binary, resolved like a structured launch, and its arguments.
+    /// Which provider runs `agent`: Claude for every agent until agents name one.
+    private static func providerID(of agent: Agent) -> ProviderID { .claude }
+
+    /// The provider that runs `agent`; nil when its id isn't registered (a launch then fails like a missing binary).
+    private func provider(for agent: Agent) -> (any AgentProvider)? {
+        providers[Self.providerID(of: agent)]
+    }
+
+    /// What a launch says when the agent's provider isn't registered: what a missing binary says ("Can't find claude; …"
+    /// for Claude).
+    private static func unregistered(_ id: ProviderID) -> ProtocolError {
+        ProtocolError(code: .launchFailed, message: "Can't find \(id); set \(id).binaryPath in ~/.percolator/config.json")
+    }
+
+    private static let noConversationToResume = ProtocolError(
+        code: .invalidRequest, message: "There's no conversation to resume yet: send a prompt first.")
+
+    /// Records a launch that failed before the runner was asked (unless a process is still running) and returns `error`.
+    private func failedLaunch(_ error: ProtocolError, agent agentID: AgentID, session sessionID: SessionID) async -> ProtocolError {
+        if await runners[agentID]?.isProcessRunning != true {
+            await record(.exited(AgentExit(reason: .launchFailed, message: error.message, at: now())), agent: agentID, session: sessionID)
+        }
+        return error
+    }
+
+    /// What resumes `agent`'s conversation in its provider's TUI: the binary, resolved like a structured launch, and its arguments.
     func terminalCommand(for agent: Agent, in session: Session, project: Project) async throws -> TerminalProgram {
-        guard let claudeID = agent.claudeSessionID, ClaudeLaunch.isValidSessionID(claudeID) else {
-            throw ProtocolError(code: .invalidRequest, message: "There's no conversation to resume yet: send a prompt first.")
+        guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
+        guard let conversationID = agent.claudeSessionID, provider.isValidConversationID(conversationID) else {
+            throw Self.noConversationToResume
         }
         let accountOverlay = try await self.accountOverlay(for: session.id)
         let config = await configs.config(for: project)
-        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config, accountOverlay: accountOverlay)
-        guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
-            throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
+        let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: accountOverlay)
+        guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
+            throw ProtocolError(code: .launchFailed, message: provider.missingBinaryMessage)
         }
         let settings = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
-        let arguments = ClaudeLaunch.terminalArguments(claudeSessionID: claudeID, config: config, settings: settings, projectPath: project.path)
-        return TerminalProgram(executable: binary, arguments: arguments, accountOverlay: accountOverlay)
+        // A provider may refuse an id it can't resume (the id was checked above, so this is its second opinion).
+        guard let program = provider.terminalProgram(
+            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: project.path, accountOverlay: accountOverlay
+        ) else {
+            throw Self.noConversationToResume
+        }
+        return program
     }
 
-    /// Whether `claude` resolves now for this session, in the environment its launches use (an unavailable account's overlay
-    /// counts as empty: the binary question is separate from the account's).
-    func claudeResolves(for session: Session, project: Project) async -> Bool {
+    /// Whether `agent`'s provider binary resolves now for this session, in the environment its launches use (an unavailable
+    /// account's overlay counts as empty: the binary question is separate from the account's). False for an unregistered provider.
+    func providerResolves(for agent: Agent, in session: Session, project: Project) async -> Bool {
+        guard let provider = provider(for: agent) else { return false }
         let overlay = (try? await accountOverlay(for: session.id)) ?? [:]
         let config = await configs.config(for: project)
-        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config, accountOverlay: overlay)
-        return ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) != nil
+        let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: overlay)
+        return provider.resolveBinary(config: config, environment: agentEnvironment) != nil
     }
 
     func interrupt(_ agentID: AgentID) async throws {
@@ -340,21 +389,23 @@ actor AgentSupervisor {
 
     // MARK: Hand-off mirroring
 
-    /// While the agent's TUI runs in a terminal: keeps its conversation current from Claude's transcript, so the rendered
-    /// view (read-only meanwhile) follows what happens in the terminal.
+    /// While the agent's TUI runs in a terminal: keeps its conversation current from its transcript (read by its provider),
+    /// so the rendered view (read-only meanwhile) follows what happens in the terminal.
     func startMirroring(_ agentID: AgentID, in session: Session, project: Project) async {
-        guard !shuttingDown, let agent = session.agents.first(where: { $0.id == agentID }), let claudeID = agent.claudeSessionID else { return }
+        guard !shuttingDown, let agent = session.agents.first(where: { $0.id == agentID }), let conversationID = agent.claudeSessionID,
+              let provider = provider(for: agent) else { return }
         let request = UUID()
         mirrorRequests[agentID] = request
         let config = await configs.config(for: project)
-        let agentEnvironment = await readingEnvironment(for: session.id, config: config)
+        let agentEnvironment = await readingEnvironment(for: session.id, config: config, provider: provider)
         let workspace = Self.workspace(of: session, in: project)
         await loadConversation(of: agent, in: session, workspace: workspace, environment: agentEnvironment)
         // A newer call, `stopMirroring`, `forget` or shutdown during the awaits above wins.
         guard !shuttingDown, mirrorRequests[agentID] == request else { return }
         let hub = hub
         let tail = TranscriptTail(
-            locate: { ClaudeTranscripts.find(sessionID: claudeID, workspace: workspace, environment: agentEnvironment) },
+            locate: { provider.locateTranscript(conversationID: conversationID, workspace: workspace, environment: agentEnvironment) },
+            makeDecoder: { provider.makeTranscriptDecoder() },
             interval: transcriptPollInterval,
             publish: { hub.publish($0, for: agentID) }
         )
@@ -376,11 +427,12 @@ actor AgentSupervisor {
     }
 
     /// After a TUI session: the one transcript created in the workspace's folder since `since` (a `/clear` or a fork inside
-    /// the TUI) that no agent knows yet. nil when there is none, or more than one (a `claude` run by hand there too): the
+    /// the TUI) that no agent knows yet. nil when there is none, or more than one (the CLI run by hand there too): the
     /// agent then keeps its conversation rather than adopting someone else's.
     func newerTranscriptID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
+        guard let provider = provider(for: agent) else { return nil }
         let config = await configs.config(for: project)
-        let agentEnvironment = await readingEnvironment(for: session.id, config: config)
+        let agentEnvironment = await readingEnvironment(for: session.id, config: config, provider: provider)
         var known: Set<String> = []
         for stored in await store.snapshot.sessions {
             for other in stored.agents {
@@ -388,7 +440,7 @@ actor AgentSupervisor {
                 if let id = other.claudeSessionID { known.insert(id) }
             }
         }
-        let candidates = ClaudeTranscripts.created(
+        let candidates = provider.createdTranscripts(
             in: Self.workspace(of: session, in: project), environment: agentEnvironment, since: since, excluding: known
         )
         guard candidates.count <= 1 else {
@@ -491,7 +543,7 @@ actor AgentSupervisor {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
         }
         let config = await configs.config(for: project)
-        let agentEnvironment = await readingEnvironment(for: session.id, config: config)
+        let agentEnvironment = await readingEnvironment(for: agent, in: session.id, config: config)
         await loadConversation(
             of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment, epoch: epoch)
     }
@@ -518,12 +570,14 @@ actor AgentSupervisor {
         return book
     }
 
-    private func runner(for agentID: AgentID, in session: Session) -> AgentRunner {
+    private func runner(for agentID: AgentID, in session: Session, provider: any AgentProvider) -> AgentRunner {
         if let runner = runners[agentID] { return runner }
         let sessionID = session.id
-        let runner = AgentRunner(agentID: agentID, hub: hub, now: now, registry: registry, turnLog: turnLog(for: session), tasks: book(for: agentID, in: session)) { [weak self] update in
-            await self?.record(update, agent: agentID, session: sessionID)
-        }
+        let runner = AgentRunner(
+            agentID: agentID, hub: hub, now: now, registry: registry, turnLog: turnLog(for: session), tasks: book(for: agentID, in: session),
+            makeConnection: { provider.makeConnection() },
+            report: { [weak self] update in await self?.record(update, agent: agentID, session: sessionID) }
+        )
         runners[agentID] = runner
         return runner
     }
@@ -842,8 +896,8 @@ actor AgentSupervisor {
         }
     }
 
-    /// Seeds the hub with the agent's conversation from Claude's transcript, once until evicted (`evictIdleConversations`).
-    /// Rebuilds the conversation from Claude's transcript off the actor (the read and decode can be large), then seeds the hub.
+    /// Seeds the hub with the agent's conversation from its transcript, once until evicted (`evictIdleConversations`).
+    /// Rebuilds the conversation from the transcript (with the agent's provider) off the actor (the read and decode can be large), then seeds the hub.
     /// `seed` ignores an agent that already has state, so racing loads can't clobber live events or each other. `epoch` is the
     /// agent's clear epoch from before `agent` was read: if a clear finished meanwhile, the rebuilt conversation is the old
     /// one and is dropped (seeding it would bring back what `finishClear` removed); the load starts over from the agent as
@@ -859,7 +913,8 @@ actor AgentSupervisor {
             return
         }
         var rebuilt = await Self.rebuildConversation(
-            agent: agent.id, claudeSessionID: agent.claudeSessionID, workspace: workspace, environment: environment, turnLog: turnLog(for: session)
+            agent: agent.id, conversationID: agent.claudeSessionID, provider: provider(for: agent), workspace: workspace, environment: environment,
+            turnLog: turnLog(for: session)
         )
         await afterRebuild?()
         // No suspension between this check and `hub.seed`: a clear can't slip in between.
@@ -893,7 +948,7 @@ actor AgentSupervisor {
         guard !shuttingDown, let session = await store.session(sessionID), let project = await store.project(session.projectID),
               let agent = session.agents.first(where: { $0.id == agentID }) else { return }
         let config = await configs.config(for: project)
-        let agentEnvironment = await readingEnvironment(for: session.id, config: config)
+        let agentEnvironment = await readingEnvironment(for: agent, in: session.id, config: config)
         await loadConversation(
             of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment, replacingEffective: true,
             epoch: epoch
@@ -950,15 +1005,17 @@ actor AgentSupervisor {
         }
     }
 
-    /// Claude never writes its `result` line to the transcript, so the turn results come from the agent's `TurnLog`.
+    /// The transcript has no turn results (Claude never writes its `result` line there), so they come from the agent's
+    /// `TurnLog`. No provider (an unregistered one) or no transcript is an empty conversation.
     @concurrent
     private static func rebuildConversation(
-        agent: AgentID, claudeSessionID: String?, workspace: URL, environment: [String: String], turnLog: TurnLog?
+        agent: AgentID, conversationID: String?, provider: (any AgentProvider)?, workspace: URL, environment: [String: String], turnLog: TurnLog?
     ) async -> RebuiltConversation {
-        guard let id = claudeSessionID, let url = ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment) else {
+        guard let id = conversationID, let provider,
+              let url = provider.locateTranscript(conversationID: id, workspace: workspace, environment: environment) else {
             return RebuiltConversation(conversation: Conversation())
         }
-        return rebuild(transcript: readTail(of: url), turns: turnLog?.read(agent) ?? [])
+        return rebuild(decoder: provider.makeTranscriptDecoder(), transcript: readTail(of: url), turns: turnLog?.read(agent) ?? [])
     }
 
     static func workspace(of session: Session, in project: Project) -> URL {

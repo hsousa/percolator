@@ -43,7 +43,7 @@ import PercolatorProtocol
         let url = temp.url.appending(path: "t.jsonl")
         try Data().write(to: url)
         let collected = Collected()
-        let tail = TranscriptTail(locate: { url }, interval: .milliseconds(10), publish: { collected.add($0) })
+        let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .milliseconds(10), publish: { collected.add($0) })
         await tail.start()
 
         let text = try String(contentsOf: ClaudeFixtures.url(Self.fixture), encoding: .utf8)
@@ -67,7 +67,7 @@ import PercolatorProtocol
         let text = try String(contentsOf: ClaudeFixtures.url(Self.fixture), encoding: .utf8)
         try text.write(to: url, atomically: true, encoding: .utf8)
         let collected = Collected()
-        let tail = TranscriptTail(locate: { url }, interval: .milliseconds(10), publish: { collected.add($0) })
+        let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .milliseconds(10), publish: { collected.add($0) })
         await tail.start()
         try await Task.sleep(for: .milliseconds(100))
         #expect(collected.json.isEmpty)
@@ -86,7 +86,7 @@ import PercolatorProtocol
         let url = temp.url.appending(path: "t.jsonl")
         try Data().write(to: url)
         let seen = Mutex<[AgentEvent]>([])
-        let tail = TranscriptTail(locate: { url }, interval: .milliseconds(10), publish: { event in seen.withLock { $0.append(event) } })
+        let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .milliseconds(10), publish: { event in seen.withLock { $0.append(event) } })
         await tail.start()
         try append(#"{"type":"user","uuid":"u1","timestamp":"2026-10-19T13:38:02.226Z","message":{"role":"user","content":"hi"}}"# + "\n", to: url)
         for _ in 0 ..< 500 where seen.withLock({ $0.isEmpty }) { try? await Task.sleep(for: .milliseconds(10)) }
@@ -102,7 +102,7 @@ import PercolatorProtocol
         let url = temp.url.appending(path: "t.jsonl")
         try Data().write(to: url)
         let collected = Collected()
-        let tail = TranscriptTail(locate: { url }, interval: .seconds(3600), publish: { collected.add($0) })
+        let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .seconds(3600), publish: { collected.add($0) })
         await tail.start()
         try append(try String(contentsOf: ClaudeFixtures.url(Self.fixture), encoding: .utf8), to: url)
         await tail.stop()
@@ -116,7 +116,7 @@ import PercolatorProtocol
         let url = temp.url.appending(path: "later.jsonl")
         let collected = Collected()
         let tail = TranscriptTail(
-            locate: { FileManager.default.fileExists(atPath: url.path) ? url : nil }, interval: .milliseconds(10),
+            locate: { FileManager.default.fileExists(atPath: url.path) ? url : nil }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .milliseconds(10),
             publish: { collected.add($0) }
         )
         await tail.start()
@@ -135,7 +135,7 @@ import PercolatorProtocol
         let url = temp.url.appending(path: "t.jsonl")
         try Data().write(to: url)
         let collected = Collected()
-        let tail = TranscriptTail(locate: { url }, interval: .milliseconds(10), publish: { collected.add($0) })
+        let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .milliseconds(10), publish: { collected.add($0) })
         await tail.start()
         await tail.stop()
         await tail.start()
@@ -265,7 +265,7 @@ import PercolatorProtocol
         #expect(data.count > 3 * Self.chunk / 2)
         #expect(data[Self.chunk - 1] != 0x0A) // the first chunk boundary falls mid-line
         let collected = Collected()
-        let tail = TranscriptTail(locate: { url }, interval: .seconds(3600), publish: { collected.add($0) })
+        let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .seconds(3600), publish: { collected.add($0) })
         await tail.start()
         try write(data, to: url)
         await tail.stop()
@@ -288,7 +288,7 @@ import PercolatorProtocol
         }
         #expect(data[Self.chunk] & 0xC0 == 0x80)
         let collected = Collected()
-        let tail = TranscriptTail(locate: { url }, interval: .seconds(3600), publish: { collected.add($0) })
+        let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .seconds(3600), publish: { collected.add($0) })
         await tail.start()
         try write(data, to: url)
         await tail.stop()
@@ -306,7 +306,7 @@ import PercolatorProtocol
         let big = transcriptData(turns: 600, answer: String(repeating: "a", count: 300), tag: "big")
         let small = transcriptData(turns: 3, answer: "short", tag: "small")
         let collected = Collected()
-        let tail = TranscriptTail(locate: { url }, interval: .milliseconds(10), publish: { collected.add($0) })
+        let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .milliseconds(10), publish: { collected.add($0) })
         await tail.start()
         try write(big, to: url)
         await waitFor(expectedJSON(of: big).count, in: collected)

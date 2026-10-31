@@ -22,6 +22,8 @@ actor AccountService {
     private let binary: BinaryResolver
     /// The shell environment `claude auth status` runs in, under the account's variables.
     private let environment: @Sendable () async -> [String: String]
+    /// Whose CLI reads an account's identity: the accounts' provider.
+    private let provider: any AgentProvider
     /// Told when an account's sign-in succeeded (after its refresh): the daemon probes it for its catalog and plan.
     private let onSignedIn: (@Sendable (AccountID) async -> Void)?
 
@@ -29,8 +31,10 @@ actor AccountService {
         store: AccountStore, state: StateStore, sessions: SessionManager, logins: AccountLoginService,
         runner: any CommandRunning = ProcessRunner(), binary: @escaping BinaryResolver,
         environment: @escaping @Sendable () async -> [String: String] = { ProcessInfo.processInfo.environment },
-        hostCache: HostCacheStore? = nil, onSignedIn: (@Sendable (AccountID) async -> Void)? = nil
+        hostCache: HostCacheStore? = nil, onSignedIn: (@Sendable (AccountID) async -> Void)? = nil,
+        provider: any AgentProvider = AgentProviders.accountsProvider
     ) {
+        self.provider = provider
         self.hostCache = hostCache
         self.onSignedIn = onSignedIn
         self.store = store
@@ -114,23 +118,23 @@ actor AccountService {
     static let authStatusTimeout: Duration = .seconds(15)
 
     private func readIdentity(_ id: AccountID) async -> AccountIdentity? {
-        guard let overlay = try? await AccountEnvironment.overlay(for: id, store: store) else { return nil }
+        guard let overlay = try? await provider.accountOverlay(for: id, store: store) else { return nil }
         if let executable = await binary() {
             var environment = await self.environment()
-            for name in ClaudeLaunch.strippedVariables { environment[name] = nil }
+            for name in provider.strippedVariables { environment[name] = nil }
             environment.merge(overlay) { _, new in new }
             if let result = try? await runner.run(
-                executable, arguments: ["auth", "status", "--json"], currentDirectory: nil, environment: environment,
+                executable, arguments: provider.authStatusArguments, currentDirectory: nil, environment: environment,
                 timeout: Self.authStatusTimeout
             ), result.status == 0 {
-                switch AccountIdentityReader.authStatus(Data(result.stdout.utf8)) {
+                switch provider.authStatus(Data(result.stdout.utf8)) {
                 case let .signedIn(identity): return identity
                 case .signedOut: return nil
                 case .unreadable: break
                 }
             }
         }
-        return AccountIdentityReader.fromConfigFile(await store.configDirectory(id))
+        return provider.identity(fromConfigDirectory: await store.configDirectory(id))
     }
 
     private func publish() async {

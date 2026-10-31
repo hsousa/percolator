@@ -1,0 +1,281 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+
+/// `ClaudeProvider` only forwards: each member gives exactly what the Claude static it wraps gives.
+@Suite struct ClaudeProviderTests {
+    let provider = ClaudeProvider()
+    static let id = "00000000-0000-4000-8000-000000000001"
+
+    private func config(_ json: String) throws -> ResolvedConfig {
+        ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data(json.utf8)))
+    }
+
+    private func executable(in temp: TempDir) throws -> URL {
+        let bin = temp.url.appending(path: "bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let claude = bin.appending(path: "claude")
+        try "#!/bin/sh\n".write(to: claude, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        return claude
+    }
+
+    @Test func itIsClaude() {
+        #expect(provider.id == .claude)
+        #expect(provider.strippedVariables == ClaudeLaunch.strippedVariables)
+        #expect(provider.missingBinaryMessage == "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
+    }
+
+    // MARK: Launch
+
+    @Test func theBinaryResolvesLikeClaudeLaunch() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let claude = try executable(in: temp)
+        let bin = claude.deletingLastPathComponent().path
+        let cases: [(String?, [String: String])] = [
+            (nil, ["PATH": "/nope:\(bin)"]), (claude.path, [:]), ("/nope/claude", ["PATH": bin]), (nil, ["PATH": "/nope"]),
+            ("bin/claude", ["PATH": bin]), ("", ["PATH": bin]), (nil, [:]),
+        ]
+        for (configured, environment) in cases {
+            var config = try config("{}")
+            config.claudeBinaryPath = configured
+            #expect(provider.resolveBinary(config: config, environment: environment)
+                == ClaudeLaunch.resolveBinary(configured: configured, environment: environment), "\(String(describing: configured))")
+        }
+        var config = try config("{}")
+        config.claudeBinaryPath = claude.path
+        #expect(provider.resolveBinary(config: config, environment: [:])?.path == claude.path)
+        config.claudeBinaryPath = "/nope/claude"
+        #expect(provider.resolveBinary(config: config, environment: ["PATH": bin]) == nil)
+    }
+
+    @Test func theEnvironmentLayersShellThenOverlayThenEnvThenAgentEnv() throws {
+        let config = try config(#"{"env": {"B": "env", "C": "env"}, "agent": {"env": {"C": "agent"}}}"#)
+        let base = ["A": "shell", "B": "shell", "C": "shell", "D": "shell", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"]
+        let overlay = ["A": "overlay", "B": "overlay", "C": "overlay"]
+        let environment = provider.launchEnvironment(base: base, config: config, accountOverlay: overlay)
+        #expect(environment == ClaudeLaunch.environment(base: base, config: config, accountOverlay: overlay))
+        #expect(environment == ["A": "overlay", "B": "env", "C": "agent", "D": "shell", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"])
+        #expect(provider.launchEnvironment(base: ["CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"], config: try self.config("{}"), accountOverlay: [:])
+            == ClaudeLaunch.environment(base: ["CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"], config: try self.config("{}")))
+    }
+
+    @Test func launchEqualsClaudeLaunch() throws {
+        let config = try config(#"""
+        {"env": {"A": "config"}, "agent": {"model": "opus", "permissionMode": "acceptEdits", "appendSystemPrompt": "be brief"},
+         "claude": {"settings": {"/code": "/settings/personal.json"}}}
+        """#)
+        let settings = AgentSettings(model: "sonnet", effort: "high", permissionMode: "bypassPermissions")
+        for resume in [false, true] {
+            for picked in [nil, settings] {
+                let base = ["PATH": "/bin", "CLAUDECODE": "1"]
+                let overlay = [AccountEnvironment.configVariable: "/accounts/work/config"]
+                let viaProvider = provider.launch(
+                    binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, resume: resume, config: config, settings: picked,
+                    projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app"), baseEnvironment: base, accountOverlay: overlay
+                )
+                let direct = ClaudeLaunch.configuration(
+                    binary: URL(fileURLWithPath: "/bin/claude"), claudeSessionID: Self.id, resume: resume, config: config, settings: picked,
+                    projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app"), baseEnvironment: base, accountOverlay: overlay
+                )
+                #expect(viaProvider == direct)
+            }
+        }
+    }
+
+    @Test func anInvalidConversationIDStartsAFreshOne() throws {
+        let config = try config("{}")
+        for bad in ["", "abc", "--evil", "../../etc/passwd"] {
+            let launch = provider.launch(
+                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: bad, resume: true, config: config, settings: nil,
+                projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), baseEnvironment: [:], accountOverlay: [:]
+            )
+            let tail = Array(launch.arguments.suffix(2))
+            #expect(tail[0] == "--session-id")
+            #expect(ClaudeLaunch.isValidSessionID(tail[1]))
+            #expect(!launch.arguments.contains(bad) && !launch.arguments.contains("--resume"))
+        }
+    }
+
+    @Test func conversationIDsAreValidatedLikeClaudeLaunch() {
+        let ids = [
+            Self.id, "00000000-0000-4000-8000-00000000000A", UUID().uuidString, UUID().uuidString.lowercased(), "", "abc", "--evil",
+            "../../etc/passwd", "00000000-0000-4000-8000-00000000000g", "00000000-0000-4000-8000-0000000000011",
+        ]
+        for id in ids {
+            #expect(provider.isValidConversationID(id) == ClaudeLaunch.isValidSessionID(id), "\(id)")
+        }
+        #expect(!provider.isValidConversationID(""))
+        #expect(!provider.isValidConversationID("abc"))
+    }
+
+    @Test func theTerminalProgramResumesWithTheConfiguredFlags() throws {
+        let config = try config(#"{"agent": {"model": "opus", "appendSystemPrompt": "be brief"}}"#)
+        let settings = AgentSettings(model: "sonnet", effort: "low", permissionMode: "plan")
+        let overlay = [AccountEnvironment.configVariable: "/accounts/work/config"]
+        for picked in [nil, settings] {
+            let program = provider.terminalProgram(
+                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app",
+                accountOverlay: overlay
+            )
+            let arguments = ClaudeLaunch.terminalArguments(claudeSessionID: Self.id, config: config, settings: picked, projectPath: "/code/app")
+            #expect(program == TerminalProgram(
+                executable: URL(fileURLWithPath: "/bin/claude"), arguments: arguments, accountOverlay: overlay,
+                strippedVariables: ClaudeLaunch.strippedVariables
+            ))
+        }
+        for bad in ["", "--evil", "../x"] {
+            #expect(provider.terminalProgram(
+                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: bad, config: config, settings: nil, projectPath: "/p", accountOverlay: [:]
+            ) == nil)
+        }
+    }
+
+    // MARK: Transcripts
+
+    @Test func transcriptsAreFoundLikeClaudeTranscripts() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
+        let workspace = temp.url.appending(path: "work", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let elsewhere = temp.url.appending(path: "projects/-somewhere-else", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try Data().write(to: elsewhere.appending(path: "\(Self.id).jsonl"))
+        for search in [false, true] {
+            for id in [Self.id, "00000000-0000-4000-8000-000000000002", "../../etc/passwd", ""] {
+                #expect(provider.locateTranscript(conversationID: id, workspace: workspace, environment: environment, searchAllFolders: search)
+                    == ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment, searchAllFolders: search))
+            }
+        }
+        #expect(provider.locateTranscript(conversationID: Self.id, workspace: workspace, environment: environment) != nil)
+        #expect(provider.locateTranscript(conversationID: Self.id, workspace: workspace, environment: environment, searchAllFolders: false) == nil)
+    }
+
+    @Test func createdTranscriptsAreClaudeTranscriptsCreated() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
+        let workspace = temp.url.appending(path: "work", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let since = Date().addingTimeInterval(-60)
+        let own = temp.url.appending(path: "projects/\(ClaudeTranscripts.folderName(forWorkspace: workspace))", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        let second = "00000000-0000-4000-8000-000000000002"
+        for name in [Self.id, second, "not-a-uuid"] { try Data().write(to: own.appending(path: "\(name).jsonl")) }
+        for excluding in [Set<String>(), [Self.id]] {
+            let viaProvider = provider.createdTranscripts(in: workspace, environment: environment, since: since, excluding: excluding)
+            #expect(viaProvider.sorted() == ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: excluding).sorted())
+        }
+        #expect(provider.createdTranscripts(in: workspace, environment: environment, since: since, excluding: [Self.id]) == [second])
+        #expect(provider.createdTranscripts(in: workspace, environment: environment, since: Date().addingTimeInterval(60), excluding: []).isEmpty)
+    }
+
+    @Test func theTranscriptDecoderIsClaudeAdapterInTranscriptMode() throws {
+        for name in ["transcript-interrupt-then-deny", "text-turn", "thinking-and-tool"] {
+            var decoder = provider.makeTranscriptDecoder()
+            var adapter = ClaudeAdapter(mode: .transcript)
+            var decodedEvents = 0
+            for line in try ClaudeFixtures.lines(name) {
+                let decoded = decoder.decode(line: line)
+                let direct = adapter.decodeTranscriptLine(line)
+                let events = direct.outputs.compactMap { output -> AgentEvent? in
+                    if case let .event(event) = output { return event }
+                    return nil
+                }
+                #expect(decoded.events == events)
+                #expect(decoded.timestamp == direct.timestamp)
+                decodedEvents += decoded.events.count
+            }
+            #expect(decoder.sessionInfo == adapter.transcriptSessionInfo)
+            #expect(decoder.contextUsage == adapter.transcriptContextUsage)
+            #expect(decodedEvents > 0, "\(name)")
+        }
+        // Each decoder starts fresh.
+        let fresh = provider.makeTranscriptDecoder()
+        #expect(fresh.sessionInfo == nil && fresh.contextUsage == nil)
+    }
+
+    // MARK: Catalog probe
+
+    @Test func theProbeConfigurationIsCatalogProbes() throws {
+        let config = try config(#"{"env": {"A": "config"}}"#)
+        let base = ["PATH": "/bin", "CLAUDECODE": "1"]
+        let overlay = [AccountEnvironment.configVariable: "/accounts/work/config"]
+        let home = URL(fileURLWithPath: "/home/daemon")
+        #expect(provider.probeConfiguration(binary: URL(fileURLWithPath: "/bin/claude"), config: config, baseEnvironment: base, accountOverlay: overlay, home: home)
+            == CatalogProbe.configuration(binary: URL(fileURLWithPath: "/bin/claude"), config: config, baseEnvironment: base, accountOverlay: overlay, home: home))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aProbeRunsCatalogProbe() async throws {
+        let r = try CatalogProbeTests.Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [CatalogProbeTests.opus], mode: "default", plan: "Claude Pro", commands: ["compact"])])
+        let result = await provider.probe(r.configuration, timeout: .seconds(10), registry: r.registry)
+        #expect(result == CatalogProbeResult(models: [CatalogProbeTests.opus], plan: "Claude Pro", commands: ["compact"]))
+        #expect(r.fake.stdinLines() == [CatalogProbeTests.initializeLine])
+        #expect(r.registry.live.isEmpty)
+        let missing = ProcessConfiguration(
+            executable: r.temp.url.appending(path: "missing"), arguments: [], environment: [:], currentDirectory: r.temp.url
+        )
+        #expect(await provider.probe(missing, timeout: .seconds(1), registry: r.registry) == nil)
+    }
+
+    // MARK: Accounts
+
+    @Test func theAccountOverlayIsAccountEnvironments() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let store = AccountStore(
+            root: temp.url.appending(path: "accounts"), sharedClaudeDirectory: temp.url.appending(path: "claude"),
+            sharedClaudeJSON: temp.url.appending(path: "claude.json")
+        )
+        try await store.load()
+        let account = try await store.create(label: "Work")
+        #expect(try await provider.accountOverlay(for: nil, store: store) == [:])
+        #expect(try await provider.accountOverlay(for: Account.defaultID, store: store) == [:])
+        let overlay = try await provider.accountOverlay(for: account.id, store: store)
+        #expect(overlay == (try await AccountEnvironment.overlay(for: account.id, store: store)))
+        #expect(overlay.keys.sorted() == [AccountEnvironment.credentialVariable, AccountEnvironment.configVariable].sorted())
+        let error = await #expect(throws: ProtocolError.self) { try await provider.accountOverlay(for: "gone", store: store) }
+        #expect(error?.code == .accountUnavailable)
+    }
+
+    @Test func inheritedAccountVariablesAreClearedLikeAccountEnvironment() {
+        let root = URL(fileURLWithPath: "/home/accounts")
+        let environment = [
+            AccountEnvironment.configVariable: "/home/accounts/claude/x/config", AccountEnvironment.credentialVariable: "/elsewhere", "PATH": "/bin",
+        ]
+        #expect(provider.clearingInheritedAccount(environment, accountsRoot: root)
+            == AccountEnvironment.clearingInherited(environment, accountsRoot: root))
+        #expect(provider.clearingInheritedAccount(environment, accountsRoot: root)[AccountEnvironment.configVariable] == nil)
+    }
+
+    @Test func authStatusArgumentsPrintJSON() {
+        #expect(provider.authStatusArguments == ["auth", "status", "--json"])
+    }
+
+    @Test func identityIsAccountIdentityReaders() throws {
+        let statuses = [
+            #"{"loggedIn":true,"email":"a@b.c","orgName":"Org","subscriptionType":"max"}"#, #"{"loggedIn":false}"#, "not json", #"{"loggedIn":"yes"}"#,
+        ]
+        for status in statuses {
+            #expect(provider.authStatus(Data(status.utf8)) == AccountIdentityReader.authStatus(Data(status.utf8)))
+        }
+        let temp = try TempDir()
+        defer { temp.remove() }
+        #expect(provider.identity(fromConfigDirectory: temp.url) == nil)
+        try #"{"oauthAccount":{"emailAddress":"a@b.c","organizationType":"claude_max"}}"#
+            .write(to: temp.url.appending(path: ".claude.json"), atomically: true, encoding: .utf8)
+        let identity = provider.identity(fromConfigDirectory: temp.url)
+        #expect(identity == AccountIdentityReader.fromConfigFile(temp.url))
+        #expect(identity?.subscriptionType == "max")
+    }
+
+    @Test func itMakesAClaudeConnection() {
+        #expect(provider.makeConnection() is ClaudeConnection)
+    }
+}

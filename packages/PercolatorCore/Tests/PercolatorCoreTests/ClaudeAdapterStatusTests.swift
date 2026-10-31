@@ -9,7 +9,7 @@ import PercolatorProtocol
         try ClaudeFixtures.lines(name)[number - 1]
     }
 
-    private func decode(_ line: String, mode: ClaudeAdapter.Mode = .stream) -> [ClaudeOutput] {
+    private func decode(_ line: String, mode: ClaudeAdapter.Mode = .stream) -> [ProviderOutput] {
         var adapter = ClaudeAdapter(mode: mode)
         return adapter.decode(Data(line.utf8))
     }
@@ -138,9 +138,9 @@ import PercolatorProtocol
 
     @Test func anErrorControlResponseCarriesItsMessage() {
         let line = #"{"type":"control_response","response":{"subtype":"error","request_id":"r4","error":"Unsupported control request subtype: set_effort"}}"#
-        #expect(decode(line) == [.controlResponse(requestID: "r4", result: .failure(ControlFailure(message: "Unsupported control request subtype: set_effort")))])
+        #expect(decode(line) == [.controlResponse(requestID: "r4", result: .failure(ProviderFailure(message: "Unsupported control request subtype: set_effort")))])
         let bare = #"{"type":"control_response","response":{"subtype":"error","request_id":"r4"}}"#
-        #expect(decode(bare) == [.controlResponse(requestID: "r4", result: .failure(ControlFailure(message: "")))])
+        #expect(decode(bare) == [.controlResponse(requestID: "r4", result: .failure(ProviderFailure(message: "")))])
     }
 
     @Test(arguments: [
@@ -314,7 +314,7 @@ import PercolatorProtocol
         defer { try? FileManager.default.removeItem(at: fake.directory.deletingLastPathComponent()) }
         try #require(stdout.count == 2)
         var adapter = ClaudeAdapter()
-        #expect(adapter.decode(Data(stdout[0].utf8)) == [.controlResponse(requestID: "a1", result: .failure(ControlFailure(message: "Unsupported control request subtype: set_effort")))])
+        #expect(adapter.decode(Data(stdout[0].utf8)) == [.controlResponse(requestID: "a1", result: .failure(ProviderFailure(message: "Unsupported control request subtype: set_effort")))])
         guard case let .controlResponse(id, .success(payload)) = adapter.decode(Data(stdout[1].utf8)).first else { Issue.record("no payload: \(stdout)"); return }
         #expect(id == "a3")
         #expect(ClaudeAdapter.catalog(fromInitialize: payload) == models)

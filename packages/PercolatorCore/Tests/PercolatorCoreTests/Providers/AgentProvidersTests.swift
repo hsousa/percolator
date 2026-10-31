@@ -1,0 +1,82 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+
+/// A provider that only carries an id and a marker, to tell registry entries apart.
+private struct MarkedProvider: AgentProvider {
+    let id: ProviderID
+    let marker: String
+    private let claude = ClaudeProvider()
+
+    func resolveBinary(config: ResolvedConfig, environment: [String: String]) -> URL? { nil }
+    var missingBinaryMessage: String { marker }
+    func launchEnvironment(base: [String: String], config: ResolvedConfig, accountOverlay: [String: String]) -> [String: String] { base }
+    // The protocol's parameters.
+    // swiftlint:disable:next function_parameter_count
+    func launch(
+        binary: URL, conversationID: String, resume: Bool, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
+    ) -> ProcessConfiguration {
+        ProcessConfiguration(executable: binary, arguments: [], environment: [:], currentDirectory: workspace)
+    }
+    func makeConnection() -> any ProviderConnection { ClaudeConnection() }
+    func isValidConversationID(_ id: String) -> Bool { false }
+    func terminalProgram(
+        binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        accountOverlay: [String: String]
+    ) -> TerminalProgram? { nil }
+    func locateTranscript(conversationID: String, workspace: URL, environment: [String: String], searchAllFolders: Bool) -> URL? { nil }
+    func createdTranscripts(in workspace: URL, environment: [String: String], since: Date, excluding: Set<String>) -> [String] { [] }
+    func makeTranscriptDecoder() -> any TranscriptDecoder { claude.makeTranscriptDecoder() }
+    func probeConfiguration(
+        binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], home: URL
+    ) -> ProcessConfiguration {
+        ProcessConfiguration(executable: binary, arguments: [], environment: [:], currentDirectory: home)
+    }
+    func probe(_ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry) async -> CatalogProbeResult? { nil }
+    func accountOverlay(for account: AccountID?, store: AccountStore) async throws -> [String: String] { [:] }
+    func clearingInheritedAccount(_ environment: [String: String], accountsRoot: URL) -> [String: String] { environment }
+    var strippedVariables: Set<String> { [] }
+    var authStatusArguments: [String] { [] }
+    func authStatus(_ data: Data) -> AccountAuthStatus { .unreadable }
+    func identity(fromConfigDirectory directory: URL) -> AccountIdentity? { nil }
+}
+
+@Suite struct AgentProvidersTests {
+    @Test func claudeIsTheClaudeRawValue() {
+        #expect(ProviderID.claude.rawValue == "claude")
+        #expect(ProviderID("claude") == .claude)
+        #expect(ProviderID(rawValue: "codex") != .claude)
+    }
+
+    @Test func theDefaultRegistryHasClaude() throws {
+        let provider = try #require(AgentProviders.default[.claude])
+        #expect(provider.id == .claude)
+        #expect(provider is ClaudeProvider)
+        #expect(AgentProviders.default.ids == [.claude])
+    }
+
+    @Test func anUnknownIDIsNil() {
+        #expect(AgentProviders.default["codex"] == nil)
+        #expect(AgentProviders.default[""] == nil)
+        #expect(AgentProviders([])[.claude] == nil)
+    }
+
+    @Test func theFirstOfDuplicateIDsWins() throws {
+        let registry = AgentProviders([
+            MarkedProvider(id: "x", marker: "first"), MarkedProvider(id: "y", marker: "other"), MarkedProvider(id: "x", marker: "second"),
+        ])
+        #expect(try #require(registry["x"]).missingBinaryMessage == "first")
+        #expect(try #require(registry["y"]).missingBinaryMessage == "other")
+        #expect(registry.ids == ["x", "y"])
+    }
+
+    @Test func shellQuotingSingleQuotesEveryWord() {
+        let expected = ["": "''", "plain": "'plain'", "a b": "'a b'", "'": #"''\'''"#, "$(rm -rf /)": "'$(rm -rf /)'", "--model=x": "'--model=x'"]
+        for (word, quoted) in expected {
+            #expect(ShellQuoting.quote(word) == quoted)
+        }
+        #expect(ShellQuoting.quote("it's") == #"'it'\''s'"#)
+    }
+}

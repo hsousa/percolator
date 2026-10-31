@@ -149,7 +149,7 @@ import Testing
         let fake = r.fake
         let base = ["PATH": "/usr/bin:/bin", "HOME": r.temp.url.path]
         return CatalogProber(
-            enabled: enabled, probe: r.probe(), accounts: accounts, hostCache: cache,
+            enabled: enabled, timeout: .seconds(10), registry: r.registry, accounts: accounts, hostCache: cache,
             config: {
                 var config = CatalogProbeTests.emptyConfig
                 config.claudeBinaryPath = binaryPath ?? fake.executable.path
@@ -356,7 +356,7 @@ import Testing
             environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path]) { _, new in new }
         }
 
-        func daemon(catalogProbe: Bool, probeTimeout: Duration = CatalogProbe.defaultTimeout) async throws -> Daemon {
+        func daemon(catalogProbe: Bool, probeTimeout: Duration = CatalogProber.defaultTimeout) async throws -> Daemon {
             let environment = environment
             return try await Daemon(
                 paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),

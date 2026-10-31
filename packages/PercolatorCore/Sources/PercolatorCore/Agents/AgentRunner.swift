@@ -12,13 +12,13 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case resumed
     /// The turn finished; `succeeded` is false for an error result (an interrupt, a failure, a usage limit).
     case turnEnded(succeeded: Bool)
-    /// The Claude session ID the process reported (it changes on /clear and similar).
+    /// The conversation id the provider reported (Claude: its session id; it changes on /clear and similar).
     case sessionIdentified(String)
     /// The process is gone. Non-nil when it ended abnormally (crash, or mid-turn).
     case exited(AgentExit?)
-    /// A turn failed, or the process died, because Claude's login is no longer valid (`AuthFailureDetector`).
+    /// A turn failed, or the process died, because Claude's login is no longer valid (`ProviderConnection.isAuthFailure`).
     case authFailed
-    /// Claude reported a usage limit for the agent's account (`LimitDetector`).
+    /// The provider reported a usage limit for the agent's account.
     case limitReached(AgentLimit)
     /// Tokens the context held after a top-level assistant message.
     case contextUsage(Int)
@@ -27,12 +27,12 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     /// The subscription windows a `rate_limit_event` reported.
     case usageWindows(fiveHour: UsageWindow?, sevenDay: UsageWindow?)
     /// The models an `initialize` answer offered.
-    case catalog([ClaudeModel])
+    case catalog([ModelInfo])
     /// The slash commands Claude listed for the agent's folder: the union, so far, of the running launch's `initialize`
     /// answer's `commands` and its init lines' `slash_commands` (either can come first); never empty. Each launch starts
     /// a new union, so the latest launch's replaces the stored list.
     case commands([String])
-    /// The account's plan a successful `initialize` answer reported (`ClaudeAdapter.plan(fromInitialize:)`); nil: none.
+    /// The account's plan a successful `initialize` answer reported (`ParsedResponse.initialized`); nil: none.
     case plan(String?)
     /// What Claude says it runs with. Partial: only the fields Claude reported are set.
     case effective(AgentSettings)
@@ -156,7 +156,10 @@ actor AgentRunner {
     /// An idle process being terminated. A new launch (and `stop()`) waits for it, so two processes never
     /// share a session, and its `.exited(nil)` is queued before anything from the next turn.
     private var retiring: Task<Void, Never>?
-    private var adapter = ClaudeAdapter()
+    /// Builds a fresh connection for each spawn.
+    private let makeConnection: @Sendable () -> any ProviderConnection
+    /// The running (or last) process's codec; replaced with each spawn.
+    private var connection: any ProviderConnection
     private var pending: [String: PermissionRequest] = [:]
     private var inTurn = false
     private var expectingExit = false
@@ -194,8 +197,11 @@ actor AgentRunner {
     init(
         agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
         registry: ProcessGroupRegistry = .shared, turnLog: TurnLog? = nil, tasks: TaskBook? = nil, retirementGrace: Duration = .seconds(3),
-        controlTimeout: Duration = .seconds(10), report: @escaping Reporter
+        controlTimeout: Duration = .seconds(10), makeConnection: @escaping @Sendable () -> any ProviderConnection = { ClaudeConnection() },
+        report: @escaping Reporter
     ) {
+        self.makeConnection = makeConnection
+        connection = makeConnection()
         self.retirementGrace = retirementGrace
         self.controlTimeout = controlTimeout
         self.agentID = agentID
@@ -277,7 +283,7 @@ actor AgentRunner {
             throw ProtocolError(code: .launchFailed, message: "Claude exited before the prompt was sent")
         }
         do {
-            try process.write(ClaudeAdapter.userMessage(text))
+            try process.write(connection.prompt(text: text))
         } catch {
             // The process would stay alive with the turn claimed and no prompt. Kill it: its exit then ends
             // the turn through the normal crash path (published and reported).
@@ -297,7 +303,7 @@ actor AgentRunner {
     /// Asks Claude to stop the current turn. No-op between turns.
     func interrupt() {
         guard inTurn, let process else { return }
-        try? process.write(ClaudeAdapter.interrupt(requestID: "percolator-\(UUID().uuidString.lowercased())"))
+        try? process.write(connection.interrupt())
     }
 
     func respond(to requestID: String, with decision: PermissionDecision) async throws {
@@ -305,7 +311,7 @@ actor AgentRunner {
             throw ProtocolError(code: .notFound, message: "No pending request \(requestID)")
         }
         do {
-            try process.write(ClaudeAdapter.permissionResponse(requestID: requestID, decision: decision, input: request.input))
+            try process.write(connection.respond(requestID: requestID, decision: decision, input: request.input))
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't send the answer to Claude: \(error)")
         }
@@ -325,27 +331,32 @@ actor AgentRunner {
     /// uses them from its next API request), then reads back what Claude runs with and reports it as `.effective`.
     /// Returns true when every request succeeded, or when nothing is running (nothing is sent). On a refusal, a timeout
     /// or an exit it returns false and the process is retired once idle (now, or when the turn ends), so the next prompt
-    /// relaunches with the settings as launch flags.
+    /// relaunches with the settings as launch flags. A connection without `liveSettings` sends nothing and takes that
+    /// same path.
     func apply(_ changes: AgentSettings) async -> Bool {
         guard !changes.isEmpty, let process, let control else { return true }
-        if let model = changes.model, case .failure = await send({ ClaudeAdapter.setModel(model, requestID: $0) }, to: process, over: control) {
+        guard connection.capabilities.liveSettings else { return retireAfterFailedChange(process) }
+        if let model = changes.model, case .failure = await send(.model(model), to: process, over: control) {
             return retireAfterFailedChange(process)
         }
-        if let effort = changes.effort, case .failure = await send({ ClaudeAdapter.setEffort(effort, requestID: $0) }, to: process, over: control) {
+        if let effort = changes.effort, case .failure = await send(.effort(effort), to: process, over: control) {
             return retireAfterFailedChange(process)
         }
         var mode: String?
         if let permissionMode = changes.permissionMode {
-            switch await send({ ClaudeAdapter.setPermissionMode(permissionMode, requestID: $0) }, to: process, over: control) {
-            case .success(let payload): mode = ClaudeAdapter.mode(fromSetPermissionMode: payload)
+            switch await send(.permissionMode(permissionMode), to: process, over: control) {
+            case .success(let payload):
+                if case .permissionMode(let reported) = connection.parse(payload, for: .setPermissionMode) { mode = reported }
             case .failure: return retireAfterFailedChange(process)
             }
         }
-        switch await send({ ClaudeAdapter.getSettings(requestID: $0) }, to: process, over: control) {
+        switch await send(.getSettings, to: process, over: control) {
         case .success(let payload):
             guard process === self.process else { return false }
-            let applied = ClaudeAdapter.applied(fromGetSettings: payload)
-            let effective = AgentSettings(model: applied.model, effort: applied.effort, permissionMode: mode)
+            // Every request succeeded; a payload that isn't a settings readback only means there is nothing to report as
+            // `.effective` (the change itself was accepted), so it is not a failure and the process is kept.
+            guard case let .settings(model, effort) = connection.parse(payload, for: .getSettings) else { return true }
+            let effective = AgentSettings(model: model, effort: effort, permissionMode: mode)
             if !effective.isEmpty {
                 enqueue(.effective(effective))
                 // Reported before this returns, so the caller's answer already has what Claude runs with.
@@ -405,15 +416,19 @@ actor AgentRunner {
     }
 
     /// Writes one control request to `target` (on the runner, so requests keep their order) and waits for its answer.
+    /// A connection that can't apply `change` live (nil request) fails it without writing anything.
     private func send(
-        _ request: (String) -> Data, to target: ManagedProcess, over channel: ControlChannel
-    ) async -> Result<JSONValue, ControlFailure> {
+        _ change: SettingChange, to target: ManagedProcess, over channel: ControlChannel
+    ) async -> Result<JSONValue, ProviderFailure> {
         let id = await channel.newRequestID()
-        guard target === process else { return .failure(ControlFailure(message: "Claude exited")) }
+        guard target === process else { return .failure(ProviderFailure(message: "Claude exited")) }
+        guard let request = connection.setting(change, requestID: id) else {
+            return .failure(ProviderFailure(message: "The provider can't apply this change while it runs"))
+        }
         do {
-            try target.write(request(id))
+            try target.write(request)
         } catch {
-            return .failure(ControlFailure(message: "Couldn't send the request to Claude: \(error)"))
+            return .failure(ProviderFailure(message: "Couldn't send the request to Claude: \(error)"))
         }
         return await channel.await(id)
     }
@@ -426,32 +441,40 @@ actor AgentRunner {
         return false
     }
 
-    /// Asks a newly spawned process for its model catalog and settings. Neither waits for the answer (the prompt is written
-    /// right after), and a refused or unanswered one changes nothing.
-    private func askForCatalogAndSettings(_ source: ManagedProcess, over channel: ControlChannel) async {
-        let initializeID = await channel.newRequestID()
-        let settingsID = await channel.newRequestID()
+    /// Sends a newly spawned process its connection's handshake (Claude: asks for its model catalog and settings), in the
+    /// connection's order. None waits for its answer (the prompt is written right after), and a refused or unanswered one
+    /// changes nothing.
+    private func sendHandshake(_ source: ManagedProcess, over channel: ControlChannel) async {
+        let requests = await connection.handshake { await channel.newRequestID() }
         guard source === process else { return }
-        try? source.write(ClaudeAdapter.initialize(requestID: initializeID))
-        try? source.write(ClaudeAdapter.getSettings(requestID: settingsID))
-        Task { [weak self] in
-            let outcome = await channel.await(initializeID)
-            await self?.received(initialize: outcome, from: source)
+        for request in requests {
+            try? source.write(request.message)
         }
-        Task { [weak self] in
-            let outcome = await channel.await(settingsID)
-            await self?.received(settings: outcome, from: source)
+        for request in requests {
+            Task { [weak self] in
+                let outcome = await channel.await(request.requestID)
+                await self?.received(outcome, for: request.kind, from: source)
+            }
         }
     }
 
-    private func received(initialize outcome: Result<JSONValue, ControlFailure>, from source: ManagedProcess) {
+    private func received(_ outcome: Result<JSONValue, ProviderFailure>, for kind: ProviderRequestKind, from source: ManagedProcess) {
         guard source === process, case .success(let payload) = outcome else { return }
-        let models = ClaudeAdapter.catalog(fromInitialize: payload)
-        if !models.isEmpty { enqueue(.catalog(models)) }
-        mergeCommands(ClaudeAdapter.commands(fromInitialize: payload), from: source)
-        // Every successful answer: one without a plan clears the stored one.
-        enqueue(.plan(ClaudeAdapter.plan(fromInitialize: payload)))
-        if let mode = ClaudeAdapter.mode(fromInitialize: payload) { enqueue(.effective(AgentSettings(permissionMode: mode))) }
+        switch connection.parse(payload, for: kind) {
+        case let .initialized(models, commands, plan, mode):
+            if !models.isEmpty { enqueue(.catalog(models)) }
+            mergeCommands(commands, from: source)
+            // Every successful answer: one without a plan clears the stored one.
+            enqueue(.plan(plan))
+            if let mode { enqueue(.effective(AgentSettings(permissionMode: mode))) }
+        case let .settings(model, effort):
+            let effective = AgentSettings(model: model, effort: effort)
+            if !effective.isEmpty { enqueue(.effective(effective)) }
+        case .permissionMode(let mode):
+            if let mode { enqueue(.effective(AgentSettings(permissionMode: mode))) }
+        case .acknowledged:
+            break
+        }
     }
 
     /// Adds a report's commands to the running process's list (existing order kept, new names appended) and reports
@@ -463,13 +486,6 @@ actor AgentRunner {
         guard union != processCommands else { return }
         processCommands = union
         enqueue(.commands(union))
-    }
-
-    private func received(settings outcome: Result<JSONValue, ControlFailure>, from source: ManagedProcess) {
-        guard source === process, case .success(let payload) = outcome else { return }
-        let applied = ClaudeAdapter.applied(fromGetSettings: payload)
-        let effective = AgentSettings(model: applied.model, effort: applied.effort)
-        if !effective.isEmpty { enqueue(.effective(effective)) }
     }
 
     /// The process is gone: its pending control requests fail at once, and a pending retirement is moot.
@@ -534,7 +550,7 @@ actor AgentRunner {
         processSettings = settings
         lastSettings = settings
         processCommands = []
-        adapter = ClaudeAdapter()
+        connection = makeConnection()
         expectingExit = false
         let channel = ControlChannel(timeout: controlTimeout)
         control = channel
@@ -561,7 +577,7 @@ actor AgentRunner {
             await self?.ended(process, with: termination)
         }
         // Before the first prompt, so its answers describe the process the turn runs on.
-        await askForCatalogAndSettings(process, over: channel)
+        await sendHandshake(process, over: channel)
     }
 
     /// How long a prompt waits for an idle process's retirement to finish on its own before forcing it.
@@ -576,13 +592,13 @@ actor AgentRunner {
         case .oversizedLine(let length):
             hub.publish(.unrecognized(.string("Skipped a \(length)-byte line from Claude")), for: agentID)
         case .line(let line):
-            for message in adapter.decode(line) {
+            for message in connection.decode(line: line) {
                 apply(message, from: source)
             }
         }
     }
 
-    private func apply(_ message: ClaudeOutput, from source: ManagedProcess) {
+    private func apply(_ message: ProviderOutput, from source: ManagedProcess) {
         // Never apply output from a process that has been replaced or retired.
         guard source === process else { return }
         switch message {
@@ -590,7 +606,7 @@ actor AgentRunner {
             hub.publish(event, for: agentID)
             switch event {
             case .sessionStarted(let info):
-                if ClaudeLaunch.isValidSessionID(info.claudeSessionID) { enqueue(.sessionIdentified(info.claudeSessionID)) }
+                if connection.isValidConversationID(info.claudeSessionID) { enqueue(.sessionIdentified(info.claudeSessionID)) }
                 let reported = AgentSettings(model: info.model, permissionMode: info.permissionMode)
                 if !reported.isEmpty { enqueue(.effective(reported)) }
                 mergeCommands(info.slashCommands, from: source)
@@ -598,7 +614,7 @@ actor AgentRunner {
                 enqueue(.limitReached(limit))
             case .turnCompleted(let result):
                 record(result)
-                if result.isError, let text = result.text, AuthFailureDetector.isAuthFailure(text) { enqueue(.authFailed) }
+                if result.isError, let text = result.text, connection.isAuthFailure(resultText: text) { enqueue(.authFailed) }
                 // The conversation drops pending requests at the end of a turn; so does the runner.
                 pending.removeAll()
                 publishTasks(tasks.endTurn(at: now()))
@@ -619,7 +635,7 @@ actor AgentRunner {
             pending[request.id] = original
             enqueue(.waitingForUser)
         case let .unsupportedControlRequest(id, subtype):
-            try? source.write(ClaudeAdapter.controlError(requestID: id, message: "Percolator doesn't handle \(subtype) requests"))
+            try? source.write(connection.rejectUnsupported(requestID: id, message: "Percolator doesn't handle \(subtype) requests"))
         case .controlCancelled(let requestID):
             guard pending.removeValue(forKey: requestID) != nil else { return }
             hub.publish(.permissionResolved(PermissionResolution(requestID: requestID, outcome: .cancelled)), for: agentID)
@@ -650,13 +666,13 @@ actor AgentRunner {
         enqueue(.runningTasks(running))
     }
 
-    /// Asks Claude to stop a task (`ClaudeAdapter.stopTask`). The task is `stopped` only when Claude's `task_updated` says so.
+    /// Asks Claude to stop a task (`ProviderConnection.stopTask(id:)`). The task is `stopped` only when Claude's `task_updated` says so.
     func stopTask(_ taskID: String) throws {
         guard let process else {
             throw ProtocolError(code: .invalidRequest, message: "The agent isn't running, so task \(taskID) can't be stopped")
         }
         do {
-            try process.write(ClaudeAdapter.stopTask(requestID: "percolator-\(UUID().uuidString.lowercased())", taskID: taskID))
+            try process.write(connection.stopTask(id: taskID))
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't send the stop request to Claude: \(error)")
         }
@@ -706,7 +722,7 @@ actor AgentRunner {
         }
         let tail = source.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = tail.isEmpty ? nil : String(tail.suffix(2000))
-        if AuthFailureDetector.isAuthFailure(stderr: tail) { enqueue(.authFailed) }
+        if connection.isAuthFailure(stderr: tail) { enqueue(.authFailed) }
         let exit = switch termination {
         case .exited(let code): ProcessExit(status: code, signaled: false, message: detail)
         case .signaled(let signal): ProcessExit(status: signal, signaled: true, message: detail)

@@ -172,7 +172,8 @@ actor AccountLoginService {
 
     /// The login's environment: the shell's without Claude's nesting markers, with the account's variables on top.
     static func environment(base: [String: String], overlay: [String: String]) -> [String: String] {
-        var environment = base.filter { !ClaudeLaunch.strippedVariables.contains($0.key) }
+        let stripped = ClaudeLaunch.strippedVariables
+        var environment = base.filter { !stripped.contains($0.key) }
         environment.merge(overlay) { _, new in new }
         // Wide enough that nothing wraps the link across lines.
         environment["COLUMNS"] = loginColumns

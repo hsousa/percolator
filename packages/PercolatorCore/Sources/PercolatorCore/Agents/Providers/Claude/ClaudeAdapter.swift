@@ -1,35 +1,6 @@
 import Foundation
 import PercolatorProtocol
 
-/// What one line of Claude output means to the daemon.
-enum ClaudeOutput: Equatable, Sendable {
-    case event(AgentEvent)
-    /// A `can_use_tool` request. `request` is what goes to clients (its input capped for the wire); `fullInput` is
-    /// Claude's original input, which is what an allow response must echo back as `updatedInput`.
-    case permission(PermissionRequest, fullInput: JSONValue)
-    /// Claude asked the host something the daemon doesn't support; answer with `ClaudeAdapter.controlError`.
-    case unsupportedControlRequest(id: String, subtype: String)
-    /// Claude withdrew a pending permission request (e.g. after an interrupt).
-    case controlCancelled(requestID: String)
-    /// A subagent or background command event; `TaskBook` merges it.
-    case task(TaskSignal)
-    /// The full list of live background tasks, to reconcile against.
-    case liveTasks([LiveTask])
-    /// Tokens the context held after a top-level assistant message: input + cache reads + cache writes + output.
-    case contextUsage(usedTokens: Int)
-    /// The context window of the model that ran the turn (from the result's `modelUsage`).
-    case contextWindow(Int, model: String?)
-    /// The subscription windows a `rate_limit_event` reports (allowed events too); utilization is clamped to 0...1.
-    case usageWindows(fiveHour: UsageWindow?, sevenDay: UsageWindow?)
-    /// Claude's answer to a control request the daemon sent.
-    case controlResponse(requestID: String, result: Result<JSONValue, ControlFailure>)
-}
-
-/// A control request Claude answered with an error.
-struct ControlFailure: Error, Equatable, Sendable {
-    var message: String
-}
-
 /// Translates Claude Code's stream-json output (and its transcript JSONL) into `AgentEvent`s, and builds
 /// the messages the daemon writes to Claude's stdin. The only code that knows Claude's wire format.
 struct ClaudeAdapter {
@@ -125,13 +96,13 @@ struct ClaudeAdapter {
         self.mode = mode
     }
 
-    mutating func decode(_ line: Data) -> [ClaudeOutput] {
+    mutating func decode(_ line: Data) -> [ProviderOutput] {
         let json = try? JSONDecoder().decode(JSONValue.self, from: line)
         return decode(line, json: json, sentAt: Self.sentAt(json))
     }
 
     /// A transcript line's outputs and its `timestamp` (nil when the line has none or it isn't ISO 8601), parsing it once.
-    mutating func decodeTranscriptLine(_ line: Data) -> (outputs: [ClaudeOutput], timestamp: Date?) {
+    mutating func decodeTranscriptLine(_ line: Data) -> (outputs: [ProviderOutput], timestamp: Date?) {
         let json = try? JSONDecoder().decode(JSONValue.self, from: line)
         let timestamp = Self.sentAt(json)
         return (decode(line, json: json, sentAt: timestamp), timestamp)
@@ -151,7 +122,7 @@ struct ClaudeAdapter {
 
     /// `sentAt` is the line's parsed `timestamp`; it is read only by the `user`, `assistant` and bare slash-command paths,
     /// so other lines never pay for the parse.
-    private mutating func decode(_ line: Data, json: JSONValue?, sentAt: @autoclosure () -> Date?) -> [ClaudeOutput] {
+    private mutating func decode(_ line: Data, json: JSONValue?, sentAt: @autoclosure () -> Date?) -> [ProviderOutput] {
         guard let json, let type = json["type"]?.stringValue else {
             if mode == .transcript { return [] }
             return [.event(.unrecognized(.string(String(decoding: line.prefix(4096), as: UTF8.self))))]
@@ -181,7 +152,7 @@ struct ClaudeAdapter {
         case "stream_event":
             return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
         case "assistant":
-            var outputs: [ClaudeOutput] = assistant(json["message"] ?? .null, parent: parent, sentAt: sentAt()).map { .event($0) }
+            var outputs: [ProviderOutput] = assistant(json["message"] ?? .null, parent: parent, sentAt: sentAt()).map { .event($0) }
             // Only the main thread's last message says how full the context is; a subagent has a context of its own.
             if mode == .stream, parent == nil {
                 if let model = json["message"]?["model"]?.stringValue, model != "<synthetic>" { lastAssistantModel = model }
@@ -198,7 +169,7 @@ struct ClaudeAdapter {
                 durationMs: json["duration_ms"]?.intValue,
                 costUSD: json["total_cost_usd"]?.doubleValue
             )
-            let window = contextWindow(json["modelUsage"]).map { [ClaudeOutput.contextWindow($0.window, model: $0.model)] } ?? []
+            let window = contextWindow(json["modelUsage"]).map { [ProviderOutput.contextWindow($0.window, model: $0.model)] } ?? []
             // A turn refused by a usage limit: the limit first, so it is recorded before the turn ends.
             if result.isError, let limit = LimitDetector.limit(fromResultText: result.text, apiErrorStatus: json["api_error_status"]?.intValue) {
                 return window + [.event(.limitReached(limit)), .event(.turnCompleted(result))]
@@ -217,7 +188,7 @@ struct ClaudeAdapter {
             // Claude reports its rate limit windows as it goes; only one that refuses (not "allowed") means anything.
             if type == "rate_limit_event" {
                 let info = json["rate_limit_info"] ?? .null
-                var outputs: [ClaudeOutput] = []
+                var outputs: [ProviderOutput] = []
                 let windows = info["unifiedWindows"]
                 let fiveHour = Self.usageWindow(windows?["five_hour"]), sevenDay = Self.usageWindow(windows?["seven_day"])
                 if fiveHour != nil || sevenDay != nil { outputs.append(.usageWindows(fiveHour: fiveHour, sevenDay: sevenDay)) }
@@ -247,11 +218,11 @@ struct ClaudeAdapter {
     }
 
     /// A `control_response` line's `response`; nil without a request id or a known subtype.
-    private func controlResponse(_ response: JSONValue) -> ClaudeOutput? {
+    private func controlResponse(_ response: JSONValue) -> ProviderOutput? {
         guard let id = response["request_id"]?.stringValue else { return nil }
         switch response["subtype"]?.stringValue {
         case "success": return .controlResponse(requestID: id, result: .success(response["response"] ?? .null))
-        case "error": return .controlResponse(requestID: id, result: .failure(ControlFailure(message: response["error"]?.stringValue ?? "")))
+        case "error": return .controlResponse(requestID: id, result: .failure(ProviderFailure(message: response["error"]?.stringValue ?? "")))
         default: return nil
         }
     }
@@ -383,7 +354,7 @@ struct ClaudeAdapter {
         return args.isEmpty ? command : "\(command) \(args)"
     }
 
-    private func controlRequest(_ json: JSONValue) -> ClaudeOutput {
+    private func controlRequest(_ json: JSONValue) -> ProviderOutput {
         let id = json["request_id"]?.stringValue ?? ""
         let request = json["request"] ?? .null
         let subtype = request["subtype"]?.stringValue ?? ""
@@ -430,7 +401,7 @@ struct ClaudeAdapter {
     }
 
     /// The `task_* lines and the live-task list; nil for any other subtype.
-    private static func taskOutput(subtype: String, _ json: JSONValue) -> ClaudeOutput? {
+    private static func taskOutput(subtype: String, _ json: JSONValue) -> ProviderOutput? {
         let kind: TaskSignal.Kind
         switch subtype {
         case "task_started": kind = .started
@@ -460,7 +431,7 @@ struct ClaudeAdapter {
 
     /// A Bash call started in the background answers with where its output goes ("Output is being written to: <path>. You will
     /// be notified…") and names its task in `tool_use_result.backgroundTaskId`; the command's `task_started` has no path.
-    private static func backgroundOutput(_ json: JSONValue) -> [ClaudeOutput] {
+    private static func backgroundOutput(_ json: JSONValue) -> [ProviderOutput] {
         guard let taskID = json["tool_use_result"]?["backgroundTaskId"]?.stringValue else { return [] }
         for block in json["message"]?["content"]?.arrayValue ?? [] where block["type"]?.stringValue == "tool_result" {
             let text = Self.text(of: block["content"] ?? .null)

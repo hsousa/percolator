@@ -7,7 +7,7 @@ import PercolatorProtocol
 /// issued (or one already settled, say by its timeout) is ignored. Once the process is gone (`failAll`) every pending
 /// and later await fails at once.
 actor ControlChannel {
-    typealias Outcome = Result<JSONValue, ControlFailure>
+    typealias Outcome = Result<JSONValue, ProviderFailure>
 
     private let timeout: Duration
     private let clock: any Clock<Duration>
@@ -39,14 +39,14 @@ actor ControlChannel {
         }
         if let closed {
             open.remove(id)
-            return .failure(ControlFailure(message: closed))
+            return .failure(ProviderFailure(message: closed))
         }
-        guard open.contains(id), waiting[id] == nil else { return .failure(ControlFailure(message: "unknown request \(id)")) }
+        guard open.contains(id), waiting[id] == nil else { return .failure(ProviderFailure(message: "unknown request \(id)")) }
         let clock = clock
         let timeout = timeout
         let timer = Task { [weak self] in
             do { try await clock.sleep(for: timeout) } catch { return }
-            await self?.resolve(id, .failure(ControlFailure(message: "timeout")))
+            await self?.resolve(id, .failure(ProviderFailure(message: "timeout")))
         }
         defer { timer.cancel() }
         return await withTaskCancellationHandler {
@@ -64,7 +64,7 @@ actor ControlChannel {
         }
     }
 
-    private static let cancelled = Outcome.failure(ControlFailure(message: "cancelled"))
+    private static let cancelled = Outcome.failure(ProviderFailure(message: "cancelled"))
 
     /// The awaiter of `id` was cancelled: it fails now and the id is settled, so a later answer is ignored.
     private func cancel(_ id: String) {
@@ -90,7 +90,7 @@ actor ControlChannel {
         waiting = [:]
         for (id, waiter) in waiters {
             open.remove(id)
-            waiter.resume(returning: .failure(ControlFailure(message: reason)))
+            waiter.resume(returning: .failure(ProviderFailure(message: reason)))
         }
     }
 }

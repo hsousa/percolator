@@ -28,13 +28,16 @@ struct ManagerFixture {
         agentNow: (@Sendable () -> Date)? = nil,
         agentClock: any Clock<Duration> = ContinuousClock(),
         environment: (@Sendable () async -> [String: String])? = nil,
+        terminalEnvironment: (@Sendable () async -> [String: String])? = nil,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         flushInterval: Duration = TerminalSupervisor.flushInterval,
         conversationIdleTimeout: Duration = .seconds(600),
         transcriptPollInterval: Duration = .milliseconds(20),
         conversationCut: @escaping ConversationHub.WindowCut = { ConversationWindow.latest(of: $0) },
         pageCut: @escaping ConversationHub.PageCut = { ConversationWindow.page(of: $0, agent: $1, before: $2, limit: $3) },
-        hostCache: any HostCaching = NoHostCache()
+        hostCache: any HostCaching = NoHostCache(),
+        providers: AgentProviders = .default,
+        accountsProvider: any AgentProvider = AgentProviders.accountsProvider
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -60,7 +63,9 @@ struct ManagerFixture {
             transcriptPollInterval: transcriptPollInterval,
             hub: ConversationHub(cut: conversationCut, pageCut: pageCut),
             paths: recordTurns ? paths : nil,
-            hostCache: hostCache
+            hostCache: hostCache,
+            providers: providers,
+            accountsProvider: accountsProvider
         )
         let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)
@@ -69,7 +74,7 @@ struct ManagerFixture {
         let terminals = TerminalSupervisor(
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: { ["PATH": "/usr/bin:/bin", "HOME": home] },
+            environment: terminalEnvironment ?? { ["PATH": "/usr/bin:/bin", "HOME": home] },
             shell: shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, subscriberPendingLimit: subscriberPendingLimit,
             now: { now }
         )

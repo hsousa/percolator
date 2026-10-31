@@ -4,7 +4,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 @Suite struct ClaudeAdapterTests {
-    func events(_ outputs: [ClaudeOutput]) -> [AgentEvent] {
+    func events(_ outputs: [ProviderOutput]) -> [AgentEvent] {
         outputs.compactMap {
             switch $0 {
             case let .event(event): event
@@ -14,7 +14,7 @@ import PercolatorProtocol
         }
     }
 
-    func folded(_ outputs: [ClaudeOutput]) -> Conversation {
+    func folded(_ outputs: [ProviderOutput]) -> Conversation {
         var conversation = Conversation()
         for event in events(outputs) { conversation.apply(event) }
         return conversation
@@ -111,7 +111,7 @@ import PercolatorProtocol
 
     @Test func streamEventsBecomeMessageStartsBlocksAndDeltasPerThread() {
         var adapter = ClaudeAdapter()
-        func stream(_ event: String, parent: String? = nil) -> [ClaudeOutput] {
+        func stream(_ event: String, parent: String? = nil) -> [ProviderOutput] {
             let parentJSON = parent.map { #""\#($0)""# } ?? "null"
             return adapter.decode(Data(#"{"type":"stream_event","event":\#(event),"parent_tool_use_id":\#(parentJSON)}"#.utf8))
         }
@@ -250,7 +250,7 @@ import PercolatorProtocol
         return Data(#"{"type":"\#(type)","uuid":"u1"\#(field),\#(body)}"#.utf8)
     }
 
-    private func sentAts(_ outputs: [ClaudeOutput]) -> [Date?] {
+    private func sentAts(_ outputs: [ProviderOutput]) -> [Date?] {
         events(outputs).compactMap {
             switch $0 {
             case let .userMessage(message): .some(message.sentAt)
@@ -330,7 +330,7 @@ import PercolatorProtocol
         Data(#"{"type":"user","uuid":"\#(uuid)","message":{"role":"user","content":\#(content)}}"#.utf8)
     }
 
-    private func texts(_ outputs: [ClaudeOutput]) -> [String] {
+    private func texts(_ outputs: [ProviderOutput]) -> [String] {
         events(outputs).compactMap { if case let .userMessage(message) = $0 { message.text } else { nil } }
     }
 
@@ -419,7 +419,7 @@ import PercolatorProtocol
         #expect(adapter.decode(Data(#"{"type":"system","subtype":"ui_invalidate","event":"ui.render"}"#.utf8)).isEmpty)
     }
 
-    func signals(_ outputs: [ClaudeOutput]) -> [TaskSignal] {
+    func signals(_ outputs: [ProviderOutput]) -> [TaskSignal] {
         outputs.compactMap { if case let .task(signal) = $0 { signal } else { nil } }
     }
 

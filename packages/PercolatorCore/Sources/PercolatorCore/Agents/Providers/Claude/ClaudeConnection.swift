@@ -1,0 +1,95 @@
+import Foundation
+import PercolatorProtocol
+
+/// Claude Code's stream-json control protocol as a `ProviderConnection`: one per `claude -p` process. A thin wrapper
+/// over `ClaudeAdapter` (stream mode), forwarding to its statics, so every message and decoded line is what the adapter
+/// gives.
+struct ClaudeConnection: ProviderConnection {
+    private var adapter = ClaudeAdapter()
+
+    /// Claude applies settings live, runs background tasks and asks questions (`AskUserQuestion`).
+    var capabilities: ProviderCapabilities {
+        ProviderCapabilities(liveSettings: true, backgroundTasks: true, askQuestion: true)
+    }
+
+    mutating func decode(line: Data) -> [ProviderOutput] {
+        adapter.decode(line)
+    }
+
+    func prompt(text: String) -> Data {
+        ClaudeAdapter.userMessage(text)
+    }
+
+    func interrupt() -> Data {
+        ClaudeAdapter.interrupt(requestID: Self.freshRequestID())
+    }
+
+    func respond(requestID: String, decision: PermissionDecision, input: JSONValue) -> Data {
+        ClaudeAdapter.permissionResponse(requestID: requestID, decision: decision, input: input)
+    }
+
+    func rejectUnsupported(requestID: String, message: String) -> Data {
+        ClaudeAdapter.controlError(requestID: requestID, message: message)
+    }
+
+    func stopTask(id: String) -> Data {
+        ClaudeAdapter.stopTask(requestID: Self.freshRequestID(), taskID: id)
+    }
+
+    /// `initialize`, then `get_settings`.
+    func handshake(newRequestID: () async -> String) async -> [HandshakeRequest] {
+        let initializeID = await newRequestID()
+        let settingsID = await newRequestID()
+        return [
+            HandshakeRequest(kind: .initialize, requestID: initializeID, message: ClaudeAdapter.initialize(requestID: initializeID)),
+            HandshakeRequest(kind: .getSettings, requestID: settingsID, message: ClaudeAdapter.getSettings(requestID: settingsID)),
+        ]
+    }
+
+    /// Every change applies live, so never nil.
+    func setting(_ change: SettingChange, requestID: String) -> Data? {
+        switch change {
+        case .model(let model): ClaudeAdapter.setModel(model, requestID: requestID)
+        case .effort(let effort): ClaudeAdapter.setEffort(effort, requestID: requestID)
+        case .permissionMode(let mode): ClaudeAdapter.setPermissionMode(mode, requestID: requestID)
+        case .getSettings: ClaudeAdapter.getSettings(requestID: requestID)
+        }
+    }
+
+    func parse(_ response: ProviderResponse, for kind: ProviderRequestKind) -> ParsedResponse {
+        switch kind {
+        case .initialize:
+            return .initialized(
+                catalog: ClaudeAdapter.catalog(fromInitialize: response),
+                commands: ClaudeAdapter.commands(fromInitialize: response),
+                plan: ClaudeAdapter.plan(fromInitialize: response),
+                permissionMode: ClaudeAdapter.mode(fromInitialize: response)
+            )
+        case .getSettings:
+            let applied = ClaudeAdapter.applied(fromGetSettings: response)
+            return .settings(model: applied.model, effort: applied.effort)
+        case .setPermissionMode:
+            return .permissionMode(ClaudeAdapter.mode(fromSetPermissionMode: response))
+        case .setModel, .setEffort:
+            return .acknowledged
+        }
+    }
+
+    /// Claude session ids are UUIDs (`ClaudeLaunch.isValidSessionID`).
+    func isValidConversationID(_ id: String) -> Bool {
+        ClaudeLaunch.isValidSessionID(id)
+    }
+
+    func isAuthFailure(resultText: String) -> Bool {
+        AuthFailureDetector.isAuthFailure(resultText)
+    }
+
+    func isAuthFailure(stderr: String) -> Bool {
+        AuthFailureDetector.isAuthFailure(stderr: stderr)
+    }
+
+    /// The id of a request nobody awaits (interrupt, stop task), as the runner minted them before the seam.
+    private static func freshRequestID() -> String {
+        "percolator-\(UUID().uuidString.lowercased())"
+    }
+}

@@ -8,7 +8,7 @@ protocol NameGenerating: Sendable {
     func generate(task: String, instructions: String?, model: String, account: AccountID?) async -> GeneratedName?
 }
 
-/// The `claude -p` one-shot (spec §2 "One-shot"): launched like `CatalogProbe` (the binary and environment an agent of
+/// The `claude -p` one-shot (spec §2 "One-shot"): launched like the catalog probe (the binary and environment an agent of
 /// `account` would get, from the global config), with no tools, no settings sources, no slash commands and no session
 /// persistence (no transcript is written), the daemon
 /// home as working directory (so no repo `.claude/` hooks run) and stdin closed at once. Its single JSON answer
@@ -29,10 +29,13 @@ struct NameOneShot: NameGenerating {
     let home: URL
     let timeout: Duration
     let registry: ProcessGroupRegistry
+    /// The provider whose binary and environment the one-shot gets (Claude's until naming is per provider).
+    let provider: any AgentProvider
 
     init(
         accounts: AccountStore, config: @escaping @Sendable () -> ResolvedConfig, environment: @escaping @Sendable () async -> [String: String],
-        home: URL, timeout: Duration = defaultTimeout, registry: ProcessGroupRegistry = .shared
+        home: URL, timeout: Duration = defaultTimeout, registry: ProcessGroupRegistry = .shared,
+        provider: any AgentProvider = AgentProviders.accountsProvider
     ) {
         self.accounts = accounts
         self.config = config
@@ -40,6 +43,7 @@ struct NameOneShot: NameGenerating {
         self.home = home
         self.timeout = timeout
         self.registry = registry
+        self.provider = provider
     }
 
     static func arguments(model: String, task: String, instructions: String?) -> [String] {
@@ -62,10 +66,10 @@ struct NameOneShot: NameGenerating {
                 return nil
             }
         }
-        guard let overlay = try? await AccountEnvironment.overlay(for: id, store: accounts) else { return nil }
+        guard let overlay = try? await provider.accountOverlay(for: id, store: accounts) else { return nil }
         let config = config()
-        let agentEnvironment = ClaudeLaunch.environment(base: await environment(), config: config, accountOverlay: overlay)
-        guard let binary = ClaudeLaunch.resolveBinary(configured: config.claudeBinaryPath, environment: agentEnvironment) else {
+        let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: overlay)
+        guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
             Self.logger.info("claude not found; no naming one-shot")
             return nil
         }

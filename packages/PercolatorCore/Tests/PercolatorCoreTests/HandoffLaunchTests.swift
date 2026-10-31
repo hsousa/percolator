@@ -21,10 +21,10 @@ import PercolatorProtocol
     @Test func theDisplayedCommandQuotesEveryWord() {
         let program = TerminalProgram(
             executable: URL(fileURLWithPath: "/Users/me/my tools/claude"),
-            arguments: ["--resume", "abc", "--append-system-prompt", "it's \"fine\" $HOME"]
+            arguments: ["--resume", "abc", "--append-system-prompt", "it's \"fine\" $HOME"], strippedVariables: []
         )
         #expect(program.displayCommand == #"'/Users/me/my tools/claude' '--resume' 'abc' '--append-system-prompt' 'it'\''s "fine" $HOME'"#)
-        #expect(ClaudeLaunch.quote("") == "''")
+        #expect(ShellQuoting.quote("") == "''")
     }
 
     /// A model name is free text a repo's `.percolator.json` can set without trust. Every shell quotes differently (fish
@@ -70,7 +70,9 @@ import PercolatorProtocol
     @Test func anAgentTerminalGetsAgentEnvAndNoNestingMarkers() throws {
         let config = try config(#"{"env":{"A":"1"},"agent":{"env":{"B":"2","A":"override"}}}"#)
         let base = ["PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"]
-        let agent = TerminalLaunch.environment(base: base, config: config, isAgent: true)
+        let agent = TerminalLaunch.environment(
+            base: base, config: config, isAgent: true, strippedVariables: ClaudeProvider().strippedVariables
+        )
         #expect(agent["B"] == "2" && agent["A"] == "override")
         #expect(agent["CLAUDECODE"] == nil && agent["CLAUDE_CODE_ENTRYPOINT"] == nil)
         #expect(agent["TERM"] == "xterm-256color")

@@ -463,7 +463,9 @@ func handOff(_ f: ManagerFixture, _ agent: AgentID, interrupt: Bool = false) asy
         defer { f.temp.remove() }
         let idle = try await idleAgent(f)
         let info = try await handOff(f, idle.agent)
-        let rebuilt = TerminalProgram(executable: f.fake.executable, arguments: ["--resume", "rebuilt"])
+        let rebuilt = TerminalProgram(
+            executable: f.fake.executable, arguments: ["--resume", "rebuilt"], strippedVariables: ClaudeProvider().strippedVariables
+        )
         await f.terminals.setAgentCommandProvider { _, _, _ in rebuilt }
         #expect(await eventually { await f.terminals.write(Data("exit 0\n".utf8), to: info.id) })
         #expect(await eventually { await f.store.session(idle.session.id)?.terminals.first?.state == .exited })
@@ -569,11 +571,12 @@ struct Restarted {
 
 /// What a daemon restart over the fixture's home does: the old supervisors stop (terminals stay `running` on disk), new ones
 /// start, hand-offs are prepared, terminals restored and hand-offs resumed, in `Daemon.start`'s order.
-func restartDaemon(_ f: ManagerFixture) async -> Restarted {
+/// `environment` is the shell environment both new supervisors see.
+func restartDaemon(_ f: ManagerFixture, environment: (@Sendable () async -> [String: String])? = nil) async -> Restarted {
     await f.terminals.shutdown()
     await f.agents.shutdown()
     let home = f.temp.url.path
-    let environment: @Sendable () async -> [String: String] = { ["PATH": "/usr/bin:/bin", "HOME": home] }
+    let environment: @Sendable () async -> [String: String] = environment ?? { ["PATH": "/usr/bin:/bin", "HOME": home] }
     let agents = AgentSupervisor(
         store: f.store, accounts: f.accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
         environment: environment, now: { ManagerFixture.now }, transcriptPollInterval: .milliseconds(20)

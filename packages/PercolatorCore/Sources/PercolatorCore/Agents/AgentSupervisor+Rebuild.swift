@@ -1,35 +1,35 @@
 import Foundation
 import PercolatorProtocol
 
-/// Rebuilding a conversation from Claude's transcript (and the agent's `TurnLog`): pure, so it runs off the actor.
+/// Rebuilding a conversation from the agent's transcript (and its `TurnLog`): pure, so it runs off the actor.
 extension AgentSupervisor {
-    /// A conversation rebuilt from Claude's transcript, with the context its last top-level reply held.
+    /// A conversation rebuilt from the agent's transcript, with the context its last top-level reply held.
     struct RebuiltConversation {
         var conversation: Conversation
         var contextUsage: Int?
     }
 
-    static func rebuildConversation(transcript: Data, turns: [TurnLog.Entry]) -> Conversation {
-        rebuild(transcript: transcript, turns: turns).conversation
+    static func rebuildConversation(decoder: any TranscriptDecoder, transcript: Data, turns: [TurnLog.Entry]) -> Conversation {
+        rebuild(decoder: decoder, transcript: transcript, turns: turns).conversation
     }
 
-    /// Folds the transcript lines and puts each recorded turn result (`turns`, oldest first) right after the last item
+    /// Folds the transcript lines (decoded by `decoder`, the agent's provider's) and puts each recorded turn result (`turns`, oldest first) right after the last item
     /// whose line is no newer than it. A line without a timestamp counts as the previous line's time; results older than
     /// every timed line (a tail-cut transcript, or a conversation before `/clear`) are left out, and results at the same
     /// position keep their order.
-    static func rebuild(transcript: Data, turns: [TurnLog.Entry]) -> RebuiltConversation {
+    static func rebuild(decoder: any TranscriptDecoder, transcript: Data, turns: [TurnLog.Entry]) -> RebuiltConversation {
         var conversation = Conversation()
-        var adapter = ClaudeAdapter(mode: .transcript)
+        var decoder = decoder
         // Per timed line: the item count after it, and the earliest timestamp from it to the end (non-decreasing, so a
-        // binary search finds the last line no newer than a result even if Claude's timestamps aren't monotonic).
+        // binary search finds the last line no newer than a result even if the CLI's timestamps aren't monotonic).
         var counts: [Int] = []
         var stamps: [Date] = []
         var previous: Date?
         let timed = !turns.isEmpty
         for line in transcript.split(separator: 0x0A) {
             // `decode` parses the timestamp anyway (it feeds `sentAt`), so there is no cheaper untimed path.
-            let (outputs, timestamp) = adapter.decodeTranscriptLine(Data(line))
-            for case let .event(event) in outputs {
+            let (events, timestamp) = decoder.decode(line: Data(line))
+            for event in events {
                 conversation.apply(event)
             }
             guard timed else { continue }
@@ -39,10 +39,10 @@ extension AgentSupervisor {
             stamps.append(stamp)
         }
         // A transcript has no `system/init`, so the composer's model/mode/effort come from its prompt and reply lines.
-        if conversation.info == nil { conversation.info = adapter.transcriptSessionInfo }
-        let contextUsage = adapter.transcriptContextUsage
+        if conversation.info == nil { conversation.info = decoder.sessionInfo }
+        let contextUsage = decoder.contextUsage
         guard !stamps.isEmpty else { return RebuiltConversation(conversation: conversation, contextUsage: contextUsage) }
-        // Assumes Claude never appends a line with an older timestamp after a later prompt: lines copied in on resume or
+        // Assumes the CLI never appends a line with an older timestamp after a later prompt: lines copied in on resume or
         // compaction would pull a result forward to before them. The rule follows the plan.
         var earliest = stamps
         for index in earliest.indices.dropLast().reversed() {

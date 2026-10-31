@@ -132,7 +132,7 @@ public final class Daemon: Sendable {
     init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
-        heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProbe.defaultTimeout,
+        heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
@@ -165,9 +165,11 @@ public final class Daemon: Sendable {
         let shell = ShellEnvironment()
         let inherited = environment ?? { await shell.environment() }
         let accountsRoot = paths.accountsRoot
+        let providers = AgentProviders.default
+        let accountsProvider = AgentProviders.accountsProvider
         // A daemon started from an account's terminal must not run default-account agents and terminals under that account.
         let base: @Sendable () async -> [String: String] = {
-            AccountEnvironment.clearingInherited(await inherited(), accountsRoot: accountsRoot)
+            accountsProvider.clearingInheritedAccount(await inherited(), accountsRoot: accountsRoot)
         }
         let agents = AgentSupervisor(
             store: store,
@@ -176,7 +178,8 @@ public final class Daemon: Sendable {
             environment: base,
             registry: registry,
             paths: paths,
-            hostCache: hostCache
+            hostCache: hostCache,
+            providers: providers
         )
         let terminals = TerminalSupervisor(
             store: store,
@@ -196,11 +199,11 @@ public final class Daemon: Sendable {
         // Before any prompt: a turn's end starts the agent's next queued prompt.
         await manager.installQueueHooks()
         let loader = ConfigLoader(paths: paths)
-        let claudeBinary: AccountService.BinaryResolver = {
-            ClaudeLaunch.resolveBinary(configured: loader.load(repositoryRoot: nil).config.claudeBinaryPath, environment: await base())
+        let accountsBinary: AccountService.BinaryResolver = {
+            accountsProvider.resolveBinary(config: loader.load(repositoryRoot: nil).config, environment: await base())
         }
         let prober = CatalogProber(
-            enabled: catalogProbe, probe: CatalogProbe(timeout: catalogProbeTimeout, registry: registry), accounts: accounts,
+            enabled: catalogProbe, provider: accountsProvider, timeout: catalogProbeTimeout, registry: registry, accounts: accounts,
             hostCache: hostCache, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: paths.root
         )
         // Prompt-first sessions get their names in the background, from a `claude -p` one-shot under the session's account.
@@ -219,9 +222,9 @@ public final class Daemon: Sendable {
         }
         let accountService = AccountService(
             store: accounts, state: store, sessions: manager,
-            logins: AccountLoginService(store: accounts, binary: claudeBinary, environment: base, registry: registry),
-            binary: claudeBinary, environment: base, hostCache: hostCache,
-            onSignedIn: { await prober.probeAfterSignIn($0) }
+            logins: AccountLoginService(store: accounts, binary: accountsBinary, environment: base, registry: registry),
+            binary: accountsBinary, environment: base, hostCache: hostCache,
+            onSignedIn: { await prober.probeAfterSignIn($0) }, provider: accountsProvider
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
         let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store)

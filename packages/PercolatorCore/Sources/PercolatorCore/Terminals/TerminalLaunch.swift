@@ -6,13 +6,15 @@ import Foundation
 struct TerminalProgram: Sendable, Equatable {
     let executable: URL
     let arguments: [String]
-    /// The session's account variables (`AccountEnvironment.overlay`), set on the terminal's environment; `[:]` for the
+    /// The session's account variables (the provider's `accountOverlay`), set on the terminal's environment; `[:]` for the
     /// default account.
     var accountOverlay: [String: String] = [:]
+    /// The provider's nesting markers (`AgentProvider.strippedVariables`), removed from the terminal's environment.
+    var strippedVariables: Set<String>
 
     /// What `TerminalInfo.command` shows: every word POSIX-quoted. Display only; it is never run.
     var displayCommand: String {
-        ([executable.path] + arguments).map(ClaudeLaunch.quote).joined(separator: " ")
+        ([executable.path] + arguments).map(ShellQuoting.quote).joined(separator: " ")
     }
 }
 
@@ -28,14 +30,18 @@ enum TerminalLaunch {
     }
 
     /// The user's login-shell environment with (for an agent's terminal) the account overlay, then config `env` on top, then
-    /// (for an agent's terminal) `agent.env` without the nesting markers, then the terminal identity, which always wins.
-    /// Nothing from the daemon's own process environment is included.
-    static func environment(base: [String: String], config: ResolvedConfig, isAgent: Bool = false, accountOverlay: [String: String] = [:]) -> [String: String] {
+    /// (for an agent's terminal) without `strippedVariables` (its provider's nesting markers, carried by its
+    /// `TerminalProgram`) and with `agent.env`, then the terminal identity, which always wins. A plain terminal ignores
+    /// `accountOverlay` and `strippedVariables`. Nothing from the daemon's own process environment is included.
+    static func environment(
+        base: [String: String], config: ResolvedConfig, isAgent: Bool = false, accountOverlay: [String: String] = [:],
+        strippedVariables: Set<String> = []
+    ) -> [String: String] {
         var environment = base
         if isAgent { environment.merge(accountOverlay) { _, new in new } }
         environment.merge(config.env) { _, new in new }
         if isAgent {
-            for name in ClaudeLaunch.strippedVariables { environment[name] = nil }
+            for name in strippedVariables { environment[name] = nil }
             environment.merge(config.agentEnv) { _, new in new }
         }
         setIdentity(&environment)

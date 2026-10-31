@@ -20,8 +20,8 @@ import PercolatorProtocol
         let waiting = Task { await channel.await(id) }
         // The await has armed its timeout once a sleeper is on the clock.
         await clock.waitForSleepers(1)
-        await channel.resolve(id, .failure(ControlFailure(message: "nope")))
-        #expect(await waiting.value == .failure(ControlFailure(message: "nope")))
+        await channel.resolve(id, .failure(ProviderFailure(message: "nope")))
+        #expect(await waiting.value == .failure(ProviderFailure(message: "nope")))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -46,7 +46,7 @@ import PercolatorProtocol
         clock.advance(by: .seconds(9))
         #expect(clock.sleeperCount == 1)
         clock.advance(by: .seconds(1))
-        #expect(await waiting.value == .failure(ControlFailure(message: "timeout")))
+        #expect(await waiting.value == .failure(ProviderFailure(message: "timeout")))
         // A late answer for a timed-out request changes nothing.
         await channel.resolve(id, .success(.string("late")))
     }
@@ -59,7 +59,7 @@ import PercolatorProtocol
         let waiting = Task { await channel.await(id) }
         await clock.waitForSleepers(1)
         waiting.cancel()
-        #expect(await waiting.value == .failure(ControlFailure(message: "cancelled")))
+        #expect(await waiting.value == .failure(ProviderFailure(message: "cancelled")))
         await channel.resolve(id, .success(.string("late")))
     }
 
@@ -73,11 +73,11 @@ import PercolatorProtocol
         let waitingSecond = Task { await channel.await(second) }
         await clock.waitForSleepers(2)
         await channel.failAll("Claude exited")
-        #expect(await waitingFirst.value == .failure(ControlFailure(message: "Claude exited")))
-        #expect(await waitingSecond.value == .failure(ControlFailure(message: "Claude exited")))
+        #expect(await waitingFirst.value == .failure(ProviderFailure(message: "Claude exited")))
+        #expect(await waitingSecond.value == .failure(ProviderFailure(message: "Claude exited")))
         // A request awaited after the process is gone fails at once instead of waiting out the timeout.
         let third = await channel.newRequestID()
-        #expect(await channel.await(third) == .failure(ControlFailure(message: "Claude exited")))
+        #expect(await channel.await(third) == .failure(ProviderFailure(message: "Claude exited")))
     }
 
     @Test func idsAreUnique() async {

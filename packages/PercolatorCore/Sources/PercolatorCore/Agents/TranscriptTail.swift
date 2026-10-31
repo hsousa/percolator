@@ -1,13 +1,15 @@
 import Foundation
 import PercolatorProtocol
 
-/// Follows a Claude transcript while Claude's TUI appends to it, and publishes what each new complete line decodes to.
-/// Polls (a few times a second) instead of watching: the file is one Claude owns, and a poll is trivially testable.
+/// Follows an agent's transcript while its TUI appends to it, and publishes what each new complete line decodes to (with
+/// the provider's decoder, `makeDecoder`, a fresh one per file). Polls (a few times a second) instead of watching: the file
+/// is one the agent's CLI owns, and a poll is trivially testable.
 actor TranscriptTail {
     private let locate: @Sendable () -> URL?
     private let interval: Duration
     private let publish: @Sendable (AgentEvent) -> Void
-    private var adapter = ClaudeAdapter(mode: .transcript)
+    private let makeDecoder: @Sendable () -> any TranscriptDecoder
+    private var decoder: any TranscriptDecoder
     private var url: URL?
     /// Where the next read starts; nil until the file is known (a file found later is read from its start).
     private var offset: UInt64?
@@ -20,8 +22,13 @@ actor TranscriptTail {
     /// Set once `stop()` has done its last read: nothing is published after it returns, and the tail can't start again.
     private var stopped = false
 
-    init(locate: @escaping @Sendable () -> URL?, interval: Duration = .milliseconds(300), publish: @escaping @Sendable (AgentEvent) -> Void) {
+    init(
+        locate: @escaping @Sendable () -> URL?, makeDecoder: @escaping @Sendable () -> any TranscriptDecoder, interval: Duration = .milliseconds(300),
+        publish: @escaping @Sendable (AgentEvent) -> Void
+    ) {
         self.locate = locate
+        self.makeDecoder = makeDecoder
+        decoder = makeDecoder()
         self.interval = interval
         self.publish = publish
     }
@@ -63,7 +70,7 @@ actor TranscriptTail {
             url = found
             offset = nil
             carry = Data()
-            adapter = ClaudeAdapter(mode: .transcript)
+            decoder = makeDecoder()
             skipToEnd = false
         }
         guard let handle = try? FileHandle(forReadingFrom: found) else { return }
@@ -79,7 +86,7 @@ actor TranscriptTail {
             // Rewritten under us: read it all again.
             start = 0
             carry = Data()
-            adapter = ClaudeAdapter(mode: .transcript)
+            decoder = makeDecoder()
         }
         guard size > start else {
             offset = size
@@ -111,7 +118,7 @@ actor TranscriptTail {
         }
         carry = Data(buffer[buffer.index(after: lastNewline)...])
         for line in buffer[..<lastNewline].split(separator: 0x0A) {
-            for case let .event(event) in adapter.decode(Data(line)) { publish(event) }
+            for event in decoder.decode(line: Data(line)).events { publish(event) }
         }
     }
 }

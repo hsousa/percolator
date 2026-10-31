@@ -153,7 +153,10 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         let base = await environment()
         let configuration = ptyConfiguration(
-            program, environment: TerminalLaunch.environment(base: base, config: config, isAgent: agent != nil, accountOverlay: program.accountOverlay),
+            program, environment: TerminalLaunch.environment(
+                base: base, config: config, isAgent: agent != nil, accountOverlay: program.accountOverlay,
+                strippedVariables: program.strippedVariables
+            ),
             workspace: workspace, size: size
         )
         let info = TerminalInfo(
@@ -218,6 +221,14 @@ actor TerminalSupervisor: TerminalAttaching {
             switch self {
             case .shell: [:]
             case let .direct(program): program.accountOverlay
+            }
+        }
+
+        /// The agent's provider's nesting markers, which its terminal drops: a hand-off program carries them.
+        var strippedVariables: Set<String> {
+            switch self {
+            case .shell: []
+            case let .direct(program): program.strippedVariables
             }
         }
     }
@@ -323,7 +334,8 @@ actor TerminalSupervisor: TerminalAttaching {
         let base = await environment()
         let configuration = ptyConfiguration(
             program, environment: TerminalLaunch.environment(
-                base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay
+                base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay,
+                strippedVariables: program.strippedVariables
             ),
             workspace: workspace, size: PTYSize(cols: cols, rows: rows)
         )
@@ -678,7 +690,8 @@ extension TerminalSupervisor {
                     info.command = program.displayCommand
                     configuration = ptyConfiguration(
                         program, environment: TerminalLaunch.environment(
-                            base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay
+                            base: base, config: config, isAgent: info.agentID != nil, accountOverlay: program.accountOverlay,
+                            strippedVariables: program.strippedVariables
                         ),
                         workspace: workspace, size: PTYSize(cols: 80, rows: 24)
                     )

@@ -1,0 +1,79 @@
+import Foundation
+import os
+import PercolatorProtocol
+
+/// A token-free look at what Claude offers: starts `claude -p` the way an agent's launch does (binary, environment with
+/// the account overlay and config `env`), asks `initialize`, and ends the process. No prompt is ever written, so no turn
+/// runs and nothing is spent.
+struct CatalogProbe: Sendable {
+    static let defaultTimeout: Duration = CatalogProber.defaultTimeout
+    /// How long the process gets to exit on SIGTERM before its group is killed.
+    static let terminateGrace: Duration = .seconds(2)
+
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "catalog-probe")
+
+    let timeout: Duration
+    let registry: ProcessGroupRegistry
+
+    init(timeout: Duration = defaultTimeout, registry: ProcessGroupRegistry = .shared) {
+        self.timeout = timeout
+        self.registry = registry
+    }
+
+    /// The launch: `ClaudeLaunch.streamArguments` only (no model, session or permission flags), the agent environment
+    /// (`ClaudeLaunch.environment`) and the daemon home as the working directory.
+    static func configuration(
+        binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], home: URL
+    ) -> ProcessConfiguration {
+        ProcessConfiguration(
+            executable: binary, arguments: ClaudeLaunch.streamArguments,
+            environment: ClaudeLaunch.environment(base: baseEnvironment, config: config, accountOverlay: accountOverlay),
+            currentDirectory: home
+        )
+    }
+
+    /// Runs one probe. Nil on a spawn failure, an early exit, an `error` answer, the timeout or cancellation; the
+    /// process is always ended (stdin closed, its group terminated) and waited for before this returns.
+    func run(_ configuration: ProcessConfiguration) async -> CatalogProbeResult? {
+        guard !Task.isCancelled else { return nil }
+        let process: ManagedProcess
+        do {
+            process = try ManagedProcess.launch(configuration, registry: registry)
+        } catch {
+            Self.logger.info("Couldn't start \(configuration.executable.path, privacy: .public): \(String(describing: error), privacy: .public)")
+            return nil
+        }
+        let channel = ControlChannel(timeout: timeout)
+        let requestID = await channel.newRequestID()
+        let reader = Task {
+            var adapter = ClaudeAdapter()
+            for await output in process.output {
+                guard case .line(let line) = output else { continue }
+                for case let .controlResponse(id, result) in adapter.decode(line) {
+                    await channel.resolve(id, result)
+                }
+            }
+            await channel.failAll("Claude exited")
+        }
+        let outcome: ControlChannel.Outcome
+        do {
+            try process.write(ClaudeAdapter.initialize(requestID: requestID))
+            outcome = await channel.await(requestID)
+        } catch {
+            outcome = .failure(ProviderFailure(message: "Couldn't send initialize: \(error)"))
+        }
+        process.closeInput()
+        await process.terminate(grace: Self.terminateGrace)
+        reader.cancel()
+        switch outcome {
+        case .success(let payload):
+            return CatalogProbeResult(
+                models: ClaudeAdapter.catalog(fromInitialize: payload), plan: ClaudeAdapter.plan(fromInitialize: payload),
+                commands: ClaudeAdapter.commands(fromInitialize: payload)
+            )
+        case .failure(let failure):
+            Self.logger.info("initialize probe got no answer: \(failure.message, privacy: .public)")
+            return nil
+        }
+    }
+}

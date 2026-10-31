@@ -168,7 +168,7 @@ final class SceneModel {
         closeConfirmation = nil
     }
 
-    /// Shows a session a notification or the menu bar extra asked for: its host first (another host clears the
+    /// Shows a session a notification or a session link asked for: its host first (another host clears the
     /// session and the host's transient state), then the session. The scope of a host selected this way exists already
     /// (`AppModel.takePendingSelection` drops unknown hosts); the connect-time reconcile then checks the session
     /// against that host's sessions. `sessions` and `projects` are the target host's: a session found there is revealed

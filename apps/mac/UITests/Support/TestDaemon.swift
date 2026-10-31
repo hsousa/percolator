@@ -357,6 +357,25 @@ final class TestDaemon: @unchecked Sendable {
         }
     }
 
+    /// Asks the daemon to quit or restart (`daemon.shutdown`, as the menu bar helper does). A quit exits 0 and stays
+    /// down (no launchd here either way): `start()` runs it again on the same home.
+    func requestShutdown(restart: Bool) async throws {
+        try await withConnection { client, _ in
+            if case let .failure(error) = try await client.request(.daemonShutdown(DaemonShutdownParams(restart: restart))) {
+                throw error
+            }
+        }
+    }
+
+    /// Whether the daemon process has exited within `timeout` seconds (a requested quit exits 0). Once it has, it is
+    /// forgotten (as `kill` does), so `start()` never mistakes it for one still running.
+    func waitUntilExited(timeout: TimeInterval = 20) -> Bool {
+        guard let process else { return true }
+        guard Self.waitForExit(process, timeout: timeout) else { return false }
+        self.process = nil
+        return true
+    }
+
     private func git(_ arguments: [String], in directory: URL) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")

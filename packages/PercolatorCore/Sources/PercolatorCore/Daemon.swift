@@ -94,6 +94,7 @@ public final class Daemon: Sendable {
     /// How often idle agent conversations are evicted.
     static let conversationSweepInterval: Duration = .seconds(60)
     private let sweeper = Mutex<Task<Void, Never>?>(nil)
+    private let shutdownRequests: ShutdownRequests
 
     /// - Parameters:
     ///   - ledger: Persists the live process groups so the next start can reap what a crash left behind.
@@ -203,10 +204,12 @@ public final class Daemon: Sendable {
         let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store)
         // One gate for every hello, local and remote, so an overridden protocol version is stated the same everywhere.
         let gate = VersionGate(daemonVersion: version, protocolVersion: protocolVersion)
+        let shutdownRequests = ShutdownRequests()
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, accounts: accountService,
-            remote: remote, hostID: hostID, gate: gate
+            remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests
         )
+        self.shutdownRequests = shutdownRequests
         self.instanceLock = instanceLock
         self.registry = registry
         self.ledger = ledger
@@ -368,6 +371,12 @@ public final class Daemon: Sendable {
     /// What `remote.status` answers (for the daemon's startup log and tests).
     public var remoteStatus: RemoteStatus {
         get async { await remote.status() }
+    }
+
+    /// Where `daemon.shutdown` goes: the executable passes its coordinator's `requested(restart:)` and
+    /// `releaseRequested()` (called after the `daemon.stopping` notice is published). Until set, the request is refused.
+    public func onShutdownRequest(_ handler: @escaping ShutdownRequests.Handler, release: @escaping ShutdownRequests.Release) {
+        shutdownRequests.set(handler, release: release)
     }
 
     /// SIGKILLs every process group this daemon owns (the shutdown watchdog's last resort).

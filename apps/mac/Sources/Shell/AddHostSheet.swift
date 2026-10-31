@@ -317,7 +317,7 @@ final class AddHostModel {
     /// The store's own state says where the host stands (not the connector's last report).
     private static func storeDecided(_ store: DaemonStore) -> Bool {
         switch store.connection {
-        case .connected, .blocked, .versionMismatch: true
+        case .connected, .blocked, .versionMismatch, .stopped: true
         case .connecting, .reconnecting: false
         }
     }

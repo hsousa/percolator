@@ -16,12 +16,13 @@ import Testing
     private func model(
         connection: DaemonStore.Connection = .versionMismatch, details: VersionMismatch? = older, message: String = "differs",
         mismatch: Bool = true, awaitingReplace: Bool = false, mismatchPersists: Bool = false, isReplacing: Bool = false,
+        isStartingDaemon: Bool = false, startFailed: Bool = false,
         launchState: DaemonLauncher.State? = .enabled, canReplace: Bool = true
     ) -> ConnectionBannerModel {
         ConnectionBannerModel(
             connection: connection, mismatch: mismatch ? MismatchInfo(message: message, details: details) : nil,
             awaitingReplace: awaitingReplace, mismatchPersists: mismatchPersists, isReplacing: isReplacing,
-            launchState: launchState,
+            isStartingDaemon: isStartingDaemon, startFailed: startFailed, launchState: launchState,
             canReplace: canReplace, app: Self.app, appProtocol: 26
         )
     }
@@ -192,5 +193,47 @@ import Testing
         #expect(version.display == "3.1 (77)")
         #expect(AppVersion(info: nil).display == "? (?)")
         #expect(AppVersion(info: ["CFBundleVersion": 5]).display == "? (?)")
+    }
+
+    @Test func aStoppedDaemonOffersStartDaemon() {
+        let banner = model(connection: .stopped, mismatch: false)
+        #expect(banner.message == "The daemon is stopped.")
+        #expect(!banner.showsSpinner)
+        #expect(banner.action == .startDaemon)
+        #expect(banner.confirmationMessage == nil)
+    }
+
+    @Test func aStoppedDaemonWithoutALaunchStateStillOffersStartDaemon() {
+        #expect(model(connection: .stopped, mismatch: false, launchState: nil).action == .startDaemon)
+    }
+
+    @Test func aRegistrationProblemStillWinsOverStopped() {
+        #expect(model(connection: .stopped, mismatch: false, launchState: .requiresApproval).action == .openSettings)
+        let failed = model(connection: .stopped, mismatch: false, launchState: .failed("nope"))
+        #expect(failed.action == nil)
+        #expect(failed.message == "Couldn't start the background service: nope")
+    }
+
+    /// While Start Daemon runs, whatever the store is going through (the quit daemon's end, a retry), the banner spins
+    /// and offers nothing; once connected it says nothing.
+    @Test(arguments: [DaemonStore.Connection.stopped, .connecting, .reconnecting(attempt: 2)])
+    func aRunningStartSpinsWithNoButton(connection: DaemonStore.Connection) {
+        let banner = model(connection: connection, mismatch: false, isStartingDaemon: true)
+        #expect(banner.message == "Starting the daemon…")
+        #expect(banner.showsSpinner)
+        #expect(banner.action == nil)
+        #expect(model(connection: .connected(daemonVersion: "1"), mismatch: false, isStartingDaemon: true).message == nil)
+    }
+
+    @Test func aStartThatGaveUpSaysSoAndOffersStartAgain() {
+        let banner = model(connection: .reconnecting(attempt: 9), mismatch: false, startFailed: true)
+        #expect(banner.message == "The daemon didn't start.")
+        #expect(!banner.showsSpinner)
+        #expect(banner.action == .startDaemon)
+    }
+
+    @Test func aMismatchOrRegistrationProblemWinsOverAStart() {
+        #expect(model(awaitingReplace: true, isStartingDaemon: true).action == .replace)
+        #expect(model(connection: .stopped, mismatch: false, isStartingDaemon: true, launchState: .requiresApproval).action == .openSettings)
     }
 }

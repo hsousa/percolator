@@ -120,7 +120,8 @@ public final class HostConnection {
         // The store keeps this through its retries (each attempt's "connecting" report doesn't undo it) until a
         // connect succeeds. It keeps retrying with backoff: updating that host is then picked up without a Retry.
         case .versionMismatch: if ref != .local { return .versionMismatch }
-        case .connecting, .reconnecting: break
+        // A remote host never gets the local-only quit notice; for This Mac the banner says more.
+        case .connecting, .reconnecting, .stopped: break
         }
         guard ref != .local else { return .connecting }
         return reported == .connected ? .connecting : reported

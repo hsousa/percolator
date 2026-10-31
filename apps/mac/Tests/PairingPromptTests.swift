@@ -164,7 +164,7 @@ enum PairingFixtures {
 
     @Test func aPromptThatCantBeSeenNeedsANotification() {
         var state = PairingPromptState()
-        // No window at all (only Settings or the menu bar extra), even with the app active.
+        // No window at all (only Settings, or the app open with no window), even with the app active.
         #expect(state.needsNotification(P.first, appActive: true))
         let window = UUID()
         state.windowChanged(window, active: true)

@@ -22,28 +22,17 @@ struct PercolatorApp: App {
             RootView()
                 .environment(model)
                 .environment(\.messageActionContext, MessageActionContext(reader: model.messageReader))
-                .task {
-                    model.start()
-                    // Invitation links (`CFBundleURLTypes`) come through the delegate, never opening a window; the
-                    // active window shows Add Host with one (`AppModel.pendingInvitation`). Never connects.
-                    appDelegate.attach { [model] url in model.openURL(url) }
-                }
+                // Already done at launch (`SessionCommands`); once-only, so this only covers a window that starts first.
+                .task { model.launch(delegate: appDelegate) }
         }
         .defaultSize(width: 1100, height: 720)
         // An opened link is the delegate's (`AppDelegate`); without this SwiftUI opens another main window for it.
         .handlesExternalEvents(matching: [])
-        .commands { SessionCommands(app: model) }
+        .commands { SessionCommands(app: model, delegate: appDelegate) }
 
         Settings {
             SettingsView()
                 .environment(model)
         }
-
-        MenuBarExtra {
-            MenuBarContent().environment(model)
-        } label: {
-            MenuBarLabel().environment(model)
-        }
-        .menuBarExtraStyle(.window)
     }
 }

@@ -27,8 +27,9 @@ import Testing
         "PercolatorUI": ["PercolatorProtocol", "PercolatorClient"],
     ]
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
-    /// The app's own module in each configuration (`@testable import Percolator_Dev` in the unit tests).
-    static let appModuleNames: Set<String> = ["Percolator", "Percolator_Dev"]
+    /// The app's own module in each configuration (`@testable import Percolator_Dev` in the unit tests), and the menu
+    /// bar helper's (#110).
+    static let appModuleNames: Set<String> = ["Percolator", "Percolator_Dev", "Percolator_Menu", "Percolator_Dev_Menu"]
 
     static let accessModifiers: Set<Substring> = ["public", "internal", "package", "private", "fileprivate"]
     static let importKinds: Set<Substring> = ["struct", "class", "enum", "protocol", "func", "var", "let", "typealias"]
@@ -227,6 +228,18 @@ import Testing
             let extra = imported.subtracting(Self.allowedAppImports).subtracting(Self.appModuleNames)
             #expect(extra.isEmpty, "\(file.lastPathComponent) imports \(extra.sorted())")
         }
+    }
+
+    /// The menu bar helper (#110) is held to the app's rule: its sources and `Shared` are walked, and its module names
+    /// excuse only themselves, never Core.
+    @Test func menuBarHelperSourcesAreCheckedAndCoreStaysRejected() throws {
+        let app = Self.repo.appending(path: "apps/mac")
+        let files = Self.swiftFiles(under: app).map(\.path)
+        #expect(files.contains { $0.contains("/apps/mac/MenuBar/") }, "no menu bar helper sources were walked")
+        #expect(files.contains { $0.contains("/apps/mac/Shared/") }, "no shared sources were walked")
+        let source = "import PercolatorClient\nimport Percolator_Dev_Menu\nimport PercolatorCore\n"
+        let extra = Self.importedModules(in: source).subtracting(Self.allowedAppImports).subtracting(Self.appModuleNames)
+        #expect(extra == ["PercolatorCore"])
     }
 
     @Test func appProjectDependsOnlyOnAllowedPackages() throws {

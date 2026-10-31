@@ -627,8 +627,10 @@ public final class DaemonServer: @unchecked Sendable {
                     switch request {
                     case .pairingApprove where kind.isRemote, .pairingDeny where kind.isRemote,
                         .invitationCreate where kind.isRemote, .invitationCancel where kind.isRemote,
-                        .remoteConfigure where kind.isRemote, .remoteInterfaces where kind.isRemote:
-                        // Approval, invitations and remote access settings must come from a person at the host.
+                        .remoteConfigure where kind.isRemote, .remoteInterfaces where kind.isRemote,
+                        .daemonShutdown where kind.isRemote:
+                        // Approval, invitations and remote access settings must come from a person at the host, and
+                        // stopping the daemon must come from a person at the host.
                         let failure = ProtocolError(code: .invalidRequest, message: "\(request.method) is only accepted from this Mac")
                         try await send(.failure(failure), id: id, on: connection)
                         continue

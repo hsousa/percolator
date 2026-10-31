@@ -5,10 +5,11 @@ import PercolatorProtocol
 /// The remote gate of `DaemonServer`: the Noise handshake, the paired-device check and an unknown device's pending
 /// pairing, plus what a remote connection may see (local-only events, redacted responses, session topics).
 extension DaemonServer {
-    /// Events only local connections receive: pairing prompts and results, invitation results and the device list.
+    /// Events only local connections receive: pairing prompts and results, invitation results, the device list and the
+    /// daemon's stopping notice.
     static func isLocalOnly(_ event: Event) -> Bool {
         switch event {
-        case .pairingRequested, .pairingResult, .devicesUpdated, .remoteStatusUpdated, .invitationResult: true
+        case .pairingRequested, .pairingResult, .devicesUpdated, .remoteStatusUpdated, .invitationResult, .daemonStopping: true
         default: false
         }
     }

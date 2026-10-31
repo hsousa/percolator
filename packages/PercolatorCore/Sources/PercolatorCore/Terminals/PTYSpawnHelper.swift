@@ -21,14 +21,7 @@ enum PTYSpawnHelper {
 
     static func candidateDirectories() -> [URL] {
         var directories: [URL] = []
-        // The executable's own path, not `Bundle.main` (inside an app's Contents/Helpers that may be the app).
-        var size: UInt32 = 0
-        _ = _NSGetExecutablePath(nil, &size)
-        var buffer = [CChar](repeating: 0, count: Int(size) + 1)
-        if _NSGetExecutablePath(&buffer, &size) == 0 {
-            let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            directories.append(URL(fileURLWithPath: path).resolvingSymlinksInPath().deletingLastPathComponent())
-        }
+        if let executable = ExecutableLocation.directory() { directories.append(executable) }
         var info = Dl_info()
         if dladdr(#dsohandle, &info) != 0, let path = info.dli_fname {
             let image = URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath()

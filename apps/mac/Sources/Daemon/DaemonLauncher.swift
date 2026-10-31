@@ -27,15 +27,15 @@ final class DaemonLauncher: DaemonReplacing {
     private(set) var state: State?
 
     @ObservationIgnored private let service: any ServiceRegistration
-    /// Runs `launchctl kickstart -k <target>` and returns its exit status; tests pass a fake.
-    @ObservationIgnored private let kickstarter: @Sendable (String) async -> Int32
+    /// Runs `launchctl` with these arguments and returns its exit status; tests pass a fake.
+    @ObservationIgnored private let launchctl: @Sendable ([String]) async -> Int32
 
     init(
         service: any ServiceRegistration = SMAppService.agent(plistName: DaemonIdentity.plistName),
-        kickstarter: @escaping @Sendable (String) async -> Int32 = DaemonLauncher.launchctlKickstart
+        launchctl: @escaping @Sendable ([String]) async -> Int32 = DaemonLauncher.runLaunchctl
     ) {
         self.service = service
-        self.kickstarter = kickstarter
+        self.launchctl = launchctl
     }
 
     /// Registers the agent unless it already is; reports where that leaves it. Launch only: registering again on
@@ -80,7 +80,7 @@ final class DaemonLauncher: DaemonReplacing {
             try await service.unregister()
             try service.register()
             state = currentStatus()
-            if state == .enabled { _ = await kickstarter(Self.target(uid: uid)) }
+            if state == .enabled { _ = await launchctl(["kickstart", "-k", Self.target(uid: uid)]) }
         } catch {
             state = .failed(error.localizedDescription)
         }
@@ -90,17 +90,24 @@ final class DaemonLauncher: DaemonReplacing {
     /// the same registered job again). Unlike `restart()` it never unregisters, so Login Items stay as the person left
     /// them; if the job isn't loaded it falls back to registering. Live terminals and agents restart.
     func kickstart(uid: uid_t = getuid()) async {
-        let status = await kickstarter(Self.target(uid: uid))
+        let status = await launchctl(["kickstart", "-k", Self.target(uid: uid)])
+        if status != 0 { ensureRegistered() } else { refreshStatus() }
+    }
+
+    /// Starts the registered job if it isn't running (`launchctl kickstart` without `-k`: a running daemon is left
+    /// alone), e.g. after the menu bar's Quit Daemon. If the job isn't loaded it falls back to registering.
+    func start(uid: uid_t = getuid()) async {
+        let status = await launchctl(["kickstart", Self.target(uid: uid)])
         if status != 0 { ensureRegistered() } else { refreshStatus() }
     }
 
     private static func target(uid: uid_t) -> String { "gui/\(uid)/\(DaemonIdentity.label)" }
 
-    nonisolated static func launchctlKickstart(_ target: String) async -> Int32 {
+    nonisolated static func runLaunchctl(_ arguments: [String]) async -> Int32 {
         await Task.detached { () -> Int32 in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            process.arguments = ["kickstart", "-k", target]
+            process.arguments = arguments
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
             do {

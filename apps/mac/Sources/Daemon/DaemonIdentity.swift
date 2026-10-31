@@ -11,4 +11,16 @@ enum DaemonIdentity {
 
     static var plistName: String { "\(label).plist" }
     static let helperPath = "Contents/Helpers/percolatord"
+
+    /// The menu bar helper (#110) embedded at `Contents/Helpers/<name>.app`, per configuration like the label.
+    #if DEBUG
+    static let menuBarName = "Percolator Dev Menu"
+    static let menuBarBundleID = "com.butitworks.percolator.debug.menubar"
+    #else
+    static let menuBarName = "Percolator Menu"
+    static let menuBarBundleID = "com.butitworks.percolator.menubar"
+    #endif
+
+    /// The menu bar helper's executable relative to `Contents/Helpers`: what the plist passes as `percolatord --menu-bar`.
+    static var menuBarExecutablePath: String { "\(menuBarName).app/Contents/MacOS/\(menuBarName)" }
 }

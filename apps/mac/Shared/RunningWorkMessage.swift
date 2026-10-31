@@ -1,9 +1,9 @@
 import PercolatorProtocol
 
-/// The confirmation text for stopping the daemon (a Replace or a Restart): what is running, and that it stops. Shared by
-/// `ConnectionBannerModel` and `RestartDaemonPrompt`, so the two never drift.
+/// The confirmation text for stopping the daemon (a Replace, a Restart or a Quit): what is running, and that it stops.
+/// Shared by `ConnectionBannerModel` and `DaemonActionPrompt`, so they never drift.
 enum RunningWorkMessage {
-    enum Verb { case replacing, restarting }
+    enum Verb { case replacing, restarting, stopping }
 
     static let nothingRunning = String(localized: "Nothing is running in the daemon.")
 
@@ -34,6 +34,11 @@ enum RunningWorkMessage {
         case .restarting:
             String(localized: """
                 Restarting the daemon stops them: terminals restart with a new shell and agents lose the turn in progress.
+                """)
+        case .stopping:
+            String(localized: """
+                Quitting the daemon stops them: terminals restart with a new shell when it starts again and agents lose \
+                the turn in progress.
                 """)
         }
         return running + " " + stops

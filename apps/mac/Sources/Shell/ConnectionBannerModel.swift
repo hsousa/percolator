@@ -4,7 +4,7 @@ import PercolatorProtocol
 /// What `ConnectionBanner` shows for This Mac's connection: why the window may be stale or empty, and what the person
 /// can do about it. Pure: the banner renders it.
 struct ConnectionBannerModel: Equatable {
-    enum Action: Equatable { case replace, openSettings }
+    enum Action: Equatable { case replace, openSettings, startDaemon }
     let message: String?
     let showsSpinner: Bool
     let action: Action?
@@ -14,11 +14,13 @@ struct ConnectionBannerModel: Equatable {
     /// Connected: nothing to say. Then a registration problem (it explains the missing daemon, and a failed Replace
     /// lands there). A mismatch the person must decide (declined by the policy, or a replace that didn't take) names
     /// both versions and offers Replace when something can replace the daemon, or says a Replace is under way.
-    /// Otherwise the connection's. The initial `connecting` state says nothing, so the banner doesn't flash at launch.
+    /// A Start Daemon under way says so with a spinner; one that gave up (`startFailed`) says so and offers Start Daemon
+    /// again, as does a daemon that was quit (the menu bar's Quit Daemon). Otherwise the connection's. The initial
+    /// `connecting` state says nothing, so the banner doesn't flash at launch.
     init(
         connection: DaemonStore.Connection, mismatch: MismatchInfo?, awaitingReplace: Bool, mismatchPersists: Bool,
-        isReplacing: Bool = false, launchState: DaemonLauncher.State?, canReplace: Bool, app: AppVersion,
-        appProtocol: Int = ProtocolVersion.current
+        isReplacing: Bool = false, isStartingDaemon: Bool = false, startFailed: Bool = false,
+        launchState: DaemonLauncher.State?, canReplace: Bool, app: AppVersion, appProtocol: Int = ProtocolVersion.current
     ) {
         if case .connected = connection {
             self.init(message: nil, showsSpinner: false, action: nil, confirmationMessage: nil)
@@ -58,8 +60,29 @@ struct ConnectionBannerModel: Equatable {
             )
             return
         }
+        if isStartingDaemon {
+            self.init(
+                message: String(localized: "Starting the daemon…"), showsSpinner: true, action: nil, confirmationMessage: nil
+            )
+            return
+        }
+        if startFailed {
+            self.init(
+                message: String(localized: "The daemon didn't start."), showsSpinner: false, action: .startDaemon,
+                confirmationMessage: nil
+            )
+            return
+        }
+        if case .stopped = connection {
+            self.init(
+                message: String(localized: "The daemon is stopped."), showsSpinner: false, action: .startDaemon,
+                confirmationMessage: nil
+            )
+            return
+        }
         let message: String? = switch connection {
-        case .connected, .connecting: nil
+        // `.stopped` was answered above.
+        case .connected, .connecting, .stopped: nil
         case .reconnecting: String(localized: "Reconnecting to the daemon…")
         // The automatic replacement is in flight.
         case .versionMismatch: String(localized: "Restarting the daemon: it is a different version.")

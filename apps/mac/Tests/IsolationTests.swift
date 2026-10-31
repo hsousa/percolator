@@ -36,4 +36,40 @@ import Testing
         #expect(keepAlive == ["SuccessfulExit": false])
         #expect(object["ThrottleInterval"] as? Int == 2)
     }
+
+    private func launchAgentPlist() throws -> [String: Any] {
+        let plist = Bundle.main.bundleURL.appending(path: "Contents/Library/LaunchAgents/\(DaemonIdentity.plistName)")
+        let data = try Data(contentsOf: plist)
+        return try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+    }
+
+    @Test func theDaemonIsStartedWithItsMenuBarHelper() throws {
+        let object = try launchAgentPlist()
+        #expect(object["BundleProgram"] as? String == DaemonIdentity.helperPath)
+        // Relative to percolatord's own directory (Contents/Helpers): the plist can't know where the bundle is.
+        #expect(object["ProgramArguments"] as? [String] == ["percolatord", "--menu-bar", DaemonIdentity.menuBarExecutablePath])
+        #expect(!DaemonIdentity.menuBarExecutablePath.hasPrefix("/"))
+    }
+
+    @Test func theMenuBarHelperIsEmbeddedWithThisConfigurationsIdentity() throws {
+        let helpers = Bundle.main.bundleURL.appending(path: "Contents/Helpers")
+        let helper = try #require(Bundle(url: helpers.appending(path: "\(DaemonIdentity.menuBarName).app")))
+        #expect(helper.bundleIdentifier == DaemonIdentity.menuBarBundleID)
+        #expect(helper.object(forInfoDictionaryKey: "LSUIElement") as? Bool == true)
+        #expect(FileManager.default.isExecutableFile(atPath: helpers.appending(path: DaemonIdentity.menuBarExecutablePath).path))
+        // The embedded helper opens this app (the one it ships in).
+        #expect(ContainingApp.url(ofHelper: helper.bundleURL)?.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL)
+        #if DEBUG
+        #expect(DaemonIdentity.menuBarName == "Percolator Dev Menu")
+        #expect(DaemonIdentity.menuBarBundleID == "com.butitworks.percolator.debug.menubar")
+        #else
+        #expect(DaemonIdentity.menuBarName == "Percolator Menu")
+        #expect(DaemonIdentity.menuBarBundleID == "com.butitworks.percolator.menubar")
+        #endif
+    }
+
+    @Test func theMenuBarHelperNeverSharesTheAppsIdentity() {
+        #expect(DaemonIdentity.menuBarBundleID != Bundle.main.bundleIdentifier)
+        #expect(DaemonIdentity.menuBarBundleID.hasPrefix((Bundle.main.bundleIdentifier ?? "") + "."))
+    }
 }

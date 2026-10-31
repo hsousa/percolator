@@ -3,14 +3,34 @@ import AppKit
 /// Receives the URLs the system opens with this app (invitation links: `percolator://pair`, `percolator-dev` in
 /// Debug). Handling them here rather than with `.onOpenURL` keeps SwiftUI from routing the event to a scene, which
 /// can open a new main window (one with nothing up, so it would take the link over a window showing New Session).
-/// Launched by a URL, the app opens its window as usual and that window takes the link.
+/// Launched by a URL, the app takes it once launching finishes (`whenLaunched`), with or without a restored window.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// URLs that arrived before the app model was attached (launch by URL).
     private var early: [URL] = []
     private var open: ((URL) -> Void)?
+    private var didFinishLaunching = false
+    /// The work `whenLaunched` was given before launch finished; `launchWorkTaken` keeps it to one.
+    private var launchWork: (@MainActor () -> Void)?
+    private var launchWorkTaken = false
 
-    /// Called by every window as it starts (idempotent): URLs go to `handler`, the early ones first.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        didFinishLaunching = true
+        let work = launchWork
+        launchWork = nil
+        work?()
+    }
+
+    /// Runs `work` once the app has finished launching (restored windows are up by then): at
+    /// `applicationDidFinishLaunching`, or on the next main-actor turn when it has already passed (so a view or
+    /// commands body can ask). Only the first call's work ever runs.
+    func whenLaunched(_ work: @escaping @MainActor () -> Void) {
+        guard !launchWorkTaken else { return }
+        launchWorkTaken = true
+        if didFinishLaunching { Task { work() } } else { launchWork = work }
+    }
+
+    /// Called at launch and by every window as it starts (idempotent): URLs go to `handler`, the early ones first.
     func attach(_ handler: @escaping (URL) -> Void) {
         guard open == nil else { return }
         open = handler

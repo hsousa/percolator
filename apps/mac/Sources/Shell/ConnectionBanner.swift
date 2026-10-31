@@ -3,8 +3,8 @@ import PercolatorUI
 import SwiftUI
 
 /// Tells the person why the window may be stale or empty: the daemon is unreachable, being replaced, of another
-/// version, or needs approval (`ConnectionBannerModel` decides what it says). Replace asks first: it stops the daemon's
-/// terminals and agents.
+/// version, stopped (the menu bar's Quit Daemon: Start Daemon starts it again) or needs approval
+/// (`ConnectionBannerModel` decides what it says). Replace asks first: it stops the daemon's terminals and agents.
 struct ConnectionBanner: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -14,7 +14,8 @@ struct ConnectionBanner: View {
         let store = app.local.store
         return ConnectionBannerModel(
             connection: store.connection, mismatch: store.mismatch, awaitingReplace: store.awaitingReplace,
-            mismatchPersists: store.mismatchPersists, isReplacing: app.isReplacing, launchState: app.launchState,
+            mismatchPersists: store.mismatchPersists, isReplacing: app.isReplacing,
+            isStartingDaemon: app.isStartingDaemon, startFailed: app.startDaemonFailed, launchState: app.launchState,
             canReplace: app.replacer != nil,
             app: AppVersion.main()
         )
@@ -28,7 +29,8 @@ struct ConnectionBanner: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        // The whole model: the banner appearing, and what changes inside it (spinner, Replace, Open Settings).
+        // The whole model: the banner appearing, and what changes inside it (spinner, Replace, Open Settings,
+        // Start Daemon).
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model)
         .alert("Replace the daemon?", isPresented: $confirming) {
             Button("Replace", role: .destructive) { Task { await app.replaceDaemon() } }
@@ -62,6 +64,10 @@ struct ConnectionBanner: View {
                     .accessibilityIdentifier("replace-daemon-button")
             case .openSettings?:
                 Button("Open Settings") { app.launcher?.openLoginItemsSettings() }
+            case .startDaemon?:
+                Button("Start Daemon") { Task { await app.startDaemon() } }
+                    .help("Start This Mac's daemon again.")
+                    .accessibilityIdentifier("start-daemon-button")
             case nil:
                 EmptyView()
             }

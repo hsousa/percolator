@@ -18,6 +18,9 @@ public final class DaemonStore {
         /// A failure the person must resolve first (`PermanentConnectError`, e.g. a changed host key): the store stopped
         /// trying; `start()` or `restart()` tries again. `reason` describes `blockingError`.
         case blocked(reason: String)
+        /// The daemon announced it is quitting (`daemon.stopping`, not a restart): the store stopped trying; `start()` or
+        /// `restart()` connects again.
+        case stopped
     }
 
     public private(set) var connection: Connection = .connecting
@@ -115,8 +118,12 @@ public final class DaemonStore {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// The last `setProjectGrouping` call, which the next one waits for.
     @ObservationIgnored private var groupingTail: Task<Void, Never>?
-    /// The run loop returned on its own (blocked): `start()` may run a new one.
-    @ObservationIgnored private var runEnded = false
+    /// The run loop returned on its own (blocked or stopped): `start()` may run a new one. Tracked so a loop's own end
+    /// is observable; `stop()`'s transition is observed through its `runEnded` write (`task` is not tracked).
+    private var runEnded = false
+    /// The current link carried a quit notice (`daemon.stopping` with `restart` false); the loop ends with the link.
+    /// Per link: `adopt` clears it, so a notice left by a stopped loop never reaches the next connection.
+    @ObservationIgnored private var stopAnnounced = false
     /// Bumped by every `start()` and `stop()`: a stop whose wait saw a newer one leaves the state to it.
     @ObservationIgnored private var lifecycle = 0
     /// The loop whose link `link` is: only that loop clears it (an older loop winding down never touches a newer link).
@@ -205,7 +212,7 @@ public final class DaemonStore {
 
     // MARK: Connection
 
-    /// Starts the connect loop; a no-op while it runs. After a `.blocked` stop it starts a new loop.
+    /// Starts the connect loop; a no-op while it runs. After a `.blocked` or `.stopped` end it starts a new loop.
     /// A `start()` while a `stop()` is still winding the old loop down is honoured: the new loop runs and the stop
     /// leaves its state alone.
     public func start() {
@@ -218,7 +225,7 @@ public final class DaemonStore {
         task = Task { await run(loop: loop) }
     }
 
-    /// A connect loop is running (started, not stopped, not blocked).
+    /// A connect loop is running (started, not stopped, not blocked). Observable through `runEnded` (`stop()` writes it).
     public var isRunning: Bool { task != nil && !runEnded }
 
     public func stop() async {
@@ -286,6 +293,11 @@ public final class DaemonStore {
                 }
                 await link.close()
                 guard !Task.isCancelled else { return }
+                if stopAnnounced {
+                    connection = .stopped
+                    runEnded = true
+                    return
+                }
                 attempt = connectedAt.duration(to: now()) >= stableAfter ? 1 : attempt + 1
                 connection = .reconnecting(attempt: attempt)
             } catch let error as ProtocolError where error.code == .versionMismatch {
@@ -394,6 +406,7 @@ public final class DaemonStore {
     private func adopt(_ link: any DaemonLink) {
         let welcome = link.welcome
         self.link = link
+        stopAnnounced = false
         hostID = welcome.hostID
         projects = welcome.snapshot.projects
         projectGrouping = welcome.snapshot.projectGrouping ?? .default
@@ -451,6 +464,12 @@ public final class DaemonStore {
             guard result.id == invitation?.id else { break }
             invitation = nil
             invitationResult = result
+        case .daemonStopping(let notice):
+            // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
+            // ordinary reconnect path.
+            guard !notice.restart else { break }
+            stopAnnounced = true
+            connection = .stopped
         }
     }
 
@@ -571,6 +590,15 @@ public final class DaemonStore {
         remoteStatus = status
         // A configure that moves the listener cancels the open invitation, so the answer is the truth.
         invitation = status.invitation
+    }
+
+    /// Asks this daemon to quit, or to restart (`daemon.shutdown`; local connections only, a remote host refuses it).
+    /// The daemon answers before it stops; a quit then arrives as `daemon.stopping`, which ends this store's loop
+    /// (`.stopped`).
+    public func shutdownDaemon(restart: Bool) async throws {
+        guard case .accepted = try await send(.daemonShutdown(DaemonShutdownParams(restart: restart))) else {
+            throw ClientError.unexpectedResponse
+        }
     }
 
     /// Opens an invitation (`invitation.create`), replacing any open one, and clears the last result. Throws the

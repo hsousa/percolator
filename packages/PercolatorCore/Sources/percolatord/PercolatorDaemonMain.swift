@@ -28,7 +28,21 @@ struct PercolatorDaemonMain {
 
         // Installed before `start`, so a signal during a slow restore shuts down cleanly instead of killing the process
         // with restored shells still running.
-        let coordinator = ShutdownCoordinator(timeout: 10, killGroups: { daemon.forceStop() }, stop: { await daemon.stop() }, exit: { exit($0) })
+        let arguments = DaemonArguments(CommandLine.arguments)
+        for problem in arguments.problems { FileHandle.standardError.write(Data("percolatord: \(problem)\n".utf8)) }
+        // Only the LaunchAgent passes --menu-bar (#110): `swift run`, TestDaemon and the VM harness never spawn a helper.
+        let menuBar = arguments.menuBarHelper.map { MenuBarSupervisor(executable: $0) }
+        // `daemon.forceStop()` kills every group in the shared registry, the menu bar helper's included.
+        let coordinator = ShutdownCoordinator(
+            timeout: 10, killGroups: { daemon.forceStop() },
+            stop: {
+                await menuBar?.stop()
+                await daemon.stop()
+            },
+            exit: { exit($0) }
+        )
+        // `daemon.shutdown` (#110): the same bounded stop, exiting 0 for a quit or 75 for a restart.
+        daemon.onShutdownRequest({ coordinator.requested(restart: $0) }, release: { coordinator.releaseRequested() })
         for signalNumber in [SIGINT, SIGTERM] {
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
@@ -44,6 +58,8 @@ struct PercolatorDaemonMain {
         } catch {
             fail(error)
         }
+        // After the socket listens, so the helper's first connect finds it.
+        await menuBar?.start()
         FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))
         let remote = await daemon.remoteStatus
         if remote.enabled {

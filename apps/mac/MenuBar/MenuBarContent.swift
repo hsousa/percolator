@@ -3,7 +3,9 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The extra's popover: what is waiting for you and what is running, each a button that jumps to the session.
+/// The helper's popover: what is waiting for you and what is running, each a button that opens the session in the
+/// app; then Open Percolator and the daemon's Restart and Quit (each asks first). While This Mac's daemon isn't
+/// connected the rows are hidden (they would be stale) and the state shows instead.
 struct MenuBarContent: View {
     private struct Entry: Identifiable {
         let project: String
@@ -11,25 +13,30 @@ struct MenuBarContent: View {
         var id: SessionID { row.id }
     }
 
-    @Environment(AppModel.self) private var app
-    @Environment(\.openWindow) private var openWindow
+    let model: MenuBarHelperModel
+    let opener: AppOpener
 
     var body: some View {
-        let summary = app.summary
-        let waiting = entries(in: summary, badge: .waiting)
-        let running = entries(in: summary, badge: .running)
         VStack(alignment: .leading, spacing: Spacing.m) {
-            if waiting.isEmpty && running.isEmpty {
-                Text("Nothing running").foregroundStyle(.secondary)
+            if model.isConnected {
+                let summary = model.summary
+                let waiting = entries(in: summary, badge: .waiting)
+                let running = entries(in: summary, badge: .running)
+                if waiting.isEmpty && running.isEmpty {
+                    Text("Nothing running").foregroundStyle(.secondary)
+                }
+                group("Waiting for you", waiting)
+                group("Running", running)
+            } else {
+                Text(model.mismatchText ?? String(localized: "Reconnecting…")).foregroundStyle(.secondary)
             }
-            group("Waiting for you", waiting)
-            group("Running", running)
             Divider()
-            Button("Open Percolator") { app.bringWindowToFront(openWindow: openWindow) }
-            // Asks first (an alert, run modally: the extra's window can't host a SwiftUI one).
-            Button("Restart Daemon") { Task { await app.restartDaemon() } }
+            Button("Open Percolator") { opener.openApp() }
+            // Each asks first (an alert, run modally: the extra's window can't host a SwiftUI one).
+            Button("Restart Daemon…") { Task { await model.restartDaemon() } }
                 .accessibilityIdentifier("restart-daemon")
-            Button("Quit Percolator") { NSApp.terminate(nil) }
+            Button("Quit Daemon…") { Task { await model.quitDaemon() } }
+                .accessibilityIdentifier("quit-daemon")
         }
         .padding(Spacing.l)
         .frame(width: 280, alignment: .leading)
@@ -47,9 +54,7 @@ struct MenuBarContent: View {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             ForEach(entries) { entry in
                 Button {
-                    // The menu bar extra summarises This Mac only.
-                    app.requestSelection(host: .local, session: entry.row.id)
-                    app.bringWindowToFront(openWindow: openWindow)
+                    opener.open(session: entry.row.id)
                 } label: {
                     SessionRow(
                         name: "\(entry.project) · \(entry.row.name)", kind: entry.row.kind,

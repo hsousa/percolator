@@ -11,6 +11,8 @@ case "$CONFIGURATION" in
   Release) swift_configuration=release ;;
   *) echo "error: unsupported configuration $CONFIGURATION" >&2; exit 1 ;;
 esac
+# The menu bar helper's product name (project.yml, per configuration): a missing setting fails the build.
+: "${PERCOLATOR_MENU_BAR_NAME:?}"
 
 package="$SRCROOT/../../packages/PercolatorCore"
 scratch="$DERIVED_FILE_DIR/percolatord-build"
@@ -29,6 +31,8 @@ for product in "${executables[@]}"; do
 done
 
 plist="$contents/Library/LaunchAgents/$PERCOLATOR_DAEMON_LABEL.plist"
+# percolatord runs the menu bar helper from this path, relative to its own directory (Contents/Helpers) since the
+# bundle's location isn't known here (#110).
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -38,6 +42,12 @@ cat > "$plist" <<PLIST
   <string>$PERCOLATOR_DAEMON_LABEL</string>
   <key>BundleProgram</key>
   <string>Contents/Helpers/percolatord</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>percolatord</string>
+    <string>--menu-bar</string>
+    <string>$PERCOLATOR_MENU_BAR_NAME.app/Contents/MacOS/$PERCOLATOR_MENU_BAR_NAME</string>
+  </array>
   <key>AssociatedBundleIdentifiers</key>
   <array>
     <string>$PRODUCT_BUNDLE_IDENTIFIER</string>

@@ -27,11 +27,12 @@ public struct RequestHandler: RequestHandling {
     let remote: RemoteService?
     let hostID: HostID
     let gate: VersionGate
+    let shutdown: ShutdownRequests?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
         diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, remote: RemoteService? = nil,
-        hostID: HostID, gate: VersionGate
+        hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil
     ) {
         self.manager = manager
         self.store = store
@@ -42,6 +43,7 @@ public struct RequestHandler: RequestHandling {
         self.remote = remote
         self.hostID = hostID
         self.gate = gate
+        self.shutdown = shutdown
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -163,6 +165,19 @@ public struct RequestHandler: RequestHandling {
                 if let remote, let response = await remote.handle(request) { return response }
                 if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)) }
                 return .failure(ProtocolError(code: .invalidRequest, message: "remote access is not available"))
+            case .daemonShutdown(let params):
+                // DaemonServer refuses it on a remote connection before it gets here.
+                let restart = params.restarts
+                guard let started = shutdown?.request(restart: restart) else {
+                    return .failure(ProtocolError(code: .invalidRequest, message: "This daemon can't be stopped by request"))
+                }
+                // Only the request that started it is announced; the stop itself begins once the notice is published, after the coordinator's grace.
+                if started {
+                    // The stop is released only after the notice is out, and always (defer), so it never stays unstarted.
+                    defer { shutdown?.release() }
+                    await store.publishNotice(.daemonStopping(DaemonStopping(restart: restart)))
+                }
+                return .accepted
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,
                 .accountSetDefault:
                 guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }

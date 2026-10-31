@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import PercolatorProtocol
 import PercolatorClient
@@ -147,12 +148,343 @@ import Testing
 
     @Test func startRegistersAndConnectsOncePerLaunchNoMatterHowManyWindowsAsk() async {
         let service = DaemonLauncherTests.FakeService(.notRegistered)
-        let model = AppModel(options: normalLaunch(), service: service, connector: NeverConnects())
+        let model = AppModel(options: normalLaunch(), service: service, connector: NeverConnects(), launchctl: { _ in 0 })
         model.start()
         model.start()
         #expect(model.hasStarted)
         #expect(service.registerCalls == 1)
         await model.hosts.stopAll()
+    }
+
+    /// Records `launchctl` calls (never a real one from a test).
+    final class LaunchctlLog: Sendable {
+        private let calls = Mutex<[[String]]>([])
+        var all: [[String]] { calls.withLock { $0 } }
+        func record(_ arguments: [String]) { calls.withLock { $0.append(arguments) } }
+    }
+
+    @Test func openingTheAppStartsAStoppedDaemon() async {
+        let log = LaunchctlLog()
+        let service = DaemonLauncherTests.FakeService(.enabled)
+        let model = AppModel(
+            options: normalLaunch(), service: service, hosts: HostScopeFixtures.hosts(), launchctl: { log.record($0); return 0 }
+        )
+        model.start()
+        #expect(await HostScopeFixtures.eventually { log.all.count == 1 })
+        #expect(log.all == [["kickstart", "gui/\(getuid())/\(DaemonIdentity.label)"]])
+        await model.hosts.stopAll()
+    }
+
+    @Test func aRegistrationThatNeedsApprovalStartsNothing() async {
+        let log = LaunchctlLog()
+        let service = DaemonLauncherTests.FakeService(.requiresApproval)
+        let model = AppModel(
+            options: normalLaunch(), service: service, hosts: HostScopeFixtures.hosts(), launchctl: { log.record($0); return 0 }
+        )
+        model.start()
+        // Waits for a start `start()` would have asked for, so a lost `.enabled` check fails here rather than
+        // racing the spawned task.
+        await model.daemonStart?.value
+        #expect(model.daemonStart == nil)
+        #expect(log.all.isEmpty)
+        await model.hosts.stopAll()
+    }
+
+    // MARK: Launch with no window (#110)
+
+    @Test func withNoWindowTheLaunchCapturedOpenerOpensOne() {
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
+        let opened = Counter(), activated = Counter()
+        model.activateApp = { activated.value += 1 }
+        model.openMainWindow = { opened.value += 1 }
+        model.bringAppForward(windows: [])
+        #expect(opened.value == 1)
+        #expect(activated.value == 1)
+    }
+
+    @Test func withoutAnOpenerBringingForwardOnlyActivates() {
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
+        let activated = Counter()
+        model.activateApp = { activated.value += 1 }
+        model.bringAppForward(windows: [])
+        #expect(activated.value == 1)
+    }
+
+    @Test func launchingFromTheMenuBarAndAWindowStartsOnceAndDeliversAnEarlyLinkOnce() async {
+        let service = DaemonLauncherTests.FakeService(.notRegistered)
+        let model = AppModel(options: normalLaunch(), service: service, connector: NeverConnects(), launchctl: { _ in 0 })
+        let brought = Counter()
+        model.bringForward = { brought.value += 1 }
+        let delegate = AppDelegate()
+        // Opened before anything attached (a cold launch by the menu bar helper's link).
+        delegate.application(NSApplication.shared, open: [AppURLRoute.sessionURL(Self.id)])
+        // The menu bar's hook (at launch) and then a window's `.task`.
+        model.launch(delegate: delegate)
+        model.launch(delegate: delegate)
+        #expect(model.hasStarted)
+        #expect(service.registerCalls == 1)
+        #expect(brought.value == 1)
+        #expect(model.takePendingSelection() == Self.here)
+        await model.hosts.stopAll()
+    }
+
+    @Test func launchWorkWaitsForTheEndOfLaunchingAndRunsOnce() {
+        let delegate = AppDelegate()
+        let runs = Counter()
+        delegate.whenLaunched { runs.value += 1 }
+        delegate.whenLaunched { runs.value += 100 }
+        #expect(runs.value == 0)
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        #expect(runs.value == 1)
+        delegate.whenLaunched { runs.value += 100 }
+        #expect(runs.value == 1)
+    }
+
+    @Test func launchWorkAskedForAfterLaunchingRunsOnTheNextTurn() async {
+        let delegate = AppDelegate()
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        let runs = Counter()
+        delegate.whenLaunched { runs.value += 1 }
+        // Not inside the asking call (a commands body).
+        #expect(runs.value == 0)
+        #expect(await HostScopeFixtures.eventually { runs.value == 1 })
+    }
+
+    static let kickstart = ["kickstart", "gui/\(getuid())/\(DaemonIdentity.label)"]
+
+    /// Connects only once `isUp` (a daemon that comes up late, or never).
+    final class ComesUp: DaemonConnecting, Sendable {
+        private let up: Mutex<Bool>
+        init(_ up: Bool = false) { self.up = Mutex(up) }
+        var isUp: Bool {
+            get { up.withLock { $0 } }
+            set { up.withLock { $0 = newValue } }
+        }
+
+        func connect() async throws -> any DaemonLink {
+            guard isUp else { throw ClientError.connectionClosed }
+            return HostScopeFixtures.StaticLink(host: "mac")
+        }
+    }
+
+    /// Start Daemon's wait between attempts, ended by the condition it waits for: This Mac's store has finished the
+    /// attempt in flight (it is no longer `.connecting`). `before` runs first, on each wait.
+    private func settlingSleep(
+        _ model: AppModel, before: @escaping @MainActor @Sendable () async -> Void = {}
+    ) -> @Sendable (Duration) async throws -> Void {
+        let store = model.local.store
+        return { _ in
+            await before()
+            _ = await HostScopeFixtures.eventually { store.connection != .connecting }
+        }
+    }
+
+    private func startModel(
+        connector: any DaemonConnecting, service: DaemonLauncherTests.FakeService = DaemonLauncherTests.FakeService(.enabled),
+        launchctl: @escaping @Sendable ([String]) async -> Int32
+    ) -> AppModel {
+        AppModel(
+            options: normalLaunch(), service: service,
+            hosts: HostScopeFixtures.hosts(local: connector), launchctl: launchctl
+        )
+    }
+
+    @Test func startDaemonStartsTheJobThenReconnects() async {
+        let log = LaunchctlLog()
+        let model = startModel(connector: ComesUp(true), launchctl: { log.record($0); return 0 })
+        model.startRetrySleep = settlingSleep(model)
+        await model.startDaemon()
+        #expect(log.all == [Self.kickstart])
+        #expect(model.store.connection == .connected(daemonVersion: "test-mac"))
+        #expect(!model.isStartingDaemon)
+        #expect(!model.startDaemonFailed)
+        await model.hosts.stopAll()
+    }
+
+    /// The quit daemon was still shutting down at the first kickstart (a no-op then): Start Daemon asks again, and
+    /// reconnects the store, until the new daemon answers.
+    @Test func startDaemonAsksAgainUntilTheDaemonAnswers() async {
+        let log = LaunchctlLog()
+        let connector = ComesUp()
+        let model = startModel(connector: connector, launchctl: { arguments in
+            log.record(arguments)
+            // The old daemon has exited by the third ask: launchd starts the new one.
+            if log.all.count == 3 { connector.isUp = true }
+            return 0
+        })
+        model.startRetrySleep = settlingSleep(model)
+        await model.startDaemon()
+        #expect(log.all == [Self.kickstart, Self.kickstart, Self.kickstart])
+        #expect(model.store.connection == .connected(daemonVersion: "test-mac"))
+        #expect(!model.startDaemonFailed)
+        #expect(!model.isStartingDaemon)
+        await model.hosts.stopAll()
+    }
+
+    /// Connected to the quitting daemon in its last moments: that link ends, so Start Daemon carries on asking.
+    @Test func aConnectionThatDropsAtOnceDoesNotEndStartDaemon() async {
+        let log = LaunchctlLog()
+        let connector = ComesUp(true)
+        let model = startModel(connector: connector, launchctl: { log.record($0); return 0 })
+        let waits = Counter()
+        model.startRetrySleep = settlingSleep(model) {
+            waits.value += 1
+            // After the first look (connected), the old daemon exits: its link ends and the reconnect finds nothing;
+            // launchd starts the new daemon at the next ask.
+            if waits.value == 2 {
+                connector.isUp = false
+                await model.store.restart()
+                _ = await HostScopeFixtures.eventually { model.store.connection != .connecting }
+                connector.isUp = true
+            }
+        }
+        await model.startDaemon()
+        #expect(log.all.count == 2)
+        #expect(model.store.connection == .connected(daemonVersion: "test-mac"))
+        #expect(!model.startDaemonFailed)
+        await model.hosts.stopAll()
+    }
+
+    @Test func aStartThatNeverConnectsGivesUpAndOffersStartAgain() async {
+        let log = LaunchctlLog()
+        let connector = ComesUp()
+        let model = startModel(connector: connector, launchctl: { log.record($0); return 0 })
+        model.startRetrySleep = settlingSleep(model)
+        await model.startDaemon()
+        #expect(log.all.count == AppModel.startAttempts)
+        #expect(model.startDaemonFailed)
+        #expect(!model.isStartingDaemon)
+        let banner = ConnectionBannerModel(
+            connection: model.store.connection, mismatch: nil, awaitingReplace: false, mismatchPersists: false,
+            isStartingDaemon: model.isStartingDaemon, startFailed: model.startDaemonFailed, launchState: model.launchState,
+            canReplace: true, app: ConnectionBannerModelTests.app
+        )
+        #expect(banner.message == "The daemon didn't start.")
+        #expect(banner.action == .startDaemon)
+        // The daemon comes up later after all: once This Mac connects, the failure is gone.
+        connector.isUp = true
+        await model.store.restart()
+        #expect(await HostScopeFixtures.eventually { !model.startDaemonFailed })
+        await model.hosts.stopAll()
+    }
+
+    @Test func aSecondStartDaemonWhileOneRunsDoesNothing() async {
+        let log = LaunchctlLog()
+        let model = startModel(connector: ComesUp(), launchctl: { log.record($0); return 0 })
+        let sleep = ManualSleep()
+        model.startRetrySleep = sleep.sleeper
+        let first = Task { await model.startDaemon() }
+        #expect(await HostScopeFixtures.eventually { sleep.pending(AppModel.startRetryInterval) == 1 })
+        #expect(model.isStartingDaemon)
+        await model.startDaemon()
+        #expect(log.all.count == 1)
+        #expect(sleep.pending(AppModel.startRetryInterval) == 1)
+        first.cancel()
+        await first.value
+        #expect(!model.isStartingDaemon)
+        await model.hosts.stopAll()
+    }
+
+    @Test func aStartDaemonWhoseJobIsMissingRegistersItThenReconnects() async {
+        let service = DaemonLauncherTests.FakeService(.notRegistered)
+        let model = startModel(connector: ComesUp(true), service: service, launchctl: { _ in 113 })
+        model.startRetrySleep = settlingSleep(model)
+        await model.startDaemon()
+        #expect(service.registerCalls == 1)
+        #expect(model.launchState == .enabled)
+        #expect(model.store.connection == .connected(daemonVersion: "test-mac"))
+        await model.hosts.stopAll()
+    }
+
+    @Test func aStartDaemonThatNeedsApprovalStopsAsking() async {
+        let log = LaunchctlLog()
+        let service = DaemonLauncherTests.FakeService(.notRegistered)
+        service.statusAfterRegister = .requiresApproval
+        let model = startModel(connector: ComesUp(), service: service, launchctl: { log.record($0); return 113 })
+        model.startRetrySleep = settlingSleep(model)
+        await model.startDaemon()
+        #expect(log.all.count == 1)
+        #expect(model.launchState == .requiresApproval)
+        #expect(!model.startDaemonFailed)
+        await model.hosts.stopAll()
+    }
+
+    @Test func withoutALauncherStartDaemonOnlyReconnects() async {
+        let model = AppModel(options: HostScopeFixtures.options(started: true), hosts: HostScopeFixtures.hosts())
+        #expect(model.launcher == nil)
+        await model.startDaemon()
+        #expect(model.store.isRunning)
+        await model.hosts.stopAll()
+    }
+
+    @Test func theDockBadgeFollowsWaitingSessions() async {
+        let hosts = HostScopeFixtures.hosts(
+            local: HostButtonModelTests.SessionsConnector(host: "mac", sessions: [(.waiting, false), (.waiting, true), (.running, false)])
+        )
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
+        var labels: [String?] = []
+        model.setDockBadge = { labels.append($0) }
+        hosts.local.store.start()
+        #expect(await HostScopeFixtures.eventually { labels.last == "2" })
+        #expect(AppModel.dockBadge(for: AttentionCounts(running: 3, waiting: 0)) == nil)
+        #expect(AppModel.dockBadge(for: AttentionCounts(running: 0, waiting: 1)) == "1")
+        await hosts.local.store.stop()
+    }
+
+    @Test func aSessionLinkSelectsThatSessionAndBringsAWindowForward() {
+        let model = AppModel()
+        var brought = 0
+        model.bringForward = { brought += 1 }
+        model.openURL(AppURLRoute.sessionURL(Self.id))
+        #expect(model.takePendingSelection() == Self.here)
+        #expect(brought == 1)
+        #expect(model.pendingInvitation == nil)
+    }
+
+    /// Before This Mac's daemon answered (no host id yet) a link is taken as given: the window resolves it later.
+    @Test func aSessionLinkBeforeTheAppHasConnectedIsTakenAsGiven() {
+        let model = AppModel()
+        #expect(model.store.hostID == nil)
+        model.bringForward = {}
+        let other = SessionID(host: HostID(rawValue: "anything"), local: "x")
+        model.openURL(AppURLRoute.sessionURL(other))
+        #expect(model.takePendingSelection() == HostSession(host: .local, session: other))
+    }
+
+    /// Once connected, a link for a session of another host id is ignored; This Mac's own is shown.
+    @Test func onceConnectedOnlyThisMacsSessionLinksAreTaken() async {
+        let hosts = HostScopeFixtures.hosts(local: HostScopeFixtures.Connects(host: "this-mac"))
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
+        var brought = 0
+        model.bringForward = { brought += 1 }
+        hosts.local.store.start()
+        #expect(await HostScopeFixtures.eventually { model.store.hostID == HostID(rawValue: "this-mac") })
+        model.openURL(AppURLRoute.sessionURL(Self.id))
+        #expect(model.takePendingSelection() == nil)
+        #expect(brought == 0)
+        let mine = SessionID(host: HostID(rawValue: "this-mac"), local: "s")
+        model.openURL(AppURLRoute.sessionURL(mine))
+        #expect(model.takePendingSelection() == HostSession(host: .local, session: mine))
+        #expect(brought == 1)
+        await hosts.local.store.stop()
+    }
+
+    @Test func aMalformedSessionLinkChangesNothing() throws {
+        let model = AppModel()
+        var brought = 0
+        model.bringForward = { brought += 1 }
+        model.openURL(try #require(URL(string: "\(AppURLRoute.scheme)://session?id=nocolon")))
+        #expect(model.takePendingSelection() == nil)
+        #expect(model.pendingInvitation == nil)
+        #expect(brought == 0)
+    }
+
+    @Test func aPairingLinkStillGoesToAddHost() throws {
+        let model = AppModel()
+        let text = "\(AppURLRoute.scheme)://pair?v=1"
+        model.openURL(try #require(URL(string: text)))
+        #expect(model.pendingInvitation == text)
+        #expect(model.takePendingSelection() == nil)
     }
 
     /// Before any window starts the model: a notification click that launched the app needs the delegate already set.

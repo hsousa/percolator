@@ -18,7 +18,7 @@ final class AppModel {
     let hosts: HostsStore
     /// This Mac's scope (its store is never replaced).
     let local: HostScope
-    /// This Mac's store: what Settings, the menu bar extra and the Dock badge act on.
+    /// This Mac's store: what Settings and the Dock badge act on.
     var store: DaemonStore { local.store }
     /// Remote hosts' scopes, kept in step with `hosts` by `reconcileScopes()` (never from a lookup, so view bodies
     /// reading scopes change nothing). Observed: a scope built for a new host re-renders the windows showing it.
@@ -40,8 +40,11 @@ final class AppModel {
     @ObservationIgnored private var pendingInvitationExpiry: Task<Void, Never>?
     /// Add Host is open in Settings (no window): an opened link goes into that sheet, not a second one in a window.
     var detachedAddHostOpen = false
-    /// Opens a window when none is left (captured by the menu bar label, which always exists).
-    var openWindow: OpenWindowAction?
+    /// Opens a main window when none is left. Captured at launch by `SessionCommands` (the menu bar exists with no
+    /// window) and again by each `RootView`. Not observed: a commands body sets it.
+    @ObservationIgnored var openMainWindow: (@MainActor () -> Void)?
+    /// Activates the app (tests replace it).
+    @ObservationIgnored var activateApp: @MainActor () -> Void = { NSApp.activate() }
     /// Window -> the host and session it shows while it is the active window.
     private let viewing = ViewingWindows()
     var viewingSessions: Set<HostSession> { viewing.all }
@@ -74,23 +77,24 @@ final class AppModel {
     @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
     var launchState: DaemonLauncher.State? { launcher?.state }
 
-    /// `service`, `connector`, `hosts` and `replacer` default to the real LaunchAgent, the daemon's socket, the hosts in
-    /// `hosts.json` and `makeReplacer`'s pick; tests pass fakes. A given `hosts` makes `connector` unused.
+    /// `service`, `connector`, `hosts`, `replacer` and `launchctl` default to the real LaunchAgent, the daemon's socket,
+    /// the hosts in `hosts.json`, `makeReplacer`'s pick and the real `launchctl`; tests pass fakes. A given `hosts`
+    /// makes `connector` unused.
     init(
         options: LaunchOptions = LaunchOptions(),
         service: (any ServiceRegistration)? = nil,
         connector: (any DaemonConnecting)? = nil,
         hosts: HostsStore? = nil,
         replacer: (any DaemonReplacing)? = nil,
-        kickstarter: (@Sendable (String) async -> Int32)? = nil
+        launchctl: (@Sendable ([String]) async -> Int32)? = nil
     ) {
         self.options = options
         messageReader = Self.makeMessageReader(options: options)
         let launcher: DaemonLauncher? = if options.registersDaemon {
-            switch (service, kickstarter) {
-            case let (service?, kickstarter?): DaemonLauncher(service: service, kickstarter: kickstarter)
+            switch (service, launchctl) {
+            case let (service?, launchctl?): DaemonLauncher(service: service, launchctl: launchctl)
             case let (service?, nil): DaemonLauncher(service: service)
-            case let (nil, kickstarter?): DaemonLauncher(kickstarter: kickstarter)
+            case let (nil, launchctl?): DaemonLauncher(launchctl: launchctl)
             case (nil, nil): DaemonLauncher()
             }
         } else {
@@ -122,6 +126,8 @@ final class AppModel {
         reconcileScopes()
         followHosts()
         followPairing()
+        followDockBadge()
+        followStartFailure()
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.willTerminate() } }
@@ -164,14 +170,28 @@ final class AppModel {
 
     /// Set once `start()` has registered and connected; every window asks, only the first one acts.
     private(set) var hasStarted = false
+    /// The start of a stopped daemon `start()` asked for (nil when it asked for none); tests wait on it.
+    @ObservationIgnored private(set) var daemonStart: Task<Void, Never>?
 
-    /// Registers the agent and connects every host, once per app launch (each window's `.task` calls this).
+    /// Registers the agent and connects every host, once per app launch (`launch(delegate:)` calls this).
     func start() {
         guard !hasStarted, options.connectsToDaemon else { return }
         hasStarted = true
         launcher?.ensureRegistered()
+        // A daemon the menu bar's Quit Daemon stopped stays loaded but stopped: opening the app starts it.
+        if let launcher, launcher.state == .enabled { daemonStart = Task { await launcher.start() } }
         hosts.startAll()
         for scope in scopes { scope.notifications.observe(scope.store) }
+    }
+
+    /// Starts the app and takes the URLs the system opens with it (the early ones first). Called once the app has
+    /// finished launching (`SessionCommands`, so it runs with no window restored) and by every window as it starts;
+    /// only the first call acts (`start()` and `AppDelegate.attach` are once-only).
+    func launch(delegate: AppDelegate) {
+        start()
+        // Invitation links (`CFBundleURLTypes`) come through the delegate, never opening a window; the active window
+        // shows Add Host with one (`pendingInvitation`). Never connects.
+        delegate.attach { [weak self] url in self?.openURL(url) }
     }
 
     // MARK: Hosts
@@ -299,10 +319,24 @@ final class AppModel {
         return addHostRequest
     }
 
-    /// A URL the system opened with this app. Whatever it holds goes to Add Host, which shows the link or why it
-    /// can't be used (a malformed link or one for the other build).
+    /// A URL the system opened with this app: a session of This Mac (the menu bar helper's rows) is shown in the
+    /// active window; a malformed one or another host's is ignored; anything else goes to Add Host, which shows the
+    /// link or why it can't be used (a malformed link or one for the other build). Before This Mac's daemon has
+    /// answered (`store.hostID` nil) a session's host is taken as given.
     func openURL(_ url: URL) {
-        let text = url.absoluteString
+        switch AppURLRoute.parse(url, localHost: store.hostID) {
+        case .session(let id):
+            requestSelection(host: .local, session: id)
+            bringAppForward()
+        case .addHost(let text):
+            offerInvitation(text)
+        case .ignored:
+            break
+        }
+    }
+
+    /// Holds an opened link for Add Host until a window (or Settings) takes it, or its lifetime ends.
+    private func offerInvitation(_ text: String) {
         pendingInvitation = text
         pendingInvitationExpiry?.cancel()
         let lifetime = pendingInvitationLifetime
@@ -405,10 +439,11 @@ final class AppModel {
         bringAppForward()
     }
 
-    /// Activates the app and brings a window forward (opening one if every window was closed).
-    private func bringAppForward() {
+    /// Activates the app and brings a window forward (opening one if every window was closed). `windows` is
+    /// `NSApp.windows` (tests pass their own).
+    func bringAppForward(windows: [NSWindow]? = nil) {
         if let bringForward { return bringForward() }
-        if let openWindow { bringWindowToFront(openWindow: openWindow) } else { NSApp.activate() }
+        if let openMainWindow { bringWindowToFront(windows: windows, open: openMainWindow) } else { activateApp() }
     }
 
     #if DEBUG
@@ -439,18 +474,89 @@ final class AppModel {
         await store.restart()
     }
 
-    /// Asks the person to confirm `RestartDaemonPrompt` (tests replace it).
-    @ObservationIgnored var confirmRestart: @MainActor (RestartDaemonPrompt) -> Bool = RestartDaemonAlert.confirm
+    /// How often, and how many times in all, `startDaemon()` asks launchd to start the job before it gives up.
+    static let startRetryInterval: Duration = .seconds(1)
+    static let startAttempts = 15
+    /// Waits between Start Daemon's attempts (tests replace it).
+    @ObservationIgnored var startRetrySleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// A Start Daemon is running (the banner spins and offers nothing; a second tap does nothing).
+    private(set) var isStartingDaemon = false
+    /// The last Start Daemon gave up before This Mac connected: the banner says so and offers it again. Cleared by
+    /// the next one and once This Mac connects.
+    private(set) var startDaemonFailed = false
 
-    /// The menu bar's "Restart Daemon": after the person confirms (the prompt says what it stops), restarts the
-    /// running daemon in place; the connection reconnects by itself. Cancelling does nothing.
-    func restartDaemon() async {
-        // Not while a Replace runs, and checked again once the alert returns: it may have stayed up meanwhile.
-        guard let launcher, !isReplacing else { return }
+    /// The banner's Start Daemon (after the menu bar's Quit Daemon): starts the job, then connects from the first
+    /// attempt. The quit daemon may still be winding down (it accepts connections during its 300 ms grace, and its
+    /// bounded stop can take seconds), and `launchctl kickstart` without `-k` does nothing to a job that still runs, so
+    /// every `startRetryInterval` it looks again, at most `startAttempts` times: while This Mac isn't connected it asks
+    /// launchd again (and reconnects a store that is waiting out its backoff). It is done once This Mac stayed connected
+    /// across one interval (not the quitting daemon's last moments) or the daemon is another version (the banner's
+    /// Replace); otherwise, at the end, `startDaemonFailed`. A second call while one runs does nothing. Without a
+    /// launcher (UI tests) it only reconnects.
+    func startDaemon() async {
+        guard !isStartingDaemon else { return }
         let store = local.store
-        let prompt = RestartDaemonPrompt(sessions: store.sessions, connection: store.connection, mismatch: store.mismatch)
-        guard confirmRestart(prompt), !isReplacing else { return }
-        await launcher.kickstart()
+        guard let launcher else {
+            await store.restart()
+            return
+        }
+        isStartingDaemon = true
+        startDaemonFailed = false
+        defer { isStartingDaemon = false }
+        await launcher.start()
+        await store.restart()
+        guard launcher.state == .enabled else { return }
+        var wasConnected = false
+        for attempt in 1...Self.startAttempts {
+            do { try await startRetrySleep(Self.startRetryInterval) } catch { return }
+            switch store.connection {
+            case .versionMismatch:
+                return
+            case .connected:
+                if wasConnected { return }
+                wasConnected = true
+            case .connecting, .reconnecting, .blocked, .stopped:
+                wasConnected = false
+                guard attempt < Self.startAttempts else { break }
+                await launcher.start()
+                // A registration problem is the banner's to show (it wins over the rest); asking again can't fix it.
+                guard launcher.state == .enabled else { return }
+                // An attempt in flight is left to finish; a store waiting out its backoff tries again now.
+                if store.connection != .connecting { await store.restart() }
+            }
+        }
+        if case .connected = store.connection { return }
+        startDaemonFailed = true
+    }
+
+    /// Clears `startDaemonFailed` once This Mac connects, for the app's lifetime.
+    private func followStartFailure() {
+        let store = local.store
+        Task { [weak self] in
+            for await connection in Observations({ store.connection }) {
+                guard let self else { return }
+                if case .connected = connection { startDaemonFailed = false }
+            }
+        }
+    }
+
+    /// Sets the Dock badge (tests replace it).
+    @ObservationIgnored var setDockBadge: @MainActor (String?) -> Void = { NSApp.dockTile.badgeLabel = $0 }
+
+    /// The Dock badge: how many of This Mac's sessions wait on the person.
+    static func dockBadge(for attention: AttentionCounts) -> String? {
+        attention.waiting > 0 ? "\(attention.waiting)" : nil
+    }
+
+    /// Keeps the Dock badge on `store.attention`, for the app's lifetime (it was the menu bar label's job).
+    private func followDockBadge() {
+        let store = local.store
+        Task { [weak self] in
+            for await attention in Observations({ store.attention }) {
+                guard let self else { return }
+                setDockBadge(Self.dockBadge(for: attention))
+            }
+        }
     }
 
     /// Re-reads the agent's status when the app becomes active, so approving in System Settings shows. Never
@@ -459,14 +565,8 @@ final class AppModel {
         launcher?.refreshStatus()
     }
 
-    /// A host and session a notification or the menu bar extra asked to show; the active window takes it.
+    /// A host and session a notification or a session link asked to show; the active window takes it.
     private(set) var pendingSelection: HostSession?
-
-    /// Everything the menu bar extra and the Dock badge summarise (This Mac).
-    var summary: SidebarModel { SidebarModel(projects: store.projects, sessions: store.sessions) }
-
-    /// The running and waiting counts alone (menu bar label, Dock badge): they change far less often than `summary`.
-    var attention: AttentionCounts { store.attention }
 
     func requestSelection(host: HostRef, session: SessionID) {
         pendingSelection = HostSession(host: host, session: session)
@@ -479,22 +579,18 @@ final class AppModel {
         return selection
     }
 
-    /// Activates the app and shows a window, opening one if every window was closed.
-    func bringWindowToFront(openWindow: OpenWindowAction) {
-        NSApp.activate()
-        let windows = NSApp.windows
+    /// Activates the app and shows a window of `windows` (`NSApp.windows` when nil), calling `open` if every window
+    /// was closed.
+    func bringWindowToFront(windows: [NSWindow]? = nil, open: @MainActor () -> Void) {
+        activateApp()
+        let windows = windows ?? NSApp.windows
         if let index = WindowCandidate.target(in: windows.map(WindowCandidate.init)) {
             let window = windows[index]
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {
-            openWindow(id: "main")
+            open()
         }
-    }
-
-    func updateDockBadge() {
-        let waiting = attention.waiting
-        NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
     }
 }
 

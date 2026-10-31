@@ -32,6 +32,7 @@
 /// 33: agent event `queueChanged`, `PromptQueue`, `Conversation.queue`; `agent.queueSendNow`/`agent.queueCancel`/`agent.queueTake`, the `queueTaken` result (#148)
 /// 34: account.setDefault, the defaultAccount result, the accounts.default event; DefaultAccount, SetDefaultAccountParams, Snapshot.defaultAccountID; Project.defaultAccountID "default" is an explicit Default, nil inherits (#142)
 /// 35: Project.slashCommands, Snapshot.slashCommands, the slashCommands event (#197)
+/// 36: daemon.shutdown, the daemon.stopping event; DaemonShutdownParams, DaemonStopping (#110)
 public enum ProtocolVersion {
-    public static let current = 35
+    public static let current = 36
 }

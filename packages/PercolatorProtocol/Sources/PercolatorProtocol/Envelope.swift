@@ -63,6 +63,8 @@ public enum Request: Sendable, Equatable {
     case remoteInterfaces
     case invitationCreate
     case invitationCancel(id: String)
+    /// `daemon.shutdown`: stop (or restart) the daemon; local connections only; answered `.accepted`. Added in 36.
+    case daemonShutdown(DaemonShutdownParams)
     case sub(Topic)
     case unsub(Topic)
 
@@ -124,6 +126,7 @@ public enum Request: Sendable, Equatable {
         case .remoteInterfaces: "remote.interfaces"
         case .invitationCreate: "invitation.create"
         case .invitationCancel: "invitation.cancel"
+        case .daemonShutdown: "daemon.shutdown"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -179,6 +182,7 @@ public enum Request: Sendable, Equatable {
         case .agentSetSettings(let params): try container.encode(params, forKey: key)
         case .projectSetAgentDefaults(let params): try container.encode(params, forKey: key)
         case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id), .invitationCancel(let id): try container.encode(id, forKey: key)
+        case .daemonShutdown(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
         case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate: break
@@ -243,6 +247,7 @@ public enum Request: Sendable, Equatable {
         case "remote.interfaces": .remoteInterfaces
         case "invitation.create": .invitationCreate
         case "invitation.cancel": .invitationCancel(id: try container.decode(String.self, forKey: key))
+        case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
@@ -429,6 +434,8 @@ public enum Event: Sendable, Equatable {
     case remoteStatusUpdated(RemoteStatus)
     /// An invitation ended (see `InvitationResult`). Carries no state.
     case invitationResult(InvitationResult)
+    /// A requested shutdown is about to run (`daemon.shutdown`). Carries no state; local connections only. Added in 36.
+    case daemonStopping(DaemonStopping)
 
     public var name: String {
         switch self {
@@ -447,6 +454,7 @@ public enum Event: Sendable, Equatable {
         case .devicesUpdated: "devices"
         case .remoteStatusUpdated: "remote.status"
         case .invitationResult: "invitation.result"
+        case .daemonStopping: "daemon.stopping"
         }
     }
 
@@ -467,6 +475,7 @@ public enum Event: Sendable, Equatable {
         case .devicesUpdated(let devices): try container.encode(devices, forKey: key)
         case .remoteStatusUpdated(let status): try container.encode(status, forKey: key)
         case .invitationResult(let result): try container.encode(result, forKey: key)
+        case .daemonStopping(let notice): try container.encode(notice, forKey: key)
         }
     }
 
@@ -487,6 +496,7 @@ public enum Event: Sendable, Equatable {
         case "devices": .devicesUpdated(try container.decode([Device].self, forKey: key))
         case "remote.status": .remoteStatusUpdated(try container.decode(RemoteStatus.self, forKey: key))
         case "invitation.result": .invitationResult(try container.decode(InvitationResult.self, forKey: key))
+        case "daemon.stopping": .daemonStopping(try container.decode(DaemonStopping.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

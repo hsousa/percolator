@@ -5,6 +5,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.openWindow) private var openWindow
     @SceneStorage("windowState") private var storedState = ""
     @SceneStorage("windowID") private var storedWindowID = ""
     @State private var scene = SceneModel()
@@ -45,6 +46,8 @@ struct RootView: View {
         }
         .environment(scene)
         .focusedSceneValue(\.sceneModel, scene)
+        // Lets the app open a window when every window was closed (a notification click, a session link).
+        .onAppear { app.openMainWindow = { [openWindow] in openWindow(id: "main") } }
         .task {
             // A restored host that was removed meanwhile falls back to This Mac; then the sessions of the host shown
             // (only once that host is connected: until then its sessions are unknown).

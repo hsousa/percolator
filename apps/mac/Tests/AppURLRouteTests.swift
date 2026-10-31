@@ -1,0 +1,80 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import Percolator_Dev
+
+@Suite struct AppURLRouteTests {
+    static let here = HostID(rawValue: "mac")
+    static let session = SessionID(host: here, local: "3f2c-11")
+
+    @Test func theSchemeIsThisConfigurations() {
+        #if DEBUG
+        #expect(AppURLRoute.scheme == "percolator-dev")
+        #else
+        #expect(AppURLRoute.scheme == "percolator")
+        #endif
+    }
+
+    @Test func aSessionURLRoundTrips() {
+        let url = AppURLRoute.sessionURL(Self.session, scheme: "percolator-dev")
+        #expect(url.absoluteString == "percolator-dev://session?id=mac:3f2c-11")
+        #expect(AppURLRoute.parse(url, localHost: Self.here, scheme: "percolator-dev") == .session(Self.session))
+    }
+
+    @Test func aRealSessionIDRoundTripsWithTheDefaultScheme() {
+        let id = SessionID(host: Self.here)
+        #expect(AppURLRoute.parse(AppURLRoute.sessionURL(id), localHost: Self.here) == .session(id))
+    }
+
+    @Test func beforeTheDaemonAnswersAnyHostIsTaken() {
+        let url = AppURLRoute.sessionURL(Self.session, scheme: "percolator-dev")
+        #expect(AppURLRoute.parse(url, localHost: nil, scheme: "percolator-dev") == .session(Self.session))
+    }
+
+    @Test func anotherHostsSessionIsIgnored() {
+        let url = AppURLRoute.sessionURL(SessionID(host: HostID(rawValue: "studio"), local: "x"), scheme: "percolator-dev")
+        #expect(AppURLRoute.parse(url, localHost: Self.here, scheme: "percolator-dev") == .ignored)
+    }
+
+    @Test func theHostAndSchemeAreCaseInsensitive() throws {
+        let url = try #require(URL(string: "Percolator-Dev://SESSION?id=mac:3f2c-11"))
+        #expect(AppURLRoute.parse(url, localHost: Self.here, scheme: "percolator-dev") == .session(Self.session))
+    }
+
+    @Test(arguments: [
+        "percolator-dev://session", "percolator-dev://session?id=", "percolator-dev://session?id=nocolon",
+        "percolator-dev://session?id=:x", "percolator-dev://session?id=mac:", "percolator-dev://session?sid=mac:x",
+        "percolator-dev://session?id=mac:x&id=mac:y", "percolator://session?id=mac:x",
+        "percolator-dev://session?id", "http://session?id=mac:x",
+    ])
+    func aMalformedSessionLinkIsIgnored(text: String) throws {
+        #expect(AppURLRoute.parse(try #require(URL(string: text)), localHost: Self.here, scheme: "percolator-dev") == .ignored)
+    }
+
+    @Test(arguments: [
+        "percolator-dev://session?id=mac:a%0Ab", "percolator-dev://session?id=mac:a%20b",
+        "percolator-dev://session?id=mac:a%E2%80%AEb", "percolator-dev://session?id=mac:a%00b",
+    ])
+    func aHostileSessionIDIsIgnored(text: String) throws {
+        #expect(AppURLRoute.parse(try #require(URL(string: text)), localHost: Self.here, scheme: "percolator-dev") == .ignored)
+    }
+
+    @Test func anOverlongSessionIDIsIgnored() throws {
+        let longest = String(repeating: "a", count: AppURLRoute.maxIDLength - 4)
+        let fits = try #require(URL(string: "percolator-dev://session?id=mac:\(longest)"))
+        #expect(
+            AppURLRoute.parse(fits, localHost: Self.here, scheme: "percolator-dev")
+                == .session(SessionID(host: Self.here, local: longest))
+        )
+        let tooLong = try #require(URL(string: "percolator-dev://session?id=mac:\(longest)a"))
+        #expect(AppURLRoute.parse(tooLong, localHost: Self.here, scheme: "percolator-dev") == .ignored)
+        let huge = try #require(URL(string: "percolator-dev://session?id=mac:" + String(repeating: "x", count: 100_000)))
+        #expect(AppURLRoute.parse(huge, localHost: Self.here, scheme: "percolator-dev") == .ignored)
+    }
+
+    @Test(arguments: ["percolator-dev://pair?v=1&k=x", "percolator://pair?v=1", "percolator-dev://other"])
+    func everythingElseGoesToAddHostAsBefore(text: String) throws {
+        let url = try #require(URL(string: text))
+        #expect(AppURLRoute.parse(url, localHost: Self.here, scheme: "percolator-dev") == .addHost(text))
+    }
+}

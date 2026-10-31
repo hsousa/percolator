@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SessionCommands: Commands {
     let app: AppModel
+    let delegate: AppDelegate
     @FocusedValue(\.sceneModel) private var scene
     @Environment(\.openWindow) private var openWindow
 
@@ -10,7 +11,18 @@ struct SessionCommands: Commands {
         scene.map { SceneActions(scene: $0, store: app.shownScope(for: $0.selectedHost).store) }
     }
 
+    /// The menu bar is built at launch whether or not a window is restored: it gives the app a way to open a window
+    /// and starts it (daemon, hosts, opened links) once launching finishes, with no window needed. Both are safe to
+    /// repeat from a body (the opener isn't observed, `whenLaunched` runs its first work only, outside the body).
+    private func prepareLaunch() {
+        app.openMainWindow = { [openWindow] in openWindow(id: "main") }
+        delegate.whenLaunched { [app, delegate] in app.launch(delegate: delegate) }
+    }
+
     var body: some Commands {
+        // A result builder takes a declaration, not `_ = …` (an expression it would try to build).
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = prepareLaunch()
         CommandGroup(replacing: .newItem) {
             Button("New Session…") { actions?.newSession() }
                 .keyboardShortcut("n")
@@ -21,7 +33,7 @@ struct SessionCommands: Commands {
             Button("Add Host…") {
                 app.addHostRequest = true
                 // No window left to take it: open one (it takes the request once it is active).
-                if scene == nil { app.bringWindowToFront(openWindow: openWindow) }
+                if scene == nil { app.bringWindowToFront { openWindow(id: "main") } }
             }
             .keyboardShortcut("h", modifiers: [.command, .shift])
         }

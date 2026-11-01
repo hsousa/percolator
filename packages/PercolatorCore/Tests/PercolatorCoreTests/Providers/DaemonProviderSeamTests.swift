@@ -63,7 +63,7 @@ import Testing
         #expect(providers.first?.backgroundTasks == true)
     }
 
-    @Test(.timeLimit(.minutes(1))) func withoutTheSeamOnlyClaudeIsRegistered() async throws {
-        #expect(try await welcomeProviders(testProviders: []).map(\.id.rawValue) == ["claude"])
+    @Test(.timeLimit(.minutes(1))) func withoutTheSeamTheRealProvidersAreRegistered() async throws {
+        #expect(try await welcomeProviders(testProviders: []).map(\.id.rawValue) == ["claude", "codex"])
     }
 }

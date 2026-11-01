@@ -43,21 +43,34 @@ struct ClaudeProvider: AgentProvider {
         ClaudeLaunch.environment(base: base, config: config, accountOverlay: accountOverlay)
     }
 
-    // The protocol's parameters (`AgentProvider.launch`).
-    // swiftlint:disable function_parameter_count
-    /// `ClaudeLaunch.configuration`, `conversationID` being Claude's session id.
+    /// `ClaudeLaunch.configuration`, the conversation id being Claude's session id.
     func launch(
-        binary: URL, conversationID: String, resume: Bool, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
         workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
     ) -> ProcessConfiguration {
-        ClaudeLaunch.configuration(
+        let conversationID: String
+        let resume: Bool
+        switch conversation {
+        case .new(let id?):
+            (conversationID, resume) = (id, false)
+        case .new(nil):
+            // Unreachable: Claude names no conversation itself (`mintsConversationID`), so the daemon always mints the id
+            // first. Still a fresh one in a release build rather than no `--session-id`.
+            assertionFailure("Claude launched without a conversation id")
+            (conversationID, resume) = (UUID().uuidString.lowercased(), false)
+        case .resume(let id):
+            (conversationID, resume) = (id, true)
+        }
+        return ClaudeLaunch.configuration(
             binary: binary, conversationID: conversationID, resume: resume, config: config, settings: settings,
             projectPath: projectPath, workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay
         )
     }
-    // swiftlint:enable function_parameter_count
 
     func makeConnection() -> any ProviderConnection { ClaudeConnection() }
+
+    /// The daemon names Claude's sessions (`--session-id`).
+    var mintsConversationID: Bool { true }
 
     /// `ClaudeLaunch.isValidSessionID`: a UUID.
     func isValidConversationID(_ id: String) -> Bool {
@@ -76,20 +89,41 @@ struct ClaudeProvider: AgentProvider {
         return TerminalProgram(executable: binary, arguments: arguments, accountOverlay: accountOverlay, strippedVariables: strippedVariables)
     }
 
-    // MARK: Transcripts
+    // MARK: History
 
-    /// `ClaudeTranscripts.find`.
-    func locateTranscript(conversationID: String, workspace: URL, environment: [String: String], searchAllFolders: Bool) -> URL? {
-        ClaudeTranscripts.find(sessionID: conversationID, workspace: workspace, environment: environment, searchAllFolders: searchAllFolders)
+    /// The tail of the transcript `ClaudeTranscripts.find` finds (any folder), decoded by `ClaudeTranscripts.history`.
+    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
+        guard let url = ClaudeTranscripts.find(sessionID: conversationID, workspace: context.workspace, environment: context.environment) else {
+            return nil
+        }
+        return ClaudeTranscripts.history(from: ClaudeTranscripts.readTail(of: url, limit: byteBudget))
+    }
+
+    /// A `TranscriptTail` over the transcript `ClaudeTranscripts.find` finds (looked up again on every poll: the TUI may
+    /// create it after the hand-off starts).
+    /// What Claude read before the budget was per provider.
+    var historyByteBudget: Int { ClaudeTranscripts.readLimit }
+    func makeMirror(
+        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
+    ) async -> any HistoryMirror {
+        let (workspace, environment) = (context.workspace, context.environment)
+        return TranscriptTail(
+            locate: { ClaudeTranscripts.find(sessionID: conversationID, workspace: workspace, environment: environment) },
+            interval: interval, publish: publish
+        )
     }
 
     /// `ClaudeTranscripts.created`.
-    func createdTranscripts(in workspace: URL, environment: [String: String], since: Date, excluding: Set<String>) -> [String] {
-        ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: excluding)
+    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] {
+        ClaudeTranscripts.created(in: context.workspace, environment: context.environment, since: since, excluding: excluding)
     }
 
-    /// A `ClaudeAdapter` in transcript mode.
-    func makeTranscriptDecoder() -> any TranscriptDecoder { ClaudeTranscriptDecoder() }
+    /// Whether `ClaudeTranscripts.find` finds the transcript.
+    func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
+        ClaudeTranscripts.find(
+            sessionID: conversationID, workspace: context.workspace, environment: context.environment, searchAllFolders: searchAllFolders
+        ) != nil
+    }
 
     // MARK: Catalog probe
 
@@ -132,22 +166,4 @@ struct ClaudeProvider: AgentProvider {
     func identity(fromConfigDirectory directory: URL) -> AccountIdentity? {
         AccountIdentityReader.fromConfigFile(directory)
     }
-}
-
-/// `ClaudeAdapter(mode: .transcript)` as a `TranscriptDecoder`: the events of each line, plus what the transcript shows
-/// of the session and the context.
-struct ClaudeTranscriptDecoder: TranscriptDecoder {
-    private var adapter = ClaudeAdapter(mode: .transcript)
-
-    mutating func decode(line: Data) -> (events: [AgentEvent], timestamp: Date?) {
-        let (outputs, timestamp) = adapter.decodeTranscriptLine(line)
-        let events = outputs.compactMap { output -> AgentEvent? in
-            if case let .event(event) = output { return event }
-            return nil
-        }
-        return (events, timestamp)
-    }
-
-    var sessionInfo: AgentSessionInfo? { adapter.transcriptSessionInfo }
-    var contextUsage: Int? { adapter.transcriptContextUsage }
 }

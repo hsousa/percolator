@@ -150,7 +150,7 @@ import PercolatorClient
         let (client, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await client.close() } }
         let claude = try #require(welcome.snapshot.providers.first)
-        #expect(welcome.snapshot.providers.map(\.id) == [.claude])
+        #expect(welcome.snapshot.providers.map(\.id) == [.claude, .codex])
         #expect(claude.displayName == "Claude")
         #expect(!claude.available)
         #expect(claude.unavailableReason == ClaudeProvider().missingBinaryMessage)

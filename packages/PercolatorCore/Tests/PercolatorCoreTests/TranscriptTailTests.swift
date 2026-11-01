@@ -129,6 +129,21 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aTailStoppedBeforeItStartsPublishesNothing() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let url = temp.url.appending(path: "t.jsonl")
+        try append(try String(contentsOf: ClaudeFixtures.url(Self.fixture), encoding: .utf8), to: url)
+        let collected = Collected()
+        let tail = TranscriptTail(locate: { url }, makeDecoder: { ClaudeTranscriptDecoder() }, interval: .milliseconds(10), publish: { collected.add($0) })
+        await tail.stop()
+        await tail.start()
+        try await Task.sleep(for: .milliseconds(100))
+        await tail.stop()
+        #expect(collected.json.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func nothingIsPublishedAfterStopAndAStoppedTailNeverStartsAgain() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
@@ -403,13 +418,13 @@ import PercolatorProtocol
         let since = Date(timeIntervalSinceNow: -60)
 
         // Only the agent's own transcript is there: nothing newer.
-        #expect(await f.agents.newerTranscriptID(for: agent, in: session, project: project, since: since) == nil)
+        #expect(await f.agents.newerConversationID(for: agent, in: session, project: project, since: since) == nil)
         let cleared = UUID().uuidString.lowercased()
         try Self.turn(1).write(to: f.transcriptURL(for: cleared))
-        #expect(await f.agents.newerTranscriptID(for: agent, in: session, project: project, since: since) == cleared)
+        #expect(await f.agents.newerConversationID(for: agent, in: session, project: project, since: since) == cleared)
 
         try await f.store.updateSession(session.id) { $0.agents[0].previousConversationIDs.append(cleared) }
-        #expect(await f.agents.newerTranscriptID(for: agent, in: session, project: project, since: since) == nil)
+        #expect(await f.agents.newerConversationID(for: agent, in: session, project: project, since: since) == nil)
     }
 }
 

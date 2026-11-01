@@ -9,15 +9,18 @@ struct ClaudeConnection: ProviderConnection {
 
     /// Claude applies settings live, runs background tasks and asks questions (`AskUserQuestion`).
     var capabilities: ProviderCapabilities {
-        ProviderCapabilities(liveSettings: true, backgroundTasks: true, askQuestion: true)
+        ProviderCapabilities(liveSettings: true, backgroundTasks: true, askQuestion: true, settingsPerTurn: false, answersPrompts: false)
     }
+
+    var displayName: String { "Claude" }
 
     mutating func decode(line: Data) -> [ProviderOutput] {
         adapter.decode(line)
     }
 
-    func prompt(text: String) -> Data {
-        ClaudeAdapter.userMessage(text)
+    /// The user message; settings are applied live and Claude doesn't answer prompts, so only the text is sent.
+    func prompt(_ turn: TurnRequest) -> Data {
+        ClaudeAdapter.userMessage(turn.text)
     }
 
     func interrupt() -> Data {
@@ -36,13 +39,17 @@ struct ClaudeConnection: ProviderConnection {
         ClaudeAdapter.stopTask(requestID: Self.freshRequestID(), taskID: id)
     }
 
-    /// `initialize`, then `get_settings`.
-    func handshake(newRequestID: () async -> String) async -> [HandshakeRequest] {
+    /// `initialize`, then `get_settings`, neither awaited (the conversation is in the launch flags).
+    func handshake(_ context: HandshakeContext, newRequestID: () async -> String) async -> [HandshakeStep] {
         let initializeID = await newRequestID()
         let settingsID = await newRequestID()
         return [
-            HandshakeRequest(kind: .initialize, requestID: initializeID, message: ClaudeAdapter.initialize(requestID: initializeID)),
-            HandshakeRequest(kind: .getSettings, requestID: settingsID, message: ClaudeAdapter.getSettings(requestID: settingsID)),
+            .request(
+                HandshakeRequest(kind: .initialize, requestID: initializeID, message: ClaudeAdapter.initialize(requestID: initializeID)),
+                awaited: false, timeout: nil),
+            .request(
+                HandshakeRequest(kind: .getSettings, requestID: settingsID, message: ClaudeAdapter.getSettings(requestID: settingsID)),
+                awaited: false, timeout: nil),
         ]
     }
 
@@ -70,7 +77,7 @@ struct ClaudeConnection: ProviderConnection {
             return .settings(model: applied.model, effort: applied.effort)
         case .setPermissionMode:
             return .permissionMode(ClaudeAdapter.mode(fromSetPermissionMode: response))
-        case .setModel, .setEffort:
+        case .setModel, .setEffort, .threadStart, .threadResume, .modelList:
             return .acknowledged
         }
     }

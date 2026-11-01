@@ -10,6 +10,7 @@ struct ClaudeConnectionTests {
 
     @Test func claudeHasEveryCapability() {
         #expect(ClaudeConnection().capabilities == ProviderCapabilities(liveSettings: true, backgroundTasks: true, askQuestion: true))
+        #expect(ClaudeConnection().displayName == "Claude")
     }
 
     // MARK: Encoders
@@ -17,7 +18,7 @@ struct ClaudeConnectionTests {
     @Test func promptEqualsUserMessage() {
         let connection = ClaudeConnection()
         for text in ["hello", "", "multi\nline \"quoted\" / slash", "émoji 🎉"] {
-            #expect(connection.prompt(text: text) == ClaudeAdapter.userMessage(text))
+            #expect(connection.prompt(TurnRequest(text: text, settings: AgentSettings(model: "opus"), requestID: "percolator-ctl-9")) == ClaudeAdapter.userMessage(text))
         }
     }
 
@@ -86,18 +87,29 @@ struct ClaudeConnectionTests {
 
     // MARK: Handshake
 
-    @Test func handshakeIsInitializeThenGetSettingsWithTheCallersIDs() async {
+    @Test func handshakeIsInitializeThenGetSettingsWithTheCallersIDsAwaitingNeither() async {
         let connection = ClaudeConnection()
         var next = 0
-        let requests = await connection.handshake {
+        let context = HandshakeContext(.resume(UUID().uuidString.lowercased()), settings: AgentSettings(model: "opus"), workspace: URL(fileURLWithPath: "/w"))
+        let steps = await connection.handshake(context) {
             next += 1
             return "percolator-ctl-\(next)"
         }
-        #expect(requests == [
-            HandshakeRequest(kind: .initialize, requestID: "percolator-ctl-1", message: ClaudeAdapter.initialize(requestID: "percolator-ctl-1")),
-            HandshakeRequest(kind: .getSettings, requestID: "percolator-ctl-2", message: ClaudeAdapter.getSettings(requestID: "percolator-ctl-2")),
+        #expect(steps == [
+            .request(
+                HandshakeRequest(kind: .initialize, requestID: "percolator-ctl-1", message: ClaudeAdapter.initialize(requestID: "percolator-ctl-1")),
+                awaited: false, timeout: nil),
+            .request(
+                HandshakeRequest(kind: .getSettings, requestID: "percolator-ctl-2", message: ClaudeAdapter.getSettings(requestID: "percolator-ctl-2")),
+                awaited: false, timeout: nil),
         ])
         #expect(next == 2)
+    }
+
+    @Test func theCodexOnlyRequestKindsParseAsAcknowledged() {
+        for kind in [ProviderRequestKind.threadStart, .threadResume, .modelList] {
+            #expect(ClaudeConnection().parse(.object(["thread": .object(["id": .string("t")])]), for: kind) == .acknowledged)
+        }
     }
 
     // MARK: Parsing answers

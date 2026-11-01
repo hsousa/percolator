@@ -48,8 +48,11 @@ actor AgentSupervisor {
     private let conversationIdleTimeout: Duration
     private let transcriptPollInterval: Duration
     private var runners: [AgentID: AgentRunner] = [:]
-    /// Agents whose TUI runs in a terminal, mirrored from Claude's transcript into `hub`.
-    private var tails: [AgentID: TranscriptTail] = [:]
+    /// Per provider that names its own conversations (`mintsConversationID` false): the ids a process of this daemon run
+    /// started or resumed, whose launch skips `hasConversation` (for Codex a short-lived app-server per relaunch).
+    private var liveConversations: [ProviderID: Set<String>] = [:]
+    /// Agents whose TUI runs in a terminal, mirrored from their history (by their provider's `HistoryMirror`) into `hub`.
+    private var mirrors: [AgentID: any HistoryMirror] = [:]
     /// The latest `startMirroring` call per agent; `stopMirroring`, `forget` or a newer call clears or replaces it, so a
     /// call that suspended meanwhile installs nothing.
     private var mirrorRequests: [AgentID: UUID] = [:]
@@ -110,32 +113,39 @@ actor AgentSupervisor {
         guard let agent = session.agents.first(where: { $0.id == agentID }) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
         }
+        // An unregistered provider fails like a missing binary, before anything is written (and before any account's
+        // overlay is worded: another provider's would be the wrong one).
+        guard let provider = provider(for: agent) else {
+            throw await failedLaunch(Self.unregistered(Self.providerID(of: agent)), agent: agentID, session: session.id)
+        }
         // Before anything is written: a prompt on a pin to a removed account never records a conversation (which would
         // lock the pin) and never launches under the default account instead.
         let accountOverlay: [String: String]
         do {
-            accountOverlay = try await self.accountOverlay(for: session.id)
+            accountOverlay = try await self.accountOverlay(for: session.id, provider: provider)
         } catch let error as ProtocolError where error.code == .accountUnavailable {
             throw await failedLaunch(error, agent: agentID, session: session.id)
-        }
-        // An unregistered provider fails like a missing binary, before anything is written.
-        guard let provider = provider(for: agent) else {
-            throw await failedLaunch(Self.unregistered(Self.providerID(of: agent)), agent: agentID, session: session.id)
         }
         let config = await configs.config(for: project)
         let shell = await environment()
         let agentEnvironment = provider.launchEnvironment(base: shell, config: config, accountOverlay: accountOverlay)
         let workspace = Self.workspace(of: session, in: project)
-        await loadConversation(of: agent, in: session, workspace: workspace, environment: agentEnvironment)
+        let history = HistoryContext(
+            workspace: workspace, environment: agentEnvironment, config: config, registry: registry,
+            binary: provider.resolveBinary(config: config, environment: agentEnvironment)
+        )
+        await loadConversation(of: agent, in: session, history: history)
 
-        // A stored ID that isn't a UUID (hand-edited state) is replaced: it must never reach argv or a file path.
+        // A stored ID that isn't valid (hand-edited state) is replaced: it must never reach argv or a file path.
         let storedID = agent.conversationID.flatMap { provider.isValidConversationID($0) ? $0 : nil }
-        let conversationID = storedID ?? UUID().uuidString.lowercased()
-        if storedID == nil {
+        // A provider that names its own conversations reports the id (`.sessionIdentified`); until then the agent has none,
+        // so its account pin stays unlocked.
+        let mintedID = storedID == nil && provider.mintsConversationID ? UUID().uuidString.lowercased() : nil
+        if let mintedID {
             // On disk before the agent starts, so even a crash right after launch knows what to resume.
             try await store.updateSession(session.id) { session in
                 guard let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
-                session.agents[index].conversationID = conversationID
+                session.agents[index].conversationID = mintedID
             }
         }
         do {
@@ -148,73 +158,45 @@ actor AgentSupervisor {
                 guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
                     throw ProtocolError(code: .launchFailed, message: provider.missingBinaryMessage)
                 }
-                // An ID made just now has no transcript anywhere, so the scan of every project folder would only ever miss.
-                let resume = provider.locateTranscript(
-                    conversationID: conversationID, workspace: workspace, environment: agentEnvironment, searchAllFolders: storedID != nil
-                ) != nil
+                let conversation: ConversationStart
+                if let conversationID = storedID ?? mintedID, await self.canResume(conversationID, provider: provider, history: history, stored: storedID != nil) {
+                    conversation = .resume(conversationID)
+                } else {
+                    conversation = .new(id: provider.mintsConversationID ? storedID ?? mintedID : nil)
+                }
                 // Read now, at the spawn: a pick or default stored after this is reconciled live once the agent runs
                 // (`AgentRunner.reconcile` waits for this launch), and one stored before is in the flags.
                 let settings = await self.storedSettings(agent: agentID, session: sessionID, config: config) ?? fallback
                 await self.runBeforeLaunch()
                 let configuration = provider.launch(
-                    binary: binary, conversationID: conversationID, resume: resume, config: config, settings: settings,
+                    binary: binary, conversation: conversation, config: config, settings: settings,
                     projectPath: project.path, workspace: workspace, baseEnvironment: shell, accountOverlay: accountOverlay
                 )
-                return (configuration, settings)
+                return LaunchPlan(configuration: configuration, settings: settings, conversation: conversation)
             }
             // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
             try await runner(for: agentID, in: session, provider: provider).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launchWithSettings: launch)
         } catch {
-            if storedID == nil {
-                await forgetUnusedSessionID(
-                    conversationID, agent: agentID, in: session.id, workspace: workspace, environment: agentEnvironment, provider: provider)
+            if let mintedID {
+                await forgetUnusedSessionID(mintedID, agent: agentID, in: session.id, history: history, provider: provider)
             }
             throw error
         }
     }
 
-    /// Undoes the id a first prompt wrote before launching when that prompt failed and the CLI never recorded the
-    /// conversation (no transcript): an id on an agent locks the session's account pin
-    /// (`SessionManager.setSessionAccount`), and a launch that never ran must not. A stored id is never touched, so a
-    /// conversation that exists still resumes.
-    private func forgetUnusedSessionID(
-        _ conversationID: String, agent agentID: AgentID, in sessionID: SessionID, workspace: URL, environment: [String: String],
-        provider: any AgentProvider
-    ) async {
-        guard provider.locateTranscript(conversationID: conversationID, workspace: workspace, environment: environment) == nil
-        else { return }
-        do {
-            try await store.updateSession(sessionID) { session in
-                guard let index = session.agents.firstIndex(where: { $0.id == agentID }),
-                      session.agents[index].conversationID == conversationID else { return }
-                session.agents[index].conversationID = nil
-            }
-        } catch {
-            Self.logger.error("Couldn't forget an unused conversation id: \(error.localizedDescription, privacy: .public)")
-        }
-    }
-
-    /// The variables that run `sessionID`'s agents under its pinned account: `[:]` for the default account, and
-    /// `accountUnavailable` for a pin to an account that no longer exists.
-    func accountOverlay(for sessionID: SessionID) async throws -> [String: String] {
+    /// The variables that run `sessionID`'s agents under its pinned account, as `provider` (the agent's) words them: `[:]`
+    /// for the default account, and `accountUnavailable` for a pin to an account that no longer exists. The accounts
+    /// provider answers for its own id and for nil (Claude's `CLAUDE_CONFIG_DIR`); another provider for its own (Codex's
+    /// `CODEX_HOME`).
+    func accountOverlay(for sessionID: SessionID, provider: (any AgentProvider)? = nil) async throws -> [String: String] {
         guard let session = await store.session(sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(sessionID)")
         }
-        return try await accountsProvider.accountOverlay(for: session.accountID, store: accounts)
-    }
-
-    /// The agent environment for reading `sessionID`'s transcripts with `provider`. A pin to a removed account reads the
-    /// default account's: every account's `projects/` is the shared one, so the transcripts are the same.
-    private func readingEnvironment(for sessionID: SessionID, config: ResolvedConfig, provider: any AgentProvider) async -> [String: String] {
-        let overlay = (try? await accountOverlay(for: sessionID)) ?? [:]
-        return provider.launchEnvironment(base: await environment(), config: config, accountOverlay: overlay)
-    }
-
-    /// `readingEnvironment(for:config:provider:)` with `agent`'s provider; the plain environment for an unregistered one
-    /// (which reads no transcript).
-    func readingEnvironment(for agent: Agent, in sessionID: SessionID, config: ResolvedConfig) async -> [String: String] {
-        guard let provider = provider(for: agent) else { return await environment() }
-        return await readingEnvironment(for: sessionID, config: config, provider: provider)
+        // The accounts provider (which may be injected) words its own id's overlay and the overlay with no provider named.
+        guard let provider, provider.id != accountsProvider.id else {
+            return try await accountsProvider.accountOverlay(for: session.accountID, store: accounts)
+        }
+        return try await provider.accountOverlay(for: session.accountID, store: accounts)
     }
 
     private func ensureRunning() throws {
@@ -238,21 +220,13 @@ actor AgentSupervisor {
     private static let noConversationToResume = ProtocolError(
         code: .invalidRequest, message: "There's no conversation to resume yet: send a prompt first.")
 
-    /// Records a launch that failed before the runner was asked (unless a process is still running) and returns `error`.
-    private func failedLaunch(_ error: ProtocolError, agent agentID: AgentID, session sessionID: SessionID) async -> ProtocolError {
-        if await runners[agentID]?.isProcessRunning != true {
-            await record(.exited(AgentExit(reason: .launchFailed, message: error.message, at: now())), agent: agentID, session: sessionID)
-        }
-        return error
-    }
-
     /// What resumes `agent`'s conversation in its provider's TUI: the binary, resolved like a structured launch, and its arguments.
     func terminalCommand(for agent: Agent, in session: Session, project: Project) async throws -> TerminalProgram {
         guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
         guard let conversationID = agent.conversationID, provider.isValidConversationID(conversationID) else {
             throw Self.noConversationToResume
         }
-        let accountOverlay = try await self.accountOverlay(for: session.id)
+        let accountOverlay = try await self.accountOverlay(for: session.id, provider: provider)
         let config = await configs.config(for: project)
         let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: accountOverlay)
         guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
@@ -272,7 +246,7 @@ actor AgentSupervisor {
     /// account's overlay counts as empty: the binary question is separate from the account's). False for an unregistered provider.
     func providerResolves(for agent: Agent, in session: Session, project: Project) async -> Bool {
         guard let provider = provider(for: agent) else { return false }
-        let overlay = (try? await accountOverlay(for: session.id)) ?? [:]
+        let overlay = (try? await accountOverlay(for: session.id, provider: provider)) ?? [:]
         let config = await configs.config(for: project)
         let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: overlay)
         return provider.resolveBinary(config: config, environment: agentEnvironment) != nil
@@ -394,16 +368,16 @@ actor AgentSupervisor {
         for timer in limitTimers.values { timer.task.cancel() }
         limitTimers.removeAll()
         let all = Array(runners.values)
-        let mirrors = Array(tails.values)
-        tails.removeAll()
+        let running = Array(mirrors.values)
+        mirrors.removeAll()
         mirrorRequests.removeAll()
         await withTaskGroup(of: Void.self) { group in
             for runner in all {
                 group.addTask { await runner.stop(recordStop: false) }
             }
         }
-        // A tail's last read publishes into the hub, which is harmless at shutdown.
-        for tail in mirrors { await tail.stop() }
+        // A mirror's last read publishes into the hub, which is harmless at shutdown.
+        for mirror in running { await mirror.stop() }
     }
 
     /// The agent's newest conversation items (rebuilt from Claude's transcript after a restart or an eviction) and every
@@ -438,10 +412,10 @@ actor AgentSupervisor {
         var evicted: [AgentID] = []
         for agent in hub.idleAgents(idleFor: conversationIdleTimeout) {
             // A mirrored conversation is live (its TUI appends to it) even with nobody following.
-            if tails[agent] != nil { continue }
+            if mirrors[agent] != nil { continue }
             if await runners[agent]?.isProcessRunning == true { continue }
             // Mirroring may have started during the await above.
-            if tails[agent] != nil { continue }
+            if mirrors[agent] != nil { continue }
             // Re-checked under the hub lock: a subscribe or turn during the await above keeps the channel.
             if hub.evict(agent, idleFor: conversationIdleTimeout) {
                 evicted.append(agent)
@@ -464,7 +438,7 @@ actor AgentSupervisor {
         for id in agentIDs {
             limitTimers.removeValue(forKey: id)?.task.cancel()
             mirrorRequests[id] = nil
-            await tails.removeValue(forKey: id)?.stop()
+            await mirrors.removeValue(forKey: id)?.stop()
             // A change in flight ends with the stop below (its control requests fail at once) and finds no runner after it.
             settingsQueue[id] = nil
             pendingWindows[id] = nil
@@ -488,42 +462,40 @@ actor AgentSupervisor {
         let request = UUID()
         mirrorRequests[agentID] = request
         let config = await configs.config(for: project)
-        let agentEnvironment = await readingEnvironment(for: session.id, config: config, provider: provider)
-        let workspace = Self.workspace(of: session, in: project)
-        await loadConversation(of: agent, in: session, workspace: workspace, environment: agentEnvironment)
+        let history = await historyContext(for: session, in: project, config: config, provider: provider)
+        await loadConversation(of: agent, in: session, history: history)
         // A newer call, `stopMirroring`, `forget` or shutdown during the awaits above wins.
         guard !shuttingDown, mirrorRequests[agentID] == request else { return }
         let hub = hub
-        let tail = TranscriptTail(
-            locate: { provider.locateTranscript(conversationID: conversationID, workspace: workspace, environment: agentEnvironment) },
-            makeDecoder: { provider.makeTranscriptDecoder() },
-            interval: transcriptPollInterval,
-            publish: { hub.publish($0, for: agentID) }
+        let mirror = await provider.makeMirror(
+            conversationID: conversationID, context: history, interval: transcriptPollInterval, publish: { hub.publish($0, for: agentID) }
         )
-        // Swapped in before any await, so whatever runs during the awaits below sees (and can stop) the new tail; a tail
+        // Checked again after making it: a mirror that lost the race was never started, so it is dropped as it is.
+        guard !shuttingDown, mirrorRequests[agentID] == request else { return }
+        // Swapped in before any await, so whatever runs during the awaits below sees (and can stop) the new mirror; a mirror
         // stopped before it starts never starts.
-        let previous = tails.updateValue(tail, forKey: agentID)
+        let previous = mirrors.updateValue(mirror, forKey: agentID)
         await previous?.stop()
-        await tail.start()
+        await mirror.start()
     }
 
-    /// Whether the agent's transcript is mirrored (or a `startMirroring` for it is under way).
+    /// Whether the agent's history is mirrored (or a `startMirroring` for it is under way).
     func isMirroring(_ agentID: AgentID) -> Bool {
-        tails[agentID] != nil || mirrorRequests[agentID] != nil
+        mirrors[agentID] != nil || mirrorRequests[agentID] != nil
     }
 
     func stopMirroring(_ agentID: AgentID) async {
         mirrorRequests[agentID] = nil
-        await tails.removeValue(forKey: agentID)?.stop()
+        await mirrors.removeValue(forKey: agentID)?.stop()
     }
 
-    /// After a TUI session: the one transcript created in the workspace's folder since `since` (a `/clear` or a fork inside
-    /// the TUI) that no agent knows yet. nil when there is none, or more than one (the CLI run by hand there too): the
-    /// agent then keeps its conversation rather than adopting someone else's.
-    func newerTranscriptID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
+    /// After a TUI session: the one conversation started in the workspace since `since` (a `/clear` or a fork inside the
+    /// TUI, as its provider tells) that no agent knows yet. nil when there is none, or more than one (the CLI run by hand
+    /// there too): the agent then keeps its conversation rather than adopting someone else's.
+    func newerConversationID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
         guard let provider = provider(for: agent) else { return nil }
         let config = await configs.config(for: project)
-        let agentEnvironment = await readingEnvironment(for: session.id, config: config, provider: provider)
+        let history = await historyContext(for: session, in: project, config: config, provider: provider)
         var known: Set<String> = []
         for stored in await store.snapshot.sessions {
             for other in stored.agents {
@@ -531,11 +503,9 @@ actor AgentSupervisor {
                 if let id = other.conversationID { known.insert(id) }
             }
         }
-        let candidates = provider.createdTranscripts(
-            in: Self.workspace(of: session, in: project), environment: agentEnvironment, since: since, excluding: known
-        )
+        let candidates = await provider.conversationsCreated(since: since, excluding: known, context: history)
         guard candidates.count <= 1 else {
-            Self.logger.notice("\(candidates.count) new transcripts after \(agent.id, privacy: .public)'s hand-off; keeping its conversation")
+            Self.logger.notice("\(candidates.count) new conversations after \(agent.id, privacy: .public)'s hand-off; keeping its conversation")
             return nil
         }
         return candidates.first
@@ -552,7 +522,7 @@ actor AgentSupervisor {
     /// the conversation). The agent lives on after a clear, so its settings queue is kept.
     func stopForClear(_ agentID: AgentID) async {
         mirrorRequests[agentID] = nil
-        await tails.removeValue(forKey: agentID)?.stop()
+        await mirrors.removeValue(forKey: agentID)?.stop()
         await runners[agentID]?.stop(recordStop: false)
     }
 
@@ -634,9 +604,8 @@ actor AgentSupervisor {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
         }
         let config = await configs.config(for: project)
-        let agentEnvironment = await readingEnvironment(for: agent, in: session.id, config: config)
-        await loadConversation(
-            of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment, epoch: epoch)
+        let history = await historyContext(for: agent, in: session, project: project, config: config)
+        await loadConversation(of: agent, in: session, history: history, epoch: epoch)
     }
 
     /// Where `session`'s agents record their turn results; nil without `paths` (nothing is recorded or merged).
@@ -661,13 +630,28 @@ actor AgentSupervisor {
         return book
     }
 
+    private func rememberLive(_ conversationID: String, provider: ProviderID) {
+        liveConversations[provider, default: []].insert(conversationID)
+    }
+
+    /// Whether a launch resumes `conversationID`: one this daemon run already had live needs no check. An ID made just
+    /// now (`stored` false) has no transcript anywhere, so the scan of every project folder would only ever miss.
+    private func canResume(_ conversationID: String, provider: any AgentProvider, history: HistoryContext, stored: Bool) async -> Bool {
+        if liveConversations[provider.id]?.contains(conversationID) == true { return true }
+        return await provider.hasConversation(conversationID, context: history, searchAllFolders: stored)
+    }
+
     private func runner(for agentID: AgentID, in session: Session, provider: any AgentProvider) -> AgentRunner {
         if let runner = runners[agentID] { return runner }
         let sessionID = session.id
         let runner = AgentRunner(
             agentID: agentID, hub: hub, now: now, registry: registry, turnLog: turnLog(for: session), tasks: book(for: agentID, in: session),
             makeConnection: { provider.makeConnection() },
-            report: { [weak self] update in await self?.record(update, agent: agentID, session: sessionID) }
+            report: { [weak self] update in
+                // A provider that names its conversations reported this one from a live process.
+                if case .sessionIdentified(let id) = update, !provider.mintsConversationID { await self?.rememberLive(id, provider: provider.id) }
+                await self?.record(update, agent: agentID, session: sessionID)
+            }
         )
         runners[agentID] = runner
         return runner
@@ -995,7 +979,7 @@ actor AgentSupervisor {
     /// the store holds it now. The two callers that hold the session's operation guard (`startTurn`, `startMirroring`) pass no
     /// epoch: a clear can't run beside them, so the epoch read here is enough.
     private func loadConversation(
-        of agent: Agent, in session: Session, workspace: URL, environment: [String: String], replacingEffective: Bool = false, epoch: Int? = nil
+        of agent: Agent, in session: Session, history: HistoryContext, replacingEffective: Bool = false, epoch: Int? = nil
     ) async {
         let epoch = epoch ?? clearEpochs[agent.id, default: 0]
         guard !hub.isLoaded(agent.id) else {
@@ -1004,13 +988,12 @@ actor AgentSupervisor {
             return
         }
         var rebuilt = await Self.rebuildConversation(
-            agent: agent.id, conversationID: agent.conversationID, provider: provider(for: agent), workspace: workspace, environment: environment,
-            turnLog: turnLog(for: session)
+            agent: agent.id, conversationID: agent.conversationID, provider: provider(for: agent), history: history, turnLog: turnLog(for: session)
         )
         await afterRebuild?()
         // No suspension between this check and `hub.seed`: a clear can't slip in between.
         guard clearEpochs[agent.id, default: 0] == epoch else {
-            await reloadAfterClear(agent.id, in: session.id, workspace: workspace, environment: environment, replacingEffective: replacingEffective)
+            await reloadAfterClear(agent.id, in: session.id, history: history, replacingEffective: replacingEffective)
             return
         }
         rebuilt.conversation.tasks = book(for: agent.id, in: session).tasks
@@ -1023,12 +1006,11 @@ actor AgentSupervisor {
 
     /// A load found its agent cleared under it: reads the agent again (its Claude id is nil now) and loads that.
     private func reloadAfterClear(
-        _ agentID: AgentID, in sessionID: SessionID, workspace: URL, environment: [String: String], replacingEffective: Bool
+        _ agentID: AgentID, in sessionID: SessionID, history: HistoryContext, replacingEffective: Bool
     ) async {
         let epoch = clearEpochs[agentID, default: 0]
         guard let session = await store.session(sessionID), let agent = session.agents.first(where: { $0.id == agentID }) else { return }
-        await loadConversation(
-            of: agent, in: session, workspace: workspace, environment: environment, replacingEffective: replacingEffective, epoch: epoch)
+        await loadConversation(of: agent, in: session, history: history, replacingEffective: replacingEffective, epoch: epoch)
     }
 
     /// After a hand-off adopted a transcript the TUI started: rebuilds the agent's conversation from it, and what it says
@@ -1039,11 +1021,8 @@ actor AgentSupervisor {
         guard !shuttingDown, let session = await store.session(sessionID), let project = await store.project(session.projectID),
               let agent = session.agents.first(where: { $0.id == agentID }) else { return }
         let config = await configs.config(for: project)
-        let agentEnvironment = await readingEnvironment(for: agent, in: session.id, config: config)
-        await loadConversation(
-            of: agent, in: session, workspace: Self.workspace(of: session, in: project), environment: agentEnvironment, replacingEffective: true,
-            epoch: epoch
-        )
+        let history = await historyContext(for: agent, in: session, project: project, config: config)
+        await loadConversation(of: agent, in: session, history: history, replacingEffective: true, epoch: epoch)
     }
 
     /// Records the agent's resolved settings before a pick made while nothing reconciles it (a hand-off), unless an
@@ -1096,17 +1075,18 @@ actor AgentSupervisor {
         }
     }
 
-    /// The transcript has no turn results (Claude never writes its `result` line there), so they come from the agent's
-    /// `TurnLog`. No provider (an unregistered one) or no transcript is an empty conversation.
+    /// Reads the history through the agent's provider; turn results it doesn't carry come from the agent's `TurnLog`. No
+    /// provider (an unregistered one), no conversation id or no history is an empty conversation.
     @concurrent
     private static func rebuildConversation(
-        agent: AgentID, conversationID: String?, provider: (any AgentProvider)?, workspace: URL, environment: [String: String], turnLog: TurnLog?
+        agent: AgentID, conversationID: String?, provider: (any AgentProvider)?, history: HistoryContext, turnLog: TurnLog?
     ) async -> RebuiltConversation {
         guard let id = conversationID, let provider,
-              let url = provider.locateTranscript(conversationID: id, workspace: workspace, environment: environment) else {
+              let rebuilt = await provider.rebuildHistory(conversationID: id, context: history, byteBudget: provider.historyByteBudget) else {
             return RebuiltConversation(conversation: Conversation())
         }
-        return rebuild(decoder: provider.makeTranscriptDecoder(), transcript: readTail(of: url), turns: turnLog?.read(agent) ?? [])
+        // This check is the one that counts: `rebuild` merges the log's results only into a history that has none of its own.
+        return rebuild(rebuilt, turns: rebuilt.hasTurnResults ? [] : turnLog?.read(agent) ?? [])
     }
 
     static func workspace(of session: Session, in project: Project) -> URL {
@@ -1210,5 +1190,73 @@ extension AgentSupervisor {
         let agent = await store.session(sessionID)?.agents.first { $0.id == agentID }
         guard agent?.context?.windowTokens == nil, let model = agent?.effective?.model else { return nil }
         return await hostCache.contextWindow(for: model)
+    }
+}
+
+// Launch helpers, outside the actor body to keep it short (same file: they reach its private state).
+extension AgentSupervisor {
+    /// Undoes the id a first prompt wrote before launching when that prompt failed and the CLI never recorded the
+    /// conversation (no transcript): an id on an agent locks the session's account pin
+    /// (`SessionManager.setSessionAccount`), and a launch that never ran must not. A stored id is never touched, so a
+    /// conversation that exists still resumes. Only a minted id is ever forgotten: a provider that names its own
+    /// conversations wrote none.
+    private func forgetUnusedSessionID(
+        _ conversationID: String, agent agentID: AgentID, in sessionID: SessionID, history: HistoryContext, provider: any AgentProvider
+    ) async {
+        guard await !provider.hasConversation(conversationID, context: history, searchAllFolders: true) else { return }
+        do {
+            try await store.updateSession(sessionID) { session in
+                guard let index = session.agents.firstIndex(where: { $0.id == agentID }),
+                      session.agents[index].conversationID == conversationID else { return }
+                session.agents[index].conversationID = nil
+            }
+        } catch {
+            Self.logger.error("Couldn't forget an unused conversation id: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// The agent environment for reading `sessionID`'s history with `provider`. A pin to a removed account reads the
+    /// default account's: every account's history is the shared one (Claude's `projects/`), so it is the same.
+    private func readingEnvironment(for sessionID: SessionID, config: ResolvedConfig, provider: any AgentProvider) async -> [String: String] {
+        let overlay = (try? await accountOverlay(for: sessionID, provider: provider)) ?? [:]
+        return provider.launchEnvironment(base: await environment(), config: config, accountOverlay: overlay)
+    }
+
+    /// `readingEnvironment(for:config:provider:)` with `agent`'s provider; the plain environment for an unregistered one
+    /// (which reads no history).
+    func readingEnvironment(for agent: Agent, in sessionID: SessionID, config: ResolvedConfig) async -> [String: String] {
+        guard let provider = provider(for: agent) else { return await environment() }
+        return await readingEnvironment(for: sessionID, config: config, provider: provider)
+    }
+
+    /// Where `provider` reads `session`'s history: its workspace, `readingEnvironment`, `config`, the registry and the
+    /// provider's binary as that environment resolves it.
+    private func historyContext(
+        for session: Session, in project: Project, config: ResolvedConfig, provider: any AgentProvider
+    ) async -> HistoryContext {
+        let environment = await readingEnvironment(for: session.id, config: config, provider: provider)
+        return HistoryContext(
+            workspace: Self.workspace(of: session, in: project), environment: environment, config: config, registry: registry,
+            binary: provider.resolveBinary(config: config, environment: environment)
+        )
+    }
+
+    /// `historyContext(for:in:config:provider:)` with `agent`'s provider; for an unregistered one (which reads no history)
+    /// the plain environment and no binary.
+    private func historyContext(for agent: Agent, in session: Session, project: Project, config: ResolvedConfig) async -> HistoryContext {
+        guard let provider = provider(for: agent) else {
+            return HistoryContext(
+                workspace: Self.workspace(of: session, in: project), environment: await environment(), config: config, registry: registry, binary: nil
+            )
+        }
+        return await historyContext(for: session, in: project, config: config, provider: provider)
+    }
+
+    /// Records a launch that failed before the runner was asked (unless a process is still running) and returns `error`.
+    private func failedLaunch(_ error: ProtocolError, agent agentID: AgentID, session sessionID: SessionID) async -> ProtocolError {
+        if await runners[agentID]?.isProcessRunning != true {
+            await record(.exited(AgentExit(reason: .launchFailed, message: error.message, at: now())), agent: agentID, session: sessionID)
+        }
+        return error
     }
 }

@@ -24,6 +24,8 @@ public struct ProviderID: Hashable, Sendable, RawRepresentable, ExpressibleByStr
 
     /// Claude Code.
     public static let claude: ProviderID = "claude"
+    /// OpenAI Codex.
+    public static let codex: ProviderID = "codex"
 }
 
 extension ProviderID: Codable {

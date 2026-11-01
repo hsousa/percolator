@@ -58,6 +58,14 @@ public struct ClaudeConfig: Codable, Sendable, Equatable {
     public var settings: [String: String]?
 }
 
+/// Global-only settings (ignored in repo layers): the Codex CLI.
+public struct CodexConfig: Codable, Sendable, Equatable {
+    public var binaryPath: String?
+    /// Deprecated, a no-op: still parsed and accepted so older configs load, but a `codex` outside the provider's tested
+    /// range is available anyway (availability is a capability check, the tested range is informational).
+    public var allowUntestedVersion: Bool?
+}
+
 /// Global-only settings (ignored in repo layers): the remote listener. Off unless `enabled`; binds only `bind`.
 public struct RemoteConfig: Codable, Sendable, Equatable {
     public var enabled: Bool?
@@ -76,10 +84,11 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var env: [String: String]?
     public var appearance: AppearanceConfig?
     public var claude: ClaudeConfig?
+    public var codex: CodexConfig?
     public var remote: RemoteConfig?
 
     public static let knownKeys: Set<String> = [
-        "version", "sessions", "worktrees", "agent", "terminals", "env", "appearance", "claude", "remote",
+        "version", "sessions", "worktrees", "agent", "terminals", "env", "appearance", "claude", "codex", "remote",
     ]
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -188,6 +197,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             claude: ClaudeConfig(
                 binaryPath: overlay.claude?.binaryPath ?? claude?.binaryPath,
                 settings: overlay.claude?.settings ?? claude?.settings
+            ),
+            codex: CodexConfig(
+                binaryPath: overlay.codex?.binaryPath ?? codex?.binaryPath,
+                allowUntestedVersion: overlay.codex?.allowUntestedVersion ?? codex?.allowUntestedVersion
             ),
             remote: RemoteConfig(
                 enabled: overlay.remote?.enabled ?? remote?.enabled,

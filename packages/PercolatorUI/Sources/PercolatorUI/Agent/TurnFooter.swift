@@ -8,8 +8,8 @@ enum TurnFooterText {
     static func text(for result: TurnResult, limit: AgentLimit? = nil, showsCost: Bool = true) -> String {
         if limit != nil { return String(localized: "Limit reached", bundle: #bundle) }
         if result.isError {
-            // Claude reports a user interrupt as an execution error.
-            return result.subtype == "error_during_execution"
+            // Claude reports a user interrupt as an execution error, Codex as an `interrupted` turn.
+            return ["error_during_execution", "interrupted"].contains(result.subtype)
                 ? String(localized: "Interrupted", bundle: #bundle)
                 : (result.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
                     ?? String(localized: "Failed", bundle: #bundle))

@@ -79,7 +79,8 @@ import Testing
                 let base = ["PATH": "/bin", "CLAUDECODE": "1"]
                 let overlay = [AccountEnvironment.configVariable: "/accounts/work/config"]
                 let viaProvider = provider.launch(
-                    binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, resume: resume, config: config, settings: picked,
+                    binary: URL(fileURLWithPath: "/bin/claude"), conversation: resume ? .resume(Self.id) : .new(id: Self.id), config: config,
+                    settings: picked,
                     projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app"), baseEnvironment: base, accountOverlay: overlay
                 )
                 let direct = ClaudeLaunch.configuration(
@@ -95,7 +96,7 @@ import Testing
         let config = try config("{}")
         for bad in ["", "abc", "--evil", "../../etc/passwd"] {
             let launch = provider.launch(
-                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: bad, resume: true, config: config, settings: nil,
+                binary: URL(fileURLWithPath: "/bin/claude"), conversation: .resume(bad), config: config, settings: nil,
                 projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), baseEnvironment: [:], accountOverlay: [:]
             )
             let tail = Array(launch.arguments.suffix(2))
@@ -139,9 +140,13 @@ import Testing
         }
     }
 
-    // MARK: Transcripts
+    // MARK: History
 
-    @Test func transcriptsAreFoundLikeClaudeTranscripts() throws {
+    private static func history(_ workspace: URL, _ environment: [String: String]) throws -> HistoryContext {
+        HistoryContext(workspace: workspace, environment: environment, config: ResolvedConfig(PercolatorConfig()), registry: ProcessGroupRegistry(), binary: nil)
+    }
+
+    @Test func conversationsAreFoundLikeClaudeTranscripts() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
@@ -150,17 +155,18 @@ import Testing
         let elsewhere = temp.url.appending(path: "projects/-somewhere-else", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
         try Data().write(to: elsewhere.appending(path: "\(Self.id).jsonl"))
+        let context = try Self.history(workspace, environment)
         for search in [false, true] {
             for id in [Self.id, "00000000-0000-4000-8000-000000000002", "../../etc/passwd", ""] {
-                #expect(provider.locateTranscript(conversationID: id, workspace: workspace, environment: environment, searchAllFolders: search)
-                    == ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment, searchAllFolders: search))
+                #expect(await provider.hasConversation(id, context: context, searchAllFolders: search)
+                    == (ClaudeTranscripts.find(sessionID: id, workspace: workspace, environment: environment, searchAllFolders: search) != nil))
             }
         }
-        #expect(provider.locateTranscript(conversationID: Self.id, workspace: workspace, environment: environment) != nil)
-        #expect(provider.locateTranscript(conversationID: Self.id, workspace: workspace, environment: environment, searchAllFolders: false) == nil)
+        #expect(await provider.hasConversation(Self.id, context: context, searchAllFolders: true))
+        #expect(await !provider.hasConversation(Self.id, context: context, searchAllFolders: false))
     }
 
-    @Test func createdTranscriptsAreClaudeTranscriptsCreated() throws {
+    @Test func createdConversationsAreClaudeTranscriptsCreated() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
@@ -171,37 +177,49 @@ import Testing
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
         let second = "00000000-0000-4000-8000-000000000002"
         for name in [Self.id, second, "not-a-uuid"] { try Data().write(to: own.appending(path: "\(name).jsonl")) }
+        let context = try Self.history(workspace, environment)
         for excluding in [Set<String>(), [Self.id]] {
-            let viaProvider = provider.createdTranscripts(in: workspace, environment: environment, since: since, excluding: excluding)
+            let viaProvider = await provider.conversationsCreated(since: since, excluding: excluding, context: context)
             #expect(viaProvider.sorted() == ClaudeTranscripts.created(in: workspace, environment: environment, since: since, excluding: excluding).sorted())
         }
-        #expect(provider.createdTranscripts(in: workspace, environment: environment, since: since, excluding: [Self.id]) == [second])
-        #expect(provider.createdTranscripts(in: workspace, environment: environment, since: Date().addingTimeInterval(60), excluding: []).isEmpty)
+        #expect(await provider.conversationsCreated(since: since, excluding: [Self.id], context: context) == [second])
+        #expect(await provider.conversationsCreated(since: Date().addingTimeInterval(60), excluding: [], context: context).isEmpty)
     }
 
-    @Test func theTranscriptDecoderIsClaudeAdapterInTranscriptMode() throws {
+    @Test func theHistoryIsClaudeAdapterInTranscriptModeOverTheTranscriptsTail() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let environment = ["CLAUDE_CONFIG_DIR": temp.url.path]
+        let workspace = temp.url.appending(path: "work", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let context = try Self.history(workspace, environment)
+        let url = temp.url.appending(path: "projects/\(ClaudeTranscripts.folderName(forWorkspace: workspace))/\(Self.id).jsonl")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #expect(await provider.rebuildHistory(conversationID: Self.id, context: context, byteBudget: 1024) == nil)
         for name in ["transcript-interrupt-then-deny", "text-turn", "thinking-and-tool"] {
-            var decoder = provider.makeTranscriptDecoder()
+            let lines = try ClaudeFixtures.lines(name)
+            try Data(lines.map { $0 + Data("\n".utf8) }.joined()).write(to: url)
+            let history = try #require(await provider.rebuildHistory(conversationID: Self.id, context: context, byteBudget: 64 * 1024 * 1024))
             var adapter = ClaudeAdapter(mode: .transcript)
-            var decodedEvents = 0
-            for line in try ClaudeFixtures.lines(name) {
-                let decoded = decoder.decode(line: line)
+            #expect(history.records.count == lines.count)
+            for (line, record) in zip(lines, history.records) {
                 let direct = adapter.decodeTranscriptLine(line)
                 let events = direct.outputs.compactMap { output -> AgentEvent? in
                     if case let .event(event) = output { return event }
                     return nil
                 }
-                #expect(decoded.events == events)
-                #expect(decoded.timestamp == direct.timestamp)
-                decodedEvents += decoded.events.count
+                #expect(record.events == events)
+                #expect(record.timestamp == direct.timestamp)
             }
-            #expect(decoder.sessionInfo == adapter.transcriptSessionInfo)
-            #expect(decoder.contextUsage == adapter.transcriptContextUsage)
-            #expect(decodedEvents > 0, "\(name)")
+            #expect(history.info == adapter.transcriptSessionInfo)
+            #expect(history.contextUsage == adapter.transcriptContextUsage)
+            #expect(!history.hasTurnResults)
+            #expect(history.records.contains { !$0.events.isEmpty }, "\(name)")
+            // The budget cuts from the start, at a line boundary.
+            let last = try #require(lines.last)
+            let cut = try #require(await provider.rebuildHistory(conversationID: Self.id, context: context, byteBudget: last.count + 1))
+            #expect(cut.records.count == 1)
         }
-        // Each decoder starts fresh.
-        let fresh = provider.makeTranscriptDecoder()
-        #expect(fresh.sessionInfo == nil && fresh.contextUsage == nil)
     }
 
     // MARK: Catalog probe

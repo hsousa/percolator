@@ -468,19 +468,19 @@ import PercolatorProtocol
         let url = temp.url.appending(path: "t.jsonl")
         // Offsets: "line1\n" 0..<6, "line2\n" 6..<12, "line3\n" 12..<18.
         try Data("line1\nline2\nline3\n".utf8).write(to: url)
-        #expect(AgentSupervisor.readTail(of: url, limit: 18) == Data("line1\nline2\nline3\n".utf8))
-        #expect(AgentSupervisor.readTail(of: url, limit: 100) == Data("line1\nline2\nline3\n".utf8))
+        #expect(ClaudeTranscripts.readTail(of: url, limit: 18) == Data("line1\nline2\nline3\n".utf8))
+        #expect(ClaudeTranscripts.readTail(of: url, limit: 100) == Data("line1\nline2\nline3\n".utf8))
         // A cut exactly at a line start keeps that line.
-        #expect(AgentSupervisor.readTail(of: url, limit: 12) == Data("line2\nline3\n".utf8))
+        #expect(ClaudeTranscripts.readTail(of: url, limit: 12) == Data("line2\nline3\n".utf8))
         // A cut inside a line drops its fragment.
-        #expect(AgentSupervisor.readTail(of: url, limit: 13) == Data("line2\nline3\n".utf8))
-        #expect(AgentSupervisor.readTail(of: url, limit: 11) == Data("line3\n".utf8))
+        #expect(ClaudeTranscripts.readTail(of: url, limit: 13) == Data("line2\nline3\n".utf8))
+        #expect(ClaudeTranscripts.readTail(of: url, limit: 11) == Data("line3\n".utf8))
         // A last line longer than the limit leaves nothing whole to show.
-        #expect(AgentSupervisor.readTail(of: url, limit: 4).isEmpty)
+        #expect(ClaudeTranscripts.readTail(of: url, limit: 4).isEmpty)
         // So does an unterminated last line (a write in progress) longer than the limit: never a fragment.
         try Data("line1\nunterminated-line".utf8).write(to: url)
-        #expect(AgentSupervisor.readTail(of: url, limit: 8).isEmpty)
-        #expect(AgentSupervisor.readTail(of: temp.url.appending(path: "missing.jsonl")).isEmpty)
+        #expect(ClaudeTranscripts.readTail(of: url, limit: 8).isEmpty)
+        #expect(ClaudeTranscripts.readTail(of: temp.url.appending(path: "missing.jsonl")).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -528,8 +528,8 @@ import PercolatorProtocol
         defer { temp.remove() }
         let url = temp.url.appending(path: "t.jsonl")
         try Data("line1\nline2\nline3\n".utf8).write(to: url)
-        #expect(AgentSupervisor.readTail(of: url, limit: 10) == Data("line3\n".utf8))
-        #expect(AgentSupervisor.readTail(of: url) == Data("line1\nline2\nline3\n".utf8))
+        #expect(ClaudeTranscripts.readTail(of: url, limit: 10) == Data("line3\n".utf8))
+        #expect(ClaudeTranscripts.readTail(of: url) == Data("line1\nline2\nline3\n".utf8))
     }
 }
 

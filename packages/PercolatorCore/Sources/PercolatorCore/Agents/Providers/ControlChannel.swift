@@ -1,7 +1,7 @@
 import Foundation
 import PercolatorProtocol
 
-/// Correlates the control requests the daemon sends Claude with Claude's answers; one per process generation.
+/// Correlates the requests the daemon sends a provider's process with its answers; one per process generation.
 ///
 /// An answer that arrives before its request is awaited is kept until it is; an answer for an id this channel never
 /// issued (or one already settled, say by its timeout) is ignored. Once the process is gone (`failAll`) every pending
@@ -31,8 +31,8 @@ actor ControlChannel {
         return id
     }
 
-    /// Claude's answer to `id`, or `.failure("timeout")` when none came within the timeout.
-    func `await`(_ id: String) async -> Outcome {
+    /// The provider's answer to `id`, or `.failure(.timeout)` when none came within `timeout` (nil: the channel's).
+    func `await`(_ id: String, timeout: Duration? = nil) async -> Outcome {
         if let outcome = early.removeValue(forKey: id) {
             open.remove(id)
             return outcome
@@ -43,10 +43,10 @@ actor ControlChannel {
         }
         guard open.contains(id), waiting[id] == nil else { return .failure(ProviderFailure(message: "unknown request \(id)")) }
         let clock = clock
-        let timeout = timeout
+        let timeout = timeout ?? self.timeout
         let timer = Task { [weak self] in
             do { try await clock.sleep(for: timeout) } catch { return }
-            await self?.resolve(id, .failure(ProviderFailure(message: "timeout")))
+            await self?.resolve(id, .failure(.timeout))
         }
         defer { timer.cancel() }
         return await withTaskCancellationHandler {

@@ -37,6 +37,9 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var tint: String
     public var claudeBinaryPath: String?
     public var claudeSettings: [String: String]
+    public var codexBinaryPath: String?
+    /// `codex.allowUntestedVersion`: deprecated and read by nothing (kept so older configs keep resolving).
+    public var codexAllowUntestedVersion: Bool
     public var remote: ResolvedRemote
     public var autoName: ResolvedAutoName
 
@@ -59,6 +62,8 @@ public struct ResolvedConfig: Sendable, Equatable {
         tint = config.appearance?.tint ?? "#B3122E"
         claudeBinaryPath = config.claude?.binaryPath
         claudeSettings = config.claude?.settings ?? [:]
+        codexBinaryPath = config.codex?.binaryPath
+        codexAllowUntestedVersion = config.codex?.allowUntestedVersion ?? false
         remote = ResolvedRemote(
             enabled: config.remote?.enabled ?? false, bind: config.remote?.bind ?? [], port: config.remote?.port ?? ResolvedRemote.defaultPort,
             invitationOnly: config.remote?.invitationOnly ?? false

@@ -719,7 +719,7 @@ public actor SessionManager {
               let agent = session.agents.first(where: { $0.id == agentID }) else { return }
         // Without its terminal there is no knowing when the TUI started, so nothing is adopted.
         let newer: String? = if let since = terminal?.createdAt {
-            await agents.newerTranscriptID(for: agent, in: session, project: project, since: since)
+            await agents.newerConversationID(for: agent, in: session, project: project, since: since)
         } else {
             nil
         }

@@ -70,6 +70,40 @@ import PercolatorProtocol
         conversation.items.compactMap { if case let .user(message) = $0 { message.text } else { nil } }
     }
 
+    // MARK: Provider-neutral records (`RebuiltHistory`)
+
+    @Test func historyThatCarriesItsTurnResultsSkipsTheTurnLogMerge() {
+        var history = ClaudeTranscripts.history(from: Self.transcript([Self.user("hi", at: Self.t0 + 1), Self.assistant("Hi", id: "msg_1", at: Self.t0 + 2)]))
+        let turns = [TurnLog.Entry(at: Self.t0 + 3, result: Self.result("logged"))]
+        #expect(Self.turnResults(AgentSupervisor.rebuildConversation(history, turns: turns)) == [2: Self.result("logged")])
+
+        history.hasTurnResults = true
+        // The provider's own result is the only one: the log's would be a duplicate.
+        history.records.append(HistoryRecord(events: [.turnCompleted(Self.result("own"))], timestamp: Self.t0 + 3))
+        #expect(Self.turnResults(AgentSupervisor.rebuildConversation(history, turns: turns)) == [2: Self.result("own")])
+    }
+
+    @Test func recordsWithoutTimestampsMergeSafely() {
+        let user = ClaudeTranscripts.history(from: Self.transcript([Self.user("hi", at: nil)])).records
+        let reply = ClaudeTranscripts.history(from: Self.transcript([Self.assistant("Hi", id: "msg_1", at: nil)])).records
+        #expect(user.count == 1 && user[0].timestamp == nil && reply.count == 1)
+        let turns = [TurnLog.Entry(at: Self.t0 + 3, result: Self.result("logged"))]
+
+        // No timed record at all: nothing to place a result after, so none is merged.
+        let untimed = RebuiltHistory(records: user + reply, info: nil, contextUsage: nil, hasTurnResults: false)
+        #expect(Self.userTexts(AgentSupervisor.rebuildConversation(untimed, turns: turns)) == ["hi"])
+        #expect(Self.turnResults(AgentSupervisor.rebuildConversation(untimed, turns: turns)).isEmpty)
+
+        // An untimed record after a timed one counts as its time; one before every timed record is no anchor.
+        let empty = HistoryRecord(events: [], timestamp: nil)
+        let mixed = RebuiltHistory(
+            records: [empty, HistoryRecord(events: user[0].events, timestamp: Self.t0 + 1), reply[0], empty], info: nil, contextUsage: nil,
+            hasTurnResults: false
+        )
+        #expect(Self.turnResults(AgentSupervisor.rebuildConversation(mixed, turns: turns)) == [2: Self.result("logged")])
+        #expect(AgentSupervisor.rebuildConversation(RebuiltHistory(records: [], info: nil, contextUsage: nil, hasTurnResults: false), turns: turns).items.isEmpty)
+    }
+
     /// Two FakeClaude turns (results at t0+3 and t0+6), then the transcript Claude would have written for them
     /// (prompts at t0+1 and t0+4, replies at t0+2 and t0+5). Returns the live conversation, taken before the agent stops.
     static func twoLiveTurns(in f: ManagerFixture, clock: StepClock) async throws -> (session: Session, agent: AgentID, live: Conversation) {
@@ -370,7 +404,7 @@ import PercolatorProtocol
         ]
         let url = temp.url.appending(path: "t.jsonl")
         try Self.transcript(early + late).write(to: url)
-        let tail = AgentSupervisor.readTail(of: url, limit: Self.transcript(late).count)
+        let tail = ClaudeTranscripts.readTail(of: url, limit: Self.transcript(late).count)
         #expect(tail == Self.transcript(late))
 
         let entries = [
@@ -378,7 +412,7 @@ import PercolatorProtocol
             TurnLog.Entry(at: Self.t0 + 6, result: Self.result("late")),
             TurnLog.Entry(at: Self.t0 + 9, result: Self.result("last")),
         ]
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: tail, turns: entries)
+        let conversation = AgentSupervisor.rebuildConversation(claude: tail, turns: entries)
         #expect(Self.userTexts(conversation) == ["late", "last"])
         #expect(Self.turnResults(conversation) == [2: Self.result("late"), 5: Self.result("last")])
     }
@@ -394,7 +428,7 @@ import PercolatorProtocol
             Self.assistant("b", id: "m", at: Self.t0 + 3),
         ])
         let turns = timed ? [TurnLog.Entry(at: Self.t0 + 4, result: Self.result("done"))] : []
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: turns)
+        let conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: turns)
         guard case let .user(user)? = conversation.items.first, case let .assistant(assistant)? = conversation.items.dropFirst().first else {
             Issue.record("unexpected items \(conversation.items)"); return
         }
@@ -407,7 +441,7 @@ import PercolatorProtocol
 
     @Test func rebuiltMessagesWithoutATimestampHaveNoSentAt() {
         let transcript = Self.transcript([Self.user("hi", at: nil), Self.assistant("a", id: "m", at: nil)])
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [])
+        let conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: [])
         guard case let .user(user)? = conversation.items.first, case let .assistant(assistant)? = conversation.items.dropFirst().first else {
             Issue.record("unexpected items \(conversation.items)"); return
         }
@@ -422,7 +456,7 @@ import PercolatorProtocol
             TurnLog.Entry(at: Self.t0 + 3, result: second),
             TurnLog.Entry(at: Self.t0 + 4, result: third),
         ]
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: entries)
+        let conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: entries)
         #expect(conversation.items.count == 5)
         #expect(Array(conversation.items.suffix(3)) == [.turnResult(first), .turnResult(second), .turnResult(third)])
     }
@@ -431,7 +465,7 @@ import PercolatorProtocol
         let transcript = Self.transcript([
             Self.user("one", at: Self.t0 + 1), Self.assistant("One", id: "msg_1", at: Self.t0 + 2), Self.user("two", at: Self.t0 + 3),
         ])
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [TurnLog.Entry(at: Self.t0 + 2, result: Self.result("one"))])
+        let conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: [TurnLog.Entry(at: Self.t0 + 2, result: Self.result("one"))])
         #expect(Self.turnResults(conversation) == [2: Self.result("one")])
     }
 
@@ -439,7 +473,7 @@ import PercolatorProtocol
         let transcript = Self.transcript([
             Self.user("one", at: nil), Self.user("two", at: Self.t0 + 1), Self.assistant("Two", id: "msg_1", at: nil), Self.user("three", at: Self.t0 + 5),
         ])
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [
+        let conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: [
             // Older than every timed line: dropped.
             TurnLog.Entry(at: Self.t0, result: Self.result("dropped")),
             // The untimed reply counts as t0+1, so this goes after it.
@@ -456,7 +490,7 @@ import PercolatorProtocol
             Self.assistant("Late", id: "msg_2", at: Self.t0 + 3), Self.user("three", at: Self.t0 + 12),
         ])
         let early = Self.result("early"), middle = Self.result("middle"), later = Self.result("later")
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [
+        let conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: [
             // The last line stamped <= t0+2 is "One": position 2.
             TurnLog.Entry(at: Self.t0 + 2, result: early),
             // Plain stamps would stop before the t0+10 prompt (position 2); the last line stamped <= t0+5 is "Late": position 4.
@@ -475,13 +509,13 @@ import PercolatorProtocol
         let meta = #"{"type":"user","isMeta":true,"uuid":"m1","timestamp":"\#(Self.stamp(Self.t0 + 4))","message":{"role":"user","content":"injected"}}"#
         let toolResult = #"{"type":"user","uuid":"r1","timestamp":"\#(Self.stamp(Self.t0 + 5))","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}"#
         let transcript = Self.transcript([Self.user("one", at: Self.t0 + 1), toolUse, sidechain, meta, toolResult, Self.user("two", at: Self.t0 + 8)])
-        let plain = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [])
+        let plain = AgentSupervisor.rebuildConversation(claude: transcript, turns: [])
         #expect(plain.items.count == 3)
         #expect(plain.toolResults["toolu_1"]?.content == "ok")
         #expect(Self.userTexts(plain) == ["one", "two"])
 
         let early = Self.result("early"), done = Self.result("done")
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [
+        let conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: [
             TurnLog.Entry(at: Self.t0 + 4, result: early),
             TurnLog.Entry(at: Self.t0 + 6, result: done),
         ])
@@ -501,12 +535,12 @@ import PercolatorProtocol
         for line in transcript.split(separator: 0x0A) {
             for case let .event(event) in adapter.decode(Data(line)) { conversation.apply(event) }
         }
-        #expect(AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: []) == conversation)
+        #expect(AgentSupervisor.rebuildConversation(claude: transcript, turns: []) == conversation)
         #expect(conversation.items.count == 3)
     }
 
     @Test func anEmptyTranscriptShowsNoResults() {
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: Data(), turns: [TurnLog.Entry(at: Self.t0, result: Self.result("x"))])
+        let conversation = AgentSupervisor.rebuildConversation(claude: Data(), turns: [TurnLog.Entry(at: Self.t0, result: Self.result("x"))])
         #expect(conversation.items.isEmpty)
     }
 
@@ -528,7 +562,7 @@ import PercolatorProtocol
 
     @Test func aRebuiltConversationTakesItsInfoFromTheTranscript() throws {
         let data = try Data(contentsOf: ClaudeFixtures.url("transcript-interrupt-then-deny"))
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: data, turns: [])
+        let conversation = AgentSupervisor.rebuildConversation(claude: data, turns: [])
         #expect(conversation.info == AgentSessionInfo(
             conversationID: "11111111-2222-4333-8444-555555555555", model: "claude-haiku-5-5", cwd: "/work/project",
             permissionMode: "auto", slashCommands: [], agentVersion: "2.1.296", effort: "medium"
@@ -538,14 +572,14 @@ import PercolatorProtocol
     @Test func aTranscriptWithoutPromptsOrRepliesHasNoInfo() {
         let queue = #"{"type":"queue-operation","operation":"enqueue","sessionId":"sess-1","timestamp":"\#(Self.stamp(Self.t0))","content":"x"}"#
         let local = Self.unavailableCommand("/plugin", at: Self.t0 + 1)
-        #expect(AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: Self.transcript([queue] + local), turns: []).info == nil)
-        #expect(AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: Data(), turns: []).info == nil)
+        #expect(AgentSupervisor.rebuildConversation(claude: Self.transcript([queue] + local), turns: []).info == nil)
+        #expect(AgentSupervisor.rebuildConversation(claude: Data(), turns: []).info == nil)
     }
 
     @Test func linesWithoutAModelOrModeGiveNoInfo() {
         // The synthetic lines above carry neither, so the rebuild doesn't invent an info from a bare session id.
         let transcript = Self.transcript([Self.user("hi", at: Self.t0 + 1), Self.assistant("Hello", id: "msg_1", at: Self.t0 + 2)])
-        #expect(AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: []).info == nil)
+        #expect(AgentSupervisor.rebuildConversation(claude: transcript, turns: []).info == nil)
     }
 
     @Test func theLastModelModeAndEffortWin() {
@@ -555,7 +589,7 @@ import PercolatorProtocol
             Self.prompt("two", mode: nil), Self.reply("Two", id: "msg_2", model: "claude-opus-5-5", effort: "high"),
             Self.prompt("three", mode: "plan"),
         ])
-        let info = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: []).info
+        let info = AgentSupervisor.rebuildConversation(claude: transcript, turns: []).info
         #expect(info?.model == "claude-opus-5-5")
         #expect(info?.effort == "high")
         #expect(info?.permissionMode == "plan")
@@ -571,7 +605,7 @@ import PercolatorProtocol
             Self.prompt("sub", mode: "bypassPermissions", sidechain: true),
             Self.reply("Sub", id: "msg_s", model: "claude-opus-5-5", effort: "max", sidechain: true),
         ])
-        let info = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [])
+        let info = AgentSupervisor.rebuildConversation(claude: transcript, turns: [])
         #expect(info.info?.model == "claude-haiku-5-5")
         #expect(info.info?.effort == "low")
         #expect(info.info?.permissionMode == "default")
@@ -582,15 +616,15 @@ import PercolatorProtocol
             Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "low"),
             Self.reply("API Error", id: "msg_2", model: "<synthetic>", effort: nil),
         ])
-        #expect(AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: []).info?.model == "claude-haiku-5-5")
+        #expect(AgentSupervisor.rebuildConversation(claude: transcript, turns: []).info?.model == "claude-haiku-5-5")
     }
 
     @Test func aModeAloneOrAModelAloneIsEnough() {
-        let modeOnly = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: Self.transcript([Self.prompt("one", mode: "auto")]), turns: [])
+        let modeOnly = AgentSupervisor.rebuildConversation(claude: Self.transcript([Self.prompt("one", mode: "auto")]), turns: [])
         #expect(modeOnly.info?.permissionMode == "auto")
         #expect(modeOnly.info?.model == nil)
         let modelOnly = AgentSupervisor.rebuildConversation(
-            decoder: ClaudeTranscriptDecoder(), transcript: Self.transcript([Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: nil)]), turns: []
+            claude: Self.transcript([Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: nil)]), turns: []
         )
         #expect(modelOnly.info?.model == "claude-haiku-5-5")
         #expect(modelOnly.info?.effort == nil)
@@ -601,18 +635,18 @@ import PercolatorProtocol
             Self.prompt("one", mode: "auto", at: Self.t0 + 1), Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "medium", at: Self.t0 + 2),
         ])
         let done = Self.result("one")
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [TurnLog.Entry(at: Self.t0 + 3, result: done)])
+        let conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: [TurnLog.Entry(at: Self.t0 + 3, result: done)])
         #expect(Self.turnResults(conversation) == [2: done])
         #expect(conversation.info?.model == "claude-haiku-5-5")
         #expect(conversation.info?.permissionMode == "auto")
         #expect(conversation.info?.effort == "medium")
         // Same info as the untimed fold.
-        #expect(conversation.info == AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: []).info)
+        #expect(conversation.info == AgentSupervisor.rebuildConversation(claude: transcript, turns: []).info)
     }
 
     @Test func aLiveStartAfterARebuildReplacesTheInfoButKeepsTheEffort() {
         let transcript = Self.transcript([Self.prompt("one", mode: "auto"), Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "high")])
-        var conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [])
+        var conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: [])
         var adapter = ClaudeAdapter()
         let initLine = #"{"type":"system","subtype":"init","session_id":"sess-2","model":"claude-opus-5-5","cwd":"/work","permissionMode":"default","slash_commands":["compact"],"claude_code_version":"2.1.297"}"#
         for case let .event(event) in adapter.decode(Data(initLine.utf8)) { conversation.apply(event) }
@@ -624,7 +658,7 @@ import PercolatorProtocol
 
     @Test func theSnapshotWindowCarriesTheRebuiltInfo() {
         let transcript = Self.transcript([Self.prompt("one", mode: "auto"), Self.reply("One", id: "msg_1", model: "claude-haiku-5-5", effort: "high")])
-        let conversation = AgentSupervisor.rebuildConversation(decoder: ClaudeTranscriptDecoder(), transcript: transcript, turns: [])
+        let conversation = AgentSupervisor.rebuildConversation(claude: transcript, turns: [])
         let window = ConversationWindow.latest(of: conversation, budget: 1).conversation
         #expect(window.info?.effort == "high")
         #expect(window.info == conversation.info)
@@ -646,5 +680,12 @@ import PercolatorProtocol
         #expect(fractional.map { abs($0.timeIntervalSince1970 - 1_792_417_082.226) < 0.0005 } == true)
         #expect(ClaudeAdapter.timestamp("2026-10-19T13:38:02Z") == Date(timeIntervalSince1970: 1_792_417_082))
         #expect(ClaudeAdapter.timestamp("yesterday") == nil)
+    }
+}
+
+extension AgentSupervisor {
+    /// Claude's history of `transcript` (`ClaudeTranscripts.history`) rebuilt with `turns`.
+    static func rebuildConversation(claude transcript: Data, turns: [TurnLog.Entry]) -> Conversation {
+        rebuildConversation(ClaudeTranscripts.history(from: transcript), turns: turns)
     }
 }

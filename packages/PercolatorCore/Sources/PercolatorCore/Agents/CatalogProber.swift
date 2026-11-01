@@ -5,16 +5,27 @@ import PercolatorProtocol
 /// Probes accounts in the background and records what they report in the host cache: at startup the default account,
 /// then each stored account that isn't `needsReauth` (at most `maxStoredAccounts`, one at a time), and an account once
 /// after it signs in. Off (`enabled: false`) it never starts a process. `shutdown` cancels every probe, killing one in
-/// flight, and nothing starts after it.
+/// flight, and nothing starts after it. A `.defaultAccountModels` prober (Codex's) probes only the default account, only
+/// while its provider is available, and records only the model catalog.
 actor CatalogProber {
+    /// What a prober probes and records.
+    enum Scope: Sendable {
+        /// The default account, then the stored ones; the catalog, the slash commands and each account's plan.
+        case everyAccount
+        /// The default account only; the catalog only (no plan or usage: the host cache keys them by account, and the
+        /// provider's accounts aren't the accounts provider's).
+        case defaultAccountModels
+    }
+
     static let maxStoredAccounts = 16
     /// How long a probe waits for the CLI's answer by default.
     static let defaultTimeout: Duration = .seconds(10)
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "catalog-probe")
 
     private let enabled: Bool
-    /// Whose CLI is probed: the accounts' provider.
+    /// Whose CLI is probed: the accounts' provider unless a second prober names another.
     private let provider: any AgentProvider
+    private let scope: Scope
     private let timeout: Duration
     private let registry: ProcessGroupRegistry
     private let accounts: AccountStore
@@ -28,13 +39,15 @@ actor CatalogProber {
     private var stopped = false
 
     init(
-        enabled: Bool, provider: any AgentProvider = AgentProviders.accountsProvider, timeout: Duration, registry: ProcessGroupRegistry,
+        enabled: Bool, provider: any AgentProvider = AgentProviders.accountsProvider, scope: Scope = .everyAccount, timeout: Duration,
+        registry: ProcessGroupRegistry,
         accounts: AccountStore, hostCache: any HostCaching,
         config: @escaping @Sendable () -> ResolvedConfig, environment: @escaping @Sendable () async -> [String: String],
         home: URL, now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.enabled = enabled
         self.provider = provider
+        self.scope = scope
         self.timeout = timeout
         self.registry = registry
         self.accounts = accounts
@@ -43,6 +56,15 @@ actor CatalogProber {
         self.environment = environment
         self.home = home
         self.now = now
+    }
+
+    /// A prober with this one's settings (switch, timeout, registry, accounts, cache, config, environment, home) for
+    /// another provider and scope.
+    nonisolated func sibling(probing provider: any AgentProvider, scope: Scope) -> CatalogProber {
+        CatalogProber(
+            enabled: enabled, provider: provider, scope: scope, timeout: timeout, registry: registry, accounts: accounts, hostCache: hostCache,
+            config: config, environment: environment, home: home, now: now
+        )
     }
 
     /// Starts the startup probe in the background (skipped when the provider's CLI can't be found).
@@ -86,6 +108,16 @@ actor CatalogProber {
             Self.logger.info("\(self.provider.id, privacy: .public) not found; no startup probe")
             return
         }
+        if scope == .defaultAccountModels {
+            let info = await provider.info(config: config, environment: defaultEnvironment)
+            guard info.available else {
+                Self.logger.info("\(self.provider.id, privacy: .public) unavailable; no startup probe")
+                return
+            }
+            let answered = await probe(Account.defaultID)
+            Self.logger.info("\(self.provider.id, privacy: .public) startup probe: \(answered ? "answered" : "no answer", privacy: .public)")
+            return
+        }
         var probed = 1
         var answered = await probe(Account.defaultID) ? 1 : 0
         let stored = await accounts.list().filter { !$0.needsReauth }.prefix(Self.maxStoredAccounts)
@@ -99,10 +131,11 @@ actor CatalogProber {
 
     /// Probes one account and records its plan (nil clears a stored one), the catalog and the slash commands under the
     /// probed provider: the default account's always, a stored account's only while the cache has none for that provider
-    /// (the host-wide ones are the default account's).
+    /// (the host-wide ones are the default account's). A `.defaultAccountModels` prober records the catalog alone.
     /// Returns false when the CLI gave no answer.
     @discardableResult
     func probe(_ account: AccountID) async -> Bool {
+        guard scope == .everyAccount || account == Account.defaultID else { return false }
         guard !Task.isCancelled, let overlay = try? await provider.accountOverlay(for: account, store: accounts) else { return false }
         let config = config()
         let base = await environment()
@@ -117,6 +150,7 @@ actor CatalogProber {
         if account == Account.defaultID || !hasCatalog {
             await hostCache.recordCatalog(result.models, provider: providerID)
         }
+        guard scope == .everyAccount else { return true }
         if account == Account.defaultID || !hasCommands {
             await hostCache.recordSlashCommands(result.commands, provider: providerID)
         }

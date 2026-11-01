@@ -25,6 +25,8 @@ import Testing
     @Test func interruptsAndErrorsSaySo() {
         let interrupted = TurnResult(isError: true, subtype: "error_during_execution", text: nil, durationMs: nil, costUSD: nil)
         #expect(TurnFooterText.text(for: interrupted) == "Interrupted")
+        let codexInterrupted = TurnResult(isError: true, subtype: "interrupted", text: nil, durationMs: 3777, costUSD: nil)
+        #expect(TurnFooterText.text(for: codexInterrupted) == "Interrupted")
         let failed = TurnResult(isError: true, subtype: "error_max_turns", text: "Too many turns", durationMs: nil, costUSD: nil)
         #expect(TurnFooterText.text(for: failed) == "Too many turns")
         let blank = TurnResult(isError: true, subtype: "error_max_turns", text: "  ", durationMs: nil, costUSD: nil)

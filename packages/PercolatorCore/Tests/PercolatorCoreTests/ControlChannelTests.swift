@@ -46,7 +46,7 @@ import PercolatorProtocol
         clock.advance(by: .seconds(9))
         #expect(clock.sleeperCount == 1)
         clock.advance(by: .seconds(1))
-        #expect(await waiting.value == .failure(ProviderFailure(message: "timeout")))
+        #expect(await waiting.value == .failure(.timeout))
         // A late answer for a timed-out request changes nothing.
         await channel.resolve(id, .success(.string("late")))
     }

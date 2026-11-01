@@ -25,9 +25,22 @@ enum ProviderOutput: Equatable, Sendable {
     case controlResponse(requestID: String, result: Result<JSONValue, ProviderFailure>)
 }
 
-/// A control request the provider answered with an error.
+/// A control request the provider answered with an error, or that got no answer in time (`timedOut`).
 struct ProviderFailure: Error, Equatable, Sendable {
     var message: String
+    /// No answer came within the request's timeout (`ControlChannel`): the provider may still be working on it.
+    var timedOut = false
+    /// The provider answered the request with an error (it refused it), as opposed to a timeout, the process ending or
+    /// the request not being sent; set by the connection that decoded the answer. Only a refusal falls back
+    /// (`HandshakeStep.fallback`), and never a `conflict`.
+    var refused = false
+    /// The provider refused because another process holds what the request asked for (Codex: another process is the
+    /// thread's writer): its fallback would fork the conversation, so the step fails instead (the launch fails visibly
+    /// and the next prompt tries again). Set by the connection that decoded the answer.
+    var conflict = false
+
+    /// What an unanswered request fails with.
+    static let timeout = ProviderFailure(message: "timeout", timedOut: true)
 }
 
 /// Which of a connection's optional encode paths the provider supports, so the runner can fall back when one is missing.
@@ -41,6 +54,12 @@ struct ProviderCapabilities: Sendable, Equatable {
     /// The provider can ask the person a question through a permission request (answered with `.answer`). Read by the
     /// UI / wire `ProviderInfo` (#220, #222); the runner has no reader yet.
     var askQuestion: Bool
+    /// Settings ride on every prompt (`TurnRequest.settings`) instead of being sent to the running process: the runner's
+    /// `apply` sends nothing, reports the change as `.effective` and keeps the process, and the next prompt carries it.
+    var settingsPerTurn = false
+    /// The provider answers each prompt under its `TurnRequest.requestID`; a failed answer ends the turn. Without it the
+    /// id is fresh and unregistered (nothing is awaited).
+    var answersPrompts = false
 }
 
 /// A request the daemon sends the provider whose answer it may read, named so the answer can be parsed
@@ -56,6 +75,12 @@ enum ProviderRequestKind: Sendable, Equatable {
     case setEffort
     /// Sets the permission mode and answers the mode now in force (Claude: `set_permission_mode`).
     case setPermissionMode
+    /// Starts a new conversation on the running process (Codex: `thread/start`); answered with `ParsedResponse.threadReady`.
+    case threadStart
+    /// Continues a stored conversation (Codex: `thread/resume`); answered with `ParsedResponse.threadReady`.
+    case threadResume
+    /// Lists the models the provider offers (Codex: `model/list`).
+    case modelList
 }
 
 /// One message sent right after spawn (before the first prompt), with the correlation id its answer comes back under.
@@ -65,6 +90,58 @@ struct HandshakeRequest: Sendable, Equatable {
     var requestID: String
     /// The encoded message, newline included.
     var message: Data
+}
+
+/// One step of a handshake, written in order right after spawn.
+enum HandshakeStep: Sendable, Equatable {
+    /// A request. An `awaited` one is answered before the next step is written; its failure (an error answer, a timeout,
+    /// the process ending) fails the launch before the prompt. Others are answered whenever, and a failed one changes
+    /// nothing. `timeout` nil waits the runner's control timeout.
+    case request(HandshakeRequest, awaited: Bool, timeout: Duration?)
+    /// An awaited request with a second chance: when the provider answers `first` with an error, `otherwise` is sent and
+    /// awaited in its place (Codex: a `thread/resume` the provider can't continue falls back to `thread/start`). A timeout
+    /// or the process ending fails the launch as for any awaited request, and so does an error answer to `otherwise`.
+    case fallback(HandshakeRequest, otherwise: HandshakeRequest, timeout: Duration?)
+    /// A message nothing answers (a JSON-RPC notification), newline included.
+    case notify(Data)
+}
+
+/// What a handshake is for: the conversation the launch starts or continues, the settings its flags carry and where it runs.
+struct HandshakeContext: Sendable, Equatable {
+    /// The conversation to continue (`resume`) or the id a new one starts under; nil: the provider names it.
+    var conversationID: String?
+    var resume: Bool
+    var settings: AgentSettings?
+    var workspace: URL
+}
+
+extension HandshakeContext {
+    init(_ start: ConversationStart, settings: AgentSettings?, workspace: URL) {
+        switch start {
+        case .new(let id): self.init(conversationID: id, resume: false, settings: settings, workspace: workspace)
+        case .resume(let id): self.init(conversationID: id, resume: true, settings: settings, workspace: workspace)
+        }
+    }
+}
+
+/// How a launch begins its conversation.
+enum ConversationStart: Sendable, Equatable {
+    /// A new conversation, under `id` when the daemon minted one (`AgentProvider.mintsConversationID`), else the provider
+    /// names it and reports it (`.sessionIdentified`).
+    case new(id: String?)
+    /// Continues the stored conversation `id`.
+    case resume(String)
+}
+
+/// One prompt to a running process.
+struct TurnRequest: Sendable, Equatable {
+    var text: String
+    /// The resolved settings the process has now (its launch flags, then each reconcile); providers with
+    /// `settingsPerTurn` send them with the prompt, others ignore them.
+    var settings: AgentSettings?
+    /// The id the answer comes back under: from the runner's `ControlChannel` when the connection `answersPrompts`, else
+    /// a fresh unregistered one.
+    var requestID: String
 }
 
 /// A settings request to a running process: a change, or reading back what it applies.
@@ -101,6 +178,8 @@ enum ParsedResponse: Sendable, Equatable {
     case permissionMode(String?)
     /// An answer that carries nothing the daemon reads (`setModel`, `setEffort`).
     case acknowledged
+    /// A `threadStart`/`threadResume` answer: the conversation's id and the settings it runs with (nil when not said).
+    case threadReady(id: String, model: String?, effort: String?, permissionMode: String?)
 }
 
 /// One running provider process's codec, owned by `AgentRunner`: it builds every message the daemon writes to the
@@ -108,13 +187,15 @@ enum ParsedResponse: Sendable, Equatable {
 /// answers through its `ControlChannel` (whose ids it allocates and passes in where an answer is awaited).
 protocol ProviderConnection: Sendable {
     var capabilities: ProviderCapabilities { get }
+    /// The provider's name in what the runner tells the person ("Claude exited with status 1").
+    var displayName: String { get }
 
     /// One output line (without its newline). Malformed and unknown lines decode as the provider decides (Claude: an
     /// `.unrecognized` event); state across lines (streaming messages) lives in the connection.
     mutating func decode(line: Data) -> [ProviderOutput]
 
-    /// A user prompt.
-    func prompt(text: String) -> Data
+    /// A user prompt (a new turn).
+    func prompt(_ turn: TurnRequest) -> Data
     /// Asks the current turn to stop. Fire and forget: the id is fresh (`percolator-<uuid>`) and no answer is awaited.
     func interrupt() -> Data
     /// The answer to a permission request; `input` is the request's original (uncapped) input.
@@ -124,9 +205,9 @@ protocol ProviderConnection: Sendable {
     /// Asks the provider to stop a background task. Fire and forget, under a fresh `percolator-<uuid>` id; the task ends
     /// only when the provider reports it.
     func stopTask(id: String) -> Data
-    /// The messages sent right after spawn, in send order, each under an id from `newRequestID` (called once per
-    /// request, in order). None of their answers is waited for before the first prompt.
-    func handshake(newRequestID: () async -> String) async -> [HandshakeRequest]
+    /// The steps sent right after spawn for `context`, in send order, each request under an id from `newRequestID`
+    /// (called once per request, in order). Only `awaited` requests are answered before the first prompt.
+    func handshake(_ context: HandshakeContext, newRequestID: () async -> String) async -> [HandshakeStep]
     /// The request for `change` under `requestID`, or nil when the provider can't apply it to a running process (the
     /// runner then applies it at the next launch).
     func setting(_ change: SettingChange, requestID: String) -> Data?
@@ -139,4 +220,13 @@ protocol ProviderConnection: Sendable {
     func isAuthFailure(resultText: String) -> Bool
     /// Whether a crashed process's stderr says the provider's login is no longer valid.
     func isAuthFailure(stderr: String) -> Bool
+
+    /// The process ended during a turn (`stopped`: the daemon stopped it; else it crashed or exited): the events that close
+    /// what the turn left open, published before the stop's result or the process exit (Codex: its still-open tool rows,
+    /// which no `item/completed` will close). Called once per such end; the default closes nothing.
+    mutating func processEnded(stopped: Bool) -> [AgentEvent]
+}
+
+extension ProviderConnection {
+    mutating func processEnded(stopped: Bool) -> [AgentEvent] { [] }
 }

@@ -78,6 +78,51 @@ public struct ToolSummary: Equatable, Sendable {
         case "WebFetch", "WebSearch":
             symbol = "globe"
             title = "\(tool.name) \(input["url"]?.stringValue ?? input["query"]?.stringValue ?? "")"
+        // Codex's items (the provider names a row after its item type).
+        case "commandExecution":
+            symbol = "terminal"
+            // The parsed commands read better than the shell wrapper (`/bin/zsh -lc '…'`).
+            let actions = input["commandActions"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            let command = actions.isEmpty ? input["command"]?.stringValue : actions.joined(separator: " && ")
+            title = command?.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? "Command"
+            trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
+        case "fileChange":
+            let changes = input["changes"]?.arrayValue ?? []
+            symbol = changes.allSatisfy({ $0["kind"]?.stringValue == "add" }) && !changes.isEmpty ? "square.and.pencil" : "pencil"
+            if changes.isEmpty {
+                // Codex hasn't listed the changes (yet).
+                title = "Edit files"
+            } else if changes.count == 1 {
+                let verb = switch changes[0]["kind"]?.stringValue {
+                case "add": "Write"
+                case "delete": "Delete"
+                default: "Edit"
+                }
+                title = "\(verb) \(Self.fileName(changes[0]["path"]))"
+            } else {
+                title = "Edit \(changes.count) files"
+            }
+            let counts = changes.map(Self.changeCounts)
+            let added = counts.map(\.added).reduce(0, +)
+            let removed = counts.map(\.removed).reduce(0, +)
+            trailing = if result?.isError == true {
+                String(localized: "failed", bundle: #bundle)
+            } else if changes.isEmpty {
+                nil
+            } else {
+                String(localized: "+\(added) −\(removed)", bundle: #bundle)
+            }
+        case "mcpToolCall":
+            symbol = "puzzlepiece.extension"
+            title = [input["server"]?.stringValue, input["tool"]?.stringValue].compactMap { $0 }.joined(separator: ".")
+            if title.isEmpty { title = tool.name }
+            trailing = result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil
+        case "webSearch":
+            symbol = "globe"
+            title = "Web search \(input["query"]?.stringValue ?? "")"
+        case "imageView":
+            symbol = "photo"
+            title = "View \(Self.fileName(input["path"]))"
         default:
             break
         }
@@ -90,6 +135,22 @@ public struct ToolSummary: Equatable, Sendable {
     private static func fileName(_ path: JSONValue?) -> String {
         guard let path = path?.stringValue else { return "" }
         return (path as NSString).lastPathComponent
+    }
+
+    /// Lines a Codex file change adds and removes: a new file's content is all added, a deleted one's all removed, and an
+    /// update's unified diff counts its `+` and `-` lines (not the `+++`/`---` headers).
+    private static func changeCounts(_ change: JSONValue) -> (added: Int, removed: Int) {
+        let diff = change["diff"]?.stringValue ?? ""
+        let lines = diff.split(separator: "\n", omittingEmptySubsequences: false)
+        let count = diff.isEmpty ? 0 : lines.count - (diff.hasSuffix("\n") ? 1 : 0)
+        switch change["kind"]?.stringValue {
+        case "add": return (count, 0)
+        case "delete": return (0, count)
+        default:
+            let added = lines.count { $0.hasPrefix("+") && !$0.hasPrefix("+++") }
+            let removed = lines.count { $0.hasPrefix("-") && !$0.hasPrefix("---") }
+            return (added, removed)
+        }
     }
 
     private static func lines(_ text: String) -> String {

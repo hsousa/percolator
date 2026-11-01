@@ -16,7 +16,7 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case sessionIdentified(String)
     /// The process is gone. Non-nil when it ended abnormally (crash, or mid-turn).
     case exited(AgentExit?)
-    /// A turn failed, or the process died, because Claude's login is no longer valid (`ProviderConnection.isAuthFailure`).
+    /// A turn failed, or the process died, because the provider's login is no longer valid (`ProviderConnection.isAuthFailure`).
     case authFailed
     /// The provider reported a usage limit for the agent's account.
     case limitReached(AgentLimit)
@@ -131,7 +131,15 @@ final class DeliveryQueue: Sendable {
     }
 }
 
-/// Drives one agent's Claude process: launches it on demand, feeds it prompts and permission answers,
+/// What a launch runs: the process, the resolved settings its flags carry (read at the moment of the spawn) and how it
+/// begins its conversation (the handshake's `HandshakeContext`).
+struct LaunchPlan: Sendable {
+    var configuration: ProcessConfiguration
+    var settings: AgentSettings
+    var conversation: ConversationStart
+}
+
+/// Drives one agent's provider process: launches it on demand, feeds it prompts and permission answers,
 /// publishes what it says to the `ConversationHub`, and retires it after `idleTimeout` without a turn.
 /// One process serves many turns; the next prompt after an exit launches (and resumes) a new one.
 ///
@@ -140,8 +148,8 @@ final class DeliveryQueue: Sendable {
 /// state changed, however slow the reporter is and however calls interleave at suspension points.
 actor AgentRunner {
     typealias Launcher = @Sendable () async throws -> ProcessConfiguration
-    /// A launch that also says which resolved settings its flags carry (read at the moment of the spawn).
-    typealias SettingsLauncher = @Sendable () async throws -> (ProcessConfiguration, AgentSettings)
+    /// A launch that also says which resolved settings its flags carry and how it begins its conversation.
+    typealias SettingsLauncher = @Sendable () async throws -> LaunchPlan
     typealias Reporter = @Sendable (AgentRunnerUpdate) async -> Void
 
     let agentID: AgentID
@@ -171,13 +179,26 @@ actor AgentRunner {
     private var timerGeneration = 0
     /// Bumped by `stop()`; a `startTurn` that began earlier fails instead of launching or writing.
     private var stopGeneration = 0
+    /// Bumped by each prompt written; a prompt's failed answer ends its turn only while it is still the one running.
+    private var turnGeneration = 0
     /// True while a `startTurn` is between claiming the turn and writing the prompt (or failing).
     private var starting = false
+    /// Whether the turn being started has published its prompt (the `userMessage`, then `.turnStarted`). Until then (the
+    /// launch and its handshake) a stop or a crash ends no turn: a stop just ends the process, a crash fails the start.
+    private var promptPublished = false
+    /// An interrupt asked for while the turn was starting: before the prompt was published it fails the start, after
+    /// that it is written right after the prompt (`startTurn`), so it is never lost.
+    private var interruptWhileStarting = false
+    /// An interrupt the connection couldn't encode yet (Codex can't name the turn before it answers the prompt): it is
+    /// sent once the prompt's answer arrives (`promptAnswered`), unless the turn ended first.
+    private var interruptUnsent = false
+    /// What a start whose process ended before the prompt was published throws (set by `ended`).
+    private var startFailure: ProtocolError?
     private var startSettledWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// How long an idle retirement waits after SIGTERM before SIGKILL (a test lengthens it to tell an expedited retirement from a waited-out one).
     private let retirementGrace: Duration
-    /// How long a control request waits for Claude's answer.
+    /// How long a control request waits for the provider's answer (a handshake step may say otherwise).
     private let controlTimeout: Duration
     /// The running process's control requests; replaced with each spawn.
     private var control: ControlChannel?
@@ -242,7 +263,9 @@ actor AgentRunner {
     /// Returns once the prompt is written; the turn's progress arrives as hub events and updates.
     /// Fails if `stop()` is called while it is launching; a `startTurn` after `stop()` returns starts afresh.
     func startTurn(_ text: String, idleTimeout: Duration, launch: Launcher) async throws {
-        try await startTurn(text, idleTimeout: idleTimeout, launchWithSettings: { (try await launch(), AgentSettings()) })
+        try await startTurn(text, idleTimeout: idleTimeout, launchWithSettings: {
+            LaunchPlan(configuration: try await launch(), settings: AgentSettings(), conversation: .new(id: nil))
+        })
     }
 
     /// `startTurn` for a launch whose flags carry resolved settings, which `reconcile` then diffs against.
@@ -253,6 +276,10 @@ actor AgentRunner {
         // Claimed before any await so a concurrent call can't start a second turn.
         inTurn = true
         starting = true
+        promptPublished = false
+        interruptWhileStarting = false
+        interruptUnsent = false
+        startFailure = nil
         defer { finishStarting() }
         cancelIdleTimer()
         self.idleTimeout = idleTimeout
@@ -261,7 +288,7 @@ actor AgentRunner {
             if process == nil { try await spawn(launch, generation: generation) }
         } catch {
             inTurn = false
-            let failure = (error as? ProtocolError) ?? ProtocolError(code: .launchFailed, message: "Couldn't start Claude: \(error)")
+            let failure = (error as? ProtocolError) ?? ProtocolError(code: .launchFailed, message: "Couldn't start \(name): \(error)")
             // No process was spawned, so nothing else will report this. Queued here (not written by the owner)
             // so it is ordered with every other update; a failure caused by `stop()` is not a launch failure.
             if failure.code == .launchFailed, generation == stopGeneration, process == nil {
@@ -272,25 +299,86 @@ actor AgentRunner {
         }
         guard let process, generation == stopGeneration else {
             inTurn = false
-            throw ProtocolError(code: .launchFailed, message: "Claude exited before the prompt was sent")
+            throw startFailure ?? ProtocolError(code: .launchFailed, message: "\(name) exited before the prompt was sent")
         }
-        // Queued, and delivered, before writing, so nothing Claude says in reply can be reported ahead of it.
+        if interruptWhileStarting {
+            // The person stopped a turn that hasn't begun: nothing is sent, and the process (started fine) stays.
+            inTurn = false
+            scheduleIdleTimer()
+            throw ProtocolError(code: .launchFailed, message: "Interrupted before \(name) got the prompt")
+        }
+        // Queued, and delivered, before writing, so nothing the provider says in reply can be reported ahead of it.
         hub.publish(.userMessage(UserMessage(id: UUID().uuidString.lowercased(), text: text, parentToolUseID: nil, sentAt: now())), for: agentID)
+        promptPublished = true
         enqueue(.turnStarted)
         await flushReports()
         // A stop or crash during the flush has already ended the turn and queued the exit.
         guard self.process === process else {
-            throw ProtocolError(code: .launchFailed, message: "Claude exited before the prompt was sent")
+            throw ProtocolError(code: .launchFailed, message: "\(name) exited before the prompt was sent")
         }
+        let answered = connection.capabilities.answersPrompts
+        let requestID: String
+        if answered, let control {
+            requestID = await control.newRequestID()
+            // A stop or crash while the id was made has already ended the turn.
+            guard self.process === process else {
+                throw ProtocolError(code: .launchFailed, message: "\(name) exited before the prompt was sent")
+            }
+        } else {
+            requestID = "percolator-\(UUID().uuidString.lowercased())"
+        }
+        let turn = TurnRequest(text: text, settings: processSettings, requestID: requestID)
         do {
-            try process.write(connection.prompt(text: text))
+            try process.write(connection.prompt(turn))
         } catch {
             // The process would stay alive with the turn claimed and no prompt. Kill it: its exit then ends
             // the turn through the normal crash path (published and reported).
             await process.terminate()
             await reader?.value
-            throw ProtocolError(code: .launchFailed, message: "Claude stopped accepting input: \(error)")
+            throw ProtocolError(code: .launchFailed, message: "\(name) stopped accepting input: \(error)")
         }
+        turnGeneration += 1
+        if answered, let control { watchAnswer(to: requestID, over: control, from: process, turn: turnGeneration) }
+        if interruptWhileStarting {
+            // Asked for while the prompt was on its way (the flush, its id): the turn now exists to be stopped.
+            interruptWhileStarting = false
+            sendInterrupt(to: process)
+        }
+    }
+
+    /// The provider's name in what the runner says.
+    private var name: String { connection.displayName }
+
+    /// Waits for the answer to the prompt `requestID`; an error answer ends that turn (if it still runs) as a failed result,
+    /// published and recorded like any other. A timeout only means the answer is late, not that the turn failed, so it is
+    /// logged and the turn goes on (its own result ends it). A process that ended meanwhile was handled by its exit. An
+    /// interrupt the connection couldn't encode before the answer is sent once it is in.
+    private func watchAnswer(to requestID: String, over channel: ControlChannel, from source: ManagedProcess, turn: Int) {
+        Task { [weak self] in
+            switch await channel.await(requestID) {
+            case .success: await self?.promptAnswered(from: source, turn: turn)
+            case .failure(let failure): await self?.promptFailed(failure, from: source, turn: turn)
+            }
+        }
+    }
+
+    /// The provider accepted the prompt, and with it named the turn: an interrupt held back for that is sent now.
+    private func promptAnswered(from source: ManagedProcess, turn: Int) {
+        guard interruptUnsent, source === process, inTurn, turn == turnGeneration else { return }
+        interruptUnsent = false
+        sendInterrupt(to: source)
+    }
+
+    private func promptFailed(_ failure: ProviderFailure, from source: ManagedProcess, turn: Int) {
+        guard source === process, inTurn, turn == turnGeneration else { return }
+        if failure.timedOut {
+            Self.logger.info("\(self.name, privacy: .public) didn't answer a prompt in time for \(self.agentID.local, privacy: .public); the turn goes on")
+            // The turn may have been named some other way meanwhile (Codex's `turn/started`).
+            promptAnswered(from: source, turn: turn)
+            return
+        }
+        let result = TurnResult(isError: true, subtype: "error", text: failure.message, durationMs: nil, costUSD: nil)
+        apply(.event(.turnCompleted(result)), from: source)
     }
 
     private func finishStarting() {
@@ -300,10 +388,26 @@ actor AgentRunner {
         for waiter in waiters { waiter.resume() }
     }
 
-    /// Asks Claude to stop the current turn. No-op between turns.
+    /// Asks the provider to stop the current turn. No-op between turns. While a turn is starting (its prompt not yet
+    /// written) there is nothing for the provider to stop yet, so the start takes it (`interruptWhileStarting`).
     func interrupt() {
-        guard inTurn, let process else { return }
-        try? process.write(connection.interrupt())
+        guard inTurn else { return }
+        if starting {
+            interruptWhileStarting = true
+            return
+        }
+        guard let process else { return }
+        sendInterrupt(to: process)
+    }
+
+    /// Writes the connection's interrupt; one it can't encode yet (empty) waits for the prompt's answer (`interruptUnsent`).
+    private func sendInterrupt(to process: ManagedProcess) {
+        let message = connection.interrupt()
+        guard !message.isEmpty else {
+            interruptUnsent = true
+            return
+        }
+        try? process.write(message)
     }
 
     func respond(to requestID: String, with decision: PermissionDecision) async throws {
@@ -313,7 +417,7 @@ actor AgentRunner {
         do {
             try process.write(connection.respond(requestID: requestID, decision: decision, input: request.input))
         } catch {
-            throw ProtocolError(code: .internalError, message: "Couldn't send the answer to Claude: \(error)")
+            throw ProtocolError(code: .internalError, message: "Couldn't send the answer to \(name): \(error)")
         }
         pending[requestID] = nil
         let outcome: PermissionResolution.Outcome = switch decision {
@@ -332,9 +436,19 @@ actor AgentRunner {
     /// Returns true when every request succeeded, or when nothing is running (nothing is sent). On a refusal, a timeout
     /// or an exit it returns false and the process is retired once idle (now, or when the turn ends), so the next prompt
     /// relaunches with the settings as launch flags. A connection without `liveSettings` sends nothing and takes that
-    /// same path.
+    /// same path, except one with `settingsPerTurn`: it sends nothing, keeps the process and reports `changes` as
+    /// `.effective`, since the next prompt carries them (`TurnRequest.settings`). That report is optimistic: during a
+    /// turn it is said before any prompt carried it, and the provider never confirms it. `changes` holds only set
+    /// fields; a field cleared back to the provider's default can't ride on a prompt, so `reconcile` retires the process
+    /// for it (`SettingsChange.cleared`) for every connection, this one included.
     func apply(_ changes: AgentSettings) async -> Bool {
         guard !changes.isEmpty, let process, let control else { return true }
+        if connection.capabilities.settingsPerTurn {
+            processSettings = changes.over(processSettings)
+            enqueue(.effective(changes))
+            await flushReports()
+            return true
+        }
         guard connection.capabilities.liveSettings else { return retireAfterFailedChange(process) }
         if let model = changes.model, case .failure = await send(.model(model), to: process, over: control) {
             return retireAfterFailedChange(process)
@@ -421,14 +535,14 @@ actor AgentRunner {
         _ change: SettingChange, to target: ManagedProcess, over channel: ControlChannel
     ) async -> Result<JSONValue, ProviderFailure> {
         let id = await channel.newRequestID()
-        guard target === process else { return .failure(ProviderFailure(message: "Claude exited")) }
+        guard target === process else { return .failure(ProviderFailure(message: "\(name) exited")) }
         guard let request = connection.setting(change, requestID: id) else {
             return .failure(ProviderFailure(message: "The provider can't apply this change while it runs"))
         }
         do {
             try target.write(request)
         } catch {
-            return .failure(ProviderFailure(message: "Couldn't send the request to Claude: \(error)"))
+            return .failure(ProviderFailure(message: "Couldn't send the request to \(name): \(error)"))
         }
         return await channel.await(id)
     }
@@ -441,21 +555,59 @@ actor AgentRunner {
         return false
     }
 
-    /// Sends a newly spawned process its connection's handshake (Claude: asks for its model catalog and settings), in the
-    /// connection's order. None waits for its answer (the prompt is written right after), and a refused or unanswered one
-    /// changes nothing.
-    private func sendHandshake(_ source: ManagedProcess, over channel: ControlChannel) async {
-        let requests = await connection.handshake { await channel.newRequestID() }
-        guard source === process else { return }
-        for request in requests {
-            try? source.write(request.message)
-        }
-        for request in requests {
-            Task { [weak self] in
-                let outcome = await channel.await(request.requestID)
-                await self?.received(outcome, for: request.kind, from: source)
+    /// Sends a newly spawned process its connection's handshake (Claude: asks for its model catalog and settings), one
+    /// step at a time in the connection's order. An awaited request is answered before the next step is written, and its
+    /// failure is thrown (the caller fails the launch); any other request's answer arrives whenever, and a refused or
+    /// unanswered one changes nothing. Stops early when the process went away meanwhile (a stop, a crash: its exit was
+    /// handled, and the turn start sees it).
+    private func sendHandshake(_ source: ManagedProcess, over channel: ControlChannel, context: HandshakeContext) async throws {
+        let steps = await connection.handshake(context) { await channel.newRequestID() }
+        for step in steps {
+            guard source === process else { return }
+            switch step {
+            case .notify(let message):
+                try? source.write(message)
+            case let .request(request, awaited: false, timeout):
+                try? source.write(request.message)
+                Task { [weak self] in
+                    let outcome = await channel.await(request.requestID, timeout: timeout)
+                    await self?.received(outcome, for: request.kind, from: source)
+                }
+            case let .request(request, awaited: true, timeout):
+                guard try await sendAwaited(request, to: source, over: channel, timeout: timeout, fallingBack: false) else { return }
+            case let .fallback(first, otherwise, timeout):
+                guard try await sendAwaited(first, to: source, over: channel, timeout: timeout, fallingBack: true) else {
+                    guard source === process else { return }
+                    guard try await sendAwaited(otherwise, to: source, over: channel, timeout: timeout, fallingBack: false) else { return }
+                    continue
+                }
             }
         }
+    }
+
+    /// Writes one awaited handshake request and waits for its answer: true once it is answered and applied, false when
+    /// the process went away meanwhile or, with `fallingBack`, when the provider refused it (`ProviderFailure.refused`:
+    /// the caller sends its fallback). Any other failure (a timeout, a refusal without a fallback, a refusal that is a
+    /// `conflict`: another process holds it, and the fallback would fork it) is thrown.
+    private func sendAwaited(
+        _ request: HandshakeRequest, to source: ManagedProcess, over channel: ControlChannel, timeout: Duration?, fallingBack: Bool
+    ) async throws -> Bool {
+        do {
+            try source.write(request.message)
+        } catch {
+            throw ProviderFailure(message: "\(error)")
+        }
+        let outcome = await channel.await(request.requestID, timeout: timeout)
+        guard source === process else { return false }
+        if case .failure(let failure) = outcome {
+            if fallingBack, failure.refused, !failure.conflict {
+                Self.logger.info("\(self.name, privacy: .public) refused a handshake step for \(self.agentID.local, privacy: .public) (\(failure.message, privacy: .public)); falling back")
+                return false
+            }
+            throw failure
+        }
+        received(outcome, for: request.kind, from: source)
+        return true
     }
 
     private func received(_ outcome: Result<JSONValue, ProviderFailure>, for kind: ProviderRequestKind, from source: ManagedProcess) {
@@ -472,6 +624,10 @@ actor AgentRunner {
             if !effective.isEmpty { enqueue(.effective(effective)) }
         case .permissionMode(let mode):
             if let mode { enqueue(.effective(AgentSettings(permissionMode: mode))) }
+        case let .threadReady(id, model, effort, mode):
+            if connection.isValidConversationID(id) { enqueue(.sessionIdentified(id)) }
+            let effective = AgentSettings(model: model, effort: effort, permissionMode: mode)
+            if !effective.isEmpty { enqueue(.effective(effective)) }
         case .acknowledged:
             break
         }
@@ -494,7 +650,8 @@ actor AgentRunner {
         processSettings = nil
         guard let control else { return }
         self.control = nil
-        Task { await control.failAll("Claude exited") }
+        let reason = "\(name) exited"
+        Task { await control.failAll(reason) }
     }
 
     /// Terminates the process (if any), waits for any launch in flight to fail or finish, and returns once
@@ -535,9 +692,11 @@ actor AgentRunner {
             await retiring.value
             expedite.cancel()
         }
-        let stopped = ProtocolError(code: .launchFailed, message: "The agent was stopped while Claude was starting")
+        let stopped = ProtocolError(code: .launchFailed, message: "The agent was stopped while \(name) was starting")
         guard generation == stopGeneration else { throw stopped }
-        let (configuration, settings) = try await launch()
+        let plan = try await launch()
+        let configuration = plan.configuration
+        let settings = plan.settings
         // Nothing may suspend between this check and the spawn, or a stop() could miss the new process.
         guard generation == stopGeneration, process == nil else { throw stopped }
         let process: ManagedProcess
@@ -577,7 +736,26 @@ actor AgentRunner {
             await self?.ended(process, with: termination)
         }
         // Before the first prompt, so its answers describe the process the turn runs on.
-        await sendHandshake(process, over: channel)
+        let context = HandshakeContext(plan.conversation, settings: settings, workspace: configuration.currentDirectory)
+        do {
+            try await sendHandshake(process, over: channel, context: context)
+        } catch let failure as ProviderFailure {
+            await abandon(process)
+            throw ProtocolError(code: .launchFailed, message: "Couldn't start \(name): \(failure.message)")
+        }
+    }
+
+    /// A process whose awaited handshake failed: detached first (so its exit reports nothing: the launch failure is
+    /// the caller's to report), then ended.
+    private func abandon(_ source: ManagedProcess) async {
+        guard source === process else { return }
+        process = nil
+        promptPublished = false
+        let reader = self.reader
+        self.reader = nil
+        detachControl()
+        await source.terminate()
+        await reader?.value
     }
 
     /// How long a prompt waits for an idle process's retirement to finish on its own before forcing it.
@@ -590,7 +768,7 @@ actor AgentRunner {
         guard source === process else { return }
         switch output {
         case .oversizedLine(let length):
-            hub.publish(.unrecognized(.string("Skipped a \(length)-byte line from Claude")), for: agentID)
+            hub.publish(.unrecognized(.string("Skipped a \(length)-byte line from \(name)")), for: agentID)
         case .line(let line):
             for message in connection.decode(line: line) {
                 apply(message, from: source)
@@ -607,7 +785,9 @@ actor AgentRunner {
             switch event {
             case .sessionStarted(let info):
                 if connection.isValidConversationID(info.conversationID) { enqueue(.sessionIdentified(info.conversationID)) }
-                let reported = AgentSettings(model: info.model, permissionMode: info.permissionMode)
+                // A provider that reports an effort here reports the one the turn runs with (Codex: the effort its
+                // `turn/start` sent, over the thread's default); Claude's init line carries none.
+                let reported = AgentSettings(model: info.model, effort: info.effort, permissionMode: info.permissionMode)
                 if !reported.isEmpty { enqueue(.effective(reported)) }
                 mergeCommands(info.slashCommands, from: source)
             case .limitReached(let limit):
@@ -618,6 +798,7 @@ actor AgentRunner {
                 // The conversation drops pending requests at the end of a turn; so does the runner.
                 pending.removeAll()
                 publishTasks(tasks.endTurn(at: now()))
+                interruptUnsent = false
                 guard inTurn else { return }
                 inTurn = false
                 enqueue(.turnEnded(succeeded: !result.isError))
@@ -629,7 +810,7 @@ actor AgentRunner {
             }
         case let .permission(request, fullInput):
             hub.publish(.permissionRequested(request), for: agentID)
-            // Answers echo Claude's original input, not the capped copy clients saw.
+            // Answers echo the provider's original input, not the capped copy clients saw.
             var original = request
             original.input = fullInput
             pending[request.id] = original
@@ -674,7 +855,7 @@ actor AgentRunner {
         do {
             try process.write(connection.stopTask(id: taskID))
         } catch {
-            throw ProtocolError(code: .internalError, message: "Couldn't send the stop request to Claude: \(error)")
+            throw ProtocolError(code: .internalError, message: "Couldn't send the stop request to \(name): \(error)")
         }
     }
 
@@ -700,15 +881,20 @@ actor AgentRunner {
         publishTasks(tasks.endProcess(at: now()))
         let wasInTurn = inTurn
         inTurn = false
+        interruptUnsent = false
+        // In a turn whose prompt wasn't published yet: the start's launch, which has no turn to end.
+        let launching = wasInTurn && !promptPublished
+        promptPublished = false
         let hadPending = !pending.isEmpty
         pending.removeAll()
         if expectingExit {
             expectingExit = false
             let record = recordsStop
             recordsStop = true
-            if wasInTurn || hadPending {
+            if (wasInTurn && !launching) || hadPending {
                 // Clients would otherwise keep a half-streamed message and permission prompts nobody can answer.
                 // The conversation drops pending requests on a turn result, like at the end of any turn.
+                publishUnfinished(stopped: true)
                 let stopped = TurnResult(isError: true, subtype: "stopped", text: "Stopped by Percolator", durationMs: nil, costUSD: nil)
                 hub.publish(.turnCompleted(stopped), for: agentID)
                 if record { self.record(stopped) }
@@ -721,19 +907,32 @@ actor AgentRunner {
             return
         }
         let tail = source.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let detail = tail.isEmpty ? nil : String(tail.suffix(2000))
         if connection.isAuthFailure(stderr: tail) { enqueue(.authFailed) }
+        let summary = switch termination {
+        case .exited(let code): "\(name) exited with status \(code)"
+        case .signaled(let signal): "\(name) was killed by signal \(signal)"
+        }
+        let lastLine = tail.split(separator: "\n").last.map { ": \($0)" } ?? ""
+        if launching {
+            // Ended during the handshake (an awaited step, say): the launch failed, before anything reached the hub.
+            let failure = ProtocolError(code: .launchFailed, message: "Couldn't start \(name): \(summary)\(lastLine)")
+            startFailure = failure
+            enqueue(.exited(AgentExit(reason: .launchFailed, message: failure.message, at: now())))
+            return
+        }
+        if wasInTurn { publishUnfinished(stopped: false) }
+        let detail = tail.isEmpty ? nil : String(tail.suffix(2000))
         let exit = switch termination {
         case .exited(let code): ProcessExit(status: code, signaled: false, message: detail)
         case .signaled(let signal): ProcessExit(status: signal, signaled: true, message: detail)
         }
         hub.publish(.processExited(exit), for: agentID)
-        let summary = switch termination {
-        case .exited(let code): "Claude exited with status \(code)"
-        case .signaled(let signal): "Claude was killed by signal \(signal)"
-        }
-        let lastLine = tail.split(separator: "\n").last.map { ": \($0)" } ?? ""
         enqueue(.exited(AgentExit(reason: .crashed, message: summary + lastLine, at: now())))
+    }
+
+    /// Publishes what the ended process's turn left open (`ProviderConnection.processEnded`), ahead of its end.
+    private func publishUnfinished(stopped: Bool) {
+        for event in connection.processEnded(stopped: stopped) { hub.publish(event, for: agentID) }
     }
 
     private func cancelIdleTimer() {

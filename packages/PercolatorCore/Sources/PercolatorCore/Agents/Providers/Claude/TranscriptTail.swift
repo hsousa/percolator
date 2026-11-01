@@ -1,15 +1,15 @@
 import Foundation
 import PercolatorProtocol
 
-/// Follows an agent's transcript while its TUI appends to it, and publishes what each new complete line decodes to (with
-/// the provider's decoder, `makeDecoder`, a fresh one per file). Polls (a few times a second) instead of watching: the file
-/// is one the agent's CLI owns, and a poll is trivially testable.
-actor TranscriptTail {
+/// Claude's `HistoryMirror`: follows an agent's transcript while its TUI appends to it, and publishes what each new
+/// complete line decodes to (with `makeDecoder`, a fresh one per file). Polls (a few times a second) instead of watching:
+/// the file is one Claude owns, and a poll is trivially testable.
+actor TranscriptTail: HistoryMirror {
     private let locate: @Sendable () -> URL?
     private let interval: Duration
     private let publish: @Sendable (AgentEvent) -> Void
-    private let makeDecoder: @Sendable () -> any TranscriptDecoder
-    private var decoder: any TranscriptDecoder
+    private let makeDecoder: @Sendable () -> ClaudeTranscriptDecoder
+    private var decoder: ClaudeTranscriptDecoder
     private var url: URL?
     /// Where the next read starts; nil until the file is known (a file found later is read from its start).
     private var offset: UInt64?
@@ -21,9 +21,11 @@ actor TranscriptTail {
     private var skipToEnd = false
     /// Set once `stop()` has done its last read: nothing is published after it returns, and the tail can't start again.
     private var stopped = false
+    /// `start()` has run: a `stop()` before it has nothing to read (and must not read the whole file from 0).
+    private var started = false
 
     init(
-        locate: @escaping @Sendable () -> URL?, makeDecoder: @escaping @Sendable () -> any TranscriptDecoder, interval: Duration = .milliseconds(300),
+        locate: @escaping @Sendable () -> URL?, makeDecoder: @escaping @Sendable () -> ClaudeTranscriptDecoder = { ClaudeTranscriptDecoder() }, interval: Duration = .milliseconds(300),
         publish: @escaping @Sendable (AgentEvent) -> Void
     ) {
         self.locate = locate
@@ -36,6 +38,7 @@ actor TranscriptTail {
     /// Starts following from the end of the file as it is now: what is already there is in the conversation already.
     func start() {
         guard task == nil, !stopped else { return }
+        started = true
         if let found = locate() {
             url = found
             offset = Self.size(of: found)
@@ -54,6 +57,10 @@ actor TranscriptTail {
     /// Stops, after one last read so lines written just before aren't lost. Nothing is published once it returns.
     func stop() {
         guard !stopped else { return }
+        guard started else {
+            stopped = true
+            return
+        }
         task?.cancel()
         task = nil
         poll()

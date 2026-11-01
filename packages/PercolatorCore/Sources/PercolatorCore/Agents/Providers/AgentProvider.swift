@@ -1,19 +1,50 @@
 import Foundation
 import PercolatorProtocol
 
-/// Reads a provider's on-disk transcript one line at a time, keeping whatever state the format needs across lines.
-/// One decoder per pass over a transcript (`AgentProvider.makeTranscriptDecoder`); start a new one for a new file.
-protocol TranscriptDecoder: Sendable {
-    /// The agent events `line` holds and its timestamp (nil when the line has none).
-    mutating func decode(line: Data) -> (events: [AgentEvent], timestamp: Date?)
-    /// The model, mode and effort the lines so far show (a transcript has no session start of its own).
-    var sessionInfo: AgentSessionInfo? { get }
-    /// The tokens the context held after the last top-level reply seen so far.
-    var contextUsage: Int? { get }
+/// Where and how a provider reads a conversation's history: the workspace it ran in, the agent environment (with the
+/// session's account overlay), the project's config, the process registry and the provider's binary (nil when it doesn't
+/// resolve) for a provider that reads its history through a short-lived process rather than a file.
+struct HistoryContext: Sendable {
+    var workspace: URL
+    var environment: [String: String]
+    var config: ResolvedConfig
+    var registry: ProcessGroupRegistry
+    var binary: URL?
+}
+
+/// One unit of a conversation's history (a transcript line, say): the agent events it holds and when it was written (nil
+/// when it doesn't say; the rebuild then counts it as the previous record's time).
+struct HistoryRecord: Hashable, Sendable {
+    var events: [AgentEvent]
+    var timestamp: Date?
+}
+
+/// A conversation's history as its provider read it, oldest record first.
+struct RebuiltHistory: Hashable, Sendable {
+    var records: [HistoryRecord]
+    /// The model, mode and effort the history shows, for a conversation whose records carry no session start.
+    var info: AgentSessionInfo?
+    /// The tokens the context held after the last top-level reply.
+    var contextUsage: Int?
+    /// Whether the records carry the turn results themselves; false: they come from the agent's `TurnLog`, merged by
+    /// timestamp (Claude never writes its `result` line to the transcript).
+    var hasTurnResults: Bool
+}
+
+/// Follows a conversation's history while the agent's TUI runs in a terminal, publishing what it adds. `start()` follows
+/// from what the history holds now (that part is in the conversation already); `stop()` makes one last read, so what was
+/// written just before isn't lost, and nothing is published once it returns. A stopped mirror never starts again.
+///
+/// Lifecycle contract: `AgentProvider.makeMirror` acquires nothing (files, processes and subscriptions are taken in
+/// `start()`), so the supervisor may drop a mirror that lost a race without ever starting or stopping it. `stop()` before
+/// `start()` publishes nothing and releases whatever exists.
+protocol HistoryMirror: Sendable {
+    func start() async
+    func stop() async
 }
 
 /// Everything the daemon needs to run one kind of agent CLI, apart from talking to a running process
-/// (`ProviderConnection`): finding and launching it, its hand-off terminal, its transcripts, the catalog probe and its
+/// (`ProviderConnection`): finding and launching it, its hand-off terminal, its history, the catalog probe and its
 /// accounts. Stateless; one value per provider, looked up in `AgentProviders`.
 protocol AgentProvider: Sendable {
     /// The registry key.
@@ -32,20 +63,20 @@ protocol AgentProvider: Sendable {
     /// The agent's environment: the provider's defaults, then `base` (the shell's) minus `strippedVariables`, then the
     /// account overlay, config `env` and `agent.env` on top.
     func launchEnvironment(base: [String: String], config: ResolvedConfig, accountOverlay: [String: String]) -> [String: String]
-    // A launch needs every one of these: the binary, the conversation, config, settings, where it runs and its environment.
-    // swiftlint:disable function_parameter_count
-    /// The structured-mode launch of `binary` for one conversation. `resume` continues `conversationID`, else it is
-    /// started under that id; an invalid id (`isValidConversationID`) never reaches argv: a fresh conversation starts.
+    /// The structured-mode launch of `binary` for one conversation: `.resume` continues it, `.new` starts one (under its
+    /// id when given); an invalid id (`isValidConversationID`) never reaches argv: a fresh conversation starts.
     /// `baseEnvironment` is the shell's (layered as `launchEnvironment` does), `settings` nil resolves config's alone.
     func launch(
-        binary: URL, conversationID: String, resume: Bool, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
         workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
     ) -> ProcessConfiguration
-    // swiftlint:enable function_parameter_count
     /// A codec for one running process.
     func makeConnection() -> any ProviderConnection
     /// Whether `id` may name a conversation (it goes into argv and file paths only if so).
     func isValidConversationID(_ id: String) -> Bool
+    /// Whether the daemon names a new conversation (stored before the launch, `ConversationStart.new(id:)`); false: the
+    /// provider names it and reports it (`.sessionIdentified`), and the agent has no conversation id until then.
+    var mintsConversationID: Bool { get }
 
     // MARK: Hand-off
 
@@ -56,15 +87,25 @@ protocol AgentProvider: Sendable {
         accountOverlay: [String: String]
     ) -> TerminalProgram?
 
-    // MARK: Transcripts
+    // MARK: History
 
-    /// The transcript of `conversationID` for a conversation run in `workspace`, nil when there is none (or the id is
-    /// invalid). `searchAllFolders` false looks only where `workspace`'s own transcripts go (for an id that never ran).
-    func locateTranscript(conversationID: String, workspace: URL, environment: [String: String], searchAllFolders: Bool) -> URL?
-    /// The ids of `workspace`'s transcripts created at or after `since`, minus `excluding`.
-    func createdTranscripts(in workspace: URL, environment: [String: String], since: Date, excluding: Set<String>) -> [String]
-    /// A fresh decoder for one transcript.
-    func makeTranscriptDecoder() -> any TranscriptDecoder
+    /// How many bytes of a conversation's history `rebuildHistory` is asked to read at most (`byteBudget`): what this
+    /// provider's history can hold before older parts are left out.
+    var historyByteBudget: Int { get }
+    /// `conversationID`'s history, at most about `byteBudget` bytes of it from the end (older history is left out); nil
+    /// when there is none (or the id is invalid). The supervisor passes `historyByteBudget`.
+    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory?
+    /// A mirror of `conversationID`'s history for a hand-off, polling every `interval` and publishing each event it reads.
+    /// Acquires nothing: it may be dropped unstarted (see `HistoryMirror`).
+    func makeMirror(
+        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
+    ) async -> any HistoryMirror
+    /// The ids of the conversations started in the context's workspace at or after `since` (a `/clear` or a fork inside
+    /// the TUI), minus `excluding`.
+    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String]
+    /// Whether `conversationID` has history a launch can continue. `searchAllFolders` false looks only where the
+    /// context's workspace keeps its own (for an id that never ran).
+    func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool
 
     // MARK: Catalog probe
 
@@ -94,8 +135,6 @@ protocol AgentProvider: Sendable {
 }
 
 extension AgentProvider {
-    /// `locateTranscript` searching every folder.
-    func locateTranscript(conversationID: String, workspace: URL, environment: [String: String]) -> URL? {
-        locateTranscript(conversationID: conversationID, workspace: workspace, environment: environment, searchAllFolders: true)
-    }
+    /// One conversation window, unless the provider keeps more history than a client is ever sent.
+    var historyByteBudget: Int { ConversationWindow.byteBudget }
 }

@@ -15,23 +15,27 @@ private struct MarkedProvider: AgentProvider {
     func resolveBinary(config: ResolvedConfig, environment: [String: String]) -> URL? { nil }
     var missingBinaryMessage: String { marker }
     func launchEnvironment(base: [String: String], config: ResolvedConfig, accountOverlay: [String: String]) -> [String: String] { base }
-    // The protocol's parameters.
-    // swiftlint:disable:next function_parameter_count
     func launch(
-        binary: URL, conversationID: String, resume: Bool, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
         workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
     ) -> ProcessConfiguration {
         ProcessConfiguration(executable: binary, arguments: [], environment: [:], currentDirectory: workspace)
     }
     func makeConnection() -> any ProviderConnection { ClaudeConnection() }
     func isValidConversationID(_ id: String) -> Bool { false }
+    var mintsConversationID: Bool { true }
     func terminalProgram(
         binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
         accountOverlay: [String: String]
     ) -> TerminalProgram? { nil }
-    func locateTranscript(conversationID: String, workspace: URL, environment: [String: String], searchAllFolders: Bool) -> URL? { nil }
-    func createdTranscripts(in workspace: URL, environment: [String: String], since: Date, excluding: Set<String>) -> [String] { [] }
-    func makeTranscriptDecoder() -> any TranscriptDecoder { claude.makeTranscriptDecoder() }
+    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? { nil }
+    func makeMirror(
+        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
+    ) async -> any HistoryMirror {
+        await claude.makeMirror(conversationID: conversationID, context: context, interval: interval, publish: publish)
+    }
+    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] { [] }
+    func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool { false }
     func probeConfiguration(
         binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], home: URL
     ) -> ProcessConfiguration {
@@ -53,15 +57,20 @@ private struct MarkedProvider: AgentProvider {
         #expect(ProviderID(rawValue: "codex") != .claude)
     }
 
-    @Test func theDefaultRegistryHasClaude() throws {
+    @Test func theDefaultRegistryHasClaudeAndCodex() throws {
         let provider = try #require(AgentProviders.default[.claude])
         #expect(provider.id == .claude)
         #expect(provider is ClaudeProvider)
-        #expect(AgentProviders.default.ids == [.claude])
+        let codex = try #require(AgentProviders.default[.codex])
+        #expect(codex.id == .codex)
+        #expect(codex is CodexProvider)
+        #expect(AgentProviders.default.ids == [.claude, .codex])
+        // The account registry stays Claude's.
+        #expect(AgentProviders.accountsProvider.id == .claude)
     }
 
     @Test func anUnknownIDIsNil() {
-        #expect(AgentProviders.default["codex"] == nil)
+        #expect(AgentProviders.default["gemini"] == nil)
         #expect(AgentProviders.default[""] == nil)
         #expect(AgentProviders([])[.claude] == nil)
     }

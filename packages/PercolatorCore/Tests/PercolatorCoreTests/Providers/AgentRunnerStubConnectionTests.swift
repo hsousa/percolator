@@ -7,44 +7,88 @@ import Testing
 /// What a `StubConnection` was asked to build, in order.
 final class StubCalls: Sendable {
     private let calls = Mutex<[String]>([])
+    private let prompts = Mutex<[TurnRequest]>([])
 
     func record(_ call: String) {
         calls.withLock { $0.append(call) }
     }
 
+    func record(_ turn: TurnRequest) {
+        prompts.withLock { $0.append(turn) }
+    }
+
     var all: [String] { calls.withLock { $0 } }
+    /// Every prompt asked for, in order.
+    var turns: [TurnRequest] { prompts.withLock { $0 } }
+}
+
+/// One handshake step a `StubConnection` sends.
+enum StubStep: Sendable {
+    case request(ProviderRequestKind, awaited: Bool, timeout: Duration?)
+    /// `first`, then `otherwise` if the provider refuses it (`HandshakeStep.fallback`).
+    case fallback(ProviderRequestKind, otherwise: ProviderRequestKind, timeout: Duration?)
+    case notify
 }
 
 /// A `ProviderConnection` the runner can be driven through without knowing it is not Claude's: it forwards prompts,
 /// decoding and parsing to `ClaudeConnection` (so `FakeClaude` scenarios still work), but chooses its own capabilities and
-/// handshake, encodes its own rejections and handshake messages, and decodes two marker lines of its own.
+/// handshake, encodes its own rejections and handshake messages, and decodes two marker lines of its own. A `threadStart`
+/// or `threadResume` answer parses as `threadReady` with `reportedThreadID` (`threadID` unless given). An error answer is
+/// marked as the provider's refusal (`ProviderFailure.refused`) unless `marksRefusals` is off, and one whose message starts
+/// with `conflict` as a conflict too (`ProviderFailure.conflict`).
 struct StubConnection: ProviderConnection {
     static let unsupportedLine = #"{"stub":"unsupported"}"#
     static let unknownLine = #"{"stub":"unknown"}"#
+    static let notifyLine = #"{"stub":"notify"}"#
+    static let threadID = "00000000-0000-4000-8000-0000000000aa"
 
     let capabilities: ProviderCapabilities
-    let handshakeKinds: [ProviderRequestKind]
+    let steps: [StubStep]
     let calls: StubCalls
     /// Claims live settings but encodes no request for any change (`setting` answers nil).
     let encodesNoSetting: Bool
+    /// The id a `threadStart` answer reports.
+    let reportedThreadID: String
+    let marksRefusals: Bool
     private var inner = ClaudeConnection()
 
-    init(liveSettings: Bool = true, handshake: [ProviderRequestKind] = [], encodesNoSetting: Bool = false, calls: StubCalls = StubCalls()) {
+    /// `handshake` kinds are sent as requests nobody awaits; `steps`, when given, replace them.
+    init(
+        liveSettings: Bool = true, handshake: [ProviderRequestKind] = [], steps: [StubStep]? = nil, settingsPerTurn: Bool = false,
+        answersPrompts: Bool = false, encodesNoSetting: Bool = false, threadID: String = Self.threadID, marksRefusals: Bool = true,
+        calls: StubCalls = StubCalls()
+    ) {
         self.encodesNoSetting = encodesNoSetting
-        capabilities = ProviderCapabilities(liveSettings: liveSettings, backgroundTasks: false, askQuestion: false)
-        handshakeKinds = handshake
+        self.marksRefusals = marksRefusals
+        reportedThreadID = threadID
+        capabilities = ProviderCapabilities(
+            liveSettings: liveSettings, backgroundTasks: false, askQuestion: false, settingsPerTurn: settingsPerTurn, answersPrompts: answersPrompts)
+        self.steps = steps ?? handshake.map { .request($0, awaited: false, timeout: nil) }
         self.calls = calls
     }
+
+    var displayName: String { "Stub" }
 
     mutating func decode(line: Data) -> [ProviderOutput] {
         switch String(decoding: line, as: UTF8.self) {
         case Self.unsupportedLine: [.unsupportedControlRequest(id: "stub-req", subtype: "mystery")]
         case Self.unknownLine: [.event(.unrecognized(.string("stub")))]
-        default: inner.decode(line: line)
+        default:
+            inner.decode(line: line).map { output in
+                guard marksRefusals, case let .controlResponse(id, .failure(failure)) = output else { return output }
+                var refusal = failure
+                refusal.refused = true
+                refusal.conflict = failure.message.hasPrefix("conflict")
+                return .controlResponse(requestID: id, result: .failure(refusal))
+            }
         }
     }
 
-    func prompt(text: String) -> Data { inner.prompt(text: text) }
+    func prompt(_ turn: TurnRequest) -> Data {
+        calls.record(turn)
+        return inner.prompt(turn)
+    }
+
     func interrupt() -> Data { inner.interrupt() }
     func respond(requestID: String, decision: PermissionDecision, input: JSONValue) -> Data {
         inner.respond(requestID: requestID, decision: decision, input: input)
@@ -57,13 +101,25 @@ struct StubConnection: ProviderConnection {
 
     func stopTask(id: String) -> Data { inner.stopTask(id: id) }
 
-    func handshake(newRequestID: () async -> String) async -> [HandshakeRequest] {
-        var requests: [HandshakeRequest] = []
-        for kind in handshakeKinds {
-            let id = await newRequestID()
-            requests.append(HandshakeRequest(kind: kind, requestID: id, message: Data(Self.handshakeLine(kind, id: id).utf8 + [0x0A])))
+    func handshake(_ context: HandshakeContext, newRequestID: () async -> String) async -> [HandshakeStep] {
+        var built: [HandshakeStep] = []
+        for step in steps {
+            switch step {
+            case .notify:
+                built.append(.notify(Data(Self.notifyLine.utf8 + [0x0A])))
+            case let .request(kind, awaited, timeout):
+                built.append(.request(await request(kind, newRequestID: newRequestID), awaited: awaited, timeout: timeout))
+            case let .fallback(first, otherwise, timeout):
+                let first = await request(first, newRequestID: newRequestID)
+                built.append(.fallback(first, otherwise: await request(otherwise, newRequestID: newRequestID), timeout: timeout))
+            }
         }
-        return requests
+        return built
+    }
+
+    private func request(_ kind: ProviderRequestKind, newRequestID: () async -> String) async -> HandshakeRequest {
+        let id = await newRequestID()
+        return HandshakeRequest(kind: kind, requestID: id, message: Data(Self.handshakeLine(kind, id: id).utf8 + [0x0A]))
     }
 
     static func handshakeLine(_ kind: ProviderRequestKind, id: String) -> String {
@@ -76,7 +132,7 @@ struct StubConnection: ProviderConnection {
     }
 
     func parse(_ response: ProviderResponse, for kind: ProviderRequestKind) -> ParsedResponse {
-        inner.parse(response, for: kind)
+        kind == .threadStart || kind == .threadResume ? .threadReady(id: reportedThreadID, model: "stub-model", effort: nil, permissionMode: nil) : inner.parse(response, for: kind)
     }
 
     func isValidConversationID(_ id: String) -> Bool { inner.isValidConversationID(id) }
@@ -96,16 +152,26 @@ struct StubConnection: ProviderConnection {
         let hub = ConversationHub()
         let log = UpdateLog(includeStatus: true)
         let calls = StubCalls()
+        let turnLog: TurnLog
         let runner: AgentRunner
 
         init(
-            liveSettings: Bool = true, handshake: [ProviderRequestKind] = [], encodesNoSetting: Bool = false, controlTimeout: Duration = .seconds(10)) throws {
+            liveSettings: Bool = true, handshake: [ProviderRequestKind] = [], steps: [StubStep]? = nil, settingsPerTurn: Bool = false,
+            answersPrompts: Bool = false, encodesNoSetting: Bool = false, threadID: String = StubConnection.threadID,
+            marksRefusals: Bool = true, controlTimeout: Duration = .seconds(10)
+        ) throws {
             temp = try TempDir()
             fake = try FakeClaude.make(in: temp.url)
+            turnLog = TurnLog(directory: temp.url.appending(path: "turns", directoryHint: .isDirectory))
             let calls = calls
             runner = AgentRunner(
-                agentID: AgentRunnerTests.agent, hub: hub, controlTimeout: controlTimeout,
-                makeConnection: { StubConnection(liveSettings: liveSettings, handshake: handshake, encodesNoSetting: encodesNoSetting, calls: calls) },
+                agentID: AgentRunnerTests.agent, hub: hub, turnLog: turnLog, controlTimeout: controlTimeout,
+                makeConnection: {
+                    StubConnection(
+                        liveSettings: liveSettings, handshake: handshake, steps: steps, settingsPerTurn: settingsPerTurn,
+                        answersPrompts: answersPrompts, encodesNoSetting: encodesNoSetting, threadID: threadID, marksRefusals: marksRefusals,
+                        calls: calls)
+                },
                 report: log.reporter
             )
         }
@@ -139,7 +205,7 @@ struct StubConnection: ProviderConnection {
 
         // The relaunch is given the picked settings; the runner then holds them as the process's own.
         try await f.runner.startTurn("again", idleTimeout: .seconds(60), launchWithSettings: { [fake = f.fake, url = f.temp.url] in
-            (fake.configuration(workspace: url), picked)
+            LaunchPlan(configuration: fake.configuration(workspace: url), settings: picked, conversation: .new(id: nil))
         })
         _ = await updates.collect { $0.endsTurn }
         #expect(f.fake.launches().count == 2)
@@ -169,7 +235,7 @@ struct StubConnection: ProviderConnection {
         #expect(f.fake.stdinLines() == [Self.promptLine])
 
         try await f.runner.startTurn("again", idleTimeout: .seconds(60), launchWithSettings: { [fake = f.fake, url = f.temp.url] in
-            (fake.configuration(workspace: url), picked)
+            LaunchPlan(configuration: fake.configuration(workspace: url), settings: picked, conversation: .new(id: nil))
         })
         _ = await updates.collect { $0.endsTurn }
         #expect(f.fake.launches().count == 2)

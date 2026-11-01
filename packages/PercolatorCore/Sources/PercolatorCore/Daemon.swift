@@ -70,13 +70,16 @@ final class SingleInstanceLock: @unchecked Sendable {
 public final class Daemon: Sendable {
     public let paths: PercolatorPaths
     public let hostID: HostID
-    private let manager: SessionManager
+    /// Internal for tests (the gated real-Codex run drives sessions through it).
+    let manager: SessionManager
     /// Internal for tests (conversation subscribers).
     let agents: AgentSupervisor
-    private let terminals: TerminalSupervisor
+    /// Internal for tests (a hand-off's TUI is typed into).
+    let terminals: TerminalSupervisor
     private let accountService: AccountService
     /// The background `initialize` probes (startup, and after a sign-in).
     private let prober: CatalogProber
+    private let codexProber: CatalogProber?
     /// Names prompt-first sessions in the background (killed at shutdown); nil with `autoName` off.
     private let namer: SessionNamer?
 
@@ -173,10 +176,12 @@ public final class Daemon: Sendable {
         let accountsRoot = paths.accountsRoot
         let providers = testProviders.isEmpty ? AgentProviders.default : AgentProviders([ClaudeProvider()] + testProviders.map { TestAliasProvider($0) })
         let accountsProvider = AgentProviders.accountsProvider
-        // A daemon started from an account's terminal must not run default-account agents and terminals under that account.
-        let base: @Sendable () async -> [String: String] = {
-            accountsProvider.clearingInheritedAccount(await inherited(), accountsRoot: accountsRoot)
+        // A daemon started from an account's terminal must not run default-account agents and terminals under that account
+        // (any provider's: Claude's config directories, Codex's `CODEX_HOME`).
+        let clearInherited: @Sendable ([String: String]) -> [String: String] = { environment in
+            providers.clearingInheritedAccounts(environment, accountsRoot: accountsRoot)
         }
+        let base: @Sendable () async -> [String: String] = { clearInherited(await inherited()) }
         // What a hello and startup read for the providers' availability, never waiting on the login shell: the shell's last
         // capture (or its fallback), or an injected environment as is (it answers at once), unless a test injects this too.
         let knownInherited: @Sendable () async -> KnownEnvironment
@@ -189,7 +194,7 @@ public final class Daemon: Sendable {
         }
         let knownBase: @Sendable () async -> KnownEnvironment = {
             var known = await knownInherited()
-            known.environment = accountsProvider.clearingInheritedAccount(known.environment, accountsRoot: accountsRoot)
+            known.environment = clearInherited(known.environment)
             return known
         }
         let agents = AgentSupervisor(
@@ -269,6 +274,8 @@ public final class Daemon: Sendable {
         self.terminals = terminals
         self.accountService = accountService
         self.prober = prober
+        // Codex's catalog: the default account's models only (its plan and usage would land under Claude's account keys).
+        codexProber = providers[.codex].map { prober.sibling(probing: $0, scope: .defaultAccountModels) }
         self.namer = namer
         self.diffs = diffs
         self.remote = remote
@@ -356,6 +363,7 @@ public final class Daemon: Sendable {
             await remoteListener.start()
             // In the background: Welcome never waits for Claude. State, accounts and the host cache loaded in `init`.
             await prober.startAtLaunch()
+            await codexProber?.startAtLaunch()
         } catch {
             // A failed start must not leave restored shells running (or rerun preset commands on every retry) or the lock held.
             await stop()
@@ -408,8 +416,9 @@ public final class Daemon: Sendable {
         async let loginsDone: Void = accountService.shutdown()
         async let remoteDone: Void = remote.shutdown()
         async let probesDone: Void = prober.shutdown()
+        async let codexProbesDone: Void? = codexProber?.shutdown()
         async let namesDone: Void? = namer?.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone, probesDone, namesDone)
+        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone, probesDone, codexProbesDone, namesDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }

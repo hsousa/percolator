@@ -36,20 +36,19 @@ struct AliasProvider: AgentProvider {
         claude.launchEnvironment(base: base, config: config, accountOverlay: accountOverlay)
     }
 
-    // The protocol's parameters.
-    // swiftlint:disable:next function_parameter_count
     func launch(
-        binary: URL, conversationID: String, resume: Bool, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
+        binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
         workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
     ) -> ProcessConfiguration {
         claude.launch(
-            binary: binary, conversationID: conversationID, resume: resume, config: config, settings: settings, projectPath: projectPath,
+            binary: binary, conversation: conversation, config: config, settings: settings, projectPath: projectPath,
             workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay
         )
     }
 
     func makeConnection() -> any ProviderConnection { claude.makeConnection() }
     func isValidConversationID(_ id: String) -> Bool { claude.isValidConversationID(id) }
+    var mintsConversationID: Bool { claude.mintsConversationID }
     func terminalProgram(
         binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
         accountOverlay: [String: String]
@@ -59,15 +58,24 @@ struct AliasProvider: AgentProvider {
         )
     }
 
-    func locateTranscript(conversationID: String, workspace: URL, environment: [String: String], searchAllFolders: Bool) -> URL? {
-        claude.locateTranscript(conversationID: conversationID, workspace: workspace, environment: environment, searchAllFolders: searchAllFolders)
+    func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
+        await claude.rebuildHistory(conversationID: conversationID, context: context, byteBudget: byteBudget)
     }
 
-    func createdTranscripts(in workspace: URL, environment: [String: String], since: Date, excluding: Set<String>) -> [String] {
-        claude.createdTranscripts(in: workspace, environment: environment, since: since, excluding: excluding)
+    func makeMirror(
+        conversationID: String, context: HistoryContext, interval: Duration, publish: @escaping @Sendable (AgentEvent) -> Void
+    ) async -> any HistoryMirror {
+        await claude.makeMirror(conversationID: conversationID, context: context, interval: interval, publish: publish)
     }
 
-    func makeTranscriptDecoder() -> any TranscriptDecoder { claude.makeTranscriptDecoder() }
+    func conversationsCreated(since: Date, excluding: Set<String>, context: HistoryContext) async -> [String] {
+        await claude.conversationsCreated(since: since, excluding: excluding, context: context)
+    }
+
+    func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool {
+        await claude.hasConversation(conversationID, context: context, searchAllFolders: searchAllFolders)
+    }
+
     func probeConfiguration(
         binary: URL, config: ResolvedConfig, baseEnvironment: [String: String], accountOverlay: [String: String], home: URL
     ) -> ProcessConfiguration {

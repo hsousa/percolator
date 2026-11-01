@@ -10,7 +10,7 @@ import Testing
     /// The types only `Agents/Providers/Claude/` may name.
     static let claudeOnly = [
         "ClaudeAdapter", "ClaudeLaunch", "ClaudeTranscripts", "LimitDetector", "ClaudeOutput", "AuthFailureDetector", "AccountIdentityReader",
-        "CatalogProbe", "AccountEnvironment", "AccountLoginService", "LoginOutput"
+        "CatalogProbe", "AccountEnvironment", "AccountLoginService", "LoginOutput", "ClaudeTranscriptDecoder", "TranscriptTail"
     ]
     /// Names in `claudeOnly` no source defines any more, kept so they don't come back outside the folder.
     static let retired: Set<String> = ["ClaudeOutput"] // renamed `ProviderOutput` (#219)
@@ -54,17 +54,55 @@ import Testing
         // A wrong root would find nothing and pass: the scan must see the whole module.
         #expect(outside.count >= 80, "found \(outside.count) sources outside \(Self.claudeFolder) under \(Self.sourcesRoot.path)")
         for known in ["Daemon.swift", "Agents/AgentRunner.swift", "Agents/AgentSupervisor.swift", "Agents/CatalogProber.swift",
-                      "Agents/TranscriptTail.swift", "Accounts/AccountService.swift", "Terminals/TerminalSupervisor.swift",
+                      "Agents/AgentSupervisor+Rebuild.swift", "Accounts/AccountService.swift", "Terminals/TerminalSupervisor.swift",
                       "Agents/Providers/AgentProvider.swift"] {
             #expect(outside[known] != nil, "\(known) wasn't scanned")
         }
         #expect(inside[Self.claudeFolder + "ClaudeProvider.swift"] != nil)
+        #expect(inside[Self.claudeFolder + "TranscriptTail.swift"] != nil)
 
         for (path, text) in outside.sorted(by: { $0.key < $1.key }) where Self.allowed[path] == nil {
             let named = Self.mentions(in: text)
             #expect(named.isEmpty, "\(path) names \(named.joined(separator: ", ")); only \(Self.claudeFolder) may")
         }
         #expect(Self.allowed.keys.allSatisfy { outside[$0] != nil }, "an allowed file no longer exists")
+    }
+
+    /// The symmetric scan: Codex's own types stay in `Agents/Providers/Codex/` (ProviderID/registry/config names are fine).
+    static let codexOnly = [
+        "CodexProvider", "CodexConnection", "CodexVersion", "CodexNoMirror", "CodexWire", "CodexItemMapper", "CodexPermissions",
+        "CodexSettings", "CodexConnectionState", "CodexAppServer", "CodexHistory", "CodexHistoryMirror",
+    ]
+    static let codexFolder = "Agents/Providers/Codex/"
+    /// Files outside the Codex folder that may name one of `codexOnly`, with the reason.
+    static let codexAllowed: [String: String] = [
+        "Agents/Providers/AgentProviders.swift": "the registry lists the providers",
+    ]
+
+    static func codexMentions(in text: String) -> [String] {
+        codexOnly.filter { text.range(of: #"\b\#($0)\b"#, options: .regularExpression) != nil }
+    }
+
+    @Test func noSourceOutsideTheCodexFolderNamesCodexsTypes() throws {
+        let files = try Self.sources()
+        let outside = files.filter { !$0.key.hasPrefix(Self.codexFolder) }
+        let inside = files.filter { $0.key.hasPrefix(Self.codexFolder) }
+        #expect(outside.count >= 80)
+        #expect(inside[Self.codexFolder + "CodexProvider.swift"] != nil)
+        for (path, text) in outside.sorted(by: { $0.key < $1.key }) where Self.codexAllowed[path] == nil {
+            let named = Self.codexMentions(in: text)
+            #expect(named.isEmpty, "\(path) names \(named.joined(separator: ", ")); only \(Self.codexFolder) may")
+        }
+        #expect(Self.codexAllowed.keys.allSatisfy { outside[$0] != nil }, "an allowed file no longer exists")
+        // And the Claude folder never names Codex's types.
+        for (path, text) in files where path.hasPrefix(Self.claudeFolder) {
+            #expect(Self.codexMentions(in: text).isEmpty, "\(path) names a Codex type")
+        }
+    }
+
+    @Test func theCodexMatcherFindsWholeWords() {
+        #expect(Self.codexMentions(in: "CodexProvider()") == ["CodexProvider"])
+        #expect(Self.codexMentions(in: "MyCodexProvider, CodexProviders, ProviderID.codex").isEmpty)
     }
 
     /// The list stays current: each name is one the Claude folder uses, or retired (a renamed type leaves a dead entry).

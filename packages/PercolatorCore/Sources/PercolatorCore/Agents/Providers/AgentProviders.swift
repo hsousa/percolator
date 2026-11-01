@@ -37,8 +37,14 @@ struct AgentProviders: Sendable {
         return infos
     }
 
-    /// What the daemon ships with: Claude.
-    static let `default` = AgentProviders([ClaudeProvider()])
+    /// `environment` without any registered provider's inherited account variables pointing under `accountsRoot`
+    /// (`AgentProvider.clearingInheritedAccount`, each provider in turn).
+    func clearingInheritedAccounts(_ environment: [String: String], accountsRoot: URL) -> [String: String] {
+        ids.compactMap { byID[$0] }.reduce(environment) { $1.clearingInheritedAccount($0, accountsRoot: accountsRoot) }
+    }
+
+    /// What the daemon ships with: Claude and Codex.
+    static let `default` = AgentProviders([ClaudeProvider(), CodexProvider()])
 
     /// The provider the account registry (`AccountStore`) belongs to: Claude's. A session's account variables, the
     /// catalog probe, browser sign-in and identity reads go through it.

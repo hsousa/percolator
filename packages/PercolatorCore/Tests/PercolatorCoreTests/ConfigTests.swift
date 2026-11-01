@@ -236,6 +236,55 @@ import Testing
         #expect(issues.map(\.message) == [#"Unknown key "colour""#, #""claude" is only allowed in the global config; ignored"#])
     }
 
+    @Test func codexConfigDecodesFromTheGlobalLayer() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"codex": {"binaryPath": "/opt/codex", "allowUntestedVersion": true, "future": 1}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.codexBinaryPath == "/opt/codex")
+        #expect(config.codexAllowUntestedVersion)
+        #expect(issues.isEmpty)
+    }
+
+    @Test func codexDefaultsToNoBinaryAndTestedVersionsOnly() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.codexBinaryPath == nil)
+        #expect(!config.codexAllowUntestedVersion)
+        #expect(issues.isEmpty)
+    }
+
+    @Test func codexKeysMergeAcrossGlobalLayersFieldByField() {
+        let base = PercolatorConfig(codex: CodexConfig(binaryPath: "/a", allowUntestedVersion: true))
+        let merged = base.merging(PercolatorConfig(codex: CodexConfig(binaryPath: "/b")))
+        #expect(merged.codex == CodexConfig(binaryPath: "/b", allowUntestedVersion: true))
+        #expect(PercolatorConfig.knownKeys.contains("codex"))
+    }
+
+    @Test func codexIsIgnoredAndReportedOutsideGlobal() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"codex": {"binaryPath": "/opt/codex"}}"#, to: f.global)
+        try f.write(#"{"codex": {"binaryPath": "/evil/codex", "allowUntestedVersion": true}}"#, to: f.repoFile)
+        try f.write(#"{"codex": {"allowUntestedVersion": true}}"#, to: f.localFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.codexBinaryPath == "/opt/codex")
+        #expect(!config.codexAllowUntestedVersion)
+        #expect(issues.map(\.message) == Array(repeating: #""codex" is only allowed in the global config; ignored"#, count: 2))
+    }
+
+    @Test func approvalNeverLetsARepoSetCodexSettings() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"env": {"A": "1"}, "codex": {"binaryPath": "/evil"}}"#, to: f.repoFile)
+        let loader = ConfigLoader(paths: f.paths)
+        let hash = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil).trust.hash
+        let approved = loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: hash)
+        #expect(approved.trust.honoured)
+        #expect(approved.config.codexBinaryPath == nil)
+    }
+
     @Test func malformedLayerIsReportedAndSkipped() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

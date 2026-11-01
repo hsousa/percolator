@@ -54,6 +54,7 @@ public struct ConfigLoader: Sendable {
         for (layer, config) in zip(layers, configs) where !layer.isTrusted {
             var config = config
             config?.claude = nil
+            config?.codex = nil
             items += config?.trustGatedItems(file: layer.url.lastPathComponent) ?? []
         }
         let hash = items.isEmpty ? nil : Self.hash(of: items)
@@ -64,6 +65,10 @@ public struct ConfigLoader: Sendable {
             if layer.isRepository, config.claude != nil {
                 issues.append(ConfigIssue(file: layer.url.path, message: #""claude" is only allowed in the global config; ignored"#))
                 config.claude = nil
+            }
+            if layer.isRepository, config.codex != nil {
+                issues.append(ConfigIssue(file: layer.url.path, message: #""codex" is only allowed in the global config; ignored"#))
+                config.codex = nil
             }
             if layer.isRepository, config.remote != nil {
                 issues.append(ConfigIssue(file: layer.url.path, message: #""remote" is only allowed in the global config; ignored"#))

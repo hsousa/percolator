@@ -44,6 +44,65 @@ import Testing
         #expect(unknown.title == "Mystery")
     }
 
+    // MARK: Codex items
+
+    @Test func aCodexCommandShowsItsParsedCommandAndResult() {
+        let wrapped = ["command": JSONValue.string("/bin/zsh -lc 'ls -la'"), "commandActions": .array([.string("ls -la")])]
+        let running = ToolSummary(Self.tool("commandExecution", wrapped))
+        #expect(running.symbol == "terminal")
+        #expect(running.title == "ls -la")
+        #expect(running.status == .running)
+        #expect(ToolSummary(Self.tool("commandExecution", wrapped, result: "a\nb")).trailing == "2 lines")
+        #expect(ToolSummary(Self.tool("commandExecution", wrapped, result: "Declined", error: true)).trailing == "failed")
+        let two = ["command": JSONValue.string("x"), "commandActions": .array([.string("cd a"), .string("make")])]
+        #expect(ToolSummary(Self.tool("commandExecution", two)).title == "cd a && make")
+        #expect(ToolSummary(Self.tool("commandExecution", ["command": .string("echo one\necho two")])).title == "echo one")
+        #expect(ToolSummary(Self.tool("commandExecution", [:])).title == "Command")
+    }
+
+    @Test func aCodexFileChangeNamesTheFileAndCountsLines() {
+        func change(_ kind: String, _ path: String, _ diff: String) -> JSONValue {
+            .object(["kind": .string(kind), "path": .string(path), "diff": .string(diff)])
+        }
+        let add = ToolSummary(Self.tool("fileChange", ["changes": .array([change("add", "/w/notes.txt", "hello\n")])], result: "ok"))
+        #expect(add.symbol == "square.and.pencil")
+        #expect(add.title == "Write notes.txt")
+        #expect(add.trailing == "+1 −0")
+        let update = ToolSummary(Self.tool("fileChange", ["changes": .array([change("update", "/w/a.swift", "--- a\n+++ b\n@@ -1,2 +1,2 @@\n-old\n+new\n+more\n ctx\n")])]))
+        #expect(update.symbol == "pencil")
+        #expect(update.title == "Edit a.swift")
+        #expect(update.trailing == "+2 −1")
+        let delete = ToolSummary(Self.tool("fileChange", ["changes": .array([change("delete", "/w/gone.txt", "a\nb\n")])]))
+        #expect(delete.title == "Delete gone.txt")
+        #expect(delete.trailing == "+0 −2")
+        let many = ToolSummary(Self.tool("fileChange", ["changes": .array([change("add", "/w/a", "x"), change("update", "/w/b", "+y")])], result: "no", error: true))
+        #expect(many.title == "Edit 2 files")
+        #expect(many.trailing == "failed")
+        // No changes listed (yet): no count and no "+0 −0".
+        let none = ToolSummary(Self.tool("fileChange", ["changes": .array([])]))
+        #expect(none.symbol == "pencil")
+        #expect(none.title == "Edit files")
+        #expect(none.trailing == nil)
+        #expect(ToolSummary(Self.tool("fileChange", [:], result: "no", error: true)).trailing == "failed")
+    }
+
+    @Test func codexMcpSearchAndImageRowsGetTheirOwnTiles() {
+        let mcp = ToolSummary(Self.tool("mcpToolCall", ["server": .string("docs"), "tool": .string("search")], result: "found"))
+        #expect(mcp.symbol == "puzzlepiece.extension")
+        #expect(mcp.title == "docs.search")
+        #expect(mcp.trailing == nil)
+        #expect(ToolSummary(Self.tool("mcpToolCall", [:], result: "down", error: true)).trailing == "failed")
+        #expect(ToolSummary(Self.tool("mcpToolCall", [:])).title == "mcpToolCall")
+        let search = ToolSummary(Self.tool("webSearch", ["query": .string("swift testing")]))
+        #expect(search.symbol == "globe")
+        #expect(search.title == "Web search swift testing")
+        let image = ToolSummary(Self.tool("imageView", ["path": .string("/w/shot.png")]))
+        #expect(image.symbol == "photo")
+        #expect(image.title == "View shot.png")
+        // A Codex item this build doesn't know keeps the generic tile under its type name.
+        #expect(ToolSummary(Self.tool("collabAgentToolCall", [:])).symbol == "wrench.and.screwdriver")
+    }
+
     @Test func todoWriteReportsProgress() {
         let todos: JSONValue = .array([
             .object(["content": .string("a"), "activeForm": .string("A"), "status": .string("completed")]),

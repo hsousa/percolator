@@ -1,9 +1,20 @@
 import PercolatorProtocol
 
-/// What a provider's token-free probe offered (`AgentProvider.probe`): the model catalog, the account's plan and the
-/// slash command names.
+/// What a provider's token-free probe offered (`AgentProvider.probe`): the model catalog, the account's plan, its usage
+/// windows and the slash command names.
 struct CatalogProbeResult: Equatable, Sendable {
     var models: [ModelInfo]
+    /// nil with `planRead`: the account has no plan (a stored one is cleared).
     var plan: String?
     var commands: [String] = []
+    /// The account's usage windows; nil when the probe read none (nothing is recorded).
+    var usage: ProbedUsage?
+    /// false: the plan couldn't be read, so a stored one stays.
+    var planRead = true
+}
+
+/// An account's usage windows as a probe read them.
+struct ProbedUsage: Equatable, Sendable {
+    var fiveHour: UsageWindow?
+    var sevenDay: UsageWindow?
 }

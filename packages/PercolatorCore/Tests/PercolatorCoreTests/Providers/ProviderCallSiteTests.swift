@@ -131,7 +131,7 @@ final class ProbedConfigurations: Sendable {
         try FileManager.default.createDirectory(at: claudeHome, withIntermediateDirectories: true)
         let store = AccountStore(
             root: temp.url.appending(path: "accounts", directoryHint: .isDirectory),
-            sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json")
+            sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await store.load()
         return store

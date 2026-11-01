@@ -50,7 +50,8 @@ struct ManagerFixture {
         let store = StateStore(paths: paths, hub: hub)
         let home = temp.url.path
         let accounts = AccountStore(
-            root: paths.accountsRoot, sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json")
+            root: paths.accountsRoot, sharedClaudeDirectory: claudeHome, sharedClaudeJSON: temp.url.appending(path: "claude.json"),
+            sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await accounts.load()
         let agents = AgentSupervisor(

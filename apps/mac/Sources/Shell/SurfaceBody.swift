@@ -151,7 +151,7 @@ private struct AgentTab: View {
             agent: agent,
             projectDefaults: store.projects.first { $0.id == session.projectID }?.agentDefaults,
             catalog: store.modelCatalog(for: agent.provider),
-            usage: store.usage[session.accountID ?? Account.defaultID],
+            usage: store.usage[Account.usageKey(pin: session.accountID, provider: agent.resolvedProvider)],
             accountName: AccountDisplay.label(for: session.accountID, in: store.accounts),
             limitActive: agent.limit?.isActive(at: .now) ?? false,
             provider: store.providerInfo(for: agent.resolvedProvider))

@@ -149,6 +149,14 @@ extension Account {
         provider == .claude ? defaultID : "\(defaultID):\(provider.rawValue)"
     }
 
+    /// The account a session's usage and plan are kept under (`Snapshot.usage` key): its pin, unless none or a System
+    /// one, then its agent's provider's System id (Claude's `default`, Codex's `default:codex`), so one provider's
+    /// System usage never shows as another's.
+    public static func usageKey(pin: AccountID?, provider: ProviderID) -> AccountID {
+        if let pin, !isSystem(pin) { return pin }
+        return systemID(for: provider)
+    }
+
     /// `default` or `default:<provider>` (a non-empty provider).
     public static func isSystem(_ id: AccountID) -> Bool {
         id == defaultID || (id.hasPrefix("\(defaultID):") && id.count > defaultID.count + 1)

@@ -324,14 +324,25 @@ struct CodexProvider: AgentProvider {
         )
     }
 
-    /// `initialize`, `model/list` (every page, hidden models skipped), then the process ends. Models only: Codex's plan and
-    /// usage aren't recorded (the host cache keys them by account, and Codex accounts are #225), and Codex offers no slash
-    /// commands. nil when the server doesn't start or answer within `timeout` per request, or lists no visible model.
+    /// `initialize`, `model/list` (every page, hidden models skipped), `account/read` (the plan: a ChatGPT account's
+    /// `planType`; another account type has none; signed out leaves the stored one), `account/rateLimits/read` (the usage windows), then the
+    /// process ends (the recorded order). Codex offers no slash commands. Each part stands alone: a refused read leaves its part out (an
+    /// unread plan is `planRead` false, not "no plan"; no visible model is an empty catalog, which records nothing). nil
+    /// when the server doesn't start or answer `initialize` within `timeout`, or nothing at all could be read.
     func probe(_ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry) async -> CatalogProbeResult? {
         await CodexAppServer.run(configuration, timeout: timeout, registry: registry) { server in
-            // No visible model is no catalog: a stored one is never replaced with nothing.
-            guard let models = await CodexHistory.catalog(server: server), !models.isEmpty else { return nil }
-            return CatalogProbeResult(models: models, plan: nil, commands: [])
+            let models = await CodexHistory.catalog(server: server) ?? []
+            let client = CodexAccountClient(server: server)
+            let info = try? await client.read()
+            let limits = try? await client.rateLimits()
+            let usage = limits.flatMap { $0.fiveHour == nil && $0.sevenDay == nil ? nil : ProbedUsage(fiveHour: $0.fiveHour, sevenDay: $0.sevenDay) }
+            guard info != nil || usage != nil || !models.isEmpty else { return nil }
+            // Signed out says nothing about the plan the account had: it is left as stored (the account's identity
+            // refresh or turn flags the sign-in).
+            guard case .signedIn(_, let plan) = info else {
+                return CatalogProbeResult(models: models, plan: nil, commands: [], usage: usage, planRead: false)
+            }
+            return CatalogProbeResult(models: models, plan: plan, commands: [], usage: usage)
         }
     }
 
@@ -341,9 +352,8 @@ struct CodexProvider: AgentProvider {
     static let homeVariable = "CODEX_HOME"
 
     /// `[:]` for nil or the default account (the person's own `~/.codex`); `CODEX_HOME` = the account's directory
-    /// (`<accounts>/codex/<id>/`) for a Codex account whose directory exists. `accountUnavailable` for an account the store
-    /// no longer has, another provider's, or one whose directory is gone (never the default login instead). Signing an
-    /// account in and seeding its directory is #225.
+    /// (`<accounts>/codex/<id>/`) for a Codex account, created and seeded again if missing. `accountUnavailable` for an
+    /// account the store no longer has or another provider's (never the default login instead).
     func accountOverlay(for account: AccountID?, store: AccountStore) async throws -> [String: String] {
         guard let id = account, id != Account.defaultID else { return [:] }
         guard let stored = await store.account(id) else {
@@ -352,10 +362,13 @@ struct CodexProvider: AgentProvider {
         guard stored.provider == ProviderID.codex.rawValue else {
             throw ProtocolError(code: .accountUnavailable, message: "Account \(id) isn't a Codex account.")
         }
-        let directory = await store.credentialDirectory(id)
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw ProtocolError(code: .accountUnavailable, message: "Account \(id)'s Codex directory is missing.")
+        let directory: URL
+        do { directory = try await store.ensureConfigDir(id) } catch let error as ProtocolError {
+            throw error
+        } catch {
+            throw ProtocolError(
+                code: .accountUnavailable, message: "Account \(id)'s Codex directory can't be prepared: \(error.localizedDescription)"
+            )
         }
         return [Self.homeVariable: directory.path]
     }
@@ -372,6 +385,45 @@ struct CodexProvider: AgentProvider {
         result[Self.homeVariable] = nil
         return result
     }
+    /// ChatGPT sign-in through the app-server (`CodexAccountLogin`).
+    func makeAccountLogin(
+        store: AccountStore, launch: @escaping AccountLoginLaunch, registry: ProcessGroupRegistry
+    ) -> (any AccountLoginRunning)? {
+        CodexAccountLogin(store: store, provider: self, launch: launch, registry: registry)
+    }
+
+    /// How long the identity read's app-server may take per request (spawn + `initialize`, then `account/read`).
+    var identityTimeout: Duration = .seconds(15)
+
+    /// `account/read` (no token refresh) on a short-lived app-server under the account's `CODEX_HOME` (nil: the person's
+    /// own `~/.codex`). A ChatGPT account's email and `planType` become `email`/`subscriptionType`; another account type
+    /// is signed in with neither; `account: null` is signed out. An app-server that can't start or answer, a refusal, an
+    /// unreadable answer, or an account that isn't a stored Codex one is `.unreadable`.
+    func readIdentity(
+        of account: AccountID?, store: AccountStore, binary: URL, environment: [String: String], directory: URL,
+        registry: ProcessGroupRegistry
+    ) async -> AccountAuthStatus? {
+        var overlay: [String: String] = [:]
+        if let account {
+            guard let made = try? await accountOverlay(for: account, store: store) else { return .unreadable }
+            overlay = made
+        }
+        let configuration = ProcessConfiguration(
+            executable: binary, arguments: ["app-server", "--listen", "stdio://"],
+            environment: environment.merging(overlay) { _, new in new }, currentDirectory: directory
+        )
+        let info = await CodexAppServer.run(
+            configuration, timeout: identityTimeout, deadline: identityTimeout * 2, registry: registry
+        ) { server in
+            try? await CodexAccountClient(server: server).read()
+        }
+        switch info {
+        case .signedIn(let email, let planType)?: return .signedIn(AccountIdentity(email: email, orgName: nil, subscriptionType: planType))
+        case .signedOut?: return .signedOut
+        case nil: return .unreadable
+        }
+    }
+
     var strippedVariables: Set<String> { [] }
     var authStatusArguments: [String] { [] }
     func authStatus(_ data: Data) -> AccountAuthStatus { .unreadable }

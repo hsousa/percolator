@@ -199,14 +199,15 @@ import Testing
         #expect(codex.provider == "codex")
         let credential = await s.credentialDirectory(codex.id)
         #expect(credential.path == f.root.appending(path: "codex/\(codex.id)").path)
-        #expect(await s.configDirectory(codex.id).path == credential.appending(path: "config").path)
+        // CODEX_HOME is the credential directory itself: 0700, no `config/` subdirectory.
         var isDirectory: ObjCBool = false
-        #expect(FileManager.default.fileExists(atPath: credential.appending(path: "config").path, isDirectory: &isDirectory) && isDirectory.boolValue)
-        let attributes = try FileManager.default.attributesOfItem(atPath: credential.appending(path: "config").path)
+        #expect(FileManager.default.fileExists(atPath: credential.path, isDirectory: &isDirectory) && isDirectory.boolValue)
+        let attributes = try FileManager.default.attributesOfItem(atPath: credential.path)
         #expect((attributes[.posixPermissions] as? Int) == 0o700)
+        #expect(!FileManager.default.fileExists(atPath: credential.appending(path: "config").path))
         // Claude's seeding (the shared content's symlinks, `.claude.json`) is Claude-only.
-        let contents = try FileManager.default.contentsOfDirectory(atPath: credential.appending(path: "config").path)
-        #expect(contents.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: credential.appending(path: "settings.json").path))
+        #expect(!FileManager.default.fileExists(atPath: credential.appending(path: ".claude.json").path))
     }
 
     @Test func claudesPathIsUnchangedAndTheDefaultProviderIsClaude() async throws {

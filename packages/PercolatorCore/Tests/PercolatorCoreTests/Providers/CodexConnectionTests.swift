@@ -357,6 +357,54 @@ enum CodexReplay {
         #expect(other.last == .event(.limitReached(AgentLimit(kind: .other))))
     }
 
+    /// A sign-in's outcome on an agent's own app-server (another app-server's sign-in, say) is ignored, never unrecognized.
+    @Test func aLoginCompletedNotificationOnAnAgentConnectionIsIgnored() {
+        var connection = CodexConnection()
+        let outputs = connection.decode(line: Replay.line(
+            #"{"method":"account/login/completed","params":{"success":true,"error":null,"loginId":"l1"}}"#
+        ))
+        #expect(outputs.isEmpty)
+    }
+
+    /// Only Codex has a pre-turn account check: Claude's runner allocates no id and writes nothing for it.
+    @Test func onlyCodexHasAPreTurnAccountCheck() throws {
+        #expect(CodexConnection().hasAccountCheck)
+        #expect(!ClaudeConnection().hasAccountCheck)
+        #expect(ClaudeConnection().accountCheck(requestID: "x") == nil)
+        let check = try #require(CodexConnection().accountCheck(requestID: "percolator-7"))
+        let message = try JSONDecoder().decode(JSONValue.self, from: check)
+        #expect(message["method"] == .string(CodexWire.accountRead))
+        #expect(message["params"] == .object(["refreshToken": .bool(false)]))
+        #expect(CodexConnection().accountCheckSaysSignedOut(.object(["account": .null])))
+        #expect(!CodexConnection().accountCheckSaysSignedOut(.object(["account": .object(["type": .string("apiKey")])])))
+        #expect(!CodexConnection().accountCheckSaysSignedOut(.string("garbled")))
+    }
+
+    /// The live notification maps its windows as `account/rateLimits/read` does (`usageWindows`): by length, not slot.
+    @Test func aLiveUpdateMapsWindowsByLengthNotSlot() {
+        var connection = CodexConnection()
+        // A lone weekly window in `primary` is the weekly one.
+        let lone = connection.decode(line: Replay.line(
+            #"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":30,"windowDurationMins":10080,"resetsAt":1794001235},"secondary":null}}}"#
+        ))
+        #expect(lone == [.usageWindows(
+            fiveHour: nil, sevenDay: UsageWindow(utilization: 0.3, resetsAt: Date(timeIntervalSince1970: 1_794_001_235), durationMinutes: 10_080)
+        )])
+        // Two windows of one length: the first slot's wins, the other is dropped (never put in the wrong slot).
+        let collision = connection.decode(line: Replay.line(
+            #"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":10,"windowDurationMins":10080},"secondary":{"usedPercent":20,"windowDurationMins":10080}}}}"#
+        ))
+        #expect(collision == [.usageWindows(fiveHour: nil, sevenDay: UsageWindow(utilization: 0.1, resetsAt: nil, durationMinutes: 10_080))])
+        // Swapped slots land by their lengths.
+        let swapped = connection.decode(line: Replay.line(
+            #"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":70,"windowDurationMins":10080},"secondary":{"usedPercent":5,"windowDurationMins":300}}}}"#
+        ))
+        #expect(swapped == [.usageWindows(
+            fiveHour: UsageWindow(utilization: 0.05, resetsAt: nil, durationMinutes: 300),
+            sevenDay: UsageWindow(utilization: 0.7, resetsAt: nil, durationMinutes: 10_080)
+        )])
+    }
+
     @Test func aLimitIsReportedOnceWhileItHolds() {
         var connection = CodexConnection()
         func limits(_ text: String) -> [AgentLimit] {

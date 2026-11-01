@@ -61,6 +61,12 @@ struct NameOneShot: NameGenerating {
         let id = account ?? Account.defaultID
         if id != Account.defaultID {
             guard let stored = await accounts.account(id) else { return nil }
+            // Another provider's account (a Codex one's directory is its `CODEX_HOME`): the one-shot never runs under it
+            // and its overlay is never asked for (which would prepare that directory).
+            guard ProviderID(rawValue: stored.provider) == provider.id else {
+                Self.logger.info("account \(id, privacy: .public) isn't \(provider.id, privacy: .public)'s; no naming one-shot")
+                return nil
+            }
             guard !stored.needsReauth else {
                 Self.logger.info("account \(id, privacy: .public) needs a new sign-in; no naming one-shot")
                 return nil

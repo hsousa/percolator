@@ -104,8 +104,38 @@ struct TestAliasProvider: AgentProvider {
     }
 
     func probe(_ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry) async -> CatalogProbeResult? { nil }
+    /// Claude's variables over a Claude layout of the account's directory: the directory as the credential store and its
+    /// `config/` (created, empty) as `CLAUDE_CONFIG_DIR`. Never Claude's own overlay, which lays an account of this id
+    /// out as that provider's (a "codex" account's root is a `CODEX_HOME`). `[:]` for nil or the default account;
+    /// `accountUnavailable` for an account the store doesn't have.
     func accountOverlay(for account: AccountID?, store: AccountStore) async throws -> [String: String] {
-        try await claude.accountOverlay(for: account, store: store)
+        try await Self.overlay(for: account, store: store)
+    }
+
+    static func overlay(for account: AccountID?, store: AccountStore) async throws -> [String: String] {
+        guard let id = account, id != Account.defaultID else { return [:] }
+        guard await store.account(id) != nil else {
+            throw ProtocolError(code: .accountUnavailable, message: "Account \(id) no longer exists.")
+        }
+        let config = await store.configDirectory(id)
+        do {
+            try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw ProtocolError(code: .accountUnavailable, message: "Account \(id)'s directory can't be prepared: \(error.localizedDescription)")
+        }
+        return [
+            AccountEnvironment.credentialVariable: await store.credentialDirectory(id).path, AccountEnvironment.configVariable: config.path,
+        ]
+    }
+
+    /// Claude's browser sign-in under `overlay(for:store:)`, so Add Account for this provider signs in.
+    func makeAccountLogin(
+        store: AccountStore, launch: @escaping AccountLoginLaunch, registry: ProcessGroupRegistry
+    ) -> (any AccountLoginRunning)? {
+        AccountLoginService(
+            store: store, binary: { await launch().binary }, environment: { await launch().environment }, registry: registry,
+            overlay: { try await Self.overlay(for: $0, store: $1) }
+        )
     }
 
     func clearingInheritedAccount(_ environment: [String: String], accountsRoot: URL) -> [String: String] {

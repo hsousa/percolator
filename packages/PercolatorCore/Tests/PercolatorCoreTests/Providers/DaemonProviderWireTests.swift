@@ -131,6 +131,40 @@ import PercolatorClient
         #expect(codex.launchCodexHomes() == [nil])
     }
 
+    /// The daemon wires Codex's ChatGPT sign-in (#225): a Codex account's `account.login` runs `codex app-server` under
+    /// its `CODEX_HOME` (with the global config's `env`), answers Codex's link, and its cancel reaches Codex.
+    @Test(.timeLimit(.minutes(1)))
+    func aCodexAccountSignsInThroughTheDaemonsCodexRunner() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let codex = try FakeCodex.make(in: r.temp.url)
+        try codex.enqueue(try CodexLoginScript.started() + CodexLoginScript.cancelAnswered)
+        let config = #"{"codex": {"binaryPath": "\#(codex.executable.path)"}, "env": {"FAKE_CODEX_DIR": "\#(codex.directory.path)"}}"#
+        try config.write(to: r.paths.configFile, atomically: true, encoding: .utf8)
+        let daemon = try await r.daemon()
+        defer { await daemon.stop() }
+        let (client, _) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        guard case let .account(account) = try await client.request(.accountCreate(AccountCreateParams(label: "Work", provider: .codex))) else {
+            Issue.record("expected an account"); return
+        }
+        guard case let .accountLoginURL(link) = try await client.request(.accountLogin(AccountLoginParams(accountID: account.id, isNewAccount: false))) else {
+            Issue.record("expected a sign-in link"); return
+        }
+        #expect(link == CodexLoginScript.url)
+        let home = r.paths.accountsRoot.appending(path: "codex/\(account.id)", directoryHint: .isDirectory).standardizedFileURL.path
+        #expect(codex.launchCodexHomes().compactMap { $0 }.map { URL(fileURLWithPath: $0).standardizedFileURL.path } == [home])
+        guard case let .failure(refused) = try await client.request(.accountLoginSubmitCode(AccountLoginCodeParams(accountID: account.id, code: "abc"))) else {
+            Issue.record("expected a refusal"); return
+        }
+        #expect(refused.code == .invalidRequest)
+        guard case .accepted = try await client.request(.accountLoginCancel(AccountTarget(accountID: account.id))) else {
+            Issue.record("expected the cancel to go through"); return
+        }
+        #expect(codex.sentMethods().contains(CodexWire.accountLoginCancel))
+        #expect(await TerminalProbe.eventually { codex.launchHasExited(0) })
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func legacyConversationKeysOnDiskShowAsNeutralFieldsInTheSnapshot() async throws {
         let r = try rig()

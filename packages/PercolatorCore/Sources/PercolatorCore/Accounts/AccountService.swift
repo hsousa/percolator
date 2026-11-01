@@ -3,8 +3,9 @@ import os
 import PercolatorProtocol
 
 /// The `account.*` requests: changes the registry (`AccountStore`), mirrors it for clients (`StateStore.setAccounts`,
-/// which publishes the `accounts` event), signs accounts in through the browser (`AccountLoginService`) and reads who an
-/// account is signed in as (`refresh`, also run when a sign-in succeeds).
+/// which publishes the `accounts` event), signs accounts in through the browser (one `AccountLoginRunning` per
+/// provider, picked by `Account.provider`) and reads who an account is signed in as (`refresh`, also run when a sign-in
+/// succeeds; the accounts provider's through its status command, another provider's through its `AgentProvider.readIdentity`).
 actor AccountService {
     /// Finds `claude` (global config's `claude.binaryPath`, else the shell's `PATH`); nil if it can't.
     typealias BinaryResolver = @Sendable () async -> URL?
@@ -16,7 +17,8 @@ actor AccountService {
     /// Owns the per-account usage a removed account takes with it.
     private let hostCache: HostCacheStore?
     private let sessions: SessionManager
-    private let logins: AccountLoginService
+    /// The browser sign-ins by provider: the accounts provider's (`logins`) and the others' (`providerLogins`).
+    private let logins: [ProviderID: any AccountLoginRunning]
     /// Reads an account's identity (`claude auth status`) on refresh.
     private let runner: any CommandRunning
     private let binary: BinaryResolver
@@ -24,8 +26,19 @@ actor AccountService {
     private let environment: @Sendable () async -> [String: String]
     /// Whose CLI reads an account's identity: the accounts' provider.
     private let provider: any AgentProvider
-    /// Told when an account's sign-in succeeded (after its refresh): the daemon probes it for its catalog and plan.
-    private let onSignedIn: (@Sendable (AccountID) async -> Void)?
+    /// Told when an account's sign-in succeeded (after its refresh), with the account's provider: the daemon probes it
+    /// with that provider's prober for its catalog, plan and usage.
+    private let onSignedIn: (@Sendable (AccountID, ProviderID) async -> Void)?
+    /// How the other providers read their accounts' identity (`AgentProvider.readIdentity`), by provider.
+    private let identitySources: [ProviderID: AccountIdentitySource]
+    /// Where an identity reader's process runs (its cwd) and the registry that tracks it.
+    private let registry: ProcessGroupRegistry
+    private let home: URL
+    /// Each refresh's ticket, in start order; an identity write records its ticket per account (`lastWrittenTicket`)
+    /// and a read whose ticket is older than the last write is dropped: the newest read wins whatever order they finish
+    /// in (a slow refresh never undoes what a sign-in's refresh found).
+    private var nextRefreshTicket = 0
+    private var lastWrittenTicket: [AccountID: Int] = [:]
     /// The providers that get a System account (the person's own login), in the order they are listed.
     private let systemProviders: [ProviderID]
     private var systemAccounts: [Account] = []
@@ -36,13 +49,18 @@ actor AccountService {
     private var systemRefresh: Task<Void, Never>?
 
     init(
-        store: AccountStore, state: StateStore, sessions: SessionManager, logins: AccountLoginService,
+        store: AccountStore, state: StateStore, sessions: SessionManager, logins: any AccountLoginRunning,
+        providerLogins: [ProviderID: any AccountLoginRunning] = [:], identitySources: [ProviderID: AccountIdentitySource] = [:],
         runner: any CommandRunning = ProcessRunner(), binary: @escaping BinaryResolver,
         environment: @escaping @Sendable () async -> [String: String] = { ProcessInfo.processInfo.environment },
-        hostCache: HostCacheStore? = nil, onSignedIn: (@Sendable (AccountID) async -> Void)? = nil,
+        hostCache: HostCacheStore? = nil, onSignedIn: (@Sendable (AccountID, ProviderID) async -> Void)? = nil,
         provider: any AgentProvider = AgentProviders.accountsProvider, systemProviders: [ProviderID]? = nil,
-        readsSystemStatus: Bool = true
+        readsSystemStatus: Bool = true, registry: ProcessGroupRegistry = .shared,
+        home: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
     ) {
+        self.identitySources = identitySources
+        self.registry = registry
+        self.home = home
         self.readsSystemStatus = readsSystemStatus
         self.systemProviders = systemProviders ?? [provider.id]
         self.provider = provider
@@ -51,7 +69,7 @@ actor AccountService {
         self.store = store
         self.state = state
         self.sessions = sessions
-        self.logins = logins
+        self.logins = providerLogins.merging([provider.id: logins]) { _, accounts in accounts }
         self.runner = runner
         self.binary = binary
         self.environment = environment
@@ -63,29 +81,31 @@ actor AccountService {
 
     private static let systemLabel = "System"
 
-    /// Rereads every System account and publishes the list. Only the accounts provider has a status reader; the others
-    /// are listed without a sign-in state. A read that fails keeps what was known; an explicit "signed out" clears it.
-    /// Never writes to the person's own login directory.
+    /// Rereads every System account and publishes the list: the accounts provider's through its status command, another
+    /// provider's through its identity reader (`identitySources`) with no overlay; a provider with neither is listed
+    /// without a sign-in state. A read that fails keeps what was known; an explicit "signed out" clears it. Never writes
+    /// to the person's own login directory.
     func refreshSystemAccounts(readStatus: Bool = true, silently: Bool = false) async {
         var next: [Account] = []
         for id in systemProviders {
             let systemID = Account.systemID(for: id)
             var account = systemAccounts.first { $0.id == systemID } ?? Account(
                 id: systemID, provider: id.rawValue, label: Self.systemLabel, createdAt: Date(timeIntervalSince1970: 0))
-            if readStatus, readsSystemStatus, id == provider.id {
-                switch await readSystemStatus() {
-                case let .signedIn(identity):
+            if readStatus, readsSystemStatus {
+                let status: AccountAuthStatus? = id == provider.id ? await readSystemStatus() : await readProviderIdentity(of: nil, provider: id)
+                switch status {
+                case let .signedIn(identity)?:
                     account.email = identity.email
                     account.orgName = identity.orgName
                     account.subscriptionType = identity.subscriptionType
                     account.needsReauth = false
-                case .signedOut:
+                case .signedOut?:
                     // Shown as "Signed out" (the same flag a named account's expired login sets).
                     account.email = nil
                     account.orgName = nil
                     account.subscriptionType = nil
                     account.needsReauth = true
-                case .unreadable: break
+                case .unreadable?, nil: break
                 }
             }
             next.append(account)
@@ -143,7 +163,9 @@ actor AccountService {
     /// Refused with `accountInUse` while non-archived sessions pin the account, unless `force`: those pins then dangle
     /// (their prompts fail with `accountUnavailable` until re-pinned) and their agents are stopped. Either way, projects
     /// defaulting to it go back to inheriting the global default (`SessionManager.releaseAccount`), the global default
-    /// goes back to Default if it was this account (`AccountStore.remove`), and its sign-in stops.
+    /// goes back to Default if it was this account (`AccountStore.remove`), and its sign-in stops. The account is out of
+    /// reach first (`AccountStore.beginRemoval`: a racing prompt or sign-in fails), then its sign-in and agents stop,
+    /// then its directory goes, so nothing they write afterwards recreates it.
     func remove(_ id: AccountID, force: Bool) async throws {
         try refuseSystem(id)
         if !force {
@@ -153,19 +175,29 @@ actor AccountService {
                 throw ProtocolError(code: .accountInUse, message: "\(what) this account")
             }
         }
-        // Out of the registry first, so a prompt racing the cleanup below fails instead of relaunching under it.
-        try await store.remove(id)
-        await publish()
+        // Out of reach first, so a prompt or sign-in racing the cleanup below fails instead of relaunching under it.
+        try await store.beginRemoval(id)
+        await cancelLogins(id, because: .accountRemoved)
         await sessions.releaseAccount(id)
+        do {
+            try await store.remove(id)
+        } catch {
+            await store.cancelRemoval(id)
+            throw error
+        }
+        lastWrittenTicket[id] = nil
+        await publish()
         // After the agents are released and the registry no longer knows the account, so a late report is ignored.
         if let hostCache { await hostCache.removeUsage(account: id) } else { await state.removeUsage(account: id) }
-        await logins.cancel(id, because: .accountRemoved)
     }
 
-    /// Reads who the account is signed in as and stores it: `claude auth status --json` under the account's variables,
-    /// else (the command is missing, fails, times out or prints something unparsable) the `oauthAccount` in its config
-    /// directory's `.claude.json`. A successful read clears `needsReauth`. An explicit `"loggedIn": false` is final (the
-    /// config file may hold a stale login), and like an unreadable identity leaves the stored account as it was.
+    /// Reads who the account is signed in as and stores it, by the account's provider. The accounts provider's (Claude):
+    /// `claude auth status --json` under the account's variables, else (the command is missing, fails, times out or
+    /// prints something unparsable) the `oauthAccount` in its config directory's `.claude.json`; an explicit
+    /// `"loggedIn": false` is final (the config file may hold a stale login) and leaves the account as it was. Another
+    /// provider's: its identity reader (`identitySources`, Codex's `account/read` under the account's `CODEX_HOME`); its
+    /// "signed out" sets `needsReauth` (who it was stays). A successful read clears `needsReauth`; an unreadable answer,
+    /// a reader that can't start, or a provider without one leaves the account as it was.
     /// A System id only rereads the person's own login (`refreshSystemAccounts`); `notFound` for an unknown id.
     @discardableResult
     func refresh(_ id: AccountID) async throws -> Account {
@@ -179,15 +211,50 @@ actor AccountService {
         guard let account = await store.account(id) else {
             throw ProtocolError(code: .notFound, message: "No account \(id).")
         }
-        guard let identity = await readIdentity(id) else { return account }
-        let updated = try await store.update(id) { account in
-            account.email = identity.email
-            account.orgName = identity.orgName
-            account.subscriptionType = identity.subscriptionType
-            account.needsReauth = false
+        let owner = ProviderID(rawValue: account.provider)
+        nextRefreshTicket += 1
+        let ticket = nextRefreshTicket
+        let status: AccountAuthStatus
+        // The accounts provider (which may be injected) reads its own and Claude's, the registry's default provider.
+        if owner == provider.id || owner == .claude {
+            guard let identity = await readIdentity(id) else { return account }
+            status = .signedIn(identity)
+        } else {
+            status = await readProviderIdentity(of: id, provider: owner) ?? .unreadable
         }
+        guard ticket > lastWrittenTicket[id, default: 0] else {
+            // A newer read wrote meanwhile: its answer stands.
+            return await store.account(id) ?? account
+        }
+        let updated: Account
+        switch status {
+        case .signedIn(let identity):
+            updated = try await store.update(id) { account in
+                account.email = identity.email
+                account.orgName = identity.orgName
+                account.subscriptionType = identity.subscriptionType
+                account.needsReauth = false
+            }
+        case .signedOut:
+            guard let current = await store.account(id), !current.needsReauth else { return account }
+            updated = try await store.update(id) { $0.needsReauth = true }
+        case .unreadable:
+            return account
+        }
+        lastWrittenTicket[id] = ticket
         await publish()
         return updated
+    }
+
+    /// `account` (nil: the System login) of `provider` read through that provider's identity reader; nil when it has
+    /// none, `.unreadable` when its binary can't be found.
+    private func readProviderIdentity(of account: AccountID?, provider id: ProviderID) async -> AccountAuthStatus? {
+        guard let source = identitySources[id] else { return nil }
+        let (binary, environment) = await source.launch()
+        guard let binary else { return .unreadable }
+        return await source.provider.readIdentity(
+            of: account, store: store, binary: binary, environment: environment, directory: home, registry: registry
+        )
     }
 
     /// How long `claude auth status` may take before the config file is read instead.
@@ -220,23 +287,25 @@ actor AccountService {
 
     // MARK: Browser sign-in
 
-    /// Starts `id`'s browser sign-in and returns Claude's sign-in link. With `isNewAccount` (the client created the
+    /// Starts `id`'s browser sign-in through its provider's runner and returns the link to open (`invalidRequest` for a
+    /// provider with none; an unknown id goes to the accounts provider's, which refuses it). With `isNewAccount` (the client created the
     /// account for this sign-in) the account is removed if the sign-in fails, is cancelled or `connection` ends first,
     /// but only while it has never signed in and no session uses it. Success refreshes the account, then publishes
     /// `account.loginResult(ok: true)`; a failure publishes the CLI's message. Cancelling, replacing, removing the
     /// account and shutdown publish nothing.
     func login(_ id: AccountID, isNewAccount: Bool, connection: UUID?) async throws -> String {
         try refuseSystem(id)
+        let runner = try await loginRunner(for: id)
         let removable = await mayRemoveAfterLogin(id, isNewAccount: isNewAccount)
         do {
-            return try await logins.start(
+            return try await runner.start(
                 account: id, owner: removable ? connection : nil,
                 onNeedsCode: { [weak self] in
                     await self?.notify(.accountLoginNeedsCode(AccountTarget(accountID: id)))
                 },
                 onEnd: { [weak self] end in await self?.loginEnded(id, end, removable: removable) }
             )
-        } catch let interrupted as AccountLoginService.Interrupted {
+        } catch let interrupted as AccountLoginInterrupted {
             if removable, interrupted.end.removesNewAccount { await removeAfterLogin(id) }
             throw interrupted.end.interruption
         } catch {
@@ -247,29 +316,56 @@ actor AccountService {
 
     func submitLoginCode(_ id: AccountID, code: String) async throws {
         try refuseSystem(id)
-        try await logins.submitCode(id, code: code)
+        try await loginRunner(for: id).submitCode(id, code: code)
     }
 
-    /// Stops `id`'s sign-in, if one runs. Never runs `claude auth logout`.
+    /// Stops `id`'s sign-in, if one runs. Never logs the account out.
     func cancelLogin(_ id: AccountID) async {
-        await logins.cancel(id)
+        await cancelLogins(id, because: .cancelled)
     }
 
     /// A client's connection ended: the sign-ins of the new accounts it was adding stop (and the accounts go).
     func connectionEnded(_ connection: UUID) async {
-        await logins.connectionEnded(connection)
+        await withTaskGroup(of: Void.self) { group in
+            for runner in logins.values { group.addTask { await runner.connectionEnded(connection) } }
+        }
     }
 
     /// Before the server drains (`Daemon.stop`): connections ending from here on don't stop sign-ins.
     func beginShutdown() async {
         systemRefresh?.cancel()
-        await logins.beginShutdown()
+        for runner in logins.values { await runner.beginShutdown() }
     }
 
     func shutdown() async {
         systemRefresh?.cancel()
         await systemRefresh?.value
-        await logins.shutdown()
+        await withTaskGroup(of: Void.self) { group in
+            for runner in logins.values { group.addTask { await runner.shutdown() } }
+        }
+    }
+
+    /// The runner for `id`'s provider; an id the store doesn't have goes to the accounts provider's (which refuses it).
+    private func loginRunner(for id: AccountID) async throws -> any AccountLoginRunning {
+        let owner = await store.account(id).map { ProviderID(rawValue: $0.provider) } ?? provider.id
+        guard let runner = logins[owner] else {
+            throw ProtocolError(code: .invalidRequest, message: "Percolator can't sign in \(owner.rawValue) accounts.")
+        }
+        return runner
+    }
+
+    /// Ends `id`'s sign-in in every runner: account ids are one namespace, and a removed account's provider is gone.
+    private func cancelLogins(_ id: AccountID, because end: AccountLoginEnd) async {
+        await withTaskGroup(of: Void.self) { group in
+            for runner in logins.values { group.addTask { await runner.cancel(id, because: end) } }
+        }
+    }
+
+    /// Whether any runner has a sign-in running or starting for `id`.
+    private func loginActive(_ id: AccountID) async -> Bool {
+        var active = false
+        for runner in logins.values where !active { active = await runner.isActive(id) }
+        return active
     }
 
     /// Whether a sign-in that doesn't finish may take `id` with it: the client says it created the account for this
@@ -285,7 +381,7 @@ actor AccountService {
         return await !state.snapshot.sessions.contains { $0.accountID == id }
     }
 
-    private func loginEnded(_ id: AccountID, _ end: AccountLoginService.End, removable: Bool) async {
+    private func loginEnded(_ id: AccountID, _ end: AccountLoginEnd, removable: Bool) async {
         switch end {
         case .succeeded:
             // A refresh that finds no identity still reports success: the CLI signed in. An account removed meanwhile
@@ -293,7 +389,8 @@ actor AccountService {
             _ = try? await refresh(id)
             guard await store.account(id) != nil else { return }
             await notify(.accountLoginResult(AccountLoginResult(accountID: id, ok: true)))
-            await onSignedIn?(id)
+            let owner = await store.account(id).map { ProviderID(rawValue: $0.provider) } ?? provider.id
+            await onSignedIn?(id, owner)
         case let .failed(message):
             if removable { await removeAfterLogin(id) }
             await notify(.accountLoginResult(AccountLoginResult(accountID: id, ok: false, error: message)))
@@ -308,7 +405,7 @@ actor AccountService {
     /// have pinned it or it may have signed in, and another sign-in for it may be running or starting (a start that
     /// couldn't launch leaves an older one running). Any of those keeps it. Someone else removing it first is fine.
     private func removeAfterLogin(_ id: AccountID) async {
-        guard await looksNew(id), await !logins.isActive(id) else { return }
+        guard await looksNew(id), await !loginActive(id) else { return }
         do {
             try await remove(id, force: true)
         } catch let error as ProtocolError where error.code == .notFound {
@@ -322,4 +419,11 @@ actor AccountService {
     private func notify(_ event: Event) async {
         await state.publishNotice(event)
     }
+}
+
+/// How a provider other than the accounts provider reads its accounts' identity: the provider (its `readIdentity`) and
+/// what resolves its binary and agent environment for each read.
+struct AccountIdentitySource: Sendable {
+    let provider: any AgentProvider
+    let launch: AccountLoginLaunch
 }

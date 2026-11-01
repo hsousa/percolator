@@ -23,7 +23,7 @@ import Testing
             let shared = temp.url.appending(path: "claude-home", directoryHint: .isDirectory)
             accounts = AccountStore(
                 root: temp.url.appending(path: "accounts", directoryHint: .isDirectory),
-                sharedClaudeDirectory: shared, sharedClaudeJSON: temp.url.appending(path: "claude.json")
+                sharedClaudeDirectory: shared, sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
             )
             try await accounts.load()
         }
@@ -148,6 +148,25 @@ import Testing
         #expect(await r.generate(r.oneShot(), account: account.id) == nil)
         #expect(await r.generate(r.oneShot(), account: "removed") == nil)
         #expect(!r.launched)
+    }
+
+    /// A Codex account's directory is its `CODEX_HOME`: Claude never runs under it, and naming never prepares it.
+    @Test(.timeLimit(.minutes(1)))
+    func anotherProvidersAccountNeverLaunchesNorTouchesItsDirectory() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        let codex = try await r.accounts.create(label: "Codex work", provider: .codex)
+        let directory = await r.accounts.credentialDirectory(codex.id)
+        try FileManager.default.removeItem(at: directory)
+        try r.install("echo '\(Self.answer)'")
+        #expect(await r.generate(r.oneShot(), account: codex.id) == nil)
+        #expect(await r.generate(r.oneShot(), account: Account.systemID(for: .codex)) == nil)
+        #expect(!r.launched)
+        #expect(!FileManager.default.fileExists(atPath: directory.path), "not recreated")
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "config").path))
+        // Claude's naming is unchanged beside it.
+        let claude = try await r.accounts.create(label: "Work")
+        #expect(await r.generate(r.oneShot(), account: claude.id) == GeneratedName(title: "Fix It", branch: "fix-it"))
     }
 
     @Test(.timeLimit(.minutes(1)))

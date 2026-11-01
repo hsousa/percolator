@@ -113,6 +113,7 @@ actor HostCacheStore: HostCaching {
     private var corruptOnDisk = false
 
     /// Whether an account still exists; usage for any other is ignored (a removed account's running agent can still report).
+    /// A System id (`default`, `default:<provider>`) is never a stored account and is always allowed.
     typealias AccountCheck = @Sendable (AccountID) async -> Bool
     private let isKnownAccount: AccountCheck
     /// A report whose windows equal the stored ones and is newer than this changes nothing.
@@ -251,7 +252,7 @@ actor HostCacheStore: HostCaching {
     func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async {
         let fiveHour = Self.sanitized(fiveHour), sevenDay = Self.sanitized(sevenDay)
         guard fiveHour != nil || sevenDay != nil else { return }
-        if account != Account.defaultID, !(await isKnownAccount(account)) { return }
+        if !Account.isSystem(account), !(await isKnownAccount(account)) { return }
         var entry = usage[account] ?? AccountUsage(updatedAt: date)
         if let fiveHour { entry.fiveHour = fiveHour }
         if let sevenDay { entry.sevenDay = sevenDay }
@@ -264,14 +265,14 @@ actor HostCacheStore: HostCaching {
         await state.setUsage(account: account, entry)
     }
 
-    /// Records the plan Claude reported for `account` (same rules as usage: an unknown account other than default is
-    /// ignored, the account cap applies, an equal plan changes nothing). An entry with no window yet takes `date` as its
+    /// Records the plan Claude reported for `account` (same rules as usage: an unknown account other than a System
+    /// one is ignored, the account cap applies, an equal plan changes nothing). An entry with no window yet takes `date` as its
     /// `updatedAt`; one with windows keeps the time its usage was recorded.
     /// Nil (or nothing usable after `AccountUsage.sanitizedPlan`) means Claude answered without a plan: a stored one is
     /// cleared, and an entry left with neither windows nor plan goes.
     func recordPlan(_ plan: String?, account: AccountID, at date: Date) async {
         let plan = plan.flatMap(AccountUsage.sanitizedPlan)
-        if account != Account.defaultID, !(await isKnownAccount(account)) { return }
+        if !Account.isSystem(account), !(await isKnownAccount(account)) { return }
         if usage[account]?.plan == plan { return }
         guard let plan else {
             guard var entry = usage[account] else { return }

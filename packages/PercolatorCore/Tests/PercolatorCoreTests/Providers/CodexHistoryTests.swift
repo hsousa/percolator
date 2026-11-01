@@ -764,13 +764,18 @@ enum CodexRecorded {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func theProbeListsTheRecordedModelsAndNothingElse() async throws {
+    func theProbeReadsThePlanUsageAndModelsAsRecorded() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        try rig.fake.enqueue(fixture: "catalog", dropping: ["account/read", "account/rateLimits/read"])
+        try rig.fake.enqueue(fixture: "catalog")
         let result = try #require(await probe(rig))
-        #expect(rig.fake.sentMethods() == ["initialize", "initialized", "model/list"])
-        #expect(result.plan == nil)
+        #expect(rig.fake.sentMethods() == ["initialize", "initialized", "model/list", "account/read", "account/rateLimits/read"])
+        #expect(result.plan == "plus")
+        #expect(result.planRead)
+        #expect(result.usage == ProbedUsage(
+            fiveHour: UsageWindow(utilization: 0.04, resetsAt: Date(timeIntervalSince1970: 1_793_497_394), durationMinutes: 300),
+            sevenDay: UsageWindow(utilization: 0.02, resetsAt: Date(timeIntervalSince1970: 1_794_001_235), durationMinutes: 10_080)
+        ))
         #expect(result.commands.isEmpty)
         #expect(result.models.count == 8)
         #expect(result.models.first == ModelInfo(
@@ -796,7 +801,7 @@ enum CodexRecorded {
         try rig.fake.enqueue(try Recorded.preamble() + [
             "#request model/list", Recorded.answer("model/list", Recorded.page(Array(models.prefix(4)), next: "more")),
             "#request model/list", Recorded.answer("model/list", Recorded.page(Array(models.dropFirst(4)))),
-        ])
+        ] + Self.accountReads())
         let result = try #require(await probe(rig))
         let ids = models.compactMap { $0["id"]?.stringValue }
         #expect(!result.models.map(\.value).contains(ids[1]), "hidden")
@@ -809,25 +814,59 @@ enum CodexRecorded {
     func aProbeCodexRefusesOrThatCantStartIsNil() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        try rig.fake.enqueue(try Recorded.preamble() + ["#request model/list", Recorded.refusal("model/list", "nope")])
+        try rig.fake.enqueue(try Recorded.preamble() + ["#request model/list", Recorded.refusal("model/list", "nope")] + Self.refusedAccountReads())
         #expect(await probe(rig) == nil)
         try rig.fake.enqueue(["#request initialize", "#exit 3"])
         #expect(await probe(rig) == nil)
         rig.expectEveryLaunchGone()
     }
 
+    /// Each part stands alone: a refused catalog still reports the plan and usage, refused account reads still the
+    /// catalog (a plan that couldn't be read isn't "no plan").
     @Test(.timeLimit(.minutes(1)))
-    func aProbeListingNoVisibleModelIsNilAndRecordsNothing() async throws {
+    func aProbeKeepsWhatItCouldRead() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        try rig.fake.enqueue(try Recorded.preamble() + ["#request model/list", Recorded.refusal("model/list", "nope")] + Self.accountReads(plan: "pro", used: 60))
+        let noModels = try #require(await probe(rig))
+        #expect(noModels.models.isEmpty)
+        #expect(noModels.plan == "pro" && noModels.planRead)
+        #expect(noModels.usage?.fiveHour?.utilization == 0.6)
+
+        try rig.fake.enqueue(try Recorded.preamble() + [
+            "#request model/list", Recorded.answer("model/list", Recorded.page([Self.visibleModel])),
+        ] + Self.refusedAccountReads())
+        let modelsOnly = try #require(await probe(rig))
+        #expect(modelsOnly.models.map(\.value) == ["gpt-x"])
+        #expect(modelsOnly.plan == nil && !modelsOnly.planRead)
+        #expect(modelsOnly.usage == nil)
+
+        // Signed out: no plan read (a stored one stays), no usage.
+        try rig.fake.enqueue(try Recorded.preamble() + [
+            "#request model/list", Recorded.answer("model/list", Recorded.page([Self.visibleModel])),
+            "#request account/read", Recorded.answer("account/read", try CodexAccountClientTests.object(#"{"account":null}"#)),
+            "#request account/rateLimits/read", Recorded.refusal("account/rateLimits/read", "not signed in"),
+        ])
+        let signedOut = try #require(await probe(rig))
+        #expect(signedOut.plan == nil && !signedOut.planRead, "a signed-out account keeps the plan it had")
+        #expect(signedOut.usage == nil)
+        rig.expectEveryLaunchGone()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aProbeListingNoVisibleModelAndNoAccountIsNilAndRecordsNothing() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
         let hidden: JSONValue = .object(["id": .string("secret"), "model": .string("secret"), "displayName": .string("Secret"), "hidden": .bool(true)])
-        let empty = try Recorded.preamble() + ["#request model/list", Recorded.answer("model/list", Recorded.page([hidden]))]
+        let empty = try Recorded.preamble() + ["#request model/list", Recorded.answer("model/list", Recorded.page([hidden]))] + Self.refusedAccountReads()
         try rig.fake.enqueue(empty)
         try rig.fake.enqueue(empty)
         #expect(await probe(rig) == nil)
         let cache = RecordingHostCache()
         await prober(rig, accounts: try await accounts(rig), cache: cache).probeAll()
         #expect(await cache.catalogRecords.isEmpty, "a stored catalog is never replaced with nothing")
+        #expect(await cache.plans.isEmpty)
+        #expect(await cache.usage.isEmpty)
         rig.expectEveryLaunchGone()
     }
 
@@ -857,7 +896,7 @@ enum CodexRecorded {
                 return config
             },
             environment: { base }, home: rig.temp.url, now: { ManagerFixture.now }
-        ).sibling(probing: rig.provider, scope: .defaultAccountModels)
+        ).sibling(probing: rig.provider, scope: .everyAccountWhileAvailable)
     }
 
     func accounts(_ rig: Rig) async throws -> AccountStore {
@@ -865,33 +904,97 @@ enum CodexRecorded {
         try FileManager.default.createDirectory(at: claudeHome, withIntermediateDirectories: true)
         let store = AccountStore(
             root: rig.temp.url.appending(path: "accounts", directoryHint: .isDirectory),
-            sharedClaudeDirectory: claudeHome, sharedClaudeJSON: rig.temp.url.appending(path: "claude.json")
+            sharedClaudeDirectory: claudeHome, sharedClaudeJSON: rig.temp.url.appending(path: "claude.json"), sharedCodexDirectory: rig.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await store.load()
         return store
     }
 
+    static let visibleModel: JSONValue = .object([
+        "id": .string("gpt-x"), "model": .string("gpt-x"), "displayName": .string("GPT X"), "hidden": .bool(false), "isDefault": .bool(true),
+    ])
+
+    /// `account/read` signed in on `plan`, then `account/rateLimits/read` with a five-hour window `used` percent full.
+    static func accountReads(plan: String = "plus", used: Int = 4) throws -> [String] {
+        [
+            "#request account/read",
+            Recorded.answer("account/read", try CodexAccountClientTests.object(
+                #"{"account":{"type":"chatgpt","email":"w@example.com","planType":"\#(plan)"},"requiresOpenaiAuth":true}"#
+            )),
+            "#request account/rateLimits/read",
+            Recorded.answer("account/rateLimits/read", try CodexAccountClientTests.object(
+                #"{"rateLimits":{"primary":{"usedPercent":\#(used),"windowDurationMins":300}}}"#
+            )),
+        ]
+    }
+
+    static func refusedAccountReads() -> [String] {
+        [
+            "#request account/read", Recorded.refusal("account/read", "nope"),
+            "#request account/rateLimits/read", Recorded.refusal("account/rateLimits/read", "nope"),
+        ]
+    }
+
+    /// One stored account's probe: its plan and usage, and one model.
+    static func accountProbe(plan: String, used: Int) throws -> [String] {
+        try Recorded.preamble() + [
+            "#request model/list", Recorded.answer("model/list", Recorded.page([visibleModel])),
+        ] + accountReads(plan: plan, used: used)
+    }
+
     @Test(.timeLimit(.minutes(1)))
-    func theCodexProberRecordsOnlyCodexsCatalogFromTheDefaultAccount() async throws {
+    func theCodexProberProbesTheDefaultThenEachCodexAccount() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
         let accounts = try await accounts(rig)
-        _ = try await accounts.create(label: "Codex work", provider: .codex)
+        let work = try await accounts.create(label: "Codex work", provider: .codex)
         _ = try await accounts.create(label: "Claude work")
+        let stale = try await accounts.create(label: "Codex old", provider: .codex)
+        _ = try await accounts.update(stale.id) { $0.needsReauth = true }
         let cache = RecordingHostCache()
-        try rig.fake.enqueue(fixture: "catalog", dropping: ["account/read", "account/rateLimits/read"])
+        try rig.fake.enqueue(fixture: "catalog")
+        try rig.fake.enqueue(try Self.accountProbe(plan: "pro", used: 60))
         let prober = prober(rig, accounts: accounts, cache: cache)
         await prober.probeAll()
 
-        #expect(rig.fake.launchPIDs().count == 1, "the default account only")
-        #expect(rig.fake.launchCodexHomes() == [nil])
+        #expect(rig.fake.launchPIDs().count == 2, "the default, then the Codex account; never Claude's or one needing a sign-in")
+        let workHome = await accounts.credentialDirectory(work.id).path
+        #expect(rig.fake.launchCodexHomes() == [nil, workHome])
         let records = await cache.catalogRecords
-        #expect(records.map(\.provider) == [.codex])
+        #expect(records.map(\.provider) == [.codex], "the catalog once, from the default account")
         #expect(records.first?.models.count == 8)
-        #expect(await cache.plans.isEmpty, "no plan: it would land under the default account Claude's plan uses")
+        let codexSystem = Account.systemID(for: .codex)
+        let plans = await cache.plans
+        #expect(plans.map(\.account) == [codexSystem, work.id])
+        #expect(plans.map(\.plan) == ["plus", "pro"])
+        let usage = await cache.usage
+        #expect(usage.map(\.account) == [codexSystem, work.id])
+        #expect(usage.first?.fiveHour == UsageWindow(utilization: 0.04, resetsAt: Date(timeIntervalSince1970: 1_793_497_394), durationMinutes: 300))
+        #expect(usage.first?.sevenDay?.durationMinutes == 10_080)
+        #expect(usage.last?.fiveHour?.utilization == 0.6)
+        #expect(!plans.contains { $0.account == Account.defaultID } && !usage.contains { $0.account == Account.defaultID }, "Claude's default is never touched")
         #expect(await cache.commandRecords.isEmpty)
-        #expect(await cache.usage.isEmpty)
         #expect(await !prober.probe("x"))
+        rig.expectEveryLaunchGone()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theCodexProberProbesACodexAccountAfterItsSignInButNeverAClaudeOne() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let accounts = try await accounts(rig)
+        let work = try await accounts.create(label: "Codex work", provider: .codex)
+        let claude = try await accounts.create(label: "Claude work")
+        let cache = RecordingHostCache()
+        try rig.fake.enqueue(try Self.accountProbe(plan: "pro", used: 10))
+        let prober = prober(rig, accounts: accounts, cache: cache)
+        #expect(await !prober.probe(claude.id))
+        #expect(rig.fake.launchPIDs().isEmpty)
+        #expect(await prober.probe(work.id))
+        #expect(await cache.plans.map(\.account) == [work.id])
+        #expect(await cache.usage.map(\.account) == [work.id])
+        // No catalog stored yet: the stored account's is taken.
+        #expect(await cache.catalogRecords.map(\.provider) == [.codex])
         rig.expectEveryLaunchGone()
     }
 
@@ -910,10 +1013,11 @@ enum CodexRecorded {
     func aFailedCodexProbeLeavesTheCatalogUntouched() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }
-        try rig.fake.enqueue(try Recorded.preamble() + ["#request model/list", Recorded.refusal("model/list", "nope")])
+        try rig.fake.enqueue(try Recorded.preamble() + ["#request model/list", Recorded.refusal("model/list", "nope")] + Self.refusedAccountReads())
         let cache = RecordingHostCache()
         await prober(rig, accounts: try await accounts(rig), cache: cache).probeAll()
         #expect(await cache.catalogRecords.isEmpty)
         #expect(await cache.plans.isEmpty)
+        #expect(await cache.usage.isEmpty)
     }
 }

@@ -79,7 +79,7 @@ import Testing
         try json.write(to: file, atomically: true, encoding: .utf8)
         let store = AccountStore(
             root: f.paths.accountsRoot, sharedClaudeDirectory: f.temp.url.appending(path: ".claude"),
-            sharedClaudeJSON: f.temp.url.appending(path: ".claude.json"))
+            sharedClaudeJSON: f.temp.url.appending(path: ".claude.json"), sharedCodexDirectory: f.temp.url.appending(path: "codex-home", directoryHint: .isDirectory))
         try await store.load()
         #expect(await store.list().isEmpty)
     }

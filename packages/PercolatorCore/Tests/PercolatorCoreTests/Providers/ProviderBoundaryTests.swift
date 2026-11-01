@@ -17,8 +17,8 @@ import Testing
     static let claudeFolder = "Agents/Providers/Claude/"
     /// Files outside the Claude folder that may still name one of `claudeOnly`, with the reason. 
     static let allowed: [String: String] = [
-        "Daemon.swift": "Claude sign-in; per-provider in #225",
-        "Accounts/AccountService.swift": "Claude sign-in; per-provider in #225",
+        "Daemon.swift": "builds Claude's sign-in runner (`AccountLoginService`); other providers' come from `AgentProvider.makeAccountLogin`",
+        "Agents/Providers/Testing/TestAliasProvider.swift": "the DEBUG UI-test alias is Claude under another id: it lays its accounts out with Claude's variables (`AccountEnvironment`) and signs them in with Claude's runner (`AccountLoginService`)",
     ]
 
     static let sourcesRoot = URL(fileURLWithPath: #filePath)

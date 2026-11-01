@@ -2,19 +2,21 @@ import Foundation
 import os
 import PercolatorProtocol
 
-/// Probes accounts in the background and records what they report in the host cache: at startup the default account,
-/// then each stored account that isn't `needsReauth` (at most `maxStoredAccounts`, one at a time), and an account once
-/// after it signs in. Off (`enabled: false`) it never starts a process. `shutdown` cancels every probe, killing one in
-/// flight, and nothing starts after it. A `.defaultAccountModels` prober (Codex's) probes only the default account, only
-/// while its provider is available, and records only the model catalog.
+/// Probes one provider's accounts in the background and records what they report in the host cache: at startup the
+/// default account, then each stored account of that provider that isn't `needsReauth` (at most `maxStoredAccounts`, one
+/// at a time), and an account once after it signs in. Another provider's account is never probed. Off
+/// (`enabled: false`) it never starts a process. `shutdown` cancels every probe, killing one in flight, and nothing
+/// starts after it. Plan and usage go under the probed account's id, the default account's under its provider's System
+/// id (`Account.systemID(for:)`: Claude's `default`, Codex's `default:codex`).
 actor CatalogProber {
     /// What a prober probes and records.
     enum Scope: Sendable {
-        /// The default account, then the stored ones; the catalog, the slash commands and each account's plan.
+        /// The accounts provider's: the catalog, the slash commands, each account's plan (and usage, when the probe
+        /// reads any).
         case everyAccount
-        /// The default account only; the catalog only (no plan or usage: the host cache keys them by account, and the
-        /// provider's accounts aren't the accounts provider's).
-        case defaultAccountModels
+        /// Another provider's (Codex's): only while the provider is available at startup; the catalog and each account's
+        /// plan and usage, no slash commands.
+        case everyAccountWhileAvailable
     }
 
     static let maxStoredAccounts = 16
@@ -86,6 +88,19 @@ actor CatalogProber {
         for task in running { await task.value }
     }
 
+    /// Whether a stored account is this prober's to probe: its provider's; the accounts provider's prober
+    /// (`.everyAccount`, whose provider may be injected) also owns Claude's, the registry's default provider.
+    private func owns(_ account: Account) -> Bool {
+        let owner = ProviderID(rawValue: account.provider)
+        return owner == provider.id || (scope == .everyAccount && owner == .claude)
+    }
+
+    /// Where the default account's plan and usage go: the accounts provider's System id (`default`) for
+    /// `.everyAccount`, else the probed provider's (`Account.systemID(for:)`, Codex's `default:codex`).
+    private var systemAccount: AccountID {
+        scope == .everyAccount ? Account.defaultID : Account.systemID(for: provider.id)
+    }
+
     /// Runs on the actor, so the task is in `tasks` before it can finish.
     private func spawn(_ work: @escaping @Sendable (CatalogProber) async -> Void) {
         guard enabled, !stopped else { return }
@@ -108,34 +123,33 @@ actor CatalogProber {
             Self.logger.info("\(self.provider.id, privacy: .public) not found; no startup probe")
             return
         }
-        if scope == .defaultAccountModels {
+        if scope == .everyAccountWhileAvailable {
             let info = await provider.info(config: config, environment: defaultEnvironment)
             guard info.available else {
                 Self.logger.info("\(self.provider.id, privacy: .public) unavailable; no startup probe")
                 return
             }
-            let answered = await probe(Account.defaultID)
-            Self.logger.info("\(self.provider.id, privacy: .public) startup probe: \(answered ? "answered" : "no answer", privacy: .public)")
-            return
         }
         var probed = 1
         var answered = await probe(Account.defaultID) ? 1 : 0
-        let stored = await accounts.list().filter { !$0.needsReauth }.prefix(Self.maxStoredAccounts)
+        let stored = await accounts.list().filter { owns($0) && !$0.needsReauth }.prefix(Self.maxStoredAccounts)
         for account in stored {
             if Task.isCancelled { break }
             probed += 1
             if await probe(account.id) { answered += 1 }
         }
-        Self.logger.info("startup probe: \(probed) account(s) probed, \(answered) answered")
+        Self.logger.info("\(self.provider.id, privacy: .public) startup probe: \(probed) account(s) probed, \(answered) answered")
     }
 
-    /// Probes one account and records its plan (nil clears a stored one), the catalog and the slash commands under the
+    /// Probes one account (the default, or a stored account of the probed provider: any other is false, nothing started)
+    /// and records its plan (nil clears a stored one; an unread plan changes nothing) and usage under the account (the
+    /// default's under the provider's System id), and the catalog and (`.everyAccount`) the slash commands under the
     /// probed provider: the default account's always, a stored account's only while the cache has none for that provider
-    /// (the host-wide ones are the default account's). A `.defaultAccountModels` prober records the catalog alone.
-    /// Returns false when the CLI gave no answer.
+    /// (the host-wide ones are the default account's). Returns false when the CLI gave no answer.
     @discardableResult
     func probe(_ account: AccountID) async -> Bool {
-        guard scope == .everyAccount || account == Account.defaultID else { return false }
+        // An id the store doesn't have is the overlay's to refuse.
+        if account != Account.defaultID, let stored = await accounts.account(account), !owns(stored) { return false }
         guard !Task.isCancelled, let overlay = try? await provider.accountOverlay(for: account, store: accounts) else { return false }
         let config = config()
         let base = await environment()
@@ -150,11 +164,12 @@ actor CatalogProber {
         if account == Account.defaultID || !hasCatalog {
             await hostCache.recordCatalog(result.models, provider: providerID)
         }
-        guard scope == .everyAccount else { return true }
-        if account == Account.defaultID || !hasCommands {
+        if scope == .everyAccount, account == Account.defaultID || !hasCommands {
             await hostCache.recordSlashCommands(result.commands, provider: providerID)
         }
-        await hostCache.recordPlan(result.plan, account: account, at: now())
+        let key = account == Account.defaultID ? systemAccount : account
+        if result.planRead { await hostCache.recordPlan(result.plan, account: key, at: now()) }
+        if let usage = result.usage { await hostCache.recordUsage(usage.fiveHour, usage.sevenDay, account: key, at: now()) }
         return true
     }
 }

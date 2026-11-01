@@ -156,6 +156,11 @@ import Testing
             CodexWire.request(id: "h-4", method: CodexWire.threadTurnsList, params: CodexHistory.turnsParams(threadID: thread, cursor: "c")),
             CodexWire.request(id: "h-5", method: CodexWire.threadList, params: CodexHistory.threadListParams(cwds: ["/w", "/private/w"], cursor: "c")),
             CodexWire.request(id: "h-6", method: CodexWire.modelList, params: CodexHistory.modelListParams(cursor: "c")),
+            // The account app-server's requests (`CodexAccountClient`).
+            CodexWire.request(id: "a-1", method: CodexWire.accountRead, params: CodexAccountClient.readParams(refreshToken: true)),
+            CodexWire.request(id: "a-2", method: CodexWire.accountRateLimitsRead, params: [:]),
+            CodexWire.request(id: "a-3", method: CodexWire.accountLoginStart, params: CodexAccountClient.loginParams()),
+            CodexWire.request(id: "a-4", method: CodexWire.accountLoginCancel, params: CodexAccountClient.cancelParams(loginID: "login-1")),
         ]
         return try messages.map { try JSONDecoder().decode(JSONValue.self, from: $0) }
     }
@@ -202,6 +207,10 @@ import Testing
         #expect(schema.enumValues(try schema.definition("ReasoningSummary")).contains("auto"))
         #expect(schema.enumValues(try schema.definition("ApprovalsReviewer")).contains(CodexWire.approvalsReviewer))
         #expect(schema.fieldValues(try schema.definition("UserInput"), "type").contains("text"))
+        // Sign-in: the login type sent, the account types read.
+        #expect(schema.fieldValues(try schema.definition("LoginAccountParams"), "type").contains(CodexAccountClient.chatGPTLoginType))
+        #expect(schema.fieldValues(try schema.definition("LoginAccountResponse"), "type").contains(CodexAccountClient.chatGPTLoginType))
+        #expect(schema.fieldValues(try schema.definition("Account"), "type").isSuperset(of: [CodexAccountClient.chatGPTAccountType, "apiKey"]))
         // The approval answers.
         for (response, decision) in [("CommandExecutionRequestApprovalResponse", "CommandExecutionApprovalDecision"), ("FileChangeRequestApprovalResponse", "FileChangeApprovalDecision")] {
             #expect(schema.has(try schema.definition(response), ["decision"]))
@@ -233,6 +242,7 @@ import Testing
         ],
         "error": [["error", "message"], ["error", "codexErrorInfo"], ["willRetry"]],
         "serverRequest/resolved": [["requestId"]],
+        "account/login/completed": [["success"], ["error"], ["loginId"]],
     ]
 
     /// The fields read from each server request's params.
@@ -261,6 +271,14 @@ import Testing
         "ModelListResponse": [
             ["data", "id"], ["data", "model"], ["data", "displayName"], ["data", "description"], ["data", "hidden"], ["data", "isDefault"],
             ["data", "supportedReasoningEfforts", "reasoningEffort"], ["nextCursor"],
+        ],
+        // `CodexAccountClient`'s reads.
+        "GetAccountResponse": [["account", "type"], ["account", "email"], ["account", "planType"]],
+        "LoginAccountResponse": [["type"], ["authUrl"], ["loginId"]],
+        "GetAccountRateLimitsResponse": [
+            ["rateLimits", "primary", "usedPercent"], ["rateLimits", "primary", "windowDurationMins"], ["rateLimits", "primary", "resetsAt"],
+            ["rateLimits", "secondary", "usedPercent"], ["rateLimits", "secondary", "windowDurationMins"], ["rateLimits", "secondary", "resetsAt"],
+            ["rateLimitsByLimitId"],
         ],
         "JSONRPCErrorError": [["message"]],
     ]

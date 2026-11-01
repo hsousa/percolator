@@ -255,7 +255,7 @@ import Testing
         defer { temp.remove() }
         let store = AccountStore(
             root: temp.url.appending(path: "accounts"), sharedClaudeDirectory: temp.url.appending(path: "claude"),
-            sharedClaudeJSON: temp.url.appending(path: "claude.json")
+            sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await store.load()
         let account = try await store.create(label: "Work")

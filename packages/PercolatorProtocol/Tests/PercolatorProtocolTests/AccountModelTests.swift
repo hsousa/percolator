@@ -66,6 +66,15 @@ import Testing
         #expect(Account.systemProvider(of: "work") == nil)
     }
 
+    @Test func usageIsKeyedByThePinElseTheProvidersSystemAccount() {
+        #expect(Account.usageKey(pin: nil, provider: .claude) == "default")
+        #expect(Account.usageKey(pin: nil, provider: "codex") == "default:codex")
+        #expect(Account.usageKey(pin: "default", provider: "codex") == "default:codex", "a System pin is the provider's own")
+        #expect(Account.usageKey(pin: "default:codex", provider: "codex") == "default:codex")
+        #expect(Account.usageKey(pin: "work", provider: "codex") == "work")
+        #expect(Account.usageKey(pin: "work", provider: .claude) == "work")
+    }
+
     @Test func accountRequestsRoundTrip() throws {
         let terminalSession = Self.session
         let requests: [Request] = [

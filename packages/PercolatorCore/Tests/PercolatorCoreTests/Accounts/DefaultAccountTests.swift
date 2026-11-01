@@ -9,7 +9,7 @@ import Testing
 @Suite struct DefaultAccountTests {
     private func freshStore(_ f: ManagerFixture) async throws -> AccountStore {
         let store = AccountStore(
-            root: f.paths.accountsRoot, sharedClaudeDirectory: f.claudeHome, sharedClaudeJSON: f.temp.url.appending(path: "claude.json")
+            root: f.paths.accountsRoot, sharedClaudeDirectory: f.claudeHome, sharedClaudeJSON: f.temp.url.appending(path: "claude.json"), sharedCodexDirectory: f.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await store.load()
         return store

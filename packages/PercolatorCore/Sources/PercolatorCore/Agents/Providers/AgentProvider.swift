@@ -132,9 +132,32 @@ protocol AgentProvider: Sendable {
     func authStatus(_ data: Data) -> AccountAuthStatus
     /// The identity the CLI recorded in an account's config directory, nil when none.
     func identity(fromConfigDirectory directory: URL) -> AccountIdentity?
+    /// Who `account` (nil: the System login, no overlay) is signed in as, asked of `binary` run in `environment` (the
+    /// agent environment; the account's overlay goes on top) with `directory` as its cwd. nil (the default): the
+    /// provider has no reader of its own, and `AccountService` reads the accounts provider's through
+    /// `authStatusArguments`. An account `store` doesn't have, or another provider's, is `.unreadable`.
+    func readIdentity(
+        of account: AccountID?, store: AccountStore, binary: URL, environment: [String: String], directory: URL,
+        registry: ProcessGroupRegistry
+    ) async -> AccountAuthStatus?
+    /// The browser sign-in for this provider's accounts (`AccountService` routes by `Account.provider`), running what
+    /// `launch` resolves; nil (the default) when the provider has none or the daemon builds it itself (the
+    /// accounts provider's).
+    func makeAccountLogin(
+        store: AccountStore, launch: @escaping AccountLoginLaunch, registry: ProcessGroupRegistry
+    ) -> (any AccountLoginRunning)?
 }
 
 extension AgentProvider {
+    func makeAccountLogin(
+        store: AccountStore, launch: @escaping AccountLoginLaunch, registry: ProcessGroupRegistry
+    ) -> (any AccountLoginRunning)? { nil }
+
+    func readIdentity(
+        of account: AccountID?, store: AccountStore, binary: URL, environment: [String: String], directory: URL,
+        registry: ProcessGroupRegistry
+    ) async -> AccountAuthStatus? { nil }
+
     /// One conversation window, unless the provider keeps more history than a client is ever sent.
     var historyByteBudget: Int { ConversationWindow.byteBudget }
 }

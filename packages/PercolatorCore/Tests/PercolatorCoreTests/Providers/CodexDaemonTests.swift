@@ -17,10 +17,11 @@ import Testing
         /// The daemon's providers with `codex` (its mirror polling at the supervisor's own interval by default).
         static func make(
             version: String? = nil, allowUntested: Bool = false, appServer: Bool = true, conversationIdleTimeout: Duration = .seconds(600),
+            hostCache: any HostCaching = NoHostCache(),
             codex provider: CodexProvider = { var provider = CodexProvider(); provider.mirrorMinimumInterval = .zero; return provider }()
         ) async throws -> Fixture {
             let base = try await ManagerFixture.make(
-                conversationIdleTimeout: conversationIdleTimeout, providers: AgentProviders([ClaudeProvider(), provider])
+                conversationIdleTimeout: conversationIdleTimeout, hostCache: hostCache, providers: AgentProviders([ClaudeProvider(), provider])
             )
             let codex = try FakeCodex.make(in: base.temp.url)
             if let version { try codex.version(version) }
@@ -618,6 +619,10 @@ import Testing
     func theHandoffOfACodexAgentPinnedToACodexAccountRunsUnderItsCodexHome() async throws {
         let f = try await Fixture.make()
         defer { f.base.temp.remove() }
+        let shared = f.base.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("model = \"x\"".utf8).write(to: shared.appending(path: "config.toml"))
+        try Data("login".utf8).write(to: shared.appending(path: "auth.json"))
         let account = try await f.base.accounts.create(label: "Codex work", provider: .codex)
         let created = try await f.codexSession(accountID: account.id)
         let session = try await f.store.updateSession(created.id) { $0.agents[0].conversationID = Self.turnThread }
@@ -626,9 +631,30 @@ import Testing
         let program = try await f.agents.terminalCommand(for: session.agents[0], in: session, project: project)
         let directory = await f.base.accounts.credentialDirectory(account.id)
         #expect(program.accountOverlay == ["CODEX_HOME": directory.path])
+        // Seeded from the shared ~/.codex: the config is linked, the login never is.
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: directory.appending(path: "config.toml").path) == shared.appending(path: "config.toml").path)
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "auth.json").path))
         #expect(program.executable.path == f.codex.executable.path)
         #expect(program.arguments.first == "resume")
         #expect(program.arguments.last == Self.turnThread)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLaunchRecreatesADeletedCodexAccountDirectoryAndRunsUnderIt() async throws {
+        let f = try await Fixture.make()
+        defer { f.base.temp.remove() }
+        let account = try await f.base.accounts.create(label: "Codex work", provider: .codex)
+        let session = try await f.codexSession(accountID: account.id)
+        let directory = await f.base.accounts.credentialDirectory(account.id)
+        try FileManager.default.removeItem(at: directory)
+        try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("turn"), answer: Self.signedIn))
+        var events = f.base.hub.subscribe().makeAsyncIterator()
+
+        try await f.prompt(session, "Run `ls -la`")
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        #expect(f.codex.launchCodexHomes() == [directory.path])
+        #expect(FileManager.default.fileExists(atPath: directory.path))
+        await f.agents.stop([session.agents[0].id])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -643,7 +669,7 @@ import Testing
         )).session
         let codex = try await f.codexSession(accountID: codexAccount.id)
         try f.base.fake.enqueue(FakeLine.textTurn(reply: "Hi from Claude"))
-        try f.codex.enqueue(fixture: "turn")
+        try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("turn"), answer: Self.signedIn))
         var events = f.base.hub.subscribe().makeAsyncIterator()
 
         try await f.prompt(codex, "Run `ls -la`")
@@ -799,7 +825,9 @@ import Testing
         let account = try await f.base.accounts.create(label: "Codex work", provider: .codex)
         let session = try await f.codexSession(accountID: account.id)
         #expect(session.accountID == account.id)
-        try f.codex.enqueue(fixture: "auth-failure", dropping: ["account/read"])
+        // The pre-turn check finds the account signed in (the recording's own read, before its thread, said null);
+        // the turn then fails on Codex's 401.
+        try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("auth-failure", dropping: ["account/read"]), answer: Self.signedIn))
         var events = f.base.hub.subscribe().makeAsyncIterator()
 
         try await f.prompt(session, "hi")
@@ -816,6 +844,130 @@ import Testing
         #expect(results.first?.subtype == "failed")
         #expect(!conversation.items.contains { if case .unrecognized = $0 { true } else { false } })
         #expect(await f.agent(session)?.lastExit == nil)
+        await f.agents.stop([session.agents[0].id])
+    }
+
+    // MARK: Pre-turn account check
+
+    static let signedIn = #"{"account":{"type":"chatgpt","email":"w@example.com","planType":"plus"},"requiresOpenaiAuth":true}"#
+    static let signedOut = #"{"account":null,"requiresOpenaiAuth":true}"#
+
+    /// `steps` with an `account/read` answered `answer` right before the first `turn/start`; with `stop`, nothing after
+    /// the read but idling (the turn is never sent).
+    static func withAccountCheck(_ steps: [String], answer: String, stop: Bool = false) throws -> [String] {
+        let turn = try #require(steps.firstIndex(of: "#request \(CodexWire.turnStart)"))
+        let check = ["#request \(CodexWire.accountRead)", CodexRecorded.answer(CodexWire.accountRead, try CodexAccountClientTests.object(answer))]
+        return Array(steps[..<turn]) + check + (stop ? ["#hang"] : Array(steps[turn...]))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSignedOutPinnedAccountFailsTheTurnOnceEndsItsAppServerAndTheNextTurnRelaunches() async throws {
+        let f = try await Fixture.make()
+        defer { f.base.temp.remove() }
+        let account = try await f.base.accounts.create(label: "Codex work", provider: .codex)
+        let session = try await f.codexSession(accountID: account.id)
+        try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("resume", launch: 0), answer: Self.signedOut, stop: true))
+        var events = f.base.hub.subscribe().makeAsyncIterator()
+
+        try await f.prompt(session, "hi")
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        #expect(await f.eventually { await f.base.accounts.account(account.id)?.needsReauth == true })
+        #expect(f.turnStarts().isEmpty, "no turn is sent on a signed-out account")
+        #expect(f.codex.sentMethods().filter { $0 == CodexWire.accountRead }.count == 1)
+        let conversation = await f.conversation(session)
+        let results = Self.results(conversation)
+        #expect(results.count == 1)
+        #expect(results.first?.isError == true)
+        #expect(results.first?.text?.contains("sign") == true, "\(results.first?.text ?? "")")
+        #expect(await f.agent(session)?.lastExit == nil)
+        // The app-server holding the stale login is ended, so the next turn reads the credentials again.
+        #expect(await f.eventually { f.codex.launchHasExited(0) })
+        #expect(await f.eventually { await !f.agents.isProcessRunning(session.agents[0].id) })
+
+        // Signed in again (by hand, say): the next prompt relaunches and runs.
+        // The thread the first launch started is resumed.
+        try f.codex.enqueue(try Self.withAccountCheck(
+            FakeCodex.scenario("resume", launch: 1, dropping: ["thread/items/list", "thread/turns/list"]), answer: Self.signedIn
+        ))
+        try await f.prompt(session, "again")
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        #expect(f.codex.launchPIDs().count == 2)
+        #expect(f.turnTexts() == ["again"])
+        #expect(Self.results(await f.conversation(session)).map(\.isError) == [true, false])
+        await f.agents.stop([session.agents[0].id])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSecondTurnAsksOnTheOpenAppServerAndASignedInAnswerRunsIt() async throws {
+        let f = try await Fixture.make()
+        defer { f.base.temp.remove() }
+        let account = try await f.base.accounts.create(label: "Codex work", provider: .codex)
+        let session = try await f.codexSession(accountID: account.id)
+        let turn = try FakeCodex.scenario("turn")
+        // One launch: the first turn after a signed-in check, then a second check (signed out) on the same process.
+        let first = try Self.withAccountCheck(turn, answer: Self.signedIn)
+        let second = ["#request \(CodexWire.accountRead)", CodexRecorded.answer(CodexWire.accountRead, try CodexAccountClientTests.object(Self.signedOut)), "#hang"]
+        try f.codex.enqueue(first + second)
+        var events = f.base.hub.subscribe().makeAsyncIterator()
+
+        try await f.prompt(session, "one")
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        #expect(f.turnTexts() == ["one"])
+        #expect(await f.base.accounts.account(account.id)?.needsReauth == false)
+        try await f.prompt(session, "two")
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        #expect(f.codex.launchPIDs().count == 1, "the check rides the agent's own app-server")
+        #expect(f.turnTexts() == ["one"], "the second turn is never sent")
+        #expect(f.codex.sentMethods().filter { $0 == CodexWire.accountRead }.count == 2)
+        #expect(await f.eventually { await f.base.accounts.account(account.id)?.needsReauth == true })
+        #expect(Self.results(await f.conversation(session)).map(\.isError) == [false, true])
+        #expect(await f.eventually { f.codex.launchHasExited(0) }, "the signed-out app-server is ended")
+        await f.agents.stop([session.agents[0].id])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theDefaultAccountAndAnUnreadableCheckNeverBlockATurn() async throws {
+        let f = try await Fixture.make()
+        defer { f.base.temp.remove() }
+        // The default account: no check at all (the recording, unchanged).
+        let system = try await f.codexSession(name: "system")
+        try f.codex.enqueue(fixture: "turn")
+        var events = f.base.hub.subscribe().makeAsyncIterator()
+        try await f.prompt(system, "hi")
+        #expect(await events.statuses(of: system.id, from: .idle, until: .idle) == [.running, .idle])
+        #expect(!f.codex.sentMethods().contains(CodexWire.accountRead))
+        await f.agents.stop([system.agents[0].id])
+
+        // An answer that can't be read leaves the account alone and runs the turn.
+        let account = try await f.base.accounts.create(label: "Codex work", provider: .codex)
+        let pinned = try await f.codexSession(name: "pinned", accountID: account.id)
+        try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("turn"), answer: #"{"account":{"type":7}}"#))
+        try await f.prompt(pinned, "hi")
+        #expect(await events.statuses(of: pinned.id, from: .idle, until: .idle) == [.running, .idle])
+        #expect(f.turnStarts().count == 2)
+        #expect(await f.base.accounts.account(account.id)?.needsReauth == false)
+        #expect(Self.results(await f.conversation(pinned)).map(\.isError) == [false])
+        await f.agents.stop([pinned.agents[0].id])
+    }
+
+    // MARK: Usage keying
+
+    @Test(.timeLimit(.minutes(1)))
+    func liveRateLimitsOfTheDefaultAccountGoUnderCodexsSystemID() async throws {
+        let cache = RecordingHostCache()
+        let f = try await Fixture.make(hostCache: cache)
+        defer { f.base.temp.remove() }
+        let session = try await f.codexSession()
+        try f.codex.enqueue(fixture: "turn")
+        var events = f.base.hub.subscribe().makeAsyncIterator()
+        try await f.prompt(session, "hi")
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        let usage = await cache.usage
+        #expect(!usage.isEmpty)
+        #expect(usage.allSatisfy { $0.account == Account.systemID(for: .codex) }, "\(usage.map(\.account))")
+        // The recording's updates (2 %, then 3 % of the five-hour window), by length.
+        #expect(usage.first?.fiveHour == UsageWindow(utilization: 0.02, resetsAt: Date(timeIntervalSince1970: 1_793_497_394), durationMinutes: 300))
+        #expect(usage.first?.sevenDay?.durationMinutes == 10_080)
         await f.agents.stop([session.agents[0].id])
     }
 

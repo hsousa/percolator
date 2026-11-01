@@ -9,6 +9,7 @@ struct AccountFixture {
     var root: URL { base.appending(path: "accounts", directoryHint: .isDirectory) }
     var shared: URL { base.appending(path: "dotclaude", directoryHint: .isDirectory) }
     var sharedJSON: URL { base.appending(path: "dotclaude.json") }
+    var sharedCodex: URL { base.appending(path: "dotcodex", directoryHint: .isDirectory) }
 
     init() throws {
         base = FileManager.default.temporaryDirectory.appending(path: "percolator-accounts-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -21,7 +22,7 @@ struct AccountFixture {
     }
 
     func store() -> AccountStore {
-        AccountStore(root: root, sharedClaudeDirectory: shared, sharedClaudeJSON: sharedJSON)
+        AccountStore(root: root, sharedClaudeDirectory: shared, sharedClaudeJSON: sharedJSON, sharedCodexDirectory: sharedCodex)
     }
 
     func cleanup() { try? FileManager.default.removeItem(at: base) }

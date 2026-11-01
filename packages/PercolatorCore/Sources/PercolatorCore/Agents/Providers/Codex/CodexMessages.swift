@@ -23,6 +23,13 @@ enum CodexWire {
     static let threadTurnsList = "thread/turns/list"
     static let threadList = "thread/list"
     static let modelList = "model/list"
+    /// Accounts and sign-in (`CodexAccountClient`), through a short-lived app-server under the account's `CODEX_HOME`.
+    static let accountRead = "account/read"
+    static let accountLoginStart = "account/login/start"
+    static let accountLoginCancel = "account/login/cancel"
+    static let accountRateLimitsRead = "account/rateLimits/read"
+    /// Sent when a sign-in ends (`AccountLoginCompletedNotification`); only an account app-server's hook reads it.
+    static let accountLoginCompleted = "account/login/completed"
 
     static let commandApproval = "item/commandExecution/requestApproval"
     static let fileChangeApproval = "item/fileChange/requestApproval"
@@ -35,6 +42,7 @@ enum CodexWire {
     /// The requests the daemon sends (`ClientRequest` in the schema).
     static let sentRequests: Set<String> = [
         initialize, threadStart, threadResume, turnStart, turnInterrupt, threadRead, threadItemsList, threadTurnsList, threadList, modelList,
+        accountRead, accountLoginStart, accountLoginCancel, accountRateLimitsRead,
     ]
 
     /// Whether an error answer says another process is the thread's writer (0.165.0 answers a `thread/resume` so,
@@ -51,6 +59,7 @@ enum CodexWire {
     static let handledNotifications: Set<String> = [
         "turn/started", "turn/completed", "item/started", "item/completed", "item/agentMessage/delta",
         "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "thread/tokenUsage/updated", "account/rateLimits/updated", "error", "serverRequest/resolved",
+        accountLoginCompleted,
     ]
 
     /// Notifications that carry nothing a conversation shows (thread and account bookkeeping, the user's own hooks and MCP

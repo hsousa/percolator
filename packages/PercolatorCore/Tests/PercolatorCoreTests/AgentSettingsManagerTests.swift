@@ -494,6 +494,35 @@ actor RecordingHostCache: HostCaching {
         #expect(stored.status == .idle && stored.unread == false && stored.agents[0].turn == nil)
     }
 
+    /// Usage and plan of a session on its provider's System account go under that provider's System id: Claude's
+    /// `default`, Codex's `default:codex` (never Claude's); a pinned session's under its pin.
+    @Test(.timeLimit(.minutes(1)))
+    func usageAndPlanOfTheSystemAccountAreKeyedByTheAgentsProvider() async throws {
+        let cache = RecordingHostCache()
+        let f = try await ManagerFixture.make(hostCache: cache)
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        func session(_ name: String, provider: ProviderID, pin: AccountID?) async throws -> Session {
+            let made = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: name, workspace: .root)).session
+            return try await f.store.updateSession(made.id) { session in
+                session.agents[0].provider = provider
+                session.accountID = pin
+            }
+        }
+        let claude = try await session("claude", provider: .claude, pin: nil)
+        let codex = try await session("codex", provider: .codex, pin: nil)
+        let codexPinned = try await session("codex-work", provider: .codex, pin: "work")
+        let codexExplicit = try await session("codex-default", provider: .codex, pin: Account.defaultID)
+        let window = UsageWindow(utilization: 0.5)
+        for target in [claude, codex, codexPinned, codexExplicit] {
+            await f.agents.recordForTesting(.usageWindows(fiveHour: window, sevenDay: nil), agent: target.agents[0].id, session: target.id)
+            await f.agents.recordForTesting(.plan("plus"), agent: target.agents[0].id, session: target.id)
+        }
+        let codexSystem = Account.systemID(for: .codex)
+        #expect(await cache.usage.map(\.account) == [Account.defaultID, codexSystem, "work", codexSystem])
+        #expect(await cache.plans.map(\.account) == [Account.defaultID, codexSystem, "work", codexSystem])
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aLaunchsInitializePlanIsRecordedForThePinnedAccount() async throws {
         let cache = RecordingHostCache()

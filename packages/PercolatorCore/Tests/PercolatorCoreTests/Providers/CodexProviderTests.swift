@@ -348,7 +348,8 @@ import Testing
         let store = AccountStore(
             root: temp.url.appending(path: "accounts", directoryHint: .isDirectory),
             sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
-            sharedClaudeJSON: temp.url.appending(path: "claude.json")
+            sharedClaudeJSON: temp.url.appending(path: "claude.json"),
+            sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await store.load()
         return store
@@ -372,23 +373,46 @@ import Testing
         #expect(try await provider.accountOverlay(for: account.id, store: store) == ["CODEX_HOME": directory.path])
     }
 
-    @Test func aMissingForeignOrDirectorylessAccountIsUnavailable() async throws {
+    @Test func aMissingOrForeignAccountIsUnavailable() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let store = try await accounts(temp)
         let claude = try await store.create(label: "Claude work")
-        let codex = try await store.create(label: "Codex work", provider: .codex)
-        try FileManager.default.removeItem(at: await store.credentialDirectory(codex.id))
         let expected = [
             "gone": "Account gone no longer exists.",
             claude.id: "Account \(claude.id) isn't a Codex account.",
-            codex.id: "Account \(codex.id)'s Codex directory is missing.",
         ]
         for (id, message) in expected {
             let error = await #expect(throws: ProtocolError.self) { try await provider.accountOverlay(for: id, store: store) }
             #expect(error?.code == .accountUnavailable, "\(id)")
             #expect(error?.message == message, "\(id)")
         }
+    }
+
+    @Test func aDeletedCodexDirectoryIsRecreatedAndSeededByTheOverlay() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let store = try await accounts(temp)
+        let codex = try await store.create(label: "Codex work", provider: .codex)
+        let directory = await store.credentialDirectory(codex.id)
+        try FileManager.default.removeItem(at: directory)
+        #expect(try await provider.accountOverlay(for: codex.id, store: store) == ["CODEX_HOME": directory.path])
+        var isDirectory: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory) && isDirectory.boolValue)
+    }
+
+    @Test func aDirectoryThatCannotBePreparedIsUnavailableWithAMessage() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let store = try await accounts(temp)
+        let codex = try await store.create(label: "Codex work", provider: .codex)
+        let directory = await store.credentialDirectory(codex.id)
+        // A file where the provider folder belongs: the directory can't be recreated.
+        try FileManager.default.removeItem(at: directory.deletingLastPathComponent())
+        try Data("x".utf8).write(to: directory.deletingLastPathComponent())
+        let error = await #expect(throws: ProtocolError.self) { try await provider.accountOverlay(for: codex.id, store: store) }
+        #expect(error?.code == .accountUnavailable)
+        #expect(error?.message.hasPrefix("Account \(codex.id)'s Codex directory can't be prepared: ") == true)
     }
 
     @Test func anInheritedCodexHomeUnderTheAccountsRootIsDropped() {

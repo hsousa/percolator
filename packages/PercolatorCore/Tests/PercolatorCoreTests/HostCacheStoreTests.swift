@@ -399,6 +399,50 @@ actor LateHostCache: HostCaching {
         #expect(await r.state.snapshot.usage.keys.sorted() == ["default", "work"])
     }
 
+    /// Codex's System account keeps its usage and plan under `default:codex`, apart from Claude's `default`; both are
+    /// always allowed, though the account store knows neither.
+    @Test func theClaudeAndCodexSystemAccountsAreKeptApartAndPersist() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let cache = HostCacheStore(url: r.file, state: r.state, isKnownAccount: { _ in false })
+        await cache.load()
+        let codex = Account.systemID(for: .codex)
+        await cache.recordUsage(five, nil, account: Account.defaultID, at: Self.t0)
+        await cache.recordPlan("max", account: Account.defaultID, at: Self.t0)
+        await cache.recordUsage(nil, seven, account: codex, at: Self.t1)
+        await cache.recordPlan("plus", account: codex, at: Self.t1)
+        // A plan cleared on one leaves the other.
+        await cache.recordPlan(nil, account: Account.defaultID, at: Self.t1)
+        let claude = AccountUsage(fiveHour: five, updatedAt: Self.t0)
+        let codexUsage = AccountUsage(sevenDay: seven, updatedAt: Self.t1, plan: "plus")
+        #expect(await r.state.snapshot.usage == [Account.defaultID: claude, codex: codexUsage])
+
+        let (state, reloaded, _) = restarted(r)
+        await reloaded.load()
+        #expect(await state.snapshot.usage == [Account.defaultID: claude, codex: codexUsage])
+        // Removing one leaves the other.
+        await reloaded.removeUsage(account: codex)
+        #expect(await state.snapshot.usage == [Account.defaultID: claude])
+    }
+
+    @Test func anOldFileWithoutTheCodexKeyLoadsWithClaudesDefaultOnly() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        try Data(#"""
+        {"version":1,"usage":{"default":{"fiveHour":{"utilization":0.25},"plan":"max","updatedAt":"2026-10-01T00:00:00Z"},"work":{"sevenDay":{"utilization":0.5},"updatedAt":"2026-10-01T00:00:00Z"}},"modelCatalog":[]}
+        """#.utf8).write(to: r.file)
+        let issues = await r.cache.load()
+        #expect(issues.isEmpty)
+        let usage = await r.state.snapshot.usage
+        #expect(usage.keys.sorted() == ["default", "work"])
+        #expect(usage["default"]?.plan == "max")
+        #expect(usage[Account.systemID(for: .codex)] == nil)
+        // The first Codex record adds its key beside them.
+        await r.cache.recordPlan("plus", account: Account.systemID(for: .codex), at: Self.t1)
+        #expect(await r.state.snapshot.usage.keys.sorted() == ["default", "default:codex", "work"])
+        #expect(await r.state.snapshot.usage["default"]?.plan == "max")
+    }
+
     @Test func theRecordTimeAccountCapRefusesNewAccountsButUpdatesKnownOnes() async throws {
         let r = try rig()
         defer { r.temp.remove() }

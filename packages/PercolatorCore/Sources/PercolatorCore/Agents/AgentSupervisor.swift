@@ -175,7 +175,12 @@ actor AgentSupervisor {
                 return LaunchPlan(configuration: configuration, settings: settings, conversation: conversation)
             }
             // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
-            try await runner(for: agentID, in: session, provider: provider).startTurn(text, idleTimeout: .seconds(config.idleTimeoutSeconds), launchWithSettings: launch)
+            // A stored account's login can lapse while its app-server idles: the provider is asked first (Codex's
+            // `account/read` on the agent's own process), never for the System account.
+            let checksAccount = session.accountID.map { !Account.isSystem($0) } ?? false
+            try await runner(for: agentID, in: session, provider: provider).startTurn(
+                text, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, launchWithSettings: launch
+            )
         } catch {
             if let mintedID {
                 await forgetUnusedSessionID(mintedID, agent: agentID, in: session.id, history: history, provider: provider)
@@ -1120,6 +1125,15 @@ extension AgentSupervisor {
 extension AgentSupervisor {
     // MARK: Status line
 
+    /// Whose usage and plan an agent reports: the session's pin, else (no pin, or a System pin) its provider's System
+    /// account (`Account.systemID(for:)`: Claude's `default`, Codex's `default:codex`), so one provider's default never
+    /// lands on another's.
+    private func usageAccount(agent agentID: AgentID, session sessionID: SessionID) async -> AccountID {
+        let session = await store.session(sessionID)
+        let provider = session?.agents.first { $0.id == agentID }?.resolvedProvider ?? .claude
+        return Account.usageKey(pin: session?.accountID, provider: provider)
+    }
+
     /// Context and effective settings go on the agent (published by the store only when they changed, so at most once per
     /// message); usage windows and the catalog go to the host cache, slash commands to the project. None touches the
     /// session's lifecycle fields.
@@ -1141,11 +1155,9 @@ extension AgentSupervisor {
                 Self.logger.error("Couldn't record slash commands for \(projectID, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         case let .usageWindows(fiveHour, sevenDay):
-            let account = await store.session(sessionID)?.accountID ?? Account.defaultID
-            await hostCache.recordUsage(fiveHour, sevenDay, account: account, at: now())
+            await hostCache.recordUsage(fiveHour, sevenDay, account: await usageAccount(agent: agentID, session: sessionID), at: now())
         case .plan(let plan):
-            let account = await store.session(sessionID)?.accountID ?? Account.defaultID
-            await hostCache.recordPlan(plan, account: account, at: now())
+            await hostCache.recordPlan(plan, account: await usageAccount(agent: agentID, session: sessionID), at: now())
         case .contextUsage, .contextWindow, .effective:
             if case let .contextWindow(window, model) = update {
                 // Under what was launched (the agent's effective model, e.g. with a `[1m]` suffix), else the assistant's model.

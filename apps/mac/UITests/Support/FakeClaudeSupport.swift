@@ -11,7 +11,7 @@ extension PercolatorUITestCase {
     /// the real one).
     func writeConfig(binary script: URL, isolatingClaudeConfig: Bool = false) throws {
         let env = isolatingClaudeConfig ? #","env":{"CLAUDE_CONFIG_DIR":"\#(claudeConfigDirectory.path)"}"# : ""
-        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(env)}"#
+        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)\#(env)}"#
             .write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
@@ -64,7 +64,7 @@ extension PercolatorUITestCase {
         try "#!/bin/zsh -f\n\(namingOneShot(gated: gatedNaming))\(Self.awaitPrompt)\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
     /// A fake `claude` that answers the daemon's control requests, for the status bar. One process serves every turn: it
@@ -141,7 +141,7 @@ extension PercolatorUITestCase {
 
         """#.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
     /// A fake `claude` for browser sign-in, shaped like the real CLI without a terminal: `auth login` prints the link on
@@ -180,7 +180,7 @@ extension PercolatorUITestCase {
         exit 1
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
     /// A fake `claude` for the Tasks tab: the first prompt starts a subagent (finished) and a background command (running, with an
@@ -219,7 +219,7 @@ extension PercolatorUITestCase {
 
         """#.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
     /// A fake `claude` that records every launch's arguments, one line each, in `<home>/launches.log` and answers its prompt
@@ -281,7 +281,7 @@ extension PercolatorUITestCase {
         try "#!/bin/zsh -f\nIFS= read -r input || exit 0\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        try #"{"claude":{"binaryPath":"\#(script.path)"}}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
     /// A fake `claude` whose first turn runs one Bash call (collapsed by default, id `toolu_bash`, so its row is

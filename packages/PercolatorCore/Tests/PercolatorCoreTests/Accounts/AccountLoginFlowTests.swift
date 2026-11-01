@@ -86,21 +86,21 @@ final class GatedRunner: CommandRunning {
     func aSuccessfulLoginAsksForAProbeOfThatAccountAndAFailedOneDoesNot() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let probed = Mutex<[AccountID]>([])
-        let service = f.accountService(onSignedIn: { id in probed.withLock { $0.append(id) } })
+        let probed = Mutex<[String]>([])
+        let service = f.accountService(onSignedIn: { id, provider in probed.withLock { $0.append("\(id) \(provider.rawValue)") } })
         let work = try await service.create(label: "Work")
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
         var events = f.hub.subscribe().makeAsyncIterator()
         _ = try await service.login(work.id, isNewAccount: false, connection: nil)
         try f.fake.touch("done")
         _ = await events.eventsThroughLoginResult()
-        #expect(await TerminalProbe.eventually { probed.withLock { $0 } == [work.id] })
+        #expect(await TerminalProbe.eventually { probed.withLock { $0 } == ["\(work.id) claude"] })
 
         let home = try await service.create(label: "Home")
         try f.fake.enqueue(FakeLine.loginOpening + ["#exit 1"])
         _ = try? await service.login(home.id, isNewAccount: false, connection: nil)
         _ = await events.eventsThroughLoginResult()
-        #expect(probed.withLock { $0 } == [work.id])
+        #expect(probed.withLock { $0 } == ["\(work.id) claude"])
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -49,6 +49,7 @@ actor AccountStore {
     private let root: URL
     private let sharedClaudeDirectory: URL
     private let sharedClaudeJSON: URL
+    private let sharedCodexDirectory: URL
     private let now: @Sendable () -> Date
     private var accounts: [Account] = []
     private var retiredIDs: Set<AccountID> = []
@@ -61,10 +62,15 @@ actor AccountStore {
     /// `listing()`.
     private var revision: UInt64 = 0
 
-    init(root: URL, sharedClaudeDirectory: URL, sharedClaudeJSON: URL, now: @Sendable @escaping () -> Date = Date.init) {
+    init(
+        root: URL, sharedClaudeDirectory: URL, sharedClaudeJSON: URL,
+        sharedCodexDirectory: URL,
+        now: @Sendable @escaping () -> Date = Date.init
+    ) {
         self.root = root
         self.sharedClaudeDirectory = sharedClaudeDirectory
         self.sharedClaudeJSON = sharedClaudeJSON
+        self.sharedCodexDirectory = sharedCodexDirectory
         self.now = now
     }
 
@@ -148,7 +154,27 @@ actor AccountStore {
         return value
     }
 
-    func account(_ id: AccountID) -> Account? { accounts.first { $0.id == id } }
+    /// nil also while the account is being removed (`beginRemoval`): nothing new (a prompt, a sign-in, a probe, an
+    /// overlay) starts under it.
+    func account(_ id: AccountID) -> Account? {
+        guard !removing.contains(id) else { return nil }
+        return accounts.first { $0.id == id }
+    }
+
+    /// Ids `beginRemoval` took out of reach until `remove` (or `cancelRemoval`).
+    private var removing: Set<AccountID> = []
+
+    /// Takes `id` out of reach (`account(_:)` nil, `ensureConfigDir` refuses) while what runs under it stops, before
+    /// `remove` deletes its directory. `notFound` for an unknown id.
+    func beginRemoval(_ id: AccountID) throws {
+        guard accounts.contains(where: { $0.id == id }) else { throw Self.notFound(id) }
+        removing.insert(id)
+    }
+
+    /// Puts back an account whose removal failed.
+    func cancelRemoval(_ id: AccountID) {
+        removing.remove(id)
+    }
 
     /// The id is the label's slug, suffixed `-2`, `-3`… past any current or removed account's id (any provider's).
     /// `invalidRequest` for a provider that isn't a safe directory name.
@@ -173,8 +199,10 @@ actor AccountStore {
             _ = try ensureConfigDir(id)
             try save()
         } catch {
+            // Directory first: with the account gone from the list `credentialDirectory` would name Claude's folder.
+            let directory = credentialDirectory(id)
             accounts.removeAll { $0.id == id }
-            try? FileManager.default.removeItem(at: credentialDirectory(id))
+            try? FileManager.default.removeItem(at: directory)
             throw error
         }
         revision += 1
@@ -194,6 +222,7 @@ actor AccountStore {
         let directory = credentialDirectory(id)
         if Self.exists(directory) { try FileManager.default.removeItem(at: directory) }
         let removed = accounts.remove(at: index)
+        removing.remove(id)
         let newlyRetired = retiredIDs.insert(id).inserted
         let previousDefaults = defaultAccountIDs
         defaultAccountIDs = defaultAccountIDs.filter { $0.value != id }
@@ -230,21 +259,25 @@ actor AccountStore {
             .appending(path: name, directoryHint: .isDirectory)
     }
 
+    /// Claude's `CLAUDE_CONFIG_DIR` (`<id>/config`). Meaningful for Claude accounts only: a Codex account never has a
+    /// `config/` (its `CODEX_HOME` is `credentialDirectory`).
     func configDirectory(_ id: AccountID) -> URL {
         credentialDirectory(id).appending(path: "config", directoryHint: .isDirectory)
     }
 
-    /// Idempotent. For a non-Claude account only creates the directory (its provider seeds it, #225). Claude: seeds `.claude.json` from the shared one without `oauthAccount` (so the account signs in on its own),
+    /// Idempotent. Codex: see `ensureCodexDirectory`; another provider: only creates `config/`. Claude: seeds `.claude.json` from the shared one without `oauthAccount` (so the account signs in on its own),
     /// links every other entry of the shared directory except the login files, and removes stale links to those.
     @discardableResult
     func ensureConfigDir(_ id: AccountID) throws -> URL {
-        guard PercolatorPaths.isSafeFileName(id), accounts.contains(where: { $0.id == id }) else {
+        guard PercolatorPaths.isSafeFileName(id), !removing.contains(id), accounts.contains(where: { $0.id == id }) else {
             throw ProtocolError(code: .accountUnavailable, message: "No account \(id).")
         }
         let fm = FileManager.default
+        let provider = accounts.first(where: { $0.id == id })?.provider
+        if provider == ProviderID.codex.rawValue { return try ensureCodexDirectory(id) }
         let config = configDirectory(id)
         try fm.createDirectory(at: config, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        guard accounts.first(where: { $0.id == id })?.provider == ProviderID.claude.rawValue else { return config }
+        guard provider == ProviderID.claude.rawValue else { return config }
 
         let seeded = config.appending(path: ".claude.json")
         if !Self.exists(seeded) {
@@ -265,6 +298,32 @@ actor AccountStore {
             try fm.createSymbolicLink(at: link, withDestinationURL: sharedClaudeDirectory.appending(path: name))
         }
         return config
+    }
+
+    /// Entries of `~/.codex` a Codex account shares by symlink; never `auth.json`, sessions or history.
+    static let codexShared = ["config.toml", "rules", "skills"]
+
+    /// `CODEX_HOME` is the credential directory itself. Creates it (0700), links the shared entries that exist, drops
+    /// links that dangle or point elsewhere (and any `auth.json` link), never replaces a real file. Idempotent.
+    private func ensureCodexDirectory(_ id: AccountID) throws -> URL {
+        let fm = FileManager.default
+        let directory = credentialDirectory(id)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let auth = directory.appending(path: "auth.json")
+        if (try? fm.destinationOfSymbolicLink(atPath: auth.path)) != nil { try fm.removeItem(at: auth) }
+        for name in Self.codexShared {
+            let link = directory.appending(path: name)
+            let target = sharedCodexDirectory.appending(path: name)
+            let targetExists = Self.exists(target)
+            if let destination = try? fm.destinationOfSymbolicLink(atPath: link.path) {
+                if targetExists, destination == target.path { continue }
+                try fm.removeItem(at: link)
+            } else if Self.exists(link) {
+                continue
+            }
+            if targetExists { try fm.createSymbolicLink(at: link, withDestinationURL: target) }
+        }
+        return directory
     }
 
     // MARK: Private

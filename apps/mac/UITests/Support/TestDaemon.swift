@@ -109,11 +109,15 @@ final class TestDaemon: @unchecked Sendable {
         } else if let remoteOffPort {
             remote = #","remote":{"enabled":false,"port":\#(remoteOffPort)}"#
         }
-        try "{\(claude)\(remote)}".write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        try "{\(claude)\(Self.codexOff)\(remote)}".write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
         if let hostID {
             try #"{"id":"\#(hostID)"}"#.write(to: home.appending(path: "host.json"), atomically: true, encoding: .utf8)
         }
     }
+
+    /// The `codex` config every harness `config.json` carries (after its `claude` entry): a path that doesn't exist, so
+    /// the daemon finds no codex (Codex shows unavailable) and never runs the host's real one.
+    static let codexOff = #","codex":{"binaryPath":"/nonexistent/percolator-ui-test-codex"}"#
 
     /// A loopback port nothing listens on right now (bound to port 0, read back, closed).
     static func freeLoopbackPort() -> UInt16 {

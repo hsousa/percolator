@@ -220,6 +220,14 @@ protocol ProviderConnection: Sendable {
     func isAuthFailure(resultText: String) -> Bool
     /// Whether a crashed process's stderr says the provider's login is no longer valid.
     func isAuthFailure(stderr: String) -> Bool
+    /// Whether the provider has an `accountCheck` (false, the default: the runner sends nothing and allocates no id).
+    var hasAccountCheck: Bool { get }
+    /// The request, under `requestID`, that asks the running process whether its login still holds; sent by the runner
+    /// before each turn of an agent on a stored account, only when `hasAccountCheck`.
+    func accountCheck(requestID: String) -> Data?
+    /// Whether a successful answer to `accountCheck` says no one is signed in (anything else, or an answer it can't
+    /// read, is false: the turn goes on).
+    func accountCheckSaysSignedOut(_ response: ProviderResponse) -> Bool
 
     /// The process ended during a turn (`stopped`: the daemon stopped it; else it crashed or exited): the events that close
     /// what the turn left open, published before the stop's result or the process exit (Codex: its still-open tool rows,
@@ -229,4 +237,7 @@ protocol ProviderConnection: Sendable {
 
 extension ProviderConnection {
     mutating func processEnded(stopped: Bool) -> [AgentEvent] { [] }
+    var hasAccountCheck: Bool { false }
+    func accountCheck(requestID: String) -> Data? { nil }
+    func accountCheckSaysSignedOut(_ response: ProviderResponse) -> Bool { false }
 }

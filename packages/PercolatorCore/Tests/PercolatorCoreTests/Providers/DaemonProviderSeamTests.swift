@@ -30,6 +30,41 @@ import Testing
         #expect(ids("codex", debug: false).isEmpty)
     }
 
+    /// The alias registered as "codex" runs Claude under a Claude layout of the account's directory (`config/` as
+    /// `CLAUDE_CONFIG_DIR`, not the Codex-layout root), and signs its accounts in through Claude's browser sign-in.
+    @Test(.timeLimit(.minutes(1)))
+    func theCodexAliasUsesAClaudeLayoutAndSignsIn() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let alias = TestAliasProvider("codex")
+        let work = try await f.accounts.create(label: "Cx", provider: .codex)
+        let overlay = try await alias.accountOverlay(for: work.id, store: f.accounts)
+        let directory = await f.accounts.credentialDirectory(work.id)
+        let config = await f.accounts.configDirectory(work.id)
+        #expect(overlay == [AccountEnvironment.credentialVariable: directory.path, AccountEnvironment.configVariable: config.path])
+        #expect(FileManager.default.fileExists(atPath: config.path))
+        #expect(try await alias.accountOverlay(for: nil, store: f.accounts) == [:])
+        await expectAccountError(.accountUnavailable) { _ = try await alias.accountOverlay(for: "ghost", store: f.accounts) }
+
+        let executable = f.fake.executable
+        let environment = f.fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": f.temp.url.path]) { _, new in new }
+        let made = alias.makeAccountLogin(store: f.accounts, launch: { (executable, environment) }, registry: f.registry)
+        guard let login = made else {
+            Issue.record("the alias has no sign-in")
+            return
+        }
+        let service = AccountService(
+            store: f.accounts, state: f.store, sessions: f.manager, logins: f.loginService(), providerLogins: [.codex: login],
+            runner: StubRunner(status: 1, stdout: ""), binary: { executable }
+        )
+        try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
+        var events = f.hub.subscribe().makeAsyncIterator()
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        try f.fake.touch("done")
+        #expect(await events.eventsThroughLoginResult().last == .accountLoginResult(AccountLoginResult(accountID: work.id, ok: true)))
+        #expect(f.fake.launchEnvironments().first?[AccountEnvironment.configVariable] == config.path)
+    }
+
     @Test func theAliasInfoIsCodexShaped() async throws {
         let config = ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data("{}".utf8)))
         let info = await TestAliasProvider("codex").info(config: config, environment: [:])

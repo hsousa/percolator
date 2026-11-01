@@ -189,6 +189,18 @@ struct CodexConnection: ProviderConnection {
 
     func isAuthFailure(stderr: String) -> Bool { Self.namesUnauthorized(stderr) }
 
+    var hasAccountCheck: Bool { true }
+
+    /// `account/read` (no token refresh) on the agent's own app-server, before each turn on a stored account.
+    func accountCheck(requestID: String) -> Data? {
+        CodexWire.request(id: requestID, method: CodexWire.accountRead, params: CodexAccountClient.readParams())
+    }
+
+    /// `account: null` (or none): the account's `CODEX_HOME` holds no login.
+    func accountCheckSaysSignedOut(_ response: ProviderResponse) -> Bool {
+        CodexAccountClient.info(from: response) == .signedOut
+    }
+
     private static func namesUnauthorized(_ text: String) -> Bool {
         text.contains("401 Unauthorized")
     }
@@ -295,6 +307,9 @@ struct CodexConnection: ProviderConnection {
             return rateLimits(params["rateLimits"] ?? .null)
         case "error":
             return error(params, json: json)
+        case CodexWire.accountLoginCompleted:
+            // Another app-server's sign-in (`CodexAccountLogin` reads its own); nothing for the agent's conversation.
+            return []
         case "serverRequest/resolved":
             guard let raw = params["requestId"], let key = CodexWire.key(forRawID: raw) else { return [] }
             return [.controlCancelled(requestID: key)]
@@ -419,8 +434,7 @@ struct CodexConnection: ProviderConnection {
     /// says a limit was reached (`rateLimitReachedType`) also reports the limit, on the window that is full, but only when
     /// it differs from the last snapshot's (Codex sends one after every request; a limit isn't news twice).
     private func rateLimits(_ snapshot: JSONValue) -> [ProviderOutput] {
-        let primary = Self.window(snapshot["primary"], defaultMinutes: 300)
-        let secondary = Self.window(snapshot["secondary"], defaultMinutes: 10_080)
+        let (primary, secondary) = Self.usageWindows(snapshot)
         var outputs: [ProviderOutput] = []
         if primary != nil || secondary != nil { outputs.append(.usageWindows(fiveHour: primary, sevenDay: secondary)) }
         let reached = snapshot["rateLimitReachedType"]?.stringValue
@@ -440,6 +454,25 @@ struct CodexConnection: ProviderConnection {
         }
         if let limit, changed { outputs.append(.event(.limitReached(limit))) }
         return outputs
+    }
+
+    /// A rate limit snapshot's windows as (five-hour, weekly), by each window's `windowDurationMins` (300, 10080): a lone
+    /// weekly window in the `primary` slot is the weekly one. A window of any other or unreported length keeps its slot
+    /// (`primary` five-hour, `secondary` weekly); where two claim a slot the first (`primary`) wins. Shared with
+    /// `CodexAccountClient.rateLimits()`.
+    static func usageWindows(_ snapshot: JSONValue) -> (fiveHour: UsageWindow?, sevenDay: UsageWindow?) {
+        var fiveHour: UsageWindow?
+        var sevenDay: UsageWindow?
+        for (slot, defaultMinutes) in [("primary", 300), ("secondary", 10_080)] {
+            guard let window = window(snapshot[slot], defaultMinutes: defaultMinutes) else { continue }
+            let weekly = window.durationMinutes == 10_080 || (window.durationMinutes != 300 && defaultMinutes == 10_080)
+            if weekly {
+                sevenDay = sevenDay ?? window
+            } else {
+                fiveHour = fiveHour ?? window
+            }
+        }
+        return (fiveHour, sevenDay)
     }
 
     private static func window(_ value: JSONValue?, defaultMinutes: Int) -> UsageWindow? {

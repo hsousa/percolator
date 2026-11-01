@@ -79,8 +79,7 @@ public final class Daemon: Sendable {
     private let accountService: AccountService
     private let systemAccountStatus: Bool
     /// The background `initialize` probes (startup, and after a sign-in).
-    private let prober: CatalogProber
-    private let codexProber: CatalogProber?
+    private let probers: DaemonProbers
     /// Names prompt-first sessions in the background (killed at shutdown); nil with `autoName` off.
     private let namer: SessionNamer?
 
@@ -166,7 +165,8 @@ public final class Daemon: Sendable {
         let accounts = AccountStore(
             root: paths.accountsRoot,
             sharedClaudeDirectory: home.appending(path: ".claude", directoryHint: .isDirectory),
-            sharedClaudeJSON: home.appending(path: ".claude.json")
+            sharedClaudeJSON: home.appending(path: ".claude.json"),
+            sharedCodexDirectory: home.appending(path: ".codex", directoryHint: .isDirectory)
         )
         try await accounts.load()
         let listing = await accounts.listing()
@@ -233,30 +233,24 @@ public final class Daemon: Sendable {
         let accountsBinary: AccountService.BinaryResolver = {
             accountsProvider.resolveBinary(config: loader.load(repositoryRoot: nil).config, environment: await base())
         }
-        let prober = CatalogProber(
-            enabled: catalogProbe, provider: accountsProvider, timeout: catalogProbeTimeout, registry: registry, accounts: accounts,
-            hostCache: hostCache, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: paths.root
+        let probers = DaemonProbers(
+            accounts: CatalogProber(
+                enabled: catalogProbe, provider: accountsProvider, timeout: catalogProbeTimeout, registry: registry, accounts: accounts,
+                hostCache: hostCache, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: paths.root
+            ),
+            accountsProvider: accountsProvider.id, providers: providers
         )
-        // Prompt-first sessions get their names in the background, from a `claude -p` one-shot under the session's account.
-        // Off (`autoName: false`): no namer at all, so a prompt-first session keeps its placeholder and no `claude` starts.
-        var namer: SessionNamer?
-        if autoName {
-            let made = SessionNamer(
-                manager: manager,
-                generator: NameOneShot(
-                    accounts: accounts, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: paths.root, registry: registry
-                ),
-                resolver: ReferenceResolver(environment: base)
-            )
-            await manager.setNamer(made)
-            namer = made
-        }
+        let namer = autoName
+            ? await Self.makeNamer(manager: manager, accounts: accounts, loader: loader, base: base, home: paths.root, registry: registry) : nil
+        let providerLaunches = Self.providerLaunches(providers: providers, except: accountsProvider.id, loader: loader, base: base)
         let accountService = AccountService(
             store: accounts, state: store, sessions: manager,
             logins: AccountLoginService(store: accounts, binary: accountsBinary, environment: base, registry: registry),
+            providerLogins: Self.providerLogins(launches: providerLaunches, accounts: accounts, registry: registry),
+            identitySources: Self.identitySources(launches: providerLaunches),
             binary: accountsBinary, environment: base, hostCache: hostCache,
-            onSignedIn: { await prober.probeAfterSignIn($0) }, provider: accountsProvider, systemProviders: providers.ids,
-            readsSystemStatus: systemAccountStatus
+            onSignedIn: { id, provider in await probers.afterSignIn(id, provider: provider) }, provider: accountsProvider,
+            systemProviders: providers.ids, readsSystemStatus: systemAccountStatus, registry: registry
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
         let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store)
@@ -279,9 +273,7 @@ public final class Daemon: Sendable {
         self.terminals = terminals
         self.accountService = accountService
         self.systemAccountStatus = systemAccountStatus
-        self.prober = prober
-        // Codex's catalog: the default account's models only (its plan and usage would land under Claude's account keys).
-        codexProber = providers[.codex].map { prober.sibling(probing: $0, scope: .defaultAccountModels) }
+        self.probers = probers
         self.namer = namer
         self.diffs = diffs
         self.remote = remote
@@ -297,6 +289,65 @@ public final class Daemon: Sendable {
         let listener = RemoteListener(config: listening, server: server, service: remote)
         remoteListener = listener
         remote.onReconfigure { [weak listener] in await listener?.reconfigure($0) }
+    }
+
+    /// Prompt-first sessions get their names in the background, from a `claude -p` one-shot under the session's account,
+    /// installed on `manager`. Without one (`autoName: false`) a prompt-first session keeps its placeholder and no
+    /// `claude` starts.
+    private static func makeNamer(
+        manager: SessionManager, accounts: AccountStore, loader: ConfigLoader, base: @escaping @Sendable () async -> [String: String],
+        home: URL, registry: ProcessGroupRegistry
+    ) async -> SessionNamer {
+        let namer = SessionNamer(
+            manager: manager,
+            generator: NameOneShot(
+                accounts: accounts, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: home, registry: registry
+            ),
+            resolver: ReferenceResolver(environment: base)
+        )
+        await manager.setNamer(namer)
+        return namer
+    }
+
+    /// Probes `id` as a successful sign-in does (`AccountService.onSignedIn`): with its provider's prober, if any.
+    func probeAfterSignIn(_ id: AccountID, provider: ProviderID) async {
+        await probers.afterSignIn(id, provider: provider)
+    }
+
+    /// For every provider but the accounts provider: what resolves its binary and agent environment (global config
+    /// `env`/`agent.env` included; an account overlay goes on top where it runs), one config load and one environment
+    /// per call, shared by the binary lookup and the launch. Used by its sign-in and its identity reads.
+    private static func providerLaunches(
+        providers: AgentProviders, except accountsProviderID: ProviderID, loader: ConfigLoader,
+        base: @escaping @Sendable () async -> [String: String]
+    ) -> [ProviderID: (provider: any AgentProvider, launch: AccountLoginLaunch)] {
+        var launches: [ProviderID: (provider: any AgentProvider, launch: AccountLoginLaunch)] = [:]
+        for id in providers.ids where id != accountsProviderID {
+            guard let provider = providers[id] else { continue }
+            launches[id] = (provider, {
+                let config = loader.load(repositoryRoot: nil).config
+                let environment = provider.launchEnvironment(base: await base(), config: config, accountOverlay: [:])
+                return (provider.resolveBinary(config: config, environment: environment), environment)
+            })
+        }
+        return launches
+    }
+
+    /// Every provider's browser sign-in but the accounts provider's (Codex's ChatGPT one), routed by `AccountService` by
+    /// the account's provider.
+    private static func providerLogins(
+        launches: [ProviderID: (provider: any AgentProvider, launch: AccountLoginLaunch)],
+        accounts: AccountStore, registry: ProcessGroupRegistry
+    ) -> [ProviderID: any AccountLoginRunning] {
+        launches.compactMapValues { $0.provider.makeAccountLogin(store: accounts, launch: $0.launch, registry: registry) }
+    }
+
+    /// The identity readers of the providers but the accounts provider's, routed by `AccountService` by the account's
+    /// provider (a provider whose `readIdentity` answers nil reads nothing).
+    private static func identitySources(
+        launches: [ProviderID: (provider: any AgentProvider, launch: AccountLoginLaunch)]
+    ) -> [ProviderID: AccountIdentitySource] {
+        launches.mapValues { AccountIdentitySource(provider: $0.provider, launch: $0.launch) }
     }
 
     /// Remote access: the paired devices always load (read only; `device.list`/`device.revoke` work with remote access
@@ -372,8 +423,7 @@ public final class Daemon: Sendable {
             // After the local socket: a remote address that can't bind is reported, never a failed start.
             await remoteListener.start()
             // In the background: Welcome never waits for Claude. State, accounts and the host cache loaded in `init`.
-            await prober.startAtLaunch()
-            await codexProber?.startAtLaunch()
+            await probers.startAtLaunch()
         } catch {
             // A failed start must not leave restored shells running (or rerun preset commands on every retry) or the lock held.
             await stop()
@@ -425,10 +475,9 @@ public final class Daemon: Sendable {
         async let diffsDone: Void = diffs.shutdown()
         async let loginsDone: Void = accountService.shutdown()
         async let remoteDone: Void = remote.shutdown()
-        async let probesDone: Void = prober.shutdown()
-        async let codexProbesDone: Void? = codexProber?.shutdown()
+        async let probesDone: Void = probers.shutdown()
         async let namesDone: Void? = namer?.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone, probesDone, codexProbesDone, namesDone)
+        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone, probesDone, namesDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }
@@ -468,5 +517,37 @@ public final class Daemon: Sendable {
     /// Whether `agent`'s Claude process is alive (for tests).
     func isAgentProcessRunning(_ agent: AgentID) async -> Bool {
         await agents.isProcessRunning(agent)
+    }
+}
+
+/// The daemon's catalog probers: the accounts provider's and Codex's (a sibling: its default and stored Codex accounts;
+/// catalog, plan and usage under `default:codex` or the account's id; only while codex is available). A sign-in is probed
+/// by its account's provider's prober; a provider without one isn't probed.
+struct DaemonProbers: Sendable {
+    let accounts: CatalogProber
+    let codex: CatalogProber?
+    private let byProvider: [ProviderID: CatalogProber]
+
+    init(accounts: CatalogProber, accountsProvider: ProviderID, providers: AgentProviders) {
+        self.accounts = accounts
+        codex = providers[.codex].map { accounts.sibling(probing: $0, scope: .everyAccountWhileAvailable) }
+        var byProvider = [accountsProvider: accounts]
+        if let codex { byProvider[.codex] = codex }
+        self.byProvider = byProvider
+    }
+
+    func afterSignIn(_ id: AccountID, provider: ProviderID) async {
+        await byProvider[provider]?.probeAfterSignIn(id)
+    }
+
+    func startAtLaunch() async {
+        await accounts.startAtLaunch()
+        await codex?.startAtLaunch()
+    }
+
+    func shutdown() async {
+        async let accountsDone: Void = accounts.shutdown()
+        async let codexDone: Void? = codex?.shutdown()
+        _ = await (accountsDone, codexDone)
     }
 }

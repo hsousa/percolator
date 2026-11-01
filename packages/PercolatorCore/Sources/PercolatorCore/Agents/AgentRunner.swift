@@ -1,3 +1,5 @@
+// swiftlint:disable file_length - the runner's process, channel and turn state are private to it, so what writes to the
+// process (prompt, pre-turn account check, settings) stays beside it
 import Foundation
 import PercolatorProtocol
 import Synchronization
@@ -268,8 +270,10 @@ actor AgentRunner {
         })
     }
 
-    /// `startTurn` for a launch whose flags carry resolved settings, which `reconcile` then diffs against.
-    func startTurn(_ text: String, idleTimeout: Duration, launchWithSettings launch: SettingsLauncher) async throws {
+    /// `startTurn` for a launch whose flags carry resolved settings, which `reconcile` then diffs against. With
+    /// `checksAccount` (the agent runs on a stored account) the provider's `accountCheck` is asked on the running process
+    /// first: a signed-out answer fails the turn once (`.authFailed`, one failed result) without sending the prompt.
+    func startTurn(_ text: String, idleTimeout: Duration, checksAccount: Bool = false, launchWithSettings launch: SettingsLauncher) async throws {
         guard !inTurn else {
             throw ProtocolError(code: .sessionBusy, message: "The agent is still working on the previous prompt")
         }
@@ -316,6 +320,17 @@ actor AgentRunner {
         guard self.process === process else {
             throw ProtocolError(code: .launchFailed, message: "\(name) exited before the prompt was sent")
         }
+        if checksAccount, try await accountSignedOut(on: process) {
+            // Like a turn the provider refused for its login (`isAuthFailure`): one failed result, the account flagged,
+            // and nothing sent. The process (holding the login it read at launch) is ended: the next turn relaunches and
+            // reads the account's credentials again.
+            enqueue(.authFailed)
+            let result = TurnResult(isError: true, subtype: "failed", text: Self.signedOutMessage(name), durationMs: nil, costUSD: nil)
+            apply(.event(.turnCompleted(result)), from: process)
+            finishStarting()
+            retireNowIfIdle()
+            return
+        }
         let answered = connection.capabilities.answersPrompts
         let requestID: String
         if answered, let control {
@@ -348,6 +363,39 @@ actor AgentRunner {
 
     /// The provider's name in what the runner says.
     private var name: String { connection.displayName }
+
+    /// How long the pre-turn account check may take; past it the turn goes on.
+    static let accountCheckTimeout: Duration = .seconds(10)
+
+    static func signedOutMessage(_ name: String) -> String {
+        "\(name) isn't signed in to this account any more; sign in again in Settings."
+    }
+
+    /// Asks `process` whether its login still holds (`ProviderConnection.accountCheck`): true only for an answer saying
+    /// no one is signed in. No check, a refusal, a timeout or an unreadable answer is false (the turn goes on). Throws
+    /// `launchFailed` when the process went meanwhile (its exit already ended the turn) or stopped taking input.
+    private func accountSignedOut(on process: ManagedProcess) async throws -> Bool {
+        // Nothing at all (no id, no write, no wait) for a provider without a check (Claude).
+        guard connection.hasAccountCheck, let control else { return false }
+        let requestID = await control.newRequestID()
+        guard self.process === process else {
+            throw ProtocolError(code: .launchFailed, message: "\(name) exited before the prompt was sent")
+        }
+        guard let message = connection.accountCheck(requestID: requestID) else { return false }
+        do {
+            try process.write(message)
+        } catch {
+            await process.terminate()
+            await reader?.value
+            throw ProtocolError(code: .launchFailed, message: "\(name) stopped accepting input: \(error)")
+        }
+        let outcome = await control.await(requestID, timeout: Self.accountCheckTimeout)
+        guard self.process === process else {
+            throw ProtocolError(code: .launchFailed, message: "\(name) exited before the prompt was sent")
+        }
+        guard case .success(let answer) = outcome else { return false }
+        return connection.accountCheckSaysSignedOut(answer)
+    }
 
     /// Waits for the answer to the prompt `requestID`; an error answer ends that turn (if it still runs) as a failed result,
     /// published and recorded like any other. A timeout only means the answer is late, not that the turn failed, so it is

@@ -33,7 +33,7 @@ import PercolatorClient
         await daemon.stop()
         let accounts = AccountStore(
             root: paths.accountsRoot, sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
-            sharedClaudeJSON: temp.url.appending(path: "claude.json")
+            sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await accounts.load()
         #expect(await accounts.account(work.id) != nil)
@@ -122,7 +122,7 @@ import PercolatorClient
         try paths.createRoot()
         let accounts = AccountStore(
             root: paths.accountsRoot, sharedClaudeDirectory: temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
-            sharedClaudeJSON: temp.url.appending(path: "claude.json")
+            sharedClaudeJSON: temp.url.appending(path: "claude.json"), sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await accounts.load()
         let work = try await accounts.create(label: "Work")

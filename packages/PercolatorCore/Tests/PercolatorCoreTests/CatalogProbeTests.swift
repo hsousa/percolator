@@ -165,7 +165,7 @@ import Testing
         try FileManager.default.createDirectory(at: claudeHome, withIntermediateDirectories: true)
         let store = AccountStore(
             root: r.temp.url.appending(path: "accounts", directoryHint: .isDirectory),
-            sharedClaudeDirectory: claudeHome, sharedClaudeJSON: r.temp.url.appending(path: "claude.json")
+            sharedClaudeDirectory: claudeHome, sharedClaudeJSON: r.temp.url.appending(path: "claude.json"), sharedCodexDirectory: r.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await store.load()
         return store
@@ -192,6 +192,27 @@ import Testing
         #expect(await cache.plans.map(\.plan) == ["Claude Pro", "Claude Max"])
         #expect(await cache.plans.map(\.account) == [Account.defaultID, work.id])
         for pid in r.fake.launchPIDs() { #expect(Self.isGone(pid)) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theClaudeProberSkipsAnotherProvidersAccounts() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let codex = try await accounts.create(label: "Codex work", provider: .codex)
+        let work = try await accounts.create(label: "Work")
+        let cache = RecordingHostCache()
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Max")])
+        let prober = prober(r, accounts: accounts, cache: cache)
+        await prober.probeAll()
+
+        #expect(r.fake.launchPIDs().count == 2, "default and the Claude account; never the Codex one")
+        #expect(await cache.plans.map(\.account) == [Account.defaultID, work.id])
+        // A sign-in probe of the Codex account through Claude's prober starts nothing.
+        #expect(await !prober.probe(codex.id))
+        #expect(r.fake.launchPIDs().count == 2)
+        #expect(await !FileManager.default.fileExists(atPath: accounts.credentialDirectory(codex.id).appending(path: "config").path))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -386,6 +407,42 @@ import Testing
         #expect(r.fake.launchDirectories() == [r.paths.root.canonicalized.path])
     }
 
+    /// A sign-in is probed by its account's provider's prober (the routing `AccountService.onSignedIn` calls): a Codex
+    /// account by Codex's (under its `CODEX_HOME`), never by Claude's; Claude's by Claude's.
+    @Test(.timeLimit(.minutes(1)))
+    func aDaemonProbesASignInWithItsAccountsProvidersProber() async throws {
+        let r = try DaemonRig()
+        defer { r.temp.remove() }
+        let codex = try FakeCodex.make(in: r.temp.url)
+        try Data(#"""
+        {"claude": {"binaryPath": "\#(r.fake.executable.path)"}, "codex": {"binaryPath": "\#(codex.executable.path)"},
+         "env": {"FAKE_CLAUDE_DIR": "\#(r.fake.directory.path)", "FAKE_CODEX_DIR": "\#(codex.directory.path)"}}
+        """#.utf8).write(to: r.paths.configFile)
+        let store = AccountStore(
+            root: r.paths.accountsRoot, sharedClaudeDirectory: r.temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
+            sharedClaudeJSON: r.temp.url.appending(path: "claude.json"),
+            sharedCodexDirectory: r.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
+        )
+        try await store.load()
+        let work = try await store.create(label: "Codex work", provider: .codex)
+        let codexHome = await store.credentialDirectory(work.id).path
+        let daemon = try await r.daemon(catalogProbe: true)
+
+        // Claude's prober never takes a Codex account.
+        await daemon.probeAfterSignIn(work.id, provider: .claude)
+        try codex.enqueue(try CodexHistoryTests.accountProbe(plan: "pro", used: 10))
+        await daemon.probeAfterSignIn(work.id, provider: .codex)
+        #expect(await TerminalProbe.eventually { codex.launchPIDs().count == 1 && codex.launchHasExited(0) })
+        #expect(codex.launchCodexHomes() == [codexHome])
+        #expect(r.fake.launchPIDs().isEmpty, "Claude never ran for the Codex account")
+
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro")])
+        await daemon.probeAfterSignIn(Account.defaultID, provider: .claude)
+        #expect(await TerminalProbe.eventually { r.fake.launchPIDs().count == 1 })
+        #expect(codex.launchPIDs().count == 1)
+        await daemon.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aDaemonWithTheProbeOffStartsNoClaude() async throws {
         let r = try DaemonRig()
@@ -429,7 +486,7 @@ import Testing
         // The account exists before the start but needs a sign-in, so the startup probe skips it.
         let stored = AccountStore(
             root: r.paths.accountsRoot, sharedClaudeDirectory: r.temp.url.appending(path: "claude-home", directoryHint: .isDirectory),
-            sharedClaudeJSON: r.temp.url.appending(path: "claude.json")
+            sharedClaudeJSON: r.temp.url.appending(path: "claude.json"), sharedCodexDirectory: r.temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await stored.load()
         let work = try await stored.create(label: "Work")

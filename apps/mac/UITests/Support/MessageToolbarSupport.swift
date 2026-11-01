@@ -22,7 +22,7 @@ extension PercolatorUITestCase {
         try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(file.path)\nwhile IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        let config = #"{"claude":{"binaryPath":"\#(script.path)"}}"#
+        let config = #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#
         try config.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 

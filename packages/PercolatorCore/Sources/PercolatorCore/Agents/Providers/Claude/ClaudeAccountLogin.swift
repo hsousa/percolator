@@ -77,31 +77,14 @@ struct LoginOutput: Equatable, Sendable {
 ///
 /// Until the link is out, `start` reports through its own result: its own failures throw `launchFailed`, anything else
 /// that ends it throws `Interrupted`. Afterwards `onEnd` runs exactly once, however the login ends.
-actor AccountLoginService {
+actor AccountLoginService: AccountLoginRunning {
     typealias BinaryResolver = @Sendable () async -> URL?
+    /// The account's variables (`AccountEnvironment.overlay` by default; the DEBUG test alias lays its own out).
+    typealias OverlayResolver = @Sendable (AccountID, AccountStore) async throws -> [String: String]
 
-    /// How a login ended.
-    enum End: Equatable, Sendable {
-        /// The CLI exited 0.
-        case succeeded
-        /// The CLI exited non-zero or was killed, or `lifetime` ran out; carries the message for the person.
-        case failed(String)
-        /// `cancel`.
-        case cancelled
-        /// The connection that owned it ended (`connectionEnded`).
-        case connectionLost
-        /// A newer `start` for the account took over.
-        case replaced
-        /// The account was removed.
-        case accountRemoved
-        /// The daemon is stopping.
-        case shutdown
-    }
-
-    /// Thrown by `start` when its login was ended, by something other than its own failure, before the link came.
-    struct Interrupted: Error, Equatable, Sendable {
-        let end: End
-    }
+    /// How a login ended (`.succeeded`: the CLI exited 0; `.failed`: non-zero, killed, or `lifetime` ran out).
+    typealias End = AccountLoginEnd
+    typealias Interrupted = AccountLoginInterrupted
 
     static let arguments = ["auth", "login", "--claudeai"]
     /// `COLUMNS` for the login, so a renderer never wraps the link.
@@ -131,6 +114,7 @@ actor AccountLoginService {
     }
 
     private let store: AccountStore
+    private let overlay: OverlayResolver
     private let binary: BinaryResolver
     private let environment: @Sendable () async -> [String: String]
     private let directory: URL
@@ -157,9 +141,11 @@ actor AccountLoginService {
         store: AccountStore, binary: @escaping BinaryResolver, environment: @escaping @Sendable () async -> [String: String],
         directory: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), registry: ProcessGroupRegistry = .shared,
         urlTimeout: Duration = AccountLoginService.urlTimeout, lifetime: Duration = AccountLoginService.lifetime,
-        killGrace: Duration = AccountLoginService.killGrace, pollInterval: Duration = AccountLoginService.pollInterval
+        killGrace: Duration = AccountLoginService.killGrace, pollInterval: Duration = AccountLoginService.pollInterval,
+        overlay: @escaping OverlayResolver = { try await AccountEnvironment.overlay(for: $0, store: $1) }
     ) {
         self.store = store
+        self.overlay = overlay
         self.binary = binary
         self.environment = environment
         self.directory = directory
@@ -203,7 +189,7 @@ actor AccountLoginService {
             if pending[account]?.token == token { pending[account] = nil }
             interruptions[token] = nil
         }
-        let overlay = try await AccountEnvironment.overlay(for: account, store: store)
+        let overlay = try await self.overlay(account, store)
         let executable = await binary()
         let base = await environment()
         // Something ended this start while it resolved (a cancel, the account's removal, its connection, a newer start,
@@ -418,27 +404,5 @@ actor AccountLoginService {
     private static func stop(_ login: Login, grace: Duration) async {
         login.drain.cancel()
         await login.process.terminate(grace: grace)
-    }
-}
-
-extension AccountLoginService.End {
-    /// Whether a login ending this way takes a new account with it: the person never finished signing it in.
-    var removesNewAccount: Bool {
-        switch self {
-        case .failed, .cancelled, .connectionLost: true
-        case .succeeded, .replaced, .accountRemoved, .shutdown: false
-        }
-    }
-
-    /// What `account.login` answers when its login ended this way before handing out the link.
-    var interruption: ProtocolError {
-        switch self {
-        case .accountRemoved: ProtocolError(code: .accountUnavailable, message: "The account was removed.")
-        case .replaced: ProtocolError(code: .launchFailed, message: "Another sign-in for this account started.")
-        case .shutdown: ProtocolError(code: .launchFailed, message: "Percolator is shutting down.")
-        case .cancelled, .connectionLost: ProtocolError(code: .launchFailed, message: "The sign-in was cancelled.")
-        case let .failed(message): ProtocolError(code: .launchFailed, message: message)
-        case .succeeded: ProtocolError(code: .internalError, message: "The sign-in ended before it handed out a link.")
-        }
     }
 }

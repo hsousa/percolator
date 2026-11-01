@@ -82,7 +82,8 @@ struct TranscriptCellContent: View {
         itemView
             .padding(.horizontal, Spacing.xxl)
             .padding(.vertical, Spacing.l / 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // The readable column, padding inside it; the cell (and its scroll bar) still spans the pane.
+            .contentColumn(alignment: .leading)
             // Its natural height at the cell's width, whatever height the cell has now (it may still be an estimate).
             .fixedSize(horizontal: false, vertical: true)
     }

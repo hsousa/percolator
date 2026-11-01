@@ -68,6 +68,7 @@ public struct TranscriptView: View {
             .environment(\.messageActionsEnabled, true)
             .padding(.horizontal, Spacing.xxl)
             .padding(.vertical, Spacing.xl)
+            .contentColumn(alignment: .leading)
         }
         .defaultScrollAnchor(.bottom)
         .accessibilityIdentifier("transcript")

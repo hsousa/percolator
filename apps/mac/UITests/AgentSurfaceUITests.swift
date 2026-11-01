@@ -385,4 +385,37 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         app.typeKey(.space, modifierFlags: [])
         assertClipboardPastes("Hello from Claude.")
     }
+
+    /// In a wide pane the conversation is a centered column capped at `ContentWidth.conversation` (#236): the composer,
+    /// the reply and the prompt bubble stay inside it while the agent surface fills the pane.
+    func testTheConversationIsACenteredColumnInAWideWindow() async throws {
+        // A column narrower than any screen's pane, set by the Debug-only launch override of `ContentWidth.conversation`.
+        let column: CGFloat = 480
+        let (transcript, _, reply) = try await sendHelloAndWait(extraArguments: ["-PercolatorContentWidth", "\(Int(column))"])
+        let surface = element("agent-surface")
+        XCTAssertTrue(surface.waitForExistence(timeout: 10))
+        let pane = surface.frame
+        XCTAssertGreaterThan(pane.width, column + 40, "the window is too narrow to show a cap (agent surface \(pane.width) pt)")
+        let columnMinX = pane.midX - column / 2
+        let columnMaxX = pane.midX + column / 2
+
+        let composer = element("composer")
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        let box = composer.frame
+        XCTAssertLessThanOrEqual(box.width, column + 1, "the composer isn't capped at the column")
+        XCTAssertEqual(box.midX, pane.midX, accuracy: 2, "the composer isn't centered in the agent surface")
+
+        // The transcript (and its scroll bar) still spans the pane; its text stays in the column.
+        XCTAssertGreaterThan(transcript.frame.width, column + 20, "the transcript doesn't fill the pane")
+        let text = reply.frame
+        XCTAssertLessThanOrEqual(text.width, column + 1, "the reply is wider than the column")
+        XCTAssertGreaterThanOrEqual(text.minX, columnMinX - 1, "the reply starts left of the column")
+        XCTAssertLessThanOrEqual(text.maxX, columnMaxX + 1, "the reply ends right of the column")
+
+        // The prompt bubble is right-aligned to the column, not to the pane.
+        let bubble = transcript.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'prompt-bubble-'")).firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(bubble.frame.maxX, columnMaxX + 1, "the prompt bubble ends right of the column")
+        XCTAssertGreaterThan(bubble.frame.maxX, columnMaxX - 60, "the prompt bubble isn't at the column's trailing edge")
+    }
 }

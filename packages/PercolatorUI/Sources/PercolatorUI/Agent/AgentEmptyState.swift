@@ -8,7 +8,8 @@ struct AgentEmptyState: View {
         } description: {
             Text("Message the agent below to give it its first task.", bundle: .module)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentColumn(ContentWidth.statePanel)
+        .frame(maxHeight: .infinity)
         .accessibilityIdentifier("agent-empty-state")
     }
 }

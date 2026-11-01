@@ -158,7 +158,7 @@ struct HostStateView: View {
             Text(model.detail)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
+                .frame(maxWidth: ContentWidth.statePanel)
             if let code = model.code {
                 Text(verbatim: code)
                     .font(.system(.largeTitle, design: .monospaced).weight(.semibold))

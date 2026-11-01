@@ -2,6 +2,9 @@
 
 Design tokens + components iOS will reuse: `Agent/` (`TranscriptBuilder`, `ToolSummary`, `Composer`, approval/question blocks, `Transcript/`, `MessageActions/`), `Highlighting/` (`CodeHighlighter`, tree-sitter grammars), `Tasks/`, `Accounts/`, `Pairing/`, `Terminal/`, `Diff/`. Deps: Client. Third-party packages allowed here only (SwiftTerm incl.). UI-test ids/suites referenced below live in `apps/mac/UITests`; harness in `apps/mac/AGENTS.md`.
 
+## Content width (#236)
+- Widths come from `ContentWidth` + `.contentColumn(_:)`, never literals. Transcript cap lives in `TranscriptCellContent` (scroller stays at pane edge); `RowHeightEstimator` clamps to `ContentWidth.conversation`, so changing the token moves both. Composer and strips above/below the transcript use the same column. Diff/terminal fill. Per-surface table: design-system spec.
+
 ## Motion
 - Every interactive show/hide/expand/collapse/resize animates (`Motion.toggle(reduceMotion:)`, read `@Environment(\.accessibilityReduceMotion)`; add `.transition` on what appears/leaves); never a bare state flip. UI-flow change adds the animation in the same change. Prefer plain `Button` header over `DisclosureGroup` when toggle needs animating or a UI test must click it (XCUITest couldn't toggle a `DisclosureGroup`). Region below transcript that grows (todo strip) must leave transcript end in view (`TodoStripUITests`). App-wide gaps: #186.
 

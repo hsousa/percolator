@@ -110,6 +110,7 @@ public struct AgentSurfaceView: View {
             TodoStrip(
                 items: TodoState.current(in: conversation), chip: TasksGating.gated(TasksChipModel(tasks: conversation.tasks), provider: provider),
                 onOpenTasks: TasksGating.gated(onOpenTasks.map { open in { open(nil) } }, provider: provider))
+            .contentColumn()
             ForEach(Array(conversation.pendingRequests.enumerated()), id: \.element.id) { index, request in
                 PendingRequestView(
                     request: request,
@@ -120,6 +121,7 @@ public struct AgentSurfaceView: View {
                     Task { await session.respond(to: request.id, decision: decision) }
                 }
                 .padding(.horizontal, AgentSurfaceRules.blockInset)
+                .contentColumn()
             }
             if let limit = LimitBannerModel.bannerLimit(for: activity) {
                 LimitBanner(
@@ -127,6 +129,7 @@ public struct AgentSurfaceView: View {
                     onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL,
                     usageURL: LimitBannerModel.usageURL(for: provider)
                 )
+                .contentColumn()
             }
             if let startError {
                 Text(startError)
@@ -135,6 +138,7 @@ public struct AgentSurfaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AgentSurfaceRules.blockInset)
                     .padding(.vertical, Spacing.xs)
+                    .contentColumn()
                     .transition(.opacity)
                     .accessibilityIdentifier("composer-start-error")
             }
@@ -149,8 +153,10 @@ public struct AgentSurfaceView: View {
             // A click in the composer chooses it even when SwiftUI's focus state never left it (another surface took
             // first responder behind its back, e.g. the terminal opened by ⌘T), so `composerFocused` doesn't change.
             .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
+            .contentColumn()
             if activity.mode != .terminal, let statusBar, let onPick {
                 StatusBar(input: statusBar, onPick: onPick)
+                    .contentColumn()
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)

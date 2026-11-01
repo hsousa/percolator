@@ -182,6 +182,8 @@ struct Composer: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsInterrupt && showsSendWhileBusy)
         .padding(Spacing.l)
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composer")
         .padding(Spacing.l)
         .onChange(of: text) { _, new in
             // Typing dismisses a notice; an emptied field (sent) keeps the one the send raised.

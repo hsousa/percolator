@@ -190,4 +190,55 @@ import Testing
             #expect(estimate(queued, 0) > 0)
         }
     }
+
+    // MARK: Conversation column cap
+
+    private var columnItems: [TranscriptItem] {
+        let body = String(repeating: "word ", count: 400)
+        return [
+            text(body),
+            text("```\n" + String(repeating: "x", count: 300) + "\n```"),
+            .row(.prompt(UserMessage(id: "p", text: body, parentToolUseID: nil))),
+            .row(.queued(QueuedPrompt(id: "q", text: body, queuedAt: .distantPast), paused: false)),
+            .row(.exit(id: "e", ProcessExit(status: 1, signaled: false, message: String(repeating: "boom ", count: 100))))
+        ]
+    }
+
+    @Test func widthsPastTheColumnEstimateAsTheColumn() {
+        let cap = Double(ContentWidth.conversation)
+        for item in columnItems {
+            let atCap = estimate(item, cap)
+            #expect(estimate(item, 1200) == atCap)
+            #expect(estimate(item, 3000) == atCap)
+            #expect(estimate(item, cap + 0.5) == atCap)
+        }
+    }
+
+    @Test func widthsBelowTheColumnStillChangeTheEstimate() {
+        let cap = Double(ContentWidth.conversation)
+        let body = text(String(repeating: "word ", count: 400))
+        #expect(estimate(body, cap - 200) > estimate(body, cap))
+        #expect(estimate(body, 400) > estimate(body, cap - 200))
+    }
+
+    @Test func nonFiniteWidthUsesTheDefaultWidth() {
+        for item in columnItems {
+            let fallback = estimate(item, RowHeightEstimator.defaultWidth)
+            #expect(estimate(item, .infinity) == fallback)
+            #expect(estimate(item, -.infinity) == fallback)
+            #expect(estimate(item, .nan) == fallback)
+        }
+        #expect(RowHeightEstimator.defaultWidth <= Double(ContentWidth.conversation))
+    }
+
+    @Test func widthsBelowTheMinimumEstimateAsTheMinimum() {
+        let floor = RowHeightEstimator.minimumWidth + RowHeightEstimator.horizontalPadding
+        for item in columnItems {
+            let atFloor = estimate(item, floor)
+            #expect(estimate(item, floor - 1) == atFloor)
+            #expect(estimate(item, 50) == atFloor)
+            #expect(estimate(item, 0) == atFloor)
+            #expect(estimate(item, -50) == atFloor)
+        }
+    }
 }

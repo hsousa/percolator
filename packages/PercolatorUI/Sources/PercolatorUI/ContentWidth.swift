@@ -1,0 +1,26 @@
+import SwiftUI
+
+/// Maximum content widths per surface, from the design system: a capped column centers in a wider pane.
+/// Fill surfaces (diff, terminals, editor tabs) take the whole pane and don't use `contentColumn`.
+public enum ContentWidth {
+    /// The conversation column: transcript rows (their horizontal padding inside), composer, status bar, todo strip,
+    /// pending requests, limit banner, start error.
+    public static let conversation: CGFloat = {
+        #if DEBUG
+        // UI tests narrow the column (`-PercolatorContentWidth <pt>`) so the cap shows in a window the screen can host.
+        let override = UserDefaults.standard.double(forKey: "PercolatorContentWidth")
+        if override >= 200 { return CGFloat(override) }
+        #endif
+        return 760
+    }()
+    /// A centered state panel (an icon, a title, a line or two and a button).
+    public static let statePanel: CGFloat = 420
+}
+
+extension View {
+    /// Caps the view at `width` and centers that column in whatever width it is offered.
+    /// `alignment` places the content inside the column when it is narrower than it.
+    public func contentColumn(_ width: CGFloat = ContentWidth.conversation, alignment: Alignment = .center) -> some View {
+        frame(maxWidth: width, alignment: alignment).frame(maxWidth: .infinity)
+    }
+}

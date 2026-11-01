@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Assistant text. Streaming text goes through MarkdownView's incremental reader; finished text through plain
 /// `MarkdownView`, except top-level tables, which `MarkdownSegments` lifts out into a cheap `MarkdownTableView`.
-/// Full width with a readable maximum line length.
+/// Full width of its container; the transcript's column (`ContentWidth.conversation`) bounds the line length.
 public struct MarkdownBlock: View {
     let text: String
     let isStreaming: Bool
@@ -27,7 +27,6 @@ public struct MarkdownBlock: View {
                 FinishedMarkdown(text: text)
             }
         }
-        .frame(maxWidth: 720, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
         .onChange(of: isStreaming) { _, streaming in if !streaming { source.finishStreaming() } }

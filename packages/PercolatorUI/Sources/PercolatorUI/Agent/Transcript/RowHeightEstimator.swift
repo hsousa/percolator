@@ -26,7 +26,7 @@ enum RowHeightEstimator {
     static let bottomHeight = 1.0
     static let thinkingLineHeight = 30.0
     static let noticeHeight = 44.0
-    /// Horizontal padding a row's content loses to its cell: `Spacing.xxl` each side (`TranscriptCellContent`).
+    /// Horizontal padding a row's content loses inside its column: `Spacing.xxl` each side (`TranscriptCellContent`).
     static let horizontalPadding = 48.0
     /// One line of plain body text (a prompt), as a transcript cell measures it.
     static let plainLineHeight = 16.0
@@ -49,7 +49,8 @@ enum RowHeightEstimator {
 
     /// Top-level prompts, replies and queued prompts include the action strip (`messageStrip`): the estimator only sees top-level items.
     static func height(for item: TranscriptItem, width: Double) -> Double {
-        let usable = width.isFinite ? width : defaultWidth
+        // A cell's content is capped at the conversation column (`TranscriptCellContent`), its padding inside it.
+        let usable = min(width.isFinite ? width : defaultWidth, Double(ContentWidth.conversation))
         let content = max(usable - horizontalPadding, minimumWidth)
         switch item {
         case .loadEarlier: return loadEarlierHeight

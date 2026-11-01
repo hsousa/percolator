@@ -59,6 +59,13 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 - Issues: GitHub `hsousa/percolator`, create with `/ptr:create-issue`. Labels: type (`feature`,`bug`,`scaffolding`,`design`), priority (`P1-high`,`P2-medium`,`P3-low`), `area:*`; `epic` holds sub-issues; milestone `v1`.
 - Board: Percolator (https://github.com/users/hsousa/projects/3, `PVT_kwHOAB-B8s4BnzZj`, needs `project` scope). Status field `PVTSSF_lAHOAB-B8s4BnzZjzhmWVLU`: Todo `f75ad846`, In Progress `47fc9ee4`, Done `98236657`, Cancelled `29603e5f`. New issues → Todo (board workflows); `/ptr:issue` sets In Progress; closing (`/ptr:done`) → Done; Cancelled by hand via `gh project item-edit`. Priority/Type board fields unused (labels carry them).
 
+## Context hygiene
+
+- Read ranges (offset/limit) or Grep; no whole-file cat/sed dumps of Swift files >200 lines.
+- Delegate read-heavy exploration and build/test verification to a subagent returning a summary (pass/fail + failing lines); keep tightly coupled edits in the main thread. User's explicit "inline" instruction overrides.
+- Context >250k: finish the current step, report state, suggest a fresh session.
+- Pipe build/test output through xcsift (see Build & Test); never paste raw logs.
+
 ## UI-test run policy
 
 `scripts/test.sh --ui` picks its lane; always call it, never `xcodebuild` directly. `PERCOLATOR_UI=vm|local|auto` overrides (`local` refused without `PERCOLATOR_ALLOW_LOCAL=1`); agents never set either.

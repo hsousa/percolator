@@ -116,7 +116,7 @@ struct AccountsPane: View {
                 .accessibilityIdentifier("account-row-default-\(id.rawValue)")
             ForEach(group.accounts) { account in accountRow(account) }
         } header: {
-            Text(ProviderDisplay.name(for: group.provider))
+            ProviderLabel(name: ProviderDisplay.name(for: group.provider), icon: ProviderIcon.icon(for: group.provider))
         } footer: {
             Text("Each account keeps its own \(ProviderDisplay.name(for: group.provider)) login. Sessions pin an account when they're created.")
                 .font(.caption)

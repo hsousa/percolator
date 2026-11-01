@@ -30,6 +30,7 @@ import Testing
     @Test func theInfoCarriesClaudesUsageURL() async throws {
         let info = await provider.info(config: try config("{}"), environment: [:])
         #expect(info.usageURL == URL(string: "https://claude.ai/settings/usage"))
+        #expect(info.icon == "claude")
     }
 
     // MARK: Launch

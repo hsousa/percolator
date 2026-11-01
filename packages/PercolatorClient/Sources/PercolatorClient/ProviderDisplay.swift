@@ -7,20 +7,22 @@ extension ProviderInfo {
     public static let claudeBuiltIn = ProviderInfo(
         id: .claude, displayName: "Claude", available: true,
         terminalHandoff: true, liveSettings: true, backgroundTasks: true, slashCommands: true, askQuestion: true,
-        cost: true, loginNeedsCode: true, usageWindows: true, usageURL: URL(string: "https://claude.ai/settings/usage")
+        cost: true, loginNeedsCode: true, usageWindows: true, usageURL: URL(string: "https://claude.ai/settings/usage"),
+        icon: "claude"
     )
 
     /// The one rule for what a provider supports on screen: nil, or Claude's entry while it is unreported or
     /// unavailable, is `claudeBuiltIn`; any other entry is what the host reported, except that a Claude entry without
-    /// a `usageURL` (a protocol-39 daemon from before the field) gets the built-in link. Every capability gate (tasks,
+    /// a `usageURL` or `icon` (a protocol-39 daemon from before the field) gets the built-in one. Every capability gate (tasks,
     /// cost, usage link, hand-off, slash commands) reads this, so no two places can disagree.
     public static func effective(_ info: ProviderInfo?) -> ProviderInfo {
         guard let info else { return .claudeBuiltIn }
         guard info.id == .claude else { return info }
         guard info.available else { return .claudeBuiltIn }
-        guard info.usageURL == nil else { return info }
+        guard info.usageURL == nil || info.icon == nil else { return info }
         var filled = info
-        filled.usageURL = claudeBuiltIn.usageURL
+        if filled.usageURL == nil { filled.usageURL = claudeBuiltIn.usageURL }
+        if filled.icon == nil { filled.icon = claudeBuiltIn.icon }
         return filled
     }
 

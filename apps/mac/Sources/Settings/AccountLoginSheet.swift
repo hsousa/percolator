@@ -116,7 +116,9 @@ struct AccountLoginSheet: View {
         case .naming:
             if showsProviderPicker {
                 Picker("Provider", selection: Binding(get: { loginProvider }, set: { chosenProvider = $0 })) {
-                    ForEach(availableProviders) { Text(ProviderDisplay.name(for: $0)).tag($0.id) }
+                    ForEach(availableProviders) {
+                        ProviderLabel(name: ProviderDisplay.name(for: $0), icon: ProviderIcon.icon(for: $0)).tag($0.id)
+                    }
                 }
                 .accessibilityIdentifier("add-account-provider")
                 .transition(.opacity)

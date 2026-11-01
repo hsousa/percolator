@@ -109,7 +109,8 @@ public struct SessionStatusAccessories: View {
     }
 }
 
-/// The provider a session row names. A label, not a button. Inside a row that combines its children (`SessionRow`) its
+/// The provider a session row names, as its mark (the name is in the help text and the accessibility label). A label,
+/// not a button. Inside a row that combines its children (`SessionRow`) its
 /// "Provider: <name>" label joins the row's accessibility label and its identifier is not exposed (as with
 /// `RunningTasksCapsule`); in a project header (not combined) `session-provider-<id>` is exposed itself.
 struct ProviderBadgeView: View {
@@ -117,12 +118,7 @@ struct ProviderBadgeView: View {
 
     var body: some View {
         let text = String(localized: "Provider: \(label.name)", bundle: #bundle)
-        Text(verbatim: label.name)
-            .font(.caption2.weight(.medium))
-            .lineLimit(1)
-            .padding(.horizontal, Spacing.s)
-            .padding(.vertical, 1)
-            .background(.quaternary, in: .capsule)
+        ProviderMark(icon: label.icon)
             .foregroundStyle(.secondary)
             .help(text)
             .accessibilityElement(children: .ignore)

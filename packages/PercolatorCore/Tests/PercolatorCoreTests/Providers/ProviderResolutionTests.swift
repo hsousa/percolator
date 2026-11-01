@@ -137,7 +137,8 @@ struct AliasProvider: AgentProvider {
             ],
             effortLevels: ["low", "medium", "high", "xhigh", "max"],
             terminalHandoff: true, liveSettings: true, backgroundTasks: true, slashCommands: true, askQuestion: true, cost: true,
-            loginNeedsCode: true, usageWindows: true, usageURL: URL(string: "https://claude.ai/settings/usage")
+            loginNeedsCode: true, usageWindows: true, usageURL: URL(string: "https://claude.ai/settings/usage"),
+            icon: "claude"
         ))
         // The same lists the settings validation uses.
         #expect(info.permissionModes.map(\.value) == AgentSettings.permissionModes)

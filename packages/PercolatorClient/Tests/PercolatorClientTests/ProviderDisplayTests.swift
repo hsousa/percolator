@@ -19,7 +19,7 @@ import Testing
     @Test func effectiveKeepsTheReportedInfo() {
         let claude = ProviderInfo(
             id: .claude, displayName: "Claude", available: true, backgroundTasks: false, cost: false,
-            usageURL: URL(string: "https://example.com/u"))
+            usageURL: URL(string: "https://example.com/u"), icon: "custom")
         #expect(ProviderInfo.effective(claude) == claude)
         let codex = ProviderInfo(id: Self.codex, displayName: "Codex", available: true)
         #expect(ProviderInfo.effective(codex) == codex)
@@ -27,6 +27,13 @@ import Testing
         let gone = ProviderInfo.unknown(Self.codex)
         #expect(ProviderInfo.effective(gone) == gone)
         #expect(!ProviderInfo.effective(gone).backgroundTasks)
+    }
+
+    @Test func effectiveFillsClaudesIconFromAnOlderDaemon() {
+        let older = ProviderInfo(id: .claude, displayName: "Claude", available: true)
+        #expect(ProviderInfo.effective(older).icon == "claude")
+        let custom = ProviderInfo(id: .claude, displayName: "Claude", available: true, usageURL: ProviderInfo.claudeBuiltIn.usageURL, icon: "mine")
+        #expect(ProviderInfo.effective(custom).icon == "mine")
     }
 
     @Test func effectiveFillsClaudesUsageLinkFromAnOlderDaemon() {

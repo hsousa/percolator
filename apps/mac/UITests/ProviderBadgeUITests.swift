@@ -53,19 +53,4 @@ final class ProviderBadgeUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-provider-codex").waitForExistence(timeout: 10), "the header of a Codex home has no badge")
         XCTAssertFalse(element("session-provider-claude").exists, "a Claude badge shows")
     }
-
-    /// Rewrites `session`'s agents in the stopped daemon's `sessions.json` to run `provider`.
-    private func setProvider(_ provider: String, of session: Session, in project: Project) throws {
-        let url = daemon.home.appending(path: "projects").appending(path: project.id.local).appending(path: "sessions.json")
-        let data = try Data(contentsOf: url)
-        var file = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any], "sessions.json isn't an object")
-        var sessions = try XCTUnwrap(file["sessions"] as? [[String: Any]], "sessions.json has no sessions")
-        let index = try XCTUnwrap(sessions.firstIndex { $0["id"] as? String == session.id.description }, "no home in sessions.json")
-        var agents = try XCTUnwrap(sessions[index]["agents"] as? [[String: Any]], "the home has no agents")
-        XCTAssertFalse(agents.isEmpty, "the home has no agent")
-        for agent in agents.indices { agents[agent]["provider"] = provider }
-        sessions[index]["agents"] = agents
-        file["sessions"] = sessions
-        try JSONSerialization.data(withJSONObject: file).write(to: url)
-    }
 }

@@ -63,7 +63,7 @@ struct NewSessionSheet: View {
                 if offersProvider {
                     Picker("Provider", selection: $provider) {
                         ForEach(availableProviders) { info in
-                            Text(ProviderDisplay.name(for: info)).tag(info.id)
+                            ProviderLabel(name: ProviderDisplay.name(for: info), icon: ProviderIcon.icon(for: info)).tag(info.id)
                         }
                     }
                     .transition(.opacity)

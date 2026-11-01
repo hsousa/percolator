@@ -84,4 +84,16 @@ import Testing
         #expect(label.name == "mystery")
         #expect(label.accessibilityID == "session-provider-mystery")
     }
+
+    @Test func theLabelCarriesTheProvidersIcon() {
+        let info = ProviderInfo(id: Self.codex, displayName: "Codex", available: true, icon: "codex")
+        #expect(ProviderBadge.label(for: Self.codex, info: info).icon.assetName == "codex")
+        #expect(ProviderBadge.label(for: ProviderID("zed"), info: nil).icon == ProviderIcon(assetName: nil, symbol: "z.square.fill"))
+    }
+
+    @Test func theMarkNeedsTwoRegisteredProviders() {
+        #expect(!ProviderBadge.isShown(registeredProviders: 0))
+        #expect(!ProviderBadge.isShown(registeredProviders: 1))
+        #expect(ProviderBadge.isShown(registeredProviders: 2))
+    }
 }

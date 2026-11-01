@@ -40,7 +40,8 @@ struct TestAliasProvider: AgentProvider {
                 ModeInfo(value: "read-only", label: "Read only"), ModeInfo(value: "auto", label: "Auto"),
                 ModeInfo(value: "full-access", label: "Full access", dangerous: true),
             ],
-            effortLevels: ["low", "high"]
+            effortLevels: ["low", "high"],
+            icon: id.rawValue == "codex" ? "codex" : nil
         )
     }
 

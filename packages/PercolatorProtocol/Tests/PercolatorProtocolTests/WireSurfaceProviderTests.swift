@@ -9,7 +9,7 @@ extension WireSurfaceTests {
     static let providerFieldSurfaces: [Int: [String: [String]]] = [
         39: [
             "ProviderInfo": [
-                "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "id", "liveSettings", "loginNeedsCode",
+                "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "icon", "id", "liveSettings", "loginNeedsCode",
                 "permissionModes", "slashCommands", "terminalHandoff", "unavailableReason", "usageURL", "usageWindows", "version",
             ],
             "ModeInfo": ["dangerous", "label", "value"],
@@ -30,7 +30,7 @@ extension WireSurfaceTests {
         let info = ProviderInfo(
             id: .claude, displayName: "Claude", available: false, unavailableReason: "r", version: "1",
             permissionModes: [ModeInfo(value: "v", label: "l", dangerous: true)], effortLevels: ["low"],
-            usageURL: URL(string: "https://example.com/usage")
+            usageURL: URL(string: "https://example.com/usage"), icon: "claude"
         )
         let current = try [
             "ProviderInfo": keys(info),

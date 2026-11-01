@@ -103,13 +103,17 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
     /// Where the person sees their plan usage (opened by the usage popover's link); nil when the provider has none.
     /// A value that isn't an http(s) URL decodes as nil. Added to 39 before release, so no version bump.
     public var usageURL: URL?
+    /// The name of the provider's mark in the client's image catalog (e.g. `claude`); nil when the provider names none
+    /// (the client then draws a letter mark). A value that isn't a non-empty string decodes as nil. Added to 39 before
+    /// release, so no version bump.
+    public var icon: String?
 
     public init(
         id: ProviderID, displayName: String, available: Bool, unavailableReason: String? = nil, version: String? = nil,
         permissionModes: [ModeInfo] = [], effortLevels: [String] = [],
         terminalHandoff: Bool = false, liveSettings: Bool = false, backgroundTasks: Bool = false, slashCommands: Bool = false,
         askQuestion: Bool = false, cost: Bool = false, loginNeedsCode: Bool = false, usageWindows: Bool = false,
-        usageURL: URL? = nil
+        usageURL: URL? = nil, icon: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -127,6 +131,7 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
         self.loginNeedsCode = loginNeedsCode
         self.usageWindows = usageWindows
         self.usageURL = usageURL
+        self.icon = icon
     }
 
     /// A provider id this host doesn't know: unavailable, offering nothing.
@@ -136,7 +141,7 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, displayName, available, unavailableReason, version, permissionModes, effortLevels
-        case terminalHandoff, liveSettings, backgroundTasks, slashCommands, askQuestion, cost, loginNeedsCode, usageWindows, usageURL
+        case terminalHandoff, liveSettings, backgroundTasks, slashCommands, askQuestion, cost, loginNeedsCode, usageWindows, usageURL, icon
     }
 
     /// Tolerant: every field but `id` may be missing (a flag reads as off, a list as empty, the name as the id).
@@ -164,6 +169,7 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
                   let host = url.host(), !host.isEmpty else { return nil }
             return url
         }
+        icon = (try? container.decodeIfPresent(String.self, forKey: .icon)).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

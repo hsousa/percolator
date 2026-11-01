@@ -21,9 +21,11 @@ public enum ProviderBadge {
     public struct Label: Equatable, Sendable {
         public var provider: ProviderID
         public var name: String
-        public init(provider: ProviderID, name: String) {
+        public var icon: ProviderIcon
+        public init(provider: ProviderID, name: String, icon: ProviderIcon = ProviderIcon(assetName: nil, symbol: "questionmark.square")) {
             self.provider = provider
             self.name = name
+            self.icon = icon
         }
 
         /// The `session-provider-<id>` identifier.
@@ -41,6 +43,10 @@ public enum ProviderBadge {
 
     /// The label a row shows for `provider`, named from the host's info (an unlisted id shows as itself).
     public static func label(for provider: ProviderID, info: ProviderInfo?) -> Label {
-        Label(provider: provider, name: ProviderDisplay.name(for: info ?? .unknown(provider)))
+        let info = info ?? .unknown(provider)
+        return Label(provider: provider, name: ProviderDisplay.name(for: info), icon: ProviderIcon.icon(for: info))
     }
+
+    /// The mark only tells providers apart, so it shows when the host registers two or more.
+    public static func isShown(registeredProviders count: Int) -> Bool { count >= 2 }
 }

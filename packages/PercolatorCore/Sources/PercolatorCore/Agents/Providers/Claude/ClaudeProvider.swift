@@ -20,7 +20,7 @@ struct ClaudeProvider: AgentProvider {
             effortLevels: AgentSettings.effortLevels,
             terminalHandoff: true, liveSettings: capabilities.liveSettings, backgroundTasks: capabilities.backgroundTasks,
             slashCommands: true, askQuestion: capabilities.askQuestion, cost: true, loginNeedsCode: true, usageWindows: true,
-            usageURL: URL(string: "https://claude.ai/settings/usage")
+            usageURL: URL(string: "https://claude.ai/settings/usage"), icon: "claude"
         )
     }
 

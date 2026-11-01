@@ -38,7 +38,7 @@ private struct SidebarSessionRow: View {
 /// The provider badge of `session` under the stored mode: nil when none qualifies.
 @MainActor
 private func providerBadge(for session: Session?, store: DaemonStore, modeRaw: String) -> ProviderBadge.Label? {
-    guard let session else { return nil }
+    guard ProviderBadge.isShown(registeredProviders: store.providers.count), let session else { return nil }
     let project = store.projects.first { $0.id == session.projectID }
     guard let provider = ProviderBadge.provider(for: session, project: project, mode: ProviderBadgeMode(stored: modeRaw)) else { return nil }
     return ProviderBadge.label(for: provider, info: store.providerInfo(for: provider))

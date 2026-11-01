@@ -56,17 +56,17 @@ import Testing
         let entries = AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: "work")
         #expect(entries.map(\.accountID) == [nil, "default", "work", "home"])
         #expect(entries.map(\.isInherit) == [true, false, false, false])
-        #expect(entries[0].title == "Use Global Default (Work)")
-        #expect(entries[1].title == "Default")
+        #expect(entries[0].title == "Use global default (Work)")
+        #expect(entries[1].title == "System")
         #expect(Set(entries.map(\.id)).count == entries.count)
         #expect(entries.map(\.id) == ["inherit", "default", "work", "home"])
     }
 
     @Test func theInheritTitleNamesTheGlobalDefault() {
         let accounts = [Self.account("work", label: "Work")]
-        #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: nil)[0].title == "Use Global Default (Default)")
-        #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: "gone")[0].title == "Use Global Default (Unavailable account)")
-        #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: "default")[0].title == "Use Global Default (Default)")
+        #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: nil)[0].title == "Use global default (System)")
+        #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: "gone")[0].title == "Use global default (Unavailable account)")
+        #expect(AccountPickerModel.projectEntries(accounts: accounts, selection: nil, global: "default")[0].title == "Use global default (System)")
     }
 
     @Test func projectEntriesAddAnUnavailableEntryOnlyForADanglingSelection() {
@@ -124,7 +124,7 @@ import Testing
         let entry = AccountPickerModel.entries(accounts: [Self.account("w", label: "Work", email: "w@x.com")])[1]
         #expect(AccountPickerEntryRow(entry: entry).text == "Work (w@x.com)")
         #expect(AccountPickerEntryRow(entry: entry, showsSubtitle: false).text == "Work")
-        #expect(AccountPickerEntryRow(entry: AccountPickerModel.entries(accounts: [])[0]).text == "Default")
+        #expect(AccountPickerEntryRow(entry: AccountPickerModel.entries(accounts: [])[0]).text == "System")
     }
 
     @Test func theDefaultAccountsTagIsNil() {
@@ -160,6 +160,17 @@ import Testing
     @Test func theDefaultRowsDetailIsItsDirectory() {
         #expect(AccountRowModel(account: nil).detail == "Uses ~/.claude")
         #expect(AccountRowModel(account: nil, defaultHome: "~/.codex").detail == "Uses ~/.codex")
+    }
+
+    @Test func theSystemRowsDetailAddsItsSignInState() {
+        let signedIn = Self.account("default", label: "System", email: "me@x.com")
+        #expect(AccountRowModel(account: nil, system: signedIn).detail == "Uses ~/.claude · Signed in as me@x.com")
+        var signedOut = Self.account("default", label: "System")
+        signedOut.needsReauth = true
+        #expect(AccountRowModel(account: nil, system: signedOut).detail == "Uses ~/.claude · Signed out")
+        // Unknown (no reader, or not read yet): just where it lives.
+        #expect(AccountRowModel(account: nil, system: Self.account("default:codex", label: "System"), defaultHome: "~/.codex").detail == "Uses ~/.codex")
+        #expect(AccountRowModel(account: nil, system: signedIn).actions.isEmpty)
     }
 
     @Test func rowActionsDefaultHasNone() {

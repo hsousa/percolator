@@ -54,6 +54,9 @@ final class TestDaemon: @unchecked Sendable {
     /// Whether the daemon names prompt-first sessions with a `claude -p` one-shot (`PERCOLATOR_AUTONAME`, DEBUG daemons
     /// only). Off unless a suite asks: every other suite's daemon then never starts an extra `claude` for naming.
     let autoName: Bool
+    /// Whether the daemon reads the System accounts' sign-in state at startup (`PERCOLATOR_SYSTEM_STATUS`, DEBUG daemons
+    /// only): the stub `claude` then answers `auth status --json` as signed in as `ui@example.com`. Off unless a suite asks.
+    let systemStatus: Bool
     /// Extra provider ids the daemon registers (`PERCOLATOR_TEST_PROVIDERS`, DEBUG daemons only): each is Claude under
     /// another id (`TestAliasProvider`, "Codex"-shaped capabilities), launched through the same stub `claude`.
     let extraProviders: [String]
@@ -74,13 +77,14 @@ final class TestDaemon: @unchecked Sendable {
     /// `autoName` leaves the daemon's session naming on (`NewSessionUITests`); off by default (`PERCOLATOR_AUTONAME=0`).
     init(
         remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil, protocolVersion: Int? = nil,
-        autoName: Bool = false, extraProviders: [String] = []
+        autoName: Bool = false, extraProviders: [String] = [], systemStatus: Bool = false
     ) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
         self.remotePort = remotePort
         self.protocolVersion = protocolVersion
         self.autoName = autoName
+        self.systemStatus = systemStatus
         self.extraProviders = extraProviders
         binary = URL(fileURLWithPath: path)
         home = URL(fileURLWithPath: "/tmp/pct-\(UUID().uuidString.prefix(6).lowercased())", isDirectory: true)
@@ -95,7 +99,8 @@ final class TestDaemon: @unchecked Sendable {
         // login-shell environment, never this process's PATH. A suite's fake claude replaces the whole file
         // (`writeConfig(binary:)` and the like name their own `binaryPath`); nothing is meant to run this one.
         let stub = home.appending(path: "claude-stub")
-        try "#!/bin/sh\nexit 0\n".write(to: stub, atomically: true, encoding: .utf8)
+        let signedIn = #"{"loggedIn":true,"email":"ui@example.com"}"#
+        try "#!/bin/sh\n[ \"$1\" = auth ] && echo '\(signedIn)'\nexit 0\n".write(to: stub, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
         let claude = #""claude":{"binaryPath":"\#(stub.path)"}"#
         var remote = ""
@@ -145,6 +150,8 @@ final class TestDaemon: @unchecked Sendable {
             "PERCOLATOR_CATALOG_PROBE": "0",
             // No naming one-shot either, unless the suite tests naming (`autoName`).
             "PERCOLATOR_AUTONAME": autoName ? "1" : "0",
+            // Nor the System accounts' sign-in read, unless the suite shows it (`systemStatus`).
+            "PERCOLATOR_SYSTEM_STATUS": systemStatus ? "1" : "0",
             // The throwaway home too: the first terminal's login-shell capture then reads no dotfiles of the real user.
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",

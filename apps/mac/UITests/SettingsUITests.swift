@@ -323,3 +323,107 @@ final class SettingsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("settings-trust-review").waitForExistence(timeout: 10))
     }
 }
+
+/// The project's default provider and account (#231) on a host with a second provider (`extraProviders`: Claude-backed
+/// "Codex"), through the one grouped picker.
+final class ProjectDefaultProviderUITests: PercolatorUITestCase {
+    override func makeDaemon() throws -> TestDaemon { try TestDaemon(extraProviders: ["codex"]) }
+
+    private func waitForValue(of element: XCUIElement, toContain text: String, timeout: TimeInterval = 10) -> Bool {
+        let predicate = NSPredicate(format: "value CONTAINS %@ OR title CONTAINS %@", text, text)
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
+    }
+
+    func testPickingCodexSetsTheDefaultThatNewSessionsAndTheBadgeFollow() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
+        let codexID = try await daemon.createAccount("CodexAcct", provider: "codex")
+        launchApp()
+        XCTAssertTrue(element("session-row-other").waitForExistence(timeout: 20))
+        // Claude is the default, so a Claude session carries no badge.
+        XCTAssertFalse(element("session-row-other").label.contains("Provider:"))
+
+        selectHome()
+        let settings = element("toolbar-settings")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "no toolbar-settings")
+        settings.click()
+        let picker = element("settings-default-account")
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "no default-account picker")
+        XCTAssertTrue(waitForValue(of: picker, toContain: "Claude"), "the picker isn't on Claude: \(picker.value ?? "")")
+        XCTAssertFalse(element("settings-default-provider").exists, "the separate provider picker is gone")
+        picker.click()
+        let items = app.menuItems.allElementsBoundByIndex.map(\.title)
+        XCTAssertTrue(items.contains("CodexAcct"), "the menu lacks CodexAcct: \(items)")
+        XCTAssertEqual(items.filter { $0 == "System" }.count, 2, "one System row per provider: \(items)")
+        app.menuItems["CodexAcct"].click()
+        XCTAssertTrue(waitForValue(of: picker, toContain: "Codex (CodexAcct)"), "the pick didn't stick: \(picker.value ?? "")")
+
+        // Both halves reached the daemon in one call.
+        let stored = try await daemon.poll("the project default", timeout: .seconds(10)) { () -> Project? in
+            let (client, welcome) = try await self.daemon.connect()
+            await client.close()
+            let project = welcome.snapshot.projects.first { $0.id == seed.project.id }
+            return project?.defaultProvider == "codex" ? project : nil
+        }
+        XCTAssertEqual(stored.defaultAccountID, codexID)
+
+        // The badge's "different from the project default" mode now flags the Claude session.
+        let badged = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Provider: Claude'"), object: element("session-row-other"))
+        XCTAssertEqual(XCTWaiter().wait(for: [badged], timeout: 10), .completed, "the Claude row isn't badged: \(element("session-row-other").label)")
+
+        // New Session opens on the project's default provider and account.
+        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 10))
+        element("new-session-demo").click()
+        let account = element("new-session-account")
+        XCTAssertTrue(account.waitForExistence(timeout: 10), "no picker in New Session")
+        XCTAssertTrue(waitForValue(of: account, toContain: "Codex (CodexAcct)"), "New Session isn't on the project default: \(account.value ?? "")")
+    }
+}
+
+/// A project whose default provider is gone from the host (#231): the picker keeps showing it, flagged unavailable, and
+/// New Session still works (the sheet opens on Claude).
+final class RemovedDefaultProviderUITests: PercolatorUITestCase {
+    func testThePickerFlagsAMissingDefaultAndNewSessionsStillCreate() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        daemon.kill()
+        try setDefaultProvider("gone", of: seed.project)
+        try await daemon.start()
+        launchApp()
+        selectHome()
+        let settings = element("toolbar-settings")
+        XCTAssertTrue(settings.waitForExistence(timeout: 20), "no toolbar-settings")
+        settings.click()
+        let picker = element("settings-default-account")
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "no default picker")
+        let shown = NSPredicate(format: "value CONTAINS 'gone'")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: shown, object: picker)], timeout: 10), .completed,
+                       "the picker doesn't show the missing provider: \(picker.value ?? "")")
+        picker.click()
+        XCTAssertTrue(app.menuItems.allElementsBoundByIndex.contains { $0.title.contains("gone") && $0.title.contains("unavailable") },
+                      "the menu doesn't flag it: \(app.menuItems.allElementsBoundByIndex.map(\.title))")
+        app.typeKey(.escape, modifierFlags: [])
+
+        // A session created with no explicit provider runs Claude.
+        let created = try await daemon.createSession(in: seed.project, name: "plain")
+        XCTAssertEqual(created.agents.first?.resolvedProvider, .claude)
+    }
+}
+
+/// The System account's sign-in state (#231): the stub `claude` answers `auth status` as signed in, and the daemon reads it.
+final class SystemAccountUITests: PercolatorUITestCase {
+    override func makeDaemon() throws -> TestDaemon { try TestDaemon(systemStatus: true) }
+
+    func testSettingsAccountsShowsSystemAndWhoItIsSignedInAs() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(element("accounts-pane").waitForExistence(timeout: 10), "no accounts pane")
+        // One section per provider when the host has a second available one (a real `codex` on the machine), else one list.
+        let sectioned = element("account-row-default-claude")
+        let row = sectioned.waitForExistence(timeout: 10) ? sectioned : element("account-row-default")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no System row")
+        XCTAssertTrue(row.staticTexts["System"].exists, "the row isn't called System")
+        let shown = NSPredicate(format: "label CONTAINS 'Signed in as ui@example.com' OR value CONTAINS 'Signed in as ui@example.com'")
+        let caption = row.staticTexts.matching(shown).firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 20), "the System row never showed the sign-in state")
+    }
+}

@@ -53,6 +53,19 @@ import Testing
         #expect(try PercolatorJSON.decoder().decode(SessionCreateParams.self, from: PercolatorJSON.encoder().encode(create)) == create)
     }
 
+    @Test func systemIDsNameTheProvider() {
+        #expect(Account.systemID(for: .claude) == "default")
+        #expect(Account.systemID(for: "codex") == "default:codex")
+        #expect(Account.isSystem("default"))
+        #expect(Account.isSystem("default:codex"))
+        #expect(!Account.isSystem("work"))
+        #expect(!Account.isSystem("defaults"))
+        #expect(!Account.isSystem("default:"))
+        #expect(Account.systemProvider(of: "default") == nil)
+        #expect(Account.systemProvider(of: "default:codex") == "codex")
+        #expect(Account.systemProvider(of: "work") == nil)
+    }
+
     @Test func accountRequestsRoundTrip() throws {
         let terminalSession = Self.session
         let requests: [Request] = [

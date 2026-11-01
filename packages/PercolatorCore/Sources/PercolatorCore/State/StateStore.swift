@@ -45,7 +45,10 @@ public actor StateStore {
     private var projectsByID: [ProjectID: Project] = [:]
     private var sessionsByID: [SessionID: Session] = [:]
     /// Mirrors `AccountStore`'s registry for snapshots; persisted there, not here.
+    /// What clients see: the System accounts (`setSystemAccounts`), then the registered ones (`setAccounts`).
     public private(set) var accounts: [Account] = []
+    private var storedAccounts: [Account] = []
+    private var systemAccounts: [Account] = []
     /// Mirrors `AccountStore.defaultAccountIDs` (each provider's host-wide default; no entry is that provider's Default
     /// account) for snapshots.
     public private(set) var defaultAccountIDs: [ProviderID: AccountID] = [:]
@@ -339,10 +342,28 @@ public actor StateStore {
                 hub.publish(.accountsDefault(DefaultAccount(accountID: defaultAccountIDs[provider], provider: named)))
             }
         }
-        if accounts != self.accounts {
-            self.accounts = accounts
-            hub.publish(.accountsUpdated(accounts))
-        }
+        storedAccounts = accounts
+        publishAccounts()
+    }
+
+    /// Replaces the read-only System accounts (the person's own login per provider), listed before the registered ones.
+    /// Publishes `accounts` when the merged list changed.
+    public func setSystemAccounts(_ accounts: [Account]) {
+        systemAccounts = accounts
+        publishAccounts()
+    }
+
+    /// Seeds the System accounts at startup without an event: they are in the first Welcome.
+    func restoreSystemAccounts(_ accounts: [Account]) {
+        systemAccounts = accounts
+        self.accounts = systemAccounts + storedAccounts
+    }
+
+    private func publishAccounts() {
+        let merged = systemAccounts + storedAccounts
+        guard merged != accounts else { return }
+        accounts = merged
+        hub.publish(.accountsUpdated(merged))
     }
 
     /// Seeds the host cache's mirror at startup, without events (`HostCacheStore.load`).

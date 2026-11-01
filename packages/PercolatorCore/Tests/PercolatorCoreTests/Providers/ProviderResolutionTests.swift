@@ -1,16 +1,25 @@
 import Foundation
+import Synchronization
 import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
 /// Claude under another id, available or not as told, offering the modes and efforts it is given: a second registered
 /// provider for resolution and settings tests.
+final class InfoCallCounter: Sendable {
+    private let count = Mutex(0)
+    func next() -> Int { count.withLock { $0 += 1; return $0 } }
+}
+
 struct AliasProvider: AgentProvider {
     let id: ProviderID
     var available = true
     var reason = "alias isn't installed"
     var modes: [ModeInfo] = []
     var efforts: [String] = []
+    /// Reports itself unavailable from its n-th `info` call on (nil: never): availability that changes mid-create.
+    var unavailableFromInfoCall: Int?
+    private let infoCalls = InfoCallCounter()
     private let claude = ClaudeProvider()
 
     init(_ id: ProviderID, available: Bool = true, modes: [ModeInfo] = [], efforts: [String] = []) {
@@ -21,7 +30,9 @@ struct AliasProvider: AgentProvider {
     }
 
     func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
-        ProviderInfo(
+        let call = infoCalls.next()
+        let available = available && (unavailableFromInfoCall.map { call < $0 } ?? true)
+        return ProviderInfo(
             id: id, displayName: id.rawValue, available: available, unavailableReason: available ? nil : reason,
             permissionModes: modes, effortLevels: efforts
         )
@@ -304,11 +315,28 @@ struct AliasProvider: AgentProvider {
         #expect(Self.worktreeEntries(f).isEmpty)
     }
 
-    @Test func anUnknownProjectDefaultIsUnavailableToo() async throws {
+    /// A default that went away (#231) isn't what the person asked for this time: a request naming no provider runs
+    /// Claude instead of failing; an explicit request for the missing provider still fails.
+    @Test func anUnknownProjectDefaultFallsBackToClaude() async throws {
         let f = try await Self.fixture()
         defer { f.temp.remove() }
         let project = try await Self.project(f, defaultProvider: "nope")
-        let error = await #expect(throws: ProtocolError.self) { try await Self.create(f, in: project) }
+        #expect(try await Self.create(f, in: project).agents[0].provider == .claude)
+        #expect(try await f.manager.resolveProvider(request: nil, project: project) == .claude)
+        let error = await #expect(throws: ProtocolError.self) { try await Self.create(f, in: project, provider: "nope") }
+        #expect(error?.code == .providerUnavailable)
+    }
+
+    @Test func anUnavailableProjectDefaultFallsBackToClaudeAndItsAccountDefaultIsSkipped() async throws {
+        let f = try await Self.fixture([AliasProvider(Self.codex, available: false)])
+        defer { f.temp.remove() }
+        let codexAccount = try await f.accounts.create(label: "Personal", provider: Self.codex)
+        var project = try await Self.project(f, defaultProvider: Self.codex)
+        project = try await f.store.updateProject(project.id) { $0.defaultAccountID = codexAccount.id }
+        let session = try await Self.create(f, in: project)
+        #expect(session.agents[0].provider == .claude)
+        #expect(session.accountID == nil, "the unavailable provider's account default doesn't follow the session to Claude")
+        let error = await #expect(throws: ProtocolError.self) { try await Self.create(f, in: project, provider: Self.codex) }
         #expect(error?.code == .providerUnavailable)
     }
 
@@ -436,5 +464,28 @@ struct AliasProvider: AgentProvider {
         _ = try await f.store.updateProject(session.projectID) { $0.slashCommands = [Self.codex: ["review"], .claude: ["old"]] }
         await f.agents.recordForTesting(.commands(["compact"]), agent: session.agents[0].id, session: session.id)
         #expect(await f.store.project(session.projectID)?.slashCommands == [Self.codex: ["review"], .claude: ["compact"]])
+    }
+
+    /// #231: availability is read once per create. Whatever the second look would have said, the agent's provider and the
+    /// account it is pinned to belong together (a Codex agent never gets a Claude account, nor the reverse).
+    @Test func theAccountAlwaysBelongsToTheProviderTheAgentRuns() async throws {
+        for flip in 1...10 {
+            var alias = AliasProvider(Self.codex)
+            alias.unavailableFromInfoCall = flip
+            let f = try await ManagerFixture.make(providers: AgentProviders([ClaudeProvider(), alias]))
+            defer { f.temp.remove() }
+            let codexAccount = try await f.accounts.create(label: "Personal", provider: Self.codex)
+            let claudeAccount = try await f.accounts.create(label: "Work")
+            try await f.accounts.setDefault(claudeAccount.id, provider: .claude)
+            var project = try await Self.project(f, defaultProvider: Self.codex)
+            project = try await f.store.updateProject(project.id) { $0.defaultAccountID = codexAccount.id }
+            do {
+                let session = try await Self.create(f, in: project)
+                let ranCodex = session.agents[0].provider == Self.codex
+                #expect(session.accountID == (ranCodex ? codexAccount.id : claudeAccount.id), "flip \(flip): \(session.agents[0].provider) with \(String(describing: session.accountID))")
+            } catch let error as ProtocolError {
+                #expect(error.code == .providerUnavailable, "flip \(flip): \(error)")
+            }
+        }
     }
 }

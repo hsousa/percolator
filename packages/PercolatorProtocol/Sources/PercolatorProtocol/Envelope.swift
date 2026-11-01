@@ -55,6 +55,7 @@ public enum Request: Sendable, Equatable {
     case accountLoginCancel(AccountTarget)
     case sessionSetAccount(SetAccountParams)
     case projectSetDefaultAccount(SetProjectAccountParams)
+    case projectSetDefault(SetProjectDefaultParams)
     /// `account.setDefault`: set the host-wide default account (nil is the Default account); answered with `.defaultAccount`. Added in 33.
     case accountSetDefault(SetDefaultAccountParams)
     case agentSetSettings(SetAgentSettingsParams)
@@ -122,6 +123,7 @@ public enum Request: Sendable, Equatable {
         case .accountLoginCancel: "account.loginCancel"
         case .sessionSetAccount: "session.setAccount"
         case .projectSetDefaultAccount: "project.setDefaultAccount"
+        case .projectSetDefault: "project.setDefault"
         case .accountSetDefault: "account.setDefault"
         case .agentSetSettings: "agent.setSettings"
         case .projectSetAgentDefaults: "project.setAgentDefaults"
@@ -189,6 +191,7 @@ public enum Request: Sendable, Equatable {
         case .accountLoginCancel(let params): try container.encode(params, forKey: key)
         case .sessionSetAccount(let params): try container.encode(params, forKey: key)
         case .projectSetDefaultAccount(let params): try container.encode(params, forKey: key)
+        case .projectSetDefault(let params): try container.encode(params, forKey: key)
         case .accountSetDefault(let params): try container.encode(params, forKey: key)
         case .agentSetSettings(let params): try container.encode(params, forKey: key)
         case .projectSetAgentDefaults(let params): try container.encode(params, forKey: key)
@@ -249,6 +252,7 @@ public enum Request: Sendable, Equatable {
         case "account.loginCancel": .accountLoginCancel(try container.decode(AccountTarget.self, forKey: key))
         case "session.setAccount": .sessionSetAccount(try container.decode(SetAccountParams.self, forKey: key))
         case "project.setDefaultAccount": .projectSetDefaultAccount(try container.decode(SetProjectAccountParams.self, forKey: key))
+        case "project.setDefault": .projectSetDefault(try container.decode(SetProjectDefaultParams.self, forKey: key))
         case "account.setDefault": .accountSetDefault(try container.decode(SetDefaultAccountParams.self, forKey: key))
         case "agent.setSettings": .agentSetSettings(try container.decode(SetAgentSettingsParams.self, forKey: key))
         case "project.setAgentDefaults": .projectSetAgentDefaults(try container.decode(SetProjectAgentDefaultsParams.self, forKey: key))

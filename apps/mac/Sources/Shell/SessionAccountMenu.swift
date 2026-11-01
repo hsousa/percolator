@@ -38,7 +38,7 @@ struct SessionAccountMenu: View {
         )
     }
 
-    /// Pins the session to `id` (nil = Default); a refusal (`accountLocked`, say) shows in the window's alert. Also
+    /// Pins the session to `id` (nil = System); a refusal (`accountLocked`, say) shows in the window's alert. Also
     /// the limit banner's Switch account.
     static func setAccount(_ id: AccountID?, for sessionID: SessionID, store: DaemonStore, scene: SceneModel) {
         Task {

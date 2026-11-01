@@ -3,7 +3,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// Settings > Accounts: the read-only Default account (`~/.claude`) and the accounts the daemon keeps, each with its
+/// Settings > Accounts: the read-only System account (the person's own login, `~/.claude`) and the accounts the daemon keeps, each with its
 /// own login. The list changes only through the daemon's `accounts` event.
 struct AccountsPane: View {
     /// A removal the daemon refused because sessions still pin the account, with its message
@@ -49,6 +49,11 @@ struct AccountsPane: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("accounts-pane")
+        // The System accounts' sign-in state is read at startup; reread it when the pane opens, so a `claude auth login`
+        // made outside Percolator shows.
+        .task {
+            for system in groups.compactMap(\.system) { _ = try? await app.store.refreshAccount(system.id) }
+        }
         .sheet(item: $loginSheet) { start in
             AccountLoginSheet(start: start)
         }
@@ -89,9 +94,11 @@ struct AccountsPane: View {
                 .foregroundStyle(.secondary)
         }
         Section {
-            AccountRow(account: nil, defaultHome: AccountsGrouping.defaultHome(for: provider), onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
+            AccountRow(
+                account: nil, system: groups.first?.system, defaultHome: AccountsGrouping.defaultHome(for: provider),
+                onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
                 .accessibilityIdentifier("account-row-default")
-            ForEach(app.store.accounts) { account in accountRow(account) }
+            ForEach(app.store.accounts.filter { !Account.isSystem($0.id) }) { account in accountRow(account) }
         } footer: {
             Text("Each account keeps its own \(ProviderDisplay.name(for: app.store.providerInfo(for: provider))) login. Sessions pin an account when they're created.")
                 .font(.caption)
@@ -99,7 +106,7 @@ struct AccountsPane: View {
         }
     }
 
-    /// One provider's section: its default for new sessions, its Default row and its accounts.
+    /// One provider's section: its default for new sessions, its System row and its accounts.
     private func providerSection(_ group: AccountsGrouping.Group) -> some View {
         let id = group.provider.id
         return Section {
@@ -112,7 +119,9 @@ struct AccountsPane: View {
                 }
             }
             .accessibilityIdentifier("accounts-default-picker-\(id.rawValue)")
-            AccountRow(account: nil, defaultHome: AccountsGrouping.defaultHome(for: id), onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
+            AccountRow(
+                account: nil, system: group.system, defaultHome: AccountsGrouping.defaultHome(for: id),
+                onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
                 .accessibilityIdentifier("account-row-default-\(id.rawValue)")
             ForEach(group.accounts) { account in accountRow(account) }
         } header: {
@@ -138,7 +147,7 @@ struct AccountsPane: View {
         .accessibilityIdentifier("account-row-\(account.id)")
     }
 
-    /// The host-wide default of the list's provider (nil is Default): what new sessions start on in a project without its
+    /// The host-wide default of the list's provider (nil is System): what new sessions start on in a project without its
     /// own default. The selection follows the daemon's `accounts.default` event, not the answer.
     private func defaultAccountPicker(provider: ProviderID) -> some View {
         let current = AccountsGrouping.singleListDefault(provider: provider, defaultAccountIDs: app.store.defaultAccountIDs)

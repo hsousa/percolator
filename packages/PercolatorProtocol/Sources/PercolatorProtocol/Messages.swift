@@ -649,6 +649,22 @@ public struct SetProjectAccountParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `project.setDefault`: the provider and account new sessions in the project start with unless they ask for others, set
+/// together. `provider` nil is Claude (the project stores none); `accountID` nil inherits the provider's global default
+/// account, `default` / `default:<provider>` is that provider's System account, anything else a registered account of the
+/// provider. Added in 39 (#231).
+public struct SetProjectDefaultParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var provider: ProviderID?
+    public var accountID: AccountID?
+
+    public init(projectID: ProjectID, provider: ProviderID? = nil, accountID: AccountID? = nil) {
+        self.projectID = projectID
+        self.provider = provider
+        self.accountID = accountID
+    }
+}
+
 /// `account.setDefault`: the host-wide default account; nil is the Default account. Answers `DefaultAccount`. Added in 33.
 public struct SetDefaultAccountParams: Codable, Hashable, Sendable {
     public var accountID: AccountID?

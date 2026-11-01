@@ -356,11 +356,11 @@ import Testing
             environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path]) { _, new in new }
         }
 
-        func daemon(catalogProbe: Bool, probeTimeout: Duration = CatalogProber.defaultTimeout) async throws -> Daemon {
+        func daemon(catalogProbe: Bool, probeTimeout: Duration = CatalogProber.defaultTimeout, systemAccountStatus: Bool = false) async throws -> Daemon {
             let environment = environment
             return try await Daemon(
                 paths: paths, version: "test", environment: { environment }, terminalShell: nil, registry: ProcessGroupRegistry(),
-                catalogProbe: catalogProbe, catalogProbeTimeout: probeTimeout
+                catalogProbe: catalogProbe, catalogProbeTimeout: probeTimeout, systemAccountStatus: systemAccountStatus
             )
         }
     }
@@ -400,6 +400,26 @@ import Testing
         #expect(welcome.snapshot.claudeModelCatalog.isEmpty)
         #expect(r.fake.launchPIDs().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: r.fake.directory.appending(path: "pid.log").path))
+    }
+
+    /// With the switch on, `start` reads the System account's sign-in state in the background (`claude auth status` in the
+    /// person's own environment) and it reaches a fresh client's Welcome.
+    @Test(.timeLimit(.minutes(1)))
+    func aDaemonWithTheSystemStatusOnShowsWhoTheSystemAccountIsSignedInAs() async throws {
+        let r = try DaemonRig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue([#"{"loggedIn":true,"email":"me@x.com","orgName":"Org","subscriptionType":"max"}"#, "#exit 0"])
+        let daemon = try await r.daemon(catalogProbe: false, systemAccountStatus: true)
+        try await daemon.start()
+        let socket = r.paths.socket
+        let shown = await TerminalProbe.eventually {
+            guard let (client, welcome) = try? await DaemonClient.connect(socketPath: socket, clientKind: .test) else { return false }
+            await client.close()
+            return welcome.snapshot.accounts.first { $0.id == Account.defaultID }?.email == "me@x.com"
+        }
+        await daemon.stop()
+        #expect(shown)
+        #expect(r.fake.launches() == [["auth", "status", "--json"]])
     }
 
     @Test(.timeLimit(.minutes(1)))

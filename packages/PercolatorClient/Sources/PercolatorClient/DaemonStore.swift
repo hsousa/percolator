@@ -853,6 +853,15 @@ public final class DaemonStore {
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
     }
 
+    /// Sets the provider (nil: Claude) and account (nil: inherit the provider's global default; a System id or an account)
+    /// new sessions in the project start with, in one call. The answer is the updated project, upserted like
+    /// `setProjectDefaultAccount`'s; agents that already exist keep their provider.
+    public func setProjectDefault(_ projectID: ProjectID, provider: ProviderID?, accountID: AccountID?) async throws {
+        let params = SetProjectDefaultParams(projectID: projectID, provider: provider, accountID: accountID)
+        guard case .project(let project) = try await send(.projectSetDefault(params)) else { throw ClientError.unexpectedResponse }
+        if projects.contains(where: { $0.id == project.id }) { upsert(project) }
+    }
+
     /// Sets a provider's (nil: Claude's) global default account (nil id: Default). The mirror follows the daemon's `accounts.default` event.
     public func setDefaultAccount(_ id: AccountID?, provider: ProviderID? = nil) async throws {
         guard case .defaultAccount = try await send(.accountSetDefault(SetDefaultAccountParams(accountID: id, provider: provider))) else { throw ClientError.unexpectedResponse }

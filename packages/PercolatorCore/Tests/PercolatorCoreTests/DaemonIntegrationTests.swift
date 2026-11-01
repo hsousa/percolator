@@ -134,7 +134,8 @@ import PercolatorClient
         let (client, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await client.close() } }
         #expect(welcome.snapshot.defaultAccountID == work.id)
-        #expect(welcome.snapshot.accounts.map(\.id) == [work.id])
+        #expect(welcome.snapshot.accounts.filter { !Account.isSystem($0.id) }.map(\.id) == [work.id])
+        #expect(welcome.snapshot.accounts.filter { Account.isSystem($0.id) }.map(\.id) == [Account.defaultID, "default:codex"])
     }
 
     /// `start` puts the registered providers in the Welcome snapshot (#220): Claude, unavailable here without a binary.

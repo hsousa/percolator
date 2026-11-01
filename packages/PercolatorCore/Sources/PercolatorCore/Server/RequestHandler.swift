@@ -160,6 +160,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.setSessionAccount(params))
             case .projectSetDefaultAccount(let params):
                 return .project(try await manager.setProjectDefaultAccount(params))
+            case .projectSetDefault(let params):
+                return .project(try await manager.setProjectDefault(params))
             case .agentSetSettings(let params):
                 return .agent(try await manager.setAgentSettings(params))
             case .projectSetAgentDefaults(let params):

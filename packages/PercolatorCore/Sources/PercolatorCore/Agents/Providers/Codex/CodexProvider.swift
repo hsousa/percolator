@@ -39,7 +39,8 @@ struct CodexProvider: AgentProvider {
                 id: id, displayName: "Codex", available: available, unavailableReason: reason, version: version,
                 permissionModes: Self.modes, effortLevels: Self.efforts,
                 terminalHandoff: true, liveSettings: false, backgroundTasks: false, slashCommands: false, askQuestion: false,
-                cost: false, loginNeedsCode: false, usageWindows: true
+                cost: false, loginNeedsCode: false, usageWindows: true,
+                icon: "codex"
             )
         }
         guard let binary = resolveBinary(config: config, environment: environment) else {

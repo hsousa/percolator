@@ -89,7 +89,7 @@ actor AccountStore {
                 return
             }
             let usable: (Account) -> Bool = {
-                PercolatorPaths.isSafeFileName($0.id) && $0.id != Account.defaultID && Self.isUsableProvider($0.provider)
+                PercolatorPaths.isSafeFileName($0.id) && !Account.isSystem($0.id) && Self.isUsableProvider($0.provider)
             }
             accounts = decoded.accounts.filter(usable)
             // A dropped account's id stays taken: the next save would otherwise erase it and a create could reuse it.
@@ -125,7 +125,10 @@ actor AccountStore {
     /// and keeps the revision.
     @discardableResult
     func setDefault(_ id: AccountID?, provider: ProviderID = .claude) throws -> AccountID? {
-        let value = id == Account.defaultID ? nil : id
+        if let id, let owner = Account.systemProvider(of: id), owner != provider {
+            throw ProtocolError(code: .accountUnavailable, message: "Account \(id) is not a \(provider) account.")
+        }
+        let value = id.flatMap { Account.isSystem($0) ? nil : $0 }
         if let value {
             guard let account = accounts.first(where: { $0.id == value }) else {
                 throw ProtocolError(code: .accountUnavailable, message: "Account \(value) doesn't exist.")

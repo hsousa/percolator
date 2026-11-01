@@ -26,14 +26,25 @@ actor AccountService {
     private let provider: any AgentProvider
     /// Told when an account's sign-in succeeded (after its refresh): the daemon probes it for its catalog and plan.
     private let onSignedIn: (@Sendable (AccountID) async -> Void)?
+    /// The providers that get a System account (the person's own login), in the order they are listed.
+    private let systemProviders: [ProviderID]
+    private var systemAccounts: [Account] = []
+    /// Whether a System account's sign-in state is ever read (the executable: `SystemStatusSwitch`); off, a test daemon
+    /// never starts that `claude`, not even for an `account.refresh`.
+    private let readsSystemStatus: Bool
+    /// The startup read of the System accounts' sign-in state, cancelled (and its `claude` killed) at shutdown.
+    private var systemRefresh: Task<Void, Never>?
 
     init(
         store: AccountStore, state: StateStore, sessions: SessionManager, logins: AccountLoginService,
         runner: any CommandRunning = ProcessRunner(), binary: @escaping BinaryResolver,
         environment: @escaping @Sendable () async -> [String: String] = { ProcessInfo.processInfo.environment },
         hostCache: HostCacheStore? = nil, onSignedIn: (@Sendable (AccountID) async -> Void)? = nil,
-        provider: any AgentProvider = AgentProviders.accountsProvider
+        provider: any AgentProvider = AgentProviders.accountsProvider, systemProviders: [ProviderID]? = nil,
+        readsSystemStatus: Bool = true
     ) {
+        self.readsSystemStatus = readsSystemStatus
+        self.systemProviders = systemProviders ?? [provider.id]
         self.provider = provider
         self.hostCache = hostCache
         self.onSignedIn = onSignedIn
@@ -46,7 +57,64 @@ actor AccountService {
         self.environment = environment
     }
 
-    func list() async -> [Account] { await store.list() }
+    func list() async -> [Account] { systemAccounts + (await store.list()) }
+
+    // MARK: System accounts
+
+    private static let systemLabel = "System"
+
+    /// Rereads every System account and publishes the list. Only the accounts provider has a status reader; the others
+    /// are listed without a sign-in state. A read that fails keeps what was known; an explicit "signed out" clears it.
+    /// Never writes to the person's own login directory.
+    func refreshSystemAccounts(readStatus: Bool = true, silently: Bool = false) async {
+        var next: [Account] = []
+        for id in systemProviders {
+            let systemID = Account.systemID(for: id)
+            var account = systemAccounts.first { $0.id == systemID } ?? Account(
+                id: systemID, provider: id.rawValue, label: Self.systemLabel, createdAt: Date(timeIntervalSince1970: 0))
+            if readStatus, readsSystemStatus, id == provider.id {
+                switch await readSystemStatus() {
+                case let .signedIn(identity):
+                    account.email = identity.email
+                    account.orgName = identity.orgName
+                    account.subscriptionType = identity.subscriptionType
+                    account.needsReauth = false
+                case .signedOut:
+                    // Shown as "Signed out" (the same flag a named account's expired login sets).
+                    account.email = nil
+                    account.orgName = nil
+                    account.subscriptionType = nil
+                    account.needsReauth = true
+                case .unreadable: break
+                }
+            }
+            next.append(account)
+        }
+        systemAccounts = next
+        if silently { await state.restoreSystemAccounts(next) } else { await state.setSystemAccounts(next) }
+    }
+
+    /// Reads the System accounts' sign-in state in the background (`Daemon.start`), after they were listed.
+    func startSystemRefresh() {
+        systemRefresh = Task { [weak self] in await self?.refreshSystemAccounts() }
+    }
+
+    private func readSystemStatus() async -> AccountAuthStatus {
+        guard !provider.authStatusArguments.isEmpty, let executable = await binary() else { return .unreadable }
+        var environment = await self.environment()
+        for name in provider.strippedVariables { environment[name] = nil }
+        guard let result = try? await runner.run(
+            executable, arguments: provider.authStatusArguments, currentDirectory: nil, environment: environment,
+            timeout: Self.authStatusTimeout
+        ), result.status == 0 else { return .unreadable }
+        return provider.authStatus(Data(result.stdout.utf8))
+    }
+
+    private func refuseSystem(_ id: AccountID) throws {
+        guard Account.isSystem(id) else { return }
+        let name = (Account.systemProvider(of: id) ?? .claude).rawValue.capitalized
+        throw ProtocolError(code: .invalidRequest, message: "System is your own \(name) login; Percolator doesn't change it.")
+    }
 
     /// Registers an account for `provider` (nil is Claude); `invalidRequest` for a provider that isn't a safe directory name.
     func create(label: String, provider: ProviderID? = nil) async throws -> Account {
@@ -56,6 +124,7 @@ actor AccountService {
     }
 
     func rename(_ id: AccountID, label: String) async throws -> Account {
+        try refuseSystem(id)
         let account = try await store.rename(id, label: label)
         await publish()
         return account
@@ -76,6 +145,7 @@ actor AccountService {
     /// defaulting to it go back to inheriting the global default (`SessionManager.releaseAccount`), the global default
     /// goes back to Default if it was this account (`AccountStore.remove`), and its sign-in stops.
     func remove(_ id: AccountID, force: Bool) async throws {
+        try refuseSystem(id)
         if !force {
             let pinned = await state.snapshot.sessions.filter { $0.status != .archived && $0.accountID == id }.count
             if pinned > 0 {
@@ -96,12 +166,15 @@ actor AccountService {
     /// else (the command is missing, fails, times out or prints something unparsable) the `oauthAccount` in its config
     /// directory's `.claude.json`. A successful read clears `needsReauth`. An explicit `"loggedIn": false` is final (the
     /// config file may hold a stale login), and like an unreadable identity leaves the stored account as it was.
-    /// `invalidRequest` for Default (never stored, nothing to refresh), `notFound` for an unknown id.
+    /// A System id only rereads the person's own login (`refreshSystemAccounts`); `notFound` for an unknown id.
     @discardableResult
     func refresh(_ id: AccountID) async throws -> Account {
-        guard id != Account.defaultID else {
-            let message = "Default is your own Claude login; Percolator doesn't store or refresh it."
-            throw ProtocolError(code: .invalidRequest, message: message)
+        if Account.isSystem(id) {
+            await refreshSystemAccounts()
+            guard let account = systemAccounts.first(where: { $0.id == id }) else {
+                throw ProtocolError(code: .notFound, message: "No account \(id).")
+            }
+            return account
         }
         guard let account = await store.account(id) else {
             throw ProtocolError(code: .notFound, message: "No account \(id).")
@@ -153,6 +226,7 @@ actor AccountService {
     /// `account.loginResult(ok: true)`; a failure publishes the CLI's message. Cancelling, replacing, removing the
     /// account and shutdown publish nothing.
     func login(_ id: AccountID, isNewAccount: Bool, connection: UUID?) async throws -> String {
+        try refuseSystem(id)
         let removable = await mayRemoveAfterLogin(id, isNewAccount: isNewAccount)
         do {
             return try await logins.start(
@@ -172,6 +246,7 @@ actor AccountService {
     }
 
     func submitLoginCode(_ id: AccountID, code: String) async throws {
+        try refuseSystem(id)
         try await logins.submitCode(id, code: code)
     }
 
@@ -187,10 +262,13 @@ actor AccountService {
 
     /// Before the server drains (`Daemon.stop`): connections ending from here on don't stop sign-ins.
     func beginShutdown() async {
+        systemRefresh?.cancel()
         await logins.beginShutdown()
     }
 
     func shutdown() async {
+        systemRefresh?.cancel()
+        await systemRefresh?.value
         await logins.shutdown()
     }
 

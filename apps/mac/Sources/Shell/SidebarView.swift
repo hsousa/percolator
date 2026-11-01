@@ -28,7 +28,8 @@ private struct SidebarSessionRow: View {
         else { return nil }
         return SessionRow.AccountBadge(
             label: AccountDisplay.label(for: session.accountID, in: store.accounts),
-            needsAttention: AccountDisplay.status(for: session.accountID, in: store.accounts) != .ok,
+            needsAttention: AccountDisplay.status(
+                for: session.accountID, in: store.accounts, provider: ProviderAccounts.provider(of: session)) != .ok,
             providerName: ProviderDisplay.name(for: store.providerInfo(for: ProviderDisplay.badgeProvider(
                 accountID: session.accountID, accounts: store.accounts, agents: session.agents)))
         )
@@ -316,7 +317,8 @@ struct SidebarView: View {
     /// Default. The selection is the raw value (no tag normalization), so the two stay distinct.
     private func defaultAccountPicker(_ project: Project, store: DaemonStore) -> some View {
         let selection = Binding<AccountID?>(
-            get: { project.defaultAccountID },
+            // A System id of any spelling (`default`, `default:<provider>`) is the one System entry.
+            get: { project.defaultAccountID.map { Account.isSystem($0) ? Account.defaultID : $0 } },
             set: { id in
                 Task {
                     do { try await store.setProjectDefaultAccount(project.id, accountID: id) } catch {
@@ -360,7 +362,7 @@ struct SidebarView: View {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                 }
             }
-            if !ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts).isEmpty
+            if ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts).contains(where: { !Account.isSystem($0.id) })
                 || session.accountID != nil {
                 SessionAccountMenu(session: session, scene: scene, host: host)
             }

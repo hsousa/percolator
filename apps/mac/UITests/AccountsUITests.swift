@@ -93,7 +93,7 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertTrue(waitUntilGone(element("account-row-work"), timeout: 20))
         let (client, welcome) = try await daemon.connect()
         await client.close()
-        XCTAssertTrue(welcome.snapshot.accounts.isEmpty)
+        XCTAssertTrue(welcome.snapshot.accounts.filter { !Account.isSystem($0.id) }.isEmpty)
     }
 
     func testSigningAnExistingAccountInUsesTheSameSheetWithoutTheName() async throws {
@@ -126,7 +126,7 @@ final class AccountsUITests: PercolatorUITestCase {
         name.click()
         name.typeText("billing")
 
-        let picker = app.popUpButtons.matching(identifier: "account-picker").firstMatch
+        let picker = element("new-session-account")
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         picker.click()
         app.menuItems["Work"].click()
@@ -183,7 +183,7 @@ final class AccountsUITests: PercolatorUITestCase {
 }
 
 /// Settings > Accounts on a host with a second provider (`extraProviders`: Claude-backed "Codex", #222): a section per
-/// provider, each with its own default picker and Default row, and Add Account asks for the provider.
+/// provider, each with its own default picker and System row, and Add Account asks for the provider.
 final class AccountsTwoProvidersUITests: PercolatorUITestCase {
     override func makeDaemon() throws -> TestDaemon { try TestDaemon(extraProviders: ["codex"]) }
 
@@ -196,7 +196,7 @@ final class AccountsTwoProvidersUITests: PercolatorUITestCase {
 
         for id in ["claude", "codex"] {
             XCTAssertTrue(element("accounts-default-picker-\(id)").waitForExistence(timeout: 10), "no \(id) default picker")
-            XCTAssertTrue(element("account-row-default-\(id)").exists, "no \(id) Default row")
+            XCTAssertTrue(element("account-row-default-\(id)").exists, "no \(id) System row")
         }
         XCTAssertFalse(element("accounts-default-picker").exists, "the single list's picker shows beside the sections")
         XCTAssertTrue(element("account-row-\(codexAccount)").exists)

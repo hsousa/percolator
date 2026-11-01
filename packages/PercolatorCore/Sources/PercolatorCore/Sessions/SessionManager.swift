@@ -239,6 +239,13 @@ public actor SessionManager {
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's agent defaults: \(error.localizedDescription)")
         }
+        await reconcileAgents(of: project, before: before, sessions: sessions)
+        return project
+    }
+
+    /// After the project's agent defaults changed from `before`'s: every non-archived, rendered agent in `sessions` (read
+    /// before the write) is reconciled with what is stored now. Returns once the changes have been applied.
+    func reconcileAgents(of project: Project, before: Project, sessions: [Session]) async {
         let config = await configs.config(for: project)
         var pending: [Task<Void, Never>] = []
         for session in sessions where session.status != .archived {
@@ -249,7 +256,6 @@ public actor SessionManager {
             }
         }
         for task in pending { await task.value }
-        return project
     }
 
     // MARK: Sessions

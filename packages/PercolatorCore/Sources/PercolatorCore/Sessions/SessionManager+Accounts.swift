@@ -8,7 +8,13 @@ extension SessionManager {
     /// person's own login), the id for a registered account of that provider, and `accountUnavailable` for anything else,
     /// another provider's account included (a pin never falls back to the default).
     func validatedAccount(_ id: AccountID?, provider: ProviderID) async throws -> AccountID? {
-        guard let id, id != Account.defaultID else { return nil }
+        guard let id else { return nil }
+        if Account.isSystem(id) {
+            if let owner = Account.systemProvider(of: id), owner != provider {
+                throw ProtocolError(code: .accountUnavailable, message: "Account \(id) is not a \(provider) account.")
+            }
+            return nil
+        }
         guard let account = await accounts.account(id) else {
             throw ProtocolError(code: .accountUnavailable, message: "Account \(id) doesn't exist.")
         }
@@ -21,7 +27,8 @@ extension SessionManager {
     /// A project default to store: nil (inherit the global), `"default"` (explicit Default), a registered id of the
     /// project's provider (`Project.defaultProvider`, else Claude), else `accountUnavailable`.
     func validatedProjectDefault(_ id: AccountID?, provider: ProviderID) async throws -> AccountID? {
-        id == Account.defaultID ? id : try await validatedAccount(id, provider: provider)
+        if let id, Account.isSystem(id) { _ = try await validatedAccount(id, provider: provider); return id }
+        return try await validatedAccount(id, provider: provider)
     }
 
     /// The pin a new session of `provider` gets: the request's account, else the project's default when it is `"default"`
@@ -31,7 +38,13 @@ extension SessionManager {
     func accountForNewSession(request: AccountID?, project: Project, provider: ProviderID) async throws -> AccountID? {
         if let request { return try await validatedAccount(request, provider: provider) }
         if let projectDefault = project.defaultAccountID {
-            if projectDefault == Account.defaultID { return nil }
+            if Account.isSystem(projectDefault) {
+                // A System default of another provider is skipped like an account of another provider.
+                if let owner = Account.systemProvider(of: projectDefault), owner != provider {
+                    return try await validatedAccount(await accounts.defaultAccountID(for: provider), provider: provider)
+                }
+                return nil
+            }
             // A dangling project default still fails (validatedAccount); only a real account of another provider is skipped.
             if let account = await accounts.account(projectDefault), account.provider != provider.rawValue {
                 return try await validatedAccount(await accounts.defaultAccountID(for: provider), provider: provider)
@@ -72,6 +85,42 @@ extension SessionManager {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's account: \(error.localizedDescription)")
         }
         return await withHome(project)
+    }
+
+    /// Sets the provider and account new sessions in the project start with, together: either both are stored or neither
+    /// (an unregistered provider is `providerUnavailable`, an account that isn't the provider's `accountUnavailable`;
+    /// one whose binary is missing is accepted, as for a project's home). `accountID` nil inherits the provider's global
+    /// default (`validatedProjectDefault`). Existing agents keep the provider they were created with; changing the
+    /// provider clears the agent defaults (model, effort, mode), which reconciles the project's running agents like
+    /// `setProjectAgentDefaults`.
+    public func setProjectDefault(_ params: SetProjectDefaultParams) async throws -> Project {
+        guard let before = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        let provider = params.provider ?? .claude
+        guard await agents.registeredProviderInfo(provider, project: before) != nil else {
+            throw ProtocolError(code: .providerUnavailable, message: ProviderInfo.unknown(provider).unavailableReason ?? "Unknown provider")
+        }
+        let account = try await validatedProjectDefault(params.accountID, provider: provider)
+        // The model, effort and mode were picked for the old provider (a model id isn't validated, so a stale one would
+        // survive the switch): a different provider starts from its own defaults.
+        let changesProvider = (before.defaultProvider ?? .claude) != provider
+        let dropsSettings = changesProvider && before.agentDefaults.map { !$0.isEmpty } == true
+        // Read before the write, so each agent's fallback `previous` comes from the same pre-write state as `before`.
+        let sessions = dropsSettings ? await store.sessions(in: params.projectID) : []
+        let stored: Project
+        do {
+            // One write: a racing `setProjectAgentDefaults` can't land between the provider and the reset.
+            stored = try await store.updateProject(params.projectID) {
+                $0.defaultProvider = provider == .claude ? nil : provider
+                $0.defaultAccountID = account
+                if dropsSettings { $0.agentDefaults = nil }
+            }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the project's default: \(error.localizedDescription)")
+        }
+        if dropsSettings { await reconcileAgents(of: stored, before: before, sessions: sessions) }
+        return await withHome(stored)
     }
 
     /// Re-pins the session. Only until its first prompt: once any agent has a Claude conversation, that conversation

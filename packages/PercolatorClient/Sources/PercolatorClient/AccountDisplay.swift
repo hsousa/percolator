@@ -5,40 +5,47 @@ import PercolatorProtocol
 public enum AccountDisplay {
     public enum Status: Equatable, Sendable { case ok, needsReauth, unavailable }
 
-    /// nil and the default id read "Default" even before the daemon lists it.
+    /// nil and the System ids read "System" even before the daemon lists them.
     public static func label(for id: AccountID?, in accounts: [Account]) -> String {
         if let account = accounts.first(where: { $0.id == (id ?? Account.defaultID) }) { return account.label }
-        return id == nil || id == Account.defaultID ? defaultLabel : unavailableLabel
+        return id == nil || Account.isSystem(id!) ? systemLabel : unavailableLabel
     }
 
     // PercolatorClient has no resource bundle (`#bundle` needs one), so these resolve in the app's main bundle.
-    /// The Default account's name (the person's own `~/.claude` login).
-    public static var defaultLabel: String { String(localized: "Default") }
+    /// The System account's name (the person's own login, `~/.claude` for Claude).
+    public static var systemLabel: String { String(localized: "System") }
     /// What a reference to a removed or unknown account reads.
     public static var unavailableLabel: String { String(localized: "Unavailable account") }
 
-    public static func status(for id: AccountID?, in accounts: [Account]) -> Status {
-        if let account = accounts.first(where: { $0.id == (id ?? Account.defaultID) }) { return account.needsReauth ? .needsReauth : .ok }
-        return id == nil || id == Account.defaultID ? .ok : .unavailable
+    /// `provider` is the session's: nil or a System id is that provider's own System account, whose sign-in state it is
+    /// (a Codex session never takes Claude's).
+    public static func status(for id: AccountID?, in accounts: [Account], provider: ProviderID = .claude) -> Status {
+        let key = id.flatMap { Account.isSystem($0) ? nil : $0 } ?? Account.systemID(for: provider)
+        if let account = accounts.first(where: { $0.id == key }) { return account.needsReauth ? .needsReauth : .ok }
+        return id == nil || Account.isSystem(id!) ? .ok : .unavailable
     }
 
     /// The account new sessions in a project start on: the project's default, else the global default; the Default account
     /// (explicit `default`, or nothing) is nil.
     public static func effectiveDefault(project: AccountID?, global: AccountID?) -> AccountID? {
         let id = project ?? global
-        return id == Account.defaultID ? nil : id
+        return id.flatMap { Account.isSystem($0) ? nil : $0 }
     }
 
     /// Whether a session row names its account: only when it deviates from what the person chose as the default (the
     /// project's default, else the global default, else Default), or when the account needs attention (signed out, or gone).
     public static func showsBadge(
-        for id: AccountID?, projectDefault: AccountID?, globalDefault: AccountID?, in accounts: [Account]
+        for id: AccountID?, projectDefault: AccountID?, globalDefault: AccountID?, in accounts: [Account],
+        provider: ProviderID = .claude
     ) -> Bool {
         normalized(id) != normalized(effectiveDefault(project: projectDefault, global: globalDefault))
-            || status(for: id, in: accounts) != .ok
+            || status(for: id, in: accounts, provider: provider) != .ok
     }
 
-    private static func normalized(_ id: AccountID?) -> AccountID { id ?? Account.defaultID }
+    private static func normalized(_ id: AccountID?) -> AccountID {
+        guard let id, !Account.isSystem(id) else { return Account.defaultID }
+        return id
+    }
 
     /// Once Claude has a conversation the session's account can't change (it would lose the transcript).
     public static func isLocked(_ session: Session) -> Bool {
@@ -60,13 +67,14 @@ public enum ProviderAccounts {
         accounts.filter { ProviderID($0.provider) == provider }
     }
 
-    /// That provider's global default (nil: Default).
+    /// That provider's global default (nil: System).
     public static func globalDefault(for provider: ProviderID, in defaults: [ProviderID: AccountID]) -> AccountID? { defaults[provider] }
 
     /// The project's default only while it applies to `provider`: the daemon skips one that belongs to another provider
     /// (`default` always applies); one no account matches (removed) is kept, so a picker can warn about it.
     public static func applicableProjectDefault(_ projectDefault: AccountID?, for provider: ProviderID, in accounts: [Account]) -> AccountID? {
-        guard let projectDefault, projectDefault != Account.defaultID,
+        if let projectDefault, let owner = Account.systemProvider(of: projectDefault), owner != provider { return nil }
+        guard let projectDefault, !Account.isSystem(projectDefault),
               let account = accounts.first(where: { $0.id == projectDefault })
         else { return projectDefault }
         return ProviderID(account.provider) == provider ? projectDefault : nil
@@ -80,6 +88,6 @@ public enum ProviderAccounts {
         let provider = provider(of: session)
         return AccountDisplay.showsBadge(
             for: session.accountID, projectDefault: applicableProjectDefault(projectDefault, for: provider, in: accounts),
-            globalDefault: globalDefault(for: provider, in: globalDefaults), in: accounts)
+            globalDefault: globalDefault(for: provider, in: globalDefaults), in: accounts, provider: provider)
     }
 }

@@ -66,6 +66,7 @@ import Testing
         case .accountLoginCancel: "account.loginCancel"
         case .sessionSetAccount: "session.setAccount"
         case .projectSetDefaultAccount: "project.setDefaultAccount"
+        case .projectSetDefault: "project.setDefault"
         case .accountSetDefault: "account.setDefault"
         case .agentSetSettings: "agent.setSettings"
         case .projectSetAgentDefaults: "project.setAgentDefaults"
@@ -328,6 +329,7 @@ import Testing
             .accountLoginCancel(AccountTarget(accountID: "a")),
             .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: nil)),
             .projectSetDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil)),
+            .projectSetDefault(SetProjectDefaultParams(projectID: project.id)),
             .accountSetDefault(SetDefaultAccountParams(accountID: nil)),
             .agentSetSettings(SetAgentSettingsParams(agentID: agent, settings: AgentSettings())),
             .projectSetAgentDefaults(SetProjectAgentDefaultsParams(projectID: project.id, settings: AgentSettings())),
@@ -1351,7 +1353,7 @@ extension WireSurfaceTests {
              "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
              "diff.subscribe", "diff.unsubscribe", "diff.file", "account.list", "account.create", "account.rename",
              "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
-             "session.setAccount", "project.setDefaultAccount", "account.setDefault", "agent.setSettings", "project.setAgentDefaults",
+             "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings", "project.setAgentDefaults",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
              "invitation.create", "invitation.cancel", "daemon.shutdown", "sub", "unsub"],
     ]

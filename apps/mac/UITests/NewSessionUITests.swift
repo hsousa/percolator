@@ -222,7 +222,7 @@ final class NewSessionUITests: PercolatorUITestCase {
     func testNoProviderPickerOnAClaudeOnlyHost() async throws {
         try await openSheet()
         XCTAssertTrue(element("new-session-workspace-picker").waitForExistence(timeout: 5))
-        XCTAssertFalse(element("new-session-provider").exists, "a provider picker with one provider")
+        XCTAssertFalse(element("new-session-account").exists, "an account picker with one provider and no accounts")
     }
 }
 
@@ -236,9 +236,9 @@ final class NewSessionTwoProvidersUITests: PercolatorUITestCase {
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
     }
 
-    /// The names the account picker offers right now (it is opened, read and closed again).
-    private func accountChoices() -> [String] {
-        let picker = element("account-picker")
+    /// The items the account picker offers right now (it is opened, read and closed again).
+    private func choices() -> [String] {
+        let picker = element("new-session-account")
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "no account picker")
         picker.click()
         let names = app.menuItems.allElementsBoundByIndex.map(\.title)
@@ -246,29 +246,28 @@ final class NewSessionTwoProvidersUITests: PercolatorUITestCase {
         return names
     }
 
-    func testTwoProvidersOfferAPickerThatFiltersAccountsAndSetsTheAgentsProvider() async throws {
+    func testOnePickerGroupsAccountsByProviderAndSetsTheAgentsProviderAndAccount() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         _ = try await daemon.createAccount("ClaudeAcct")
-        _ = try await daemon.createAccount("CodexAcct", provider: "codex")
+        let codexID = try await daemon.createAccount("CodexAcct", provider: "codex")
         launchApp()
         XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
         element("new-session-demo").click()
 
-        let provider = element("new-session-provider")
-        XCTAssertTrue(provider.waitForExistence(timeout: 10), "no provider picker with two providers")
-        XCTAssertTrue(waitForValue(of: provider, toContain: "Claude"), "the picker isn't preselected to the project default (Claude)")
-        let claudeChoices = accountChoices()
-        XCTAssertTrue(claudeChoices.contains("ClaudeAcct"), "Claude's accounts: \(claudeChoices)")
-        XCTAssertFalse(claudeChoices.contains("CodexAcct"), "Claude's list names a Codex account: \(claudeChoices)")
+        let picker = element("new-session-account")
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "no account picker with two providers")
+        XCTAssertTrue(waitForValue(of: picker, toContain: "Claude"), "the picker isn't on the project default (Claude)")
+        let items = choices()
+        for expected in ["System", "ClaudeAcct", "CodexAcct"] {
+            XCTAssertTrue(items.contains(expected), "the menu lacks \(expected): \(items)")
+        }
+        XCTAssertEqual(items.filter { $0 == "System" }.count, 2, "one System row per provider: \(items)")
 
-        provider.click()
-        let codex = app.menuItems["Codex"]
-        XCTAssertTrue(codex.waitForExistence(timeout: 5), "the picker doesn't offer Codex")
+        picker.click()
+        let codex = app.menuItems["CodexAcct"]
+        XCTAssertTrue(codex.waitForExistence(timeout: 5), "the picker doesn't offer CodexAcct")
         codex.click()
-        XCTAssertTrue(waitForValue(of: provider, toContain: "Codex"))
-        let codexChoices = accountChoices()
-        XCTAssertTrue(codexChoices.contains("CodexAcct"), "Codex's accounts: \(codexChoices)")
-        XCTAssertFalse(codexChoices.contains("ClaudeAcct"), "Codex's list names a Claude account: \(codexChoices)")
+        XCTAssertTrue(waitForValue(of: picker, toContain: "Codex (CodexAcct)"), "the closed picker reads \(picker.value ?? "")")
 
         let name = element("new-session-name")
         name.click()
@@ -282,5 +281,6 @@ final class NewSessionTwoProvidersUITests: PercolatorUITestCase {
 
         let created = try await daemon.sessions().first { $0.projectID == seed.project.id && $0.name == "viacodex" }
         XCTAssertEqual(created?.agents.first?.resolvedProvider, ProviderID("codex"), "the session's agent isn't Codex's")
+        XCTAssertEqual(created?.accountID, codexID, "pinned to the picked account")
     }
 }

@@ -54,6 +54,7 @@ import Testing
         #expect(info.version == "0.165.0")
         #expect(info.id == .codex)
         #expect(info.displayName == "Codex")
+        #expect(info.icon == "codex")
         #expect(info.permissionModes.map(\.value) == ["read-only", "auto", "full-access"])
         #expect(info.permissionModes.map(\.dangerous) == [false, false, true])
         #expect(!info.effortLevels.isEmpty)

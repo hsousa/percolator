@@ -23,11 +23,12 @@ extension ManagerFixture {
     /// falls back to the (absent) config file and leaves the account as it is.
     func accountService(
         runner: any CommandRunning = StubRunner(status: 1, stdout: ""), logins: AccountLoginService? = nil,
-        onSignedIn: (@Sendable (AccountID) async -> Void)? = nil
+        onSignedIn: (@Sendable (AccountID) async -> Void)? = nil, systemProviders: [ProviderID]? = nil
     ) -> AccountService {
         AccountService(
             store: accounts, state: store, sessions: manager, logins: logins ?? loginService(), runner: runner,
-            binary: { URL(fileURLWithPath: "/opt/claude") }, environment: { ["PATH": "/usr/bin:/bin"] }, onSignedIn: onSignedIn
+            binary: { URL(fileURLWithPath: "/opt/claude") }, environment: { ["PATH": "/usr/bin:/bin"] }, onSignedIn: onSignedIn,
+            systemProviders: systemProviders
         )
     }
 }
@@ -141,18 +142,5 @@ extension ManagerFixture {
         let work = try await service.create(label: "Work")
         #expect(try await service.refresh(work.id) == work)
         await expectAccountError(.notFound) { try await service.refresh("ghost") }
-    }
-
-    /// Default is the person's own login, read by no one here: asking to refresh it is a bad request, not a missing account.
-    @Test func refreshingDefaultIsAnInvalidRequest() async throws {
-        let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        do {
-            _ = try await f.accountService().refresh(Account.defaultID)
-            Issue.record("expected invalidRequest")
-        } catch let error as ProtocolError {
-            #expect(error.code == .invalidRequest)
-            #expect(error.message.contains("Default"))
-        }
     }
 }

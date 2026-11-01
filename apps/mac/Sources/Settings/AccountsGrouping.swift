@@ -7,7 +7,10 @@ import PercolatorUI
 enum AccountsGrouping {
     struct Group: Equatable, Identifiable {
         var provider: ProviderInfo
+        /// The registered accounts (never the System one).
         var accounts: [Account]
+        /// The provider's System account (the person's own login), when the daemon lists it.
+        var system: Account?
         var id: ProviderID { provider.id }
     }
 
@@ -18,13 +21,14 @@ enum AccountsGrouping {
         var ordered = providers.filter { $0.id == .claude } + providers.filter { $0.id != .claude }
         var seen = Set<ProviderID>()
         ordered = ordered.filter { seen.insert($0.id).inserted }
-        for account in accounts {
+        for account in accounts where !Account.isSystem(account.id) {
             let id = ProviderID(account.provider)
             if seen.insert(id).inserted { ordered.append(.unknown(id)) }
         }
         return ordered.compactMap { info in
-            let own = accounts.filter { ProviderID($0.provider) == info.id }
-            return info.available || !own.isEmpty ? Group(provider: info, accounts: own) : nil
+            let all = accounts.filter { ProviderID($0.provider) == info.id }
+            let own = all.filter { !Account.isSystem($0.id) }
+            return info.available || !own.isEmpty ? Group(provider: info, accounts: own, system: all.first { $0.id == Account.systemID(for: info.id) }) : nil
         }
     }
 
@@ -42,7 +46,7 @@ enum AccountsGrouping {
         return id
     }
 
-    /// Where a Default row says its provider keeps its login.
+    /// Where a System row says its provider keeps its login.
     static func defaultHome(for provider: ProviderID) -> String { ProviderDisplay.home(for: provider) }
 
     /// The provider a single-list layout is about: its one group's, else Claude.

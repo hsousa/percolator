@@ -21,7 +21,8 @@ struct PercolatorDaemonMain {
                 paths: paths, version: PercolatorCoreVersion.current, ledger: ProcessGroupLedger(url: paths.processGroupsFile),
                 terminalShell: TerminalShellOverride.url(), catalogProbe: CatalogProbeSwitch.isEnabled(),
                 autoName: AutoNameSwitch.isEnabled(),
-                protocolVersion: ProtocolVersionOverride.protocolVersion(), testProviders: TestProviderSwitch.ids()
+                protocolVersion: ProtocolVersionOverride.protocolVersion(), testProviders: TestProviderSwitch.ids(),
+                systemAccountStatus: SystemStatusSwitch.isEnabled()
             )
         } catch {
             fail(error)

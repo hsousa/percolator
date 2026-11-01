@@ -48,7 +48,7 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.click()
         field.typeText(name)
-        let picker = app.popUpButtons.matching(identifier: "account-picker").firstMatch
+        let picker = element("new-session-account")
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         return picker
     }
@@ -80,14 +80,14 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         namesWork.isInverted = true
         XCTAssertEqual(XCTWaiter().wait(for: [namesWork], timeout: 1), .completed)
 
-        // Picking Default deviates from the global default, so that row names it.
+        // Picking System deviates from the global default, so that row names it.
         let other = openNewSession(named: "personal")
         other.click()
-        app.menuItems["Default"].click()
+        app.menuItems["System"].click()
         element("new-session-create").click()
         let personal = element("session-row-personal")
         XCTAssertTrue(personal.waitForExistence(timeout: 20))
-        XCTAssertTrue(waitForValue(of: personal, toContain: "Default"))
+        XCTAssertTrue(waitForValue(of: personal, toContain: "System"))
 
         let (client, welcome) = try await daemon.connect()
         await client.close()
@@ -105,13 +105,13 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
 
-        // The project's menu: Default Account > Default (explicit, not "Use Global Default (Work)").
+        // The project's menu: Default Account > System (explicit, not "Use global default (Work)").
         element("project-header-demo").rightClick()
         let menu = app.menuItems["Default Account"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         menu.click()
-        XCTAssertTrue(app.menuItems["Use Global Default (Work)"].waitForExistence(timeout: 5))
-        app.menuItems["Default"].click()
+        XCTAssertTrue(app.menuItems["Use global default (Work)"].waitForExistence(timeout: 5), "items: \(app.menuItems.allElementsBoundByIndex.map(\.title))")
+        app.menuItems["System"].click()
         // The menu shows no lasting state to wait on: read the project's default through the daemon.
         let stored = try await projectDefault(seed.project.id, becomes: Account.defaultID)
         XCTAssertEqual(stored, Account.defaultID)
@@ -119,6 +119,6 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         // upserts its own answer, which the daemon sends as it stores the value the poll above just read.
 
         let picker = openNewSession(named: "billing")
-        XCTAssertTrue(waitForValue(of: picker, toContain: "Default", timeout: 5))
+        XCTAssertTrue(waitForValue(of: picker, toContain: "System", timeout: 5))
     }
 }

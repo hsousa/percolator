@@ -77,6 +77,7 @@ public final class Daemon: Sendable {
     /// Internal for tests (a hand-off's TUI is typed into).
     let terminals: TerminalSupervisor
     private let accountService: AccountService
+    private let systemAccountStatus: Bool
     /// The background `initialize` probes (startup, and after a sign-in).
     private let prober: CatalogProber
     private let codexProber: CatalogProber?
@@ -112,6 +113,8 @@ public final class Daemon: Sendable {
     ///   - catalogProbe: Whether `start` probes Claude's `initialize` in the background (catalog and plans before any
     ///     turn) and each account once after it signs in. Off unless asked for (the executable passes
     ///     `CatalogProbeSwitch.isEnabled()`), so a test daemon never starts an extra `claude`.
+    ///   - systemAccountStatus: Whether `start` reads who the System accounts are signed in as (`claude auth status`) in the
+    ///     background (the executable passes `SystemStatusSwitch.isEnabled()`); off, a test daemon never starts that `claude`.
     ///   - autoName: Whether prompt-first sessions are named by a `claude -p` one-shot (`SessionNamer`). Off unless asked
     ///     for (the executable passes `AutoNameSwitch.isEnabled()`); without it a session keeps its placeholder name.
     ///   - protocolVersion: The protocol this daemon speaks: hellos at any other version are refused, and Welcome states
@@ -121,12 +124,12 @@ public final class Daemon: Sendable {
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
-        protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = []
+        protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
             catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion,
-            testProviders: testProviders
+            testProviders: testProviders, systemAccountStatus: systemAccountStatus
         )
     }
 
@@ -142,7 +145,8 @@ public final class Daemon: Sendable {
         knownEnvironment: (@Sendable () async -> KnownEnvironment)? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
-        autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = []
+        autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [],
+        systemAccountStatus: Bool = false
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -251,7 +255,8 @@ public final class Daemon: Sendable {
             store: accounts, state: store, sessions: manager,
             logins: AccountLoginService(store: accounts, binary: accountsBinary, environment: base, registry: registry),
             binary: accountsBinary, environment: base, hostCache: hostCache,
-            onSignedIn: { await prober.probeAfterSignIn($0) }, provider: accountsProvider
+            onSignedIn: { await prober.probeAfterSignIn($0) }, provider: accountsProvider, systemProviders: providers.ids,
+            readsSystemStatus: systemAccountStatus
         )
         let remoteConfig = loader.load(repositoryRoot: nil).config.remote
         let remote = await Self.makeRemote(paths: paths, config: remoteConfig, store: store)
@@ -273,6 +278,7 @@ public final class Daemon: Sendable {
         self.agents = agents
         self.terminals = terminals
         self.accountService = accountService
+        self.systemAccountStatus = systemAccountStatus
         self.prober = prober
         // Codex's catalog: the default account's models only (its plan and usage would land under Claude's account keys).
         codexProber = providers[.codex].map { prober.sibling(probing: $0, scope: .defaultAccountModels) }
@@ -358,7 +364,11 @@ public final class Daemon: Sendable {
             // Before the first Welcome: which agent CLIs this host has and can run, from the environment known now (never
             // waiting on the login shell; a capture that changes it publishes once it lands).
             await agents.refreshProviders(publish: false)
+            // The System accounts are listed from the first Welcome (no sign-in state yet); their state is read in the
+            // background, since `claude auth status` can take a while.
+            await accountService.refreshSystemAccounts(readStatus: false, silently: true)
             try await server.start()
+            if systemAccountStatus { await accountService.startSystemRefresh() }
             // After the local socket: a remote address that can't bind is reported, never a failed start.
             await remoteListener.start()
             // In the background: Welcome never waits for Claude. State, accounts and the host cache loaded in `init`.

@@ -39,6 +39,8 @@ import PercolatorProtocol
             case .accountRemove: .accepted
             case .sessionSetAccount: .session(session)
             case .projectSetDefaultAccount: .project(project)
+            case .projectSetDefault(let params):
+                { var updated = project; updated.defaultProvider = params.provider; updated.defaultAccountID = params.accountID; return .project(updated) }()
             case .sessionCreate: .sessionCreated(SessionCreated(session: session))
             default: .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
             }
@@ -49,6 +51,9 @@ import PercolatorProtocol
         try await store.refreshAccount("work")
         try await store.setSessionAccount(session.id, accountID: "work")
         try await store.setProjectDefaultAccount(project.id, accountID: nil)
+        try await store.setProjectDefault(project.id, provider: "codex", accountID: "default:codex")
+        #expect(store.projects.first?.defaultProvider == "codex")
+        #expect(store.projects.first?.defaultAccountID == "default:codex")
         try await store.createSession(projectID: project.id, name: "n", workspace: nil, accountID: "work")
         #expect(link.intents == [
             .accountCreate(AccountCreateParams(label: "Work")),
@@ -57,6 +62,7 @@ import PercolatorProtocol
             .accountRefresh(AccountTarget(accountID: "work")),
             .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: "work")),
             .projectSetDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil)),
+            .projectSetDefault(SetProjectDefaultParams(projectID: project.id, provider: "codex", accountID: "default:codex")),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil, accountID: "work")),
         ])
         #expect(store.accounts.isEmpty)
@@ -64,9 +70,9 @@ import PercolatorProtocol
     }
 
     @Test func displayLabelsAndStatuses() {
-        let accounts = [Self.account("default", "Default"), Self.account("work", "Work", needsReauth: true)]
-        #expect(AccountDisplay.label(for: nil, in: []) == "Default")
-        #expect(AccountDisplay.label(for: "default", in: accounts) == "Default")
+        let accounts = [Self.account("default", "System"), Self.account("work", "Work", needsReauth: true)]
+        #expect(AccountDisplay.label(for: nil, in: []) == "System")
+        #expect(AccountDisplay.label(for: "default", in: accounts) == "System")
         #expect(AccountDisplay.label(for: "work", in: accounts) == "Work")
         #expect(AccountDisplay.label(for: "gone", in: accounts) == "Unavailable account")
         #expect(AccountDisplay.status(for: "work", in: accounts) == .needsReauth)

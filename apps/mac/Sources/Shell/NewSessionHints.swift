@@ -181,60 +181,6 @@ struct NewSessionHints: Equatable {
 
     // MARK: Provider
 
-    /// The providers the host can run, in the host's order; the picker is offered with two or more.
-    static func availableProviders(_ providers: [ProviderInfo]) -> [ProviderInfo] { providers.filter(\.available) }
-
-    /// The provider the sheet opens on: the project's default while it is available, else Claude while it is, else the
-    /// first available one; Claude when none is listed (a host that hasn't reported its providers).
-    static func initialProvider(projectDefault: ProviderID?, available: [ProviderInfo]) -> ProviderID {
-        if let projectDefault, available.contains(where: { $0.id == projectDefault }) { return projectDefault }
-        if available.isEmpty || available.contains(where: { $0.id == .claude }) { return .claude }
-        return available[0].id
-    }
-
-    /// The provider once the available list changed from `previous` to `available`: kept while it is still available
-    /// (or nothing is listed); otherwise, and when the list first arrives after the sheet opened (`previous` empty), the
-    /// opening choice (`initialProvider`) for the new list.
-    static func reseededProvider(
-        current: ProviderID, projectDefault: ProviderID?, previous: [ProviderInfo], available: [ProviderInfo]
-    ) -> ProviderID {
-        guard !available.isEmpty else { return current }
-        guard previous.isEmpty || !available.contains(where: { $0.id == current }) else { return current }
-        return initialProvider(projectDefault: projectDefault, available: available)
-    }
-
-    /// The accounts of one provider.
-    static func accounts(for provider: ProviderID, in accounts: [Account]) -> [Account] {
-        ProviderAccounts.accounts(for: provider, in: accounts)
-    }
-
-    /// The project's default account, only while it applies to `provider`: the daemon skips one that belongs to another
-    /// provider (`default` always applies). One no account matches (removed) is kept, so the picker can warn about it.
-    static func applicableProjectDefault(provider: ProviderID, projectDefault: AccountID?, accounts: [Account]) -> AccountID? {
-        ProviderAccounts.applicableProjectDefault(projectDefault, for: provider, in: accounts)
-    }
-
-    /// The account the sheet starts on for `provider`: the project's default if it applies, else that provider's global
-    /// default (`defaultAccountIDs`), as an entry tag; an account that isn't among the provider's starts on Default (nil).
-    static func accountSelection(
-        provider: ProviderID, projectDefault: AccountID?, globalDefaults: [ProviderID: AccountID], accounts: [Account]
-    ) -> AccountID? {
-        let listed = Self.accounts(for: provider, in: accounts)
-        let applicable = applicableProjectDefault(provider: provider, projectDefault: projectDefault, accounts: accounts)
-        return AccountPickerModel.newSessionSelection(
-            projectDefault: applicable, globalDefault: globalDefaults[provider], accounts: listed)
-    }
-
-    /// Whether the account picker is offered for `provider`, judged on that provider's accounts and defaults.
-    static func offersAccountChoice(
-        provider: ProviderID, projectDefault: AccountID?, globalDefaults: [ProviderID: AccountID], accounts: [Account]
-    ) -> Bool {
-        AccountPickerModel.offersChoice(
-            accounts: Self.accounts(for: provider, in: accounts),
-            projectDefault: applicableProjectDefault(provider: provider, projectDefault: projectDefault, accounts: accounts),
-            globalDefault: globalDefaults[provider])
-    }
-
     /// The provider to send: explicit when the picker is shown or it isn't Claude, else nil (a single-provider host's
     /// wire is unchanged).
     static func providerToSend(_ provider: ProviderID, pickerShown: Bool) -> ProviderID? {

@@ -143,6 +143,24 @@ public struct Account: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+extension Account {
+    /// The System account (the person's own login) of a provider: Claude's keeps the original id `default`.
+    public static func systemID(for provider: ProviderID) -> AccountID {
+        provider == .claude ? defaultID : "\(defaultID):\(provider.rawValue)"
+    }
+
+    /// `default` or `default:<provider>` (a non-empty provider).
+    public static func isSystem(_ id: AccountID) -> Bool {
+        id == defaultID || (id.hasPrefix("\(defaultID):") && id.count > defaultID.count + 1)
+    }
+
+    /// The provider a System id is for; nil for plain `default`, which fits any provider, and for a non-System id.
+    public static func systemProvider(of id: AccountID) -> ProviderID? {
+        guard id != defaultID, isSystem(id) else { return nil }
+        return ProviderID(String(id.dropFirst(defaultID.count + 1)))
+    }
+}
+
 /// Where a session runs.
 public enum Workspace: Codable, Hashable, Sendable {
     /// The project root folder.

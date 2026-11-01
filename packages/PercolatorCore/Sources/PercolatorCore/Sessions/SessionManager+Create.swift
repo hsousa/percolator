@@ -192,11 +192,12 @@ extension SessionManager {
         // Before any worktree exists: a refused pin leaves nothing behind.
         // Request, then project (`"default"` is an explicit Default), then the host-wide default; a dangling one fails.
         // The account must belong to the provider the session will run, so that is read first (it is only resolved below).
-        let providerID = params.provider ?? project.defaultProvider ?? .claude
+        let fallbackDefault = requiringAvailableProvider ? await usableDefaultProvider(of: project) : project.defaultProvider
+        let providerID = params.provider ?? fallbackDefault ?? .claude
         let accountID = try await accountForNewSession(request: params.accountID, project: project, provider: providerID)
         // Also before any worktree: stored explicitly, so a later project default never changes what this agent runs.
         let provider = requiringAvailableProvider
-            ? try await resolveProvider(request: params.provider, project: project)
+            ? try await resolveProvider(request: providerID, project: project)
             : params.provider ?? project.defaultProvider ?? .claude
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
         let workspace = try await makeWorkspace(project: project, slug: naming.slug, request: params.workspace, config: config)
@@ -251,10 +252,17 @@ extension SessionManager {
         return SessionCreated(session: await store.session(session.id) ?? session, promptError: promptError)
     }
 
-    /// The provider a new session's agent runs: the request's, else the project's default, else Claude.
-    /// `providerUnavailable` (with the reason) when that one isn't registered or can't run here now.
+    /// The project's default provider while it is registered and can run here, else nil: a request that names no provider
+    /// then falls back to Claude instead of failing, since the default isn't something the person asked for this time.
+    func usableDefaultProvider(of project: Project) async -> ProviderID? {
+        guard let id = project.defaultProvider else { return nil }
+        return await agents.registeredProviderInfo(id, project: project)?.available == true ? id : nil
+    }
+
+    /// The provider a new session's agent runs: the request's, else the project's default while it can run, else Claude.
+    /// `providerUnavailable` (with the reason) when the requested one (or Claude) isn't registered or can't run here now.
     func resolveProvider(request: ProviderID?, project: Project) async throws -> ProviderID {
-        let id = request ?? project.defaultProvider ?? .claude
+        let id = if let request { request } else { await usableDefaultProvider(of: project) ?? .claude }
         let info = await agents.providerInfo(id, project: project)
         guard info.available else {
             // The host's list may be stale (a binary installed or removed since it was published).

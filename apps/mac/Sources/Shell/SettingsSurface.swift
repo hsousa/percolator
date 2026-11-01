@@ -238,14 +238,8 @@ private struct ProjectSettingsSection: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("settings-tint")
             }
-            Picker("Default Account", selection: defaultAccountSelection) {
-                AccountChoices(
-                    accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: host.store.accounts),
-                    selection: project.defaultAccountID)
-            }
-            .accessibilityIdentifier("settings-default-account")
         } footer: {
-            Text("The name, tint and default account apply to the whole project. New sessions start with its default account.")
+            Text("The name and tint apply to the whole project.")
         }
         AgentDefaultsSection(project: project, scene: scene, host: host)
         CommandsSection(project: project, scene: scene, host: host)
@@ -270,18 +264,10 @@ private struct ProjectSettingsSection: View {
             }
         }
     }
-
-    private var defaultAccountSelection: Binding<AccountID?> {
-        Binding(
-            get: { AccountPickerModel.tag(for: project.defaultAccountID) },
-            set: { [scene, store = host.store, id = project.id] account in
-                perform(scene) { try await store.setProjectDefaultAccount(id, accountID: account) }
-            }
-        )
-    }
 }
 
-/// The model, effort and permission mode new agents in the project start with; "Default" leaves each to the host.
+/// The provider, account, model, effort and permission mode new agents in the project start with; "Default" leaves each
+/// of the last three to the host.
 private struct AgentDefaultsSection: View {
     let project: Project
     let scene: SceneModel
@@ -296,6 +282,7 @@ private struct AgentDefaultsSection: View {
         let efforts = choices.efforts
         let modes = choices.defaultModes
         Section {
+            ProviderAccountPicker(title: "Provider & Account", id: "settings-default-account", groups: accountGroups, selection: defaultSelection)
             Picker("Model", selection: selection(.model, defaults?.model)) {
                 Text("Default").tag(String?.none)
                 ForEach(models, id: \.value) { model in Text(verbatim: model.displayName).tag(String?.some(model.value)) }
@@ -318,8 +305,26 @@ private struct AgentDefaultsSection: View {
         } header: {
             Text("Agent Defaults")
         } footer: {
-            Text("Default uses the host's setting, then \(ProviderDisplay.name(for: info))'s own.")
+            Text("New sessions start with this provider and account. Default uses the host's setting, then \(ProviderDisplay.name(for: info))'s own.")
         }
+    }
+
+    private var currentSelection: ProviderAccountChoice { ProviderAccountChoices.selection(of: project) }
+
+    private var accountGroups: [ProviderAccountGroup] {
+        ProviderAccountChoices.groups(
+            providers: host.store.providers, accounts: host.store.accounts, globalDefaults: host.store.defaultAccountIDs,
+            offersInherit: true, selection: currentSelection)
+    }
+
+    private var defaultSelection: Binding<ProviderAccountChoice> {
+        Binding(
+            get: { currentSelection },
+            set: { [scene, store = host.store, id = project.id] choice in
+                let params = ProviderAccountChoices.projectDefaultParams(choice, projectID: id)
+                perform(scene) { try await store.setProjectDefault(id, provider: params.provider, accountID: params.accountID) }
+            }
+        )
     }
 
     private func selection(_ field: SettingsModel.AgentDefaultField, _ value: String?) -> Binding<String?> {

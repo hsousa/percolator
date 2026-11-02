@@ -16,4 +16,9 @@ extension ShapeStyle where Self == Color {
     public static var statusWaitingText: Color { Color("StatusWaitingText", bundle: .module) }
     /// Status that went wrong (a stopped agent, a failed action, critical usage). A fixed system colour, never tinted.
     public static var statusError: Color { .red }
+    /// Something open or going well (an open issue or pull request). A fixed system colour, never tinted.
+    public static var statusSuccess: Color { .green }
+    /// Something finished by merging or completing (a merged pull request, a closed-as-done issue). A fixed system colour,
+    /// never tinted.
+    public static var statusMerged: Color { .purple }
 }

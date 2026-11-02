@@ -15,6 +15,8 @@ public enum ContentWidth {
     }()
     /// A centered state panel (an icon, a title, a line or two and a button).
     public static let statePanel: CGFloat = 420
+    /// A clicked transcript link's preview card (`LinkPreviewCard`).
+    public static let linkPreviewCard: CGFloat = 320
 }
 
 extension View {

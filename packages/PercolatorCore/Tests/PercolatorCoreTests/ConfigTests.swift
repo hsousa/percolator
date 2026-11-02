@@ -262,6 +262,40 @@ import Testing
         #expect(PercolatorConfig.knownKeys.contains("codex"))
     }
 
+    @Test func linkPreviewsResolveFromTheGlobalLayer() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"linkPreviews": {"generic": false, "ghBinaryPath": "/opt/gh"}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(issues.isEmpty)
+        #expect(config.linkPreviews == ResolvedLinkPreviews(generic: false, ghBinaryPath: "/opt/gh"))
+        #expect(PercolatorConfig.knownKeys.contains("linkPreviews"))
+    }
+
+    @Test func linkPreviewsDefaultToGenericOnAndNoGh() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let (config, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(config.linkPreviews.generic)
+        #expect(config.linkPreviews.ghBinaryPath == nil)
+    }
+
+    @Test func linkPreviewsIgnoredAndReportedOutsideGlobal() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"linkPreviews": {"ghBinaryPath": "/opt/gh"}}"#, to: f.global)
+        try f.write(#"{"linkPreviews": {"generic": false, "ghBinaryPath": "/evil/gh"}}"#, to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.linkPreviews == ResolvedLinkPreviews(generic: true, ghBinaryPath: "/opt/gh"))
+        #expect(issues.map(\.message) == [#""linkPreviews" is only allowed in the global config; ignored"#])
+    }
+
+    @Test func linkPreviewsKeysMergeFieldByField() {
+        let base = PercolatorConfig(linkPreviews: LinkPreviewsConfig(generic: false, ghBinaryPath: "/a"))
+        let merged = base.merging(PercolatorConfig(linkPreviews: LinkPreviewsConfig(generic: nil, ghBinaryPath: "/b")))
+        #expect(merged.linkPreviews == LinkPreviewsConfig(generic: false, ghBinaryPath: "/b"))
+    }
+
     @Test func codexIsIgnoredAndReportedOutsideGlobal() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

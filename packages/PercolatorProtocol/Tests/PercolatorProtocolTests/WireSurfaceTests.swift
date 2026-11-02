@@ -26,6 +26,7 @@ import Testing
         case .projectSetTrust: "project.setTrust"
         case .projectSetTint: "project.setTint"
         case .projectBranches: "project.branches"
+        case .linkPreview: "link.preview"
         case .projectRename: "project.rename"
         case .projectsSetGrouping: "projects.setGrouping"
         case .sessionCreate: "session.create"
@@ -100,6 +101,7 @@ import Testing
         case .workspacePreview: "workspacePreview"
         case .branches: "branches"
         case .hostDirectory: "hostDirectory"
+        case .linkPreview: "linkPreview"
         case .accepted: "accepted"
         case .conversation: "conversation"
         case .history: "history"
@@ -276,6 +278,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged"],
         42: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged"],
+        43: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -298,6 +302,7 @@ import Testing
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
             .projectSetTint(SetTintParams(projectID: project.id, tint: nil)),
             .projectBranches(ProjectBranchesParams(projectID: project.id)),
+            .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project.id, name: "n")),
             .projectsSetGrouping(ProjectGrouping(groupByParent: true)),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil)),
@@ -370,6 +375,7 @@ import Testing
             .workspacePreview(WorkspacePreview(kind: .worktree, branch: "b", directoryName: "d")),
             .branches(ProjectBranches(branches: [BranchInfo(name: "main")], defaultBase: "HEAD")),
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
+            .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
             .accepted,
             .conversation(ConversationSnapshot(agentID: agent, conversation: Conversation(), seq: 0)),
             .history(AgentHistoryPage(agentID: agent, firstIndex: 0, items: [], toolResults: [:], hasMore: false)),
@@ -470,6 +476,9 @@ import Testing
         42: ["welcome", "project", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "hostDirectory",
              "accepted", "conversation", "history", "taskOutput", "queueTaken", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "failure"],
+        43: ["welcome", "project", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "hostDirectory", "linkPreview",
+             "accepted", "conversation", "history", "taskOutput", "queueTaken", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -514,6 +523,7 @@ import Testing
         40: ["project.upserted", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "daemon.stopping"],
         41: ["project.upserted", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "daemon.stopping"],
         42: ["project.upserted", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "daemon.stopping"],
+        43: ["project.upserted", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "daemon.stopping"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -558,9 +568,10 @@ import Testing
         40: ["req", "res", "evt", "stream", "tnote", "diff"],
         41: ["req", "res", "evt", "stream", "tnote", "diff"],
         42: ["req", "res", "evt", "stream", "tnote", "diff"],
+        43: ["req", "res", "evt", "stream", "tnote", "diff"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, 11: 12, 12: 12, 13: 12, 14: 12, 15: 12, 16: 12, 17: 12, 18: 12, 19: 12, 20: 12, 21: 12, 22: 12, 23: 12, 24: 12, 25: 12, 26: 12, 27: 12, 28: 12, 29: 12, 30: 12, 31: 12, 32: 12, 33: 12, 34: 12, 35: 12, 36: 12, 37: 12, 38: 12, 39: 12, 40: 12, 41: 12, 42: 12]
+    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, 11: 12, 12: 12, 13: 12, 14: 12, 15: 12, 16: 12, 17: 12, 18: 12, 19: 12, 20: 12, 21: 12, 22: 12, 23: 12, 24: 12, 25: 12, 26: 12, 27: 12, 28: 12, 29: 12, 30: 12, 31: 12, 32: 12, 33: 12, 34: 12, 35: 12, 36: 12, 37: 12, 38: 12, 39: 12, 40: 12, 41: 12, 42: 12, 43: 12]
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
     static let dataHeaderGolden: [Int: [UInt8]] = [
@@ -605,6 +616,7 @@ import Testing
         40: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         41: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         42: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        43: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
     ]
 
     /// `ProtocolError.Code` raw values, in declaration order; pinned from version 9.
@@ -745,6 +757,11 @@ import Testing
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
              "providerUnavailable", "worktreeMissing", "permissionDenied"],
+        43: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
+             "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable"],
     ]
 
     /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
@@ -780,6 +797,7 @@ import Testing
         40: [64, 96, 96],
         41: [64, 96, 96],
         42: [64, 96, 96],
+        43: [64, 96, 96],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -808,6 +826,7 @@ import Testing
         40: [96, 96, 96],
         41: [96, 96, 96],
         42: [96, 96, 96],
+        43: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -835,6 +854,7 @@ import Testing
         40: ["expired": 1, "used": 2, "invalid": 3],
         41: ["expired": 1, "used": 2, "invalid": 3],
         42: ["expired": 1, "used": 2, "invalid": 3],
+        43: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -950,6 +970,15 @@ import Testing
             "QueuedPrompt": ["id", "queuedAt", "text"],
             "QueuedPromptTarget": ["agentID", "id"],
         ],
+        43: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1045,6 +1074,7 @@ import Testing
     ).merging([38: ["agent", "diff", "terminal", "tasks", "settings"], 39: ["agent", "diff", "terminal", "tasks", "settings", "home"], 40: ["agent", "diff", "terminal", "tasks", "settings", "home"],
         41: ["agent", "diff", "terminal", "tasks", "settings", "home"],
         42: ["agent", "diff", "terminal", "tasks", "settings", "home"],
+        43: ["agent", "diff", "terminal", "tasks", "settings", "home"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1420,6 +1450,16 @@ extension WireSurfaceTests {
              "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings", "project.setAgentDefaults",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
              "invitation.create", "invitation.cancel", "daemon.shutdown", "sub", "unsub"],
+        43: ["hello", "project.add", "host.browse", "project.trust", "project.setTrust", "project.setTint", "project.branches", "link.preview", "project.rename", "projects.setGrouping", "session.create", "session.previewWorkspace",
+             "session.archive", "session.unarchive", "session.rename",
+             "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "agent.clear", "agent.queueSendNow", "agent.queueCancel", "agent.queueTake", "task.output", "task.stop", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings", "project.setAgentDefaults",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
+             "invitation.create", "invitation.cancel", "daemon.shutdown", "sub", "unsub"],
     ]
 }
 
@@ -1475,6 +1515,16 @@ extension WireSurfaceTests {
             ],
         ],
         42: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "modelCatalogs", "projectGrouping", "projects", "providers", "sessions",
+                "slashCommands", "usage",
+            ],
+        ],
+        43: [
             "Project": [
                 "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
                 "trustedConfigHash",

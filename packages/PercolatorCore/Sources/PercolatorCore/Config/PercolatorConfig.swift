@@ -74,6 +74,13 @@ public struct RemoteConfig: Codable, Sendable, Equatable {
     public var invitationOnly: Bool?
 }
 
+/// Global-only settings (ignored in repo layers): link previews. `generic` false turns off the OpenGraph fetch;
+/// `ghBinaryPath` is an absolute path to a `gh` off PATH.
+public struct LinkPreviewsConfig: Codable, Sendable, Equatable {
+    public var generic: Bool?
+    public var ghBinaryPath: String?
+}
+
 /// One config layer as written on disk; every field optional.
 public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var version: Int?
@@ -86,9 +93,11 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var claude: ClaudeConfig?
     public var codex: CodexConfig?
     public var remote: RemoteConfig?
+    public var linkPreviews: LinkPreviewsConfig?
 
     public static let knownKeys: Set<String> = [
         "version", "sessions", "worktrees", "agent", "terminals", "env", "appearance", "claude", "codex", "remote",
+        "linkPreviews",
     ]
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -207,6 +216,10 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 bind: overlay.remote?.bind ?? remote?.bind,
                 port: overlay.remote?.port ?? remote?.port,
                 invitationOnly: overlay.remote?.invitationOnly ?? remote?.invitationOnly
+            ),
+            linkPreviews: LinkPreviewsConfig(
+                generic: overlay.linkPreviews?.generic ?? linkPreviews?.generic,
+                ghBinaryPath: overlay.linkPreviews?.ghBinaryPath ?? linkPreviews?.ghBinaryPath
             )
         )
     }

@@ -1,0 +1,2 @@
+{"sha": "abc1234def5678abc1234def5678abc1234def56", "author": {"login": "ada"},
+ "commit": {"message": "Fix the thing\n\nLong explanation here.", "author": {"name": "Ada Lovelace", "date": "2026-10-10T07:00:00Z"}}}

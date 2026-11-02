@@ -70,6 +70,7 @@ enum UserMessage {
         case .worktreeMissing:
             String(localized: "This session's worktree was removed, so it can't be restored. Start a new session instead.")
         case .permissionDenied: String(localized: "Percolator isn't allowed to read that folder.")
+        case .previewUnavailable: String(localized: "No preview is available for that link.")
         }
     }
 

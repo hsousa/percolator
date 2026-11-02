@@ -27,6 +27,7 @@ public struct AgentSurfaceView: View {
     let startError: String?
     let onSent: () -> Void
     let provider: ProviderInfo?
+    let linkPreviewer: LinkPreviewer?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
@@ -49,7 +50,8 @@ public struct AgentSurfaceView: View {
     /// list (`SlashCommandSource.known`, #197).
     /// `startError` (why the session's first prompt couldn't start) shows above the composer; `onSent` runs on every
     /// prompt sent from the composer (the host clears the error then). `provider` is what gates the tasks chip, the turn
-    /// cost and the usage link (`ProviderInfo.effective`: nil is Claude's capabilities).
+    /// cost and the usage link (`ProviderInfo.effective`: nil is Claude's capabilities). `linkPreviewer` gives transcript links
+    /// a preview card on click (nil: links only open).
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
@@ -60,9 +62,11 @@ public struct AgentSurfaceView: View {
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
-        startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil
+        startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil,
+        linkPreviewer: LinkPreviewer? = nil
     ) {
         self.provider = provider
+        self.linkPreviewer = linkPreviewer
         self.projectCommands = projectCommands
         self.hostCommands = hostCommands
         self.providerID = providerID
@@ -182,6 +186,7 @@ public struct AgentSurfaceView: View {
             if session.phase == .loading && conversation.items.isEmpty { DelayedProgressView() }
         }
         .environment(\.providerInfo, provider)
+        .environment(\.linkPreviewer, linkPreviewer)
         .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))
         .environment(\.taskKeysByToolUse, Dictionary(
             conversation.tasks.compactMap { task in task.toolUseID.map { ($0, task.key) } }, uniquingKeysWith: { _, newer in newer }

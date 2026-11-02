@@ -1,0 +1,2 @@
+{"number": 42, "title": "  Crash when saving  ", "state": "open", "user": {"login": "ada"}, "created_at": "2026-10-01T12:30:00Z",
+ "body": "## Steps\n\nOpen **the** app and `save`.\n<!-- template -->\nSee [docs](https://example.com).", "html_url": "https://github.com/acme/widgets/issues/42", "labels": []}

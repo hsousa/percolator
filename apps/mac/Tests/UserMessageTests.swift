@@ -75,4 +75,10 @@ import Testing
         #expect(UserMessage.folderText(for: ProtocolError(code: .notFound, message: "No such folder: /x"), hostName: "This Mac")
             == "The daemon could not find it. (No such folder: /x)")
     }
+
+    @Test func previewUnavailableHasItsOwnText() {
+        #expect(UserMessage.text(for: ProtocolError(code: .previewUnavailable, message: "")) == "No preview is available for that link.")
+        #expect(UserMessage.text(for: ProtocolError(code: .previewUnavailable, message: "gh exited 1"))
+            == "No preview is available for that link. (gh exited 1)")
+    }
 }

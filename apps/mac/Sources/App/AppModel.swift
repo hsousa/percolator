@@ -110,7 +110,7 @@ final class AppModel {
             onLocalVersionMismatch: Self.versionMismatchHook(replacer: replacer)
         )
         let viewing = self.viewing
-        local = HostScope(connection: self.hosts.local, viewing: { viewing.sessions(on: .local) })
+        local = HostScope(connection: self.hosts.local, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: .local) })
         // The delegate is set at launch, not in `start()` (a window's `.task`): a click on a notification
         // that launched the app arrives right after launch and is lost without one. The real centre only
         // outside UI tests: no permission prompt, and nothing posted, under the harness.
@@ -303,7 +303,7 @@ final class AppModel {
             remoteScopes[connection.ref]?.notifications.stop()
             let viewing = self.viewing
             let ref = connection.ref
-            let scope = HostScope(connection: connection, viewing: { viewing.sessions(on: ref) })
+            let scope = HostScope(connection: connection, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: ref) })
             if let systemNotifications { scope.notifications.useCenter(systemNotifications) }
             remoteScopes[connection.ref] = scope
             if hasStarted { scope.notifications.observe(scope.store) }

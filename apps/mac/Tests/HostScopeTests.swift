@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Synchronization
 import Testing
 @testable import Percolator_Dev
@@ -132,6 +133,20 @@ import Testing
         let model = AppModel(options: F.options(), hosts: hosts)
         #expect(model.scopes.map(\.ref) == [.local, a.ref, b.ref])
         #expect(model.scopes.first === model.local)
+    }
+
+    @Test func eachScopeKeepsOneLinkPreviewerNamedForItsHost() throws {
+        let hosts = F.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let model = AppModel(options: F.options(), hosts: hosts)
+        let scope = try #require(model.scope(for: remote.ref))
+        // This Mac's card has no "via" footer; a remote's names its host.
+        #expect(model.local.linkPreviewer.hostName == nil)
+        #expect(scope.linkPreviewer.hostName == "Studio")
+        // The transcript compares the previewer by identity: every lookup of the scope gives the same one.
+        #expect(model.scope(for: remote.ref)?.linkPreviewer === scope.linkPreviewer)
+        #expect(model.scope(for: .local)?.linkPreviewer === model.local.linkPreviewer)
+        #expect(model.local.linkPreviewer !== scope.linkPreviewer)
     }
 
     @Test func aURLChangeRebuildsTheScopeOnTheNewStore() async throws {

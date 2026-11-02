@@ -114,15 +114,25 @@ final class TestDaemon: @unchecked Sendable {
         } else if let remoteOffPort {
             remote = #","remote":{"enabled":false,"port":\#(remoteOffPort)}"#
         }
-        try "{\(claude)\(Self.codexOff)\(remote)}".write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        try "{\(claude)\(Self.hostToolsOff)\(remote)}".write(to: home.appending(path: "config.json"), atomically: true, encoding: .utf8)
         if let hostID {
             try #"{"id":"\#(hostID)"}"#.write(to: home.appending(path: "host.json"), atomically: true, encoding: .utf8)
         }
     }
 
-    /// The `codex` config every harness `config.json` carries (after its `claude` entry): a path that doesn't exist, so
-    /// the daemon finds no codex (Codex shows unavailable) and never runs the host's real one.
+    /// The host-tool config every harness `config.json` carries (after its `claude` entry), so no UI test runs the host's
+    /// real tools or reaches the network: `codex.binaryPath` doesn't exist (Codex shows unavailable); link previews have
+    /// generic pages off and `linkPreviews.ghBinaryPath` names a missing `gh` (every link shows "No preview" unless a
+    /// suite writes its own config with a fake `gh`).
+    static let hostToolsOff = codexOff + "," + linkPreviewsConfig(gh: "/nonexistent/percolator-ui-test-gh")
+
+    /// The `codex` config fragment (leading comma included): a missing binary.
     static let codexOff = #","codex":{"binaryPath":"/nonexistent/percolator-ui-test-codex"}"#
+
+    /// The `linkPreviews` fragment (no leading comma): generic pages off, `ghBinaryPath` = `gh`.
+    static func linkPreviewsConfig(gh: String) -> String {
+        #""linkPreviews":{"generic":false,"ghBinaryPath":"\#(gh)"}"#
+    }
 
     /// A loopback port nothing listens on right now (bound to port 0, read back, closed).
     static func freeLoopbackPort() -> UInt16 {

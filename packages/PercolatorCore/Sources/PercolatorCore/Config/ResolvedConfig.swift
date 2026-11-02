@@ -10,6 +10,11 @@ public struct ResolvedRemote: Sendable, Equatable {
     public static let defaultPort: UInt16 = 7777
 }
 
+public struct ResolvedLinkPreviews: Sendable, Equatable {
+    public var generic: Bool = true
+    public var ghBinaryPath: String?
+}
+
 public struct ResolvedAutoName: Sendable, Equatable {
     public var enabled: Bool
     public var model: String
@@ -41,6 +46,7 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `codex.allowUntestedVersion`: deprecated and read by nothing (kept so older configs keep resolving).
     public var codexAllowUntestedVersion: Bool
     public var remote: ResolvedRemote
+    public var linkPreviews: ResolvedLinkPreviews
     public var autoName: ResolvedAutoName
 
     init(_ config: PercolatorConfig) {
@@ -68,6 +74,7 @@ public struct ResolvedConfig: Sendable, Equatable {
             enabled: config.remote?.enabled ?? false, bind: config.remote?.bind ?? [], port: config.remote?.port ?? ResolvedRemote.defaultPort,
             invitationOnly: config.remote?.invitationOnly ?? false
         )
+        linkPreviews = ResolvedLinkPreviews(generic: config.linkPreviews?.generic ?? true, ghBinaryPath: config.linkPreviews?.ghBinaryPath)
     }
 
     /// `path` with `~` expanded and `.`/`..` resolved, or nil when it isn't absolute: a relative path would resolve against

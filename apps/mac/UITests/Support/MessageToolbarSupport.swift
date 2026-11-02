@@ -10,8 +10,9 @@ extension PercolatorUITestCase {
 
     /// Writes the fake `claude` (reads the prompt, past the daemon's control requests, prints `turn` — the recorded text turn by default — then idles until
     /// stdin closes) into the daemon's home and points the global config at it. `claude` is global-only: a repo's
-    /// `.percolator.json` can't set it.
-    func installFakeClaude(turn: String? = nil) throws {
+    /// `.percolator.json` can't set it. `hostTools` follows the `claude` entry (default `TestDaemon.hostToolsOff`; a suite
+    /// with its own fake host tools passes its own fragment, which must keep them off the network and the host's binaries).
+    func installFakeClaude(turn: String? = nil, hostTools: String = TestDaemon.hostToolsOff) throws {
         let file = daemon.home.appending(path: "turn.jsonl")
         if let turn {
             try turn.write(to: file, atomically: true, encoding: .utf8)
@@ -22,7 +23,7 @@ extension PercolatorUITestCase {
         try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(file.path)\nwhile IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        let config = #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#
+        let config = #"{"claude":{"binaryPath":"\#(script.path)"}\#(hostTools)}"#
         try config.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 

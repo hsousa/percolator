@@ -297,6 +297,8 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case worktreeMissing
         /// Added in 42 (#208): the daemon can't read a path (file permissions or macOS privacy protection).
         case permissionDenied
+        /// Added in 43 (#228): no provider could resolve the link.
+        case previewUnavailable
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

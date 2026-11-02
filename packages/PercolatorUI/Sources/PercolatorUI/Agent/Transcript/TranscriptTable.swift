@@ -35,7 +35,8 @@ struct TranscriptTable: NSViewRepresentable {
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
             isLoadingOlder: isLoadingOlder, loadOlder: loadOlder, followRequest: followRequest, jumpRequest: jumpRequest,
             openTask: context.environment.openTask, taskKeys: context.environment.taskKeysByToolUse,
-            messageActionContext: context.environment.messageActionContext, providerInfo: context.environment.providerInfo
+            messageActionContext: context.environment.messageActionContext, providerInfo: context.environment.providerInfo,
+            linkPreviewer: context.environment.linkPreviewer
         ))
     }
 
@@ -71,6 +72,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var taskKeys: [String: String]
         var messageActionContext: MessageActionContext
         var providerInfo: ProviderInfo?
+        var linkPreviewer: LinkPreviewer?
     }
 
     /// The top spacer's height and the bottom item's: with each row's own `Spacing.l / 2` above and below, the content
@@ -95,6 +97,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     private var taskKeys: [String: String] = [:]
     private(set) var messageActionContext = MessageActionContext()
     private var providerInfo: ProviderInfo?
+    private var linkPreviewer: LinkPreviewer?
     private var isLoadingOlder = false
 
     private(set) var cache = RowHeightCache()
@@ -227,12 +230,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             || (input.openTask == nil) != (openTask == nil) || input.taskKeys != taskKeys
             || input.providerInfo != providerInfo
             || input.messageActionContext.reader !== messageActionContext.reader
+            || input.linkPreviewer !== linkPreviewer
             || input.messageActionContext.queue?.revision != messageActionContext.queue?.revision
         retry = input.retry
         loadOlder = input.loadOlder
         openTask = input.openTask
         taskKeys = input.taskKeys
         providerInfo = input.providerInfo
+        linkPreviewer = input.linkPreviewer
         messageActionContext = input.messageActionContext
         isLoadingOlder = input.isLoadingOlder
         rows = input.rows
@@ -641,7 +646,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             retry: retry == nil ? nil : { [weak self] in self?.retry?() },
             loadEarlier: { [weak self] in self?.loadEarlier() },
             openTask: openTask == nil ? nil : { [weak self] key in self?.openTask?(key) },
-            taskKeys: taskKeys, messageActionContext: messageActionContext, providerInfo: providerInfo, report: report
+            taskKeys: taskKeys, messageActionContext: messageActionContext, providerInfo: providerInfo,
+            linkPreviewer: linkPreviewer, report: report
         )
     }
 
@@ -931,7 +937,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     func measuredHeight(of row: TranscriptRow, width: Double) -> Double? {
         TranscriptCell(rootView: TranscriptCellContent(
             item: .row(row), version: 0, isLoadingOlder: false, rowState: rowState, retry: nil, loadEarlier: {}, openTask: nil,
-            taskKeys: [:], messageActionContext: messageActionContext, providerInfo: providerInfo, report: nil
+            taskKeys: [:], messageActionContext: messageActionContext, providerInfo: providerInfo,
+            linkPreviewer: linkPreviewer, report: nil
         )).fittingHeight(width: width)
     }
 

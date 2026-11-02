@@ -74,6 +74,10 @@ public struct ConfigLoader: Sendable {
                 issues.append(ConfigIssue(file: layer.url.path, message: #""remote" is only allowed in the global config; ignored"#))
                 config.remote = nil
             }
+            if layer.isRepository, config.linkPreviews != nil {
+                issues.append(ConfigIssue(file: layer.url.path, message: #""linkPreviews" is only allowed in the global config; ignored"#))
+                config.linkPreviews = nil
+            }
             if layer.isRepository, config.sessions?.autoName?.instructions != nil {
                 issues.append(ConfigIssue(
                     file: layer.url.path, message: #""sessions.autoName.instructions" is only allowed in the global config; ignored"#

@@ -47,6 +47,18 @@ extension WireSurfaceTests {
             "modelCatalog": ["models", "provider"],
             "slashCommands": ["names", "provider"],
         ],
+        43: [
+            "ProviderInfo": [
+                "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "icon", "id", "liveSettings", "loginNeedsCode",
+                "permissionModes", "slashCommands", "terminalHandoff", "unavailableReason", "usageURL", "usageWindows", "version",
+            ],
+            "ModeInfo": ["dangerous", "label", "value"],
+            "UsageWindow": ["durationMinutes", "resetsAt", "utilization"],
+            "modelCatalog": ["models", "provider"],
+            "slashCommands": ["names", "provider"],
+            "LinkPreview": ["author", "date", "detail", "fetchedAt", "kind", "number", "state", "subtitle", "title", "url"],
+            "LinkPreviewParams": ["url"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProviderFields() throws {
@@ -68,7 +80,14 @@ extension WireSurfaceTests {
             "UsageWindow": keys(UsageWindow(utilization: 0.1, resetsAt: Date(timeIntervalSince1970: 0), durationMinutes: 300)),
             "modelCatalog": payloadKeys(.modelCatalogUpdated(provider: .claude, models: [])),
             "slashCommands": payloadKeys(.slashCommandsUpdated(provider: .claude, names: [])),
+            "LinkPreview": keys(LinkPreview(
+                url: "u", kind: .generic, title: "t", subtitle: "s", detail: "d", number: 1, state: .open, author: "a",
+                date: Date(timeIntervalSince1970: 0), fetchedAt: Date(timeIntervalSince1970: 0)
+            )),
+            "LinkPreviewParams": keys(LinkPreviewParams(url: "u")),
         ]
         #expect(Self.providerFieldSurfaces[ProtocolVersion.current] == current)
+        #expect(LinkPreviewKind.allCases.map(\.rawValue) == ["githubIssue", "githubPullRequest", "githubRepo", "githubCommit", "generic"])
+        #expect(LinkPreviewState.allCases.map(\.rawValue) == ["open", "closed", "merged", "draft"])
     }
 }

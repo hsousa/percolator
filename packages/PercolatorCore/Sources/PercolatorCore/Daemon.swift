@@ -143,6 +143,7 @@ public final class Daemon: Sendable {
     ///   - registry: Where agent and terminal process groups register, so a watchdog can kill them and the ledger can
     ///     persist them. Tests pass a private one so parallel daemons never see each other's groups.
     ///   - catalogProbeTimeout: How long a probe waits for Claude's `initialize` answer.
+    ///   - linkPreviews: Replaces the GitHub/generic providers (tests, no network).
     ///   - knownEnvironment: What the providers' availability reads without waiting (`ShellEnvironment.known()`); nil:
     ///     the shell's, or an injected `environment` taken as current.
     init( // swiftlint:disable:this function_body_length - the composition root: one line per collaborator it builds and wires.
@@ -151,7 +152,7 @@ public final class Daemon: Sendable {
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [],
-        systemAccountStatus: Bool = false, gitStatus: Bool = false
+        systemAccountStatus: Bool = false, gitStatus: Bool = false, linkPreviews linkPreviewsOverride: LinkPreviewService? = nil
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -167,16 +168,7 @@ public final class Daemon: Sendable {
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub)
         try await store.load()
-        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-        let accounts = AccountStore(
-            root: paths.accountsRoot,
-            sharedClaudeDirectory: home.appending(path: ".claude", directoryHint: .isDirectory),
-            sharedClaudeJSON: home.appending(path: ".claude.json"),
-            sharedCodexDirectory: home.appending(path: ".codex", directoryHint: .isDirectory)
-        )
-        try await accounts.load()
-        let listing = await accounts.listing()
-        await store.setAccounts(listing.accounts, defaultAccountIDs: listing.defaultAccountIDs, revision: listing.revision)
+        let accounts = try await Self.loadAccounts(paths: paths, store: store)
         let hostCache = HostCacheStore(url: paths.claudeCacheFile, state: store, isKnownAccount: { id in
             await accounts.account(id) != nil
         })
@@ -196,16 +188,7 @@ public final class Daemon: Sendable {
             providers.clearingInheritedAccounts(environment, accountsRoot: accountsRoot)
         }
         let base: @Sendable () async -> [String: String] = { clearInherited(await inherited()) }
-        // What a hello and startup read for the providers' availability, never waiting on the login shell: the shell's last
-        // capture (or its fallback), or an injected environment as is (it answers at once), unless a test injects this too.
-        let knownInherited: @Sendable () async -> KnownEnvironment
-        if let knownEnvironment {
-            knownInherited = knownEnvironment
-        } else if let environment {
-            knownInherited = { KnownEnvironment(environment: await environment(), isCurrent: true) }
-        } else {
-            knownInherited = { await shell.known() }
-        }
+        let knownInherited = Self.knownInherited(knownEnvironment: knownEnvironment, environment: environment, shell: shell)
         let knownBase: @Sendable () async -> KnownEnvironment = {
             var known = await knownInherited()
             known.environment = clearInherited(known.environment)
@@ -267,9 +250,10 @@ public final class Daemon: Sendable {
         // One gate for every hello, local and remote, so an overridden protocol version is stated the same everywhere.
         let gate = VersionGate(daemonVersion: version, protocolVersion: protocolVersion)
         let shutdownRequests = ShutdownRequests()
+        let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, accounts: accountService,
-            remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests
+            remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews
         )
         self.shutdownRequests = shutdownRequests
         self.instanceLock = instanceLock
@@ -301,6 +285,49 @@ public final class Daemon: Sendable {
         let listener = RemoteListener(config: listening, server: server, service: remote)
         remoteListener = listener
         remote.onReconfigure { [weak listener] in await listener?.reconfigure($0) }
+    }
+
+    /// The account store over the user's shared Claude/Codex config, loaded and mirrored into `store`.
+    private static func loadAccounts(paths: PercolatorPaths, store: StateStore) async throws -> AccountStore {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let accounts = AccountStore(
+            root: paths.accountsRoot,
+            sharedClaudeDirectory: home.appending(path: ".claude", directoryHint: .isDirectory),
+            sharedClaudeJSON: home.appending(path: ".claude.json"),
+            sharedCodexDirectory: home.appending(path: ".codex", directoryHint: .isDirectory)
+        )
+        try await accounts.load()
+        let listing = await accounts.listing()
+        await store.setAccounts(listing.accounts, defaultAccountIDs: listing.defaultAccountIDs, revision: listing.revision)
+        return accounts
+    }
+
+    /// What a hello and startup read for the providers' availability, never waiting on the login shell: the shell's last
+    /// capture (or its fallback), or an injected environment as is (it answers at once), unless a test injects this too.
+    private static func knownInherited(
+        knownEnvironment: (@Sendable () async -> KnownEnvironment)?, environment: (@Sendable () async -> [String: String])?,
+        shell: ShellEnvironment
+    ) -> @Sendable () async -> KnownEnvironment {
+        if let knownEnvironment { return knownEnvironment }
+        if let environment { return { KnownEnvironment(environment: await environment(), isCurrent: true) } }
+        return { await shell.known() }
+    }
+
+    /// `link.preview`: GitHub first (the host's `gh` on the login-shell `base`, never repo config), then the guarded generic
+    /// fetch. Both read global `linkPreviews` config per request.
+    private static func makeLinkPreviews(
+        loader: ConfigLoader, base: @escaping @Sendable () async -> [String: String], version: String
+    ) -> LinkPreviewService {
+        LinkPreviewService(providers: [
+            GitHubLinkProvider(
+                runner: ProcessRunner(), environment: base,
+                binaryPath: { loader.load(repositoryRoot: nil).config.linkPreviews.ghBinaryPath }
+            ),
+            GenericLinkProvider(
+                enabled: { loader.load(repositoryRoot: nil).config.linkPreviews.generic },
+                userAgent: "Percolator/\(version) (link preview)"
+            ),
+        ])
     }
 
     /// Prompt-first sessions get their names in the background, from a `claude -p` one-shot under the session's account,

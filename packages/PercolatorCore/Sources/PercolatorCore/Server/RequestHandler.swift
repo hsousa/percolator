@@ -37,11 +37,13 @@ public struct RequestHandler: RequestHandling {
     let hostID: HostID
     let gate: VersionGate
     let shutdown: ShutdownRequests?
+    let linkPreviews: LinkPreviewService?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
         diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, remote: RemoteService? = nil,
-        hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil
+        hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
+        linkPreviews: LinkPreviewService? = nil
     ) {
         self.manager = manager
         self.store = store
@@ -53,6 +55,7 @@ public struct RequestHandler: RequestHandling {
         self.hostID = hostID
         self.gate = gate
         self.shutdown = shutdown
+        self.linkPreviews = linkPreviews
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -113,6 +116,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.renameSession(params))
             case .projectBranches(let params):
                 return .branches(try await manager.projectBranches(params))
+            case .linkPreview(let params):
+                return .linkPreview(try await linkPreview(params.url))
             case .sessionPreviewWorkspace(let params):
                 return .workspacePreview(try await manager.previewWorkspace(params))
             case .sessionArchive(let params):
@@ -184,22 +189,9 @@ public struct RequestHandler: RequestHandling {
             case .projectSetAgentDefaults(let params):
                 return .project(try await manager.setProjectAgentDefaults(params))
             case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus, .remoteConfigure, .remoteInterfaces, .invitationCreate, .invitationCancel:
-                if let remote, let response = await remote.handle(request) { return response }
-                if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)) }
-                return .failure(ProtocolError(code: .invalidRequest, message: "remote access is not available"))
+                return await handleRemote(request)
             case .daemonShutdown(let params):
-                // DaemonServer refuses it on a remote connection before it gets here.
-                let restart = params.restarts
-                guard let started = shutdown?.request(restart: restart) else {
-                    return .failure(ProtocolError(code: .invalidRequest, message: "This daemon can't be stopped by request"))
-                }
-                // Only the request that started it is announced; the stop itself begins once the notice is published, after the coordinator's grace.
-                if started {
-                    // The stop is released only after the notice is out, and always (defer), so it never stays unstarted.
-                    defer { shutdown?.release() }
-                    await store.publishNotice(.daemonStopping(DaemonStopping(restart: restart)))
-                }
-                return .accepted
+                return await requestShutdown(params)
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,
                 .accountSetDefault:
                 guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }
@@ -226,6 +218,34 @@ public struct RequestHandler: RequestHandling {
         } catch {
             throw browser.explaining(error, path: params.path, recentProjectPath: recent)
         }
+    }
+
+    /// Pairing, devices, remote status/configuration and invitations: answered by `RemoteService`.
+    private func handleRemote(_ request: Request) async -> Response {
+        if let remote, let response = await remote.handle(request) { return response }
+        if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)) }
+        return .failure(ProtocolError(code: .invalidRequest, message: "remote access is not available"))
+    }
+
+    /// `daemon.shutdown`. DaemonServer refuses it on a remote connection before it gets here.
+    private func requestShutdown(_ params: DaemonShutdownParams) async -> Response {
+        let restart = params.restarts
+        guard let started = shutdown?.request(restart: restart) else {
+            return .failure(ProtocolError(code: .invalidRequest, message: "This daemon can't be stopped by request"))
+        }
+        // Only the request that started it is announced; the stop itself begins once the notice is published, after the coordinator's grace.
+        if started {
+            // The stop is released only after the notice is out, and always (defer), so it never stays unstarted.
+            defer { shutdown?.release() }
+            await store.publishNotice(.daemonStopping(DaemonStopping(restart: restart)))
+        }
+        return .accepted
+    }
+
+    /// Paired remote devices included: the host answers with its own `gh` login.
+    private func linkPreview(_ url: String) async throws -> LinkPreview {
+        guard let linkPreviews else { throw ProtocolError(code: .previewUnavailable, message: "link previews unavailable") }
+        return try await linkPreviews.preview(url)
     }
 
     private func handle(_ request: Request, accounts: AccountService, connection: UUID?, isRemote: Bool) async throws -> Response {

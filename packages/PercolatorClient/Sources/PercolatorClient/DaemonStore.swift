@@ -594,6 +594,12 @@ public final class DaemonStore {
         return branches
     }
 
+    /// Preview of a link (`link.preview`); plain request. Throws `ProtocolError` (`previewUnavailable` when no provider has one).
+    public func linkPreview(_ url: URL) async throws -> LinkPreview {
+        guard case .linkPreview(let preview) = try await send(.linkPreview(LinkPreviewParams(url: url.absoluteString))) else { throw ClientError.unexpectedResponse }
+        return preview
+    }
+
     @discardableResult
     public func archiveSession(_ id: SessionID, removeWorktree: Bool, force: Bool) async throws -> Session {
         let params = SessionArchiveParams(sessionID: id, removeWorktree: removeWorktree, force: force)

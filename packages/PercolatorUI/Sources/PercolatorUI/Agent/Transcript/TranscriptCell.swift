@@ -56,24 +56,29 @@ struct TranscriptCellContent: View {
     let taskKeys: [String: String]
     let messageActionContext: MessageActionContext
     var providerInfo: ProviderInfo?
+    /// The host's link previewer for `.linkPreviews` on this cell's root (nil: links open, no preview card).
+    var linkPreviewer: LinkPreviewer?
     /// Where the laid-out size goes (nil for a cell measured once, off the table).
     let report: ((CGSize) -> Void)?
 
     static let empty = TranscriptCellContent(
         item: .bottom, version: 0, isLoadingOlder: false, rowState: nil, retry: nil, loadEarlier: {}, openTask: nil, taskKeys: [:],
-        messageActionContext: MessageActionContext(), providerInfo: nil, report: nil
+        messageActionContext: MessageActionContext(), providerInfo: nil, linkPreviewer: nil, report: nil
     )
 
     var body: some View {
         padded
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in report?(size) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Click-to-preview for the row's links (markdown text, tables); nil previewer: links open as before.
+            .linkPreviews(linkPreviewer, item: item.id)
             // A cell is a hosting root of its own: what rows read from the environment is passed on explicitly.
             .environment(\.transcriptRowState, rowState)
             .environment(\.openTask, openTask)
             .environment(\.taskKeysByToolUse, taskKeys)
             .environment(\.messageActionContext, messageActionContext)
             .environment(\.providerInfo, providerInfo)
+            .environment(\.linkPreviewer, linkPreviewer)
             // A cell holds one top-level item, so its prompt or reply gets the action strip.
             .environment(\.messageActionsEnabled, true)
     }

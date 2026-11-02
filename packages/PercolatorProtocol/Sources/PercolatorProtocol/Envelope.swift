@@ -20,6 +20,8 @@ public enum Request: Sendable, Equatable {
     case sessionRename(SessionRenameParams)
     /// `project.branches`: the project's local branches; answered with `.branches`. Added in 37.
     case projectBranches(ProjectBranchesParams)
+    /// `link.preview`: resolve a URL to a preview card; answered with `.linkPreview`. Added in 43 (#228).
+    case linkPreview(LinkPreviewParams)
     case layoutApply(LayoutApplyParams)
     case sessionMarkSeen(SessionTarget)
     case agentPrompt(AgentPromptParams)
@@ -94,6 +96,7 @@ public enum Request: Sendable, Equatable {
         case .sessionUnarchive: "session.unarchive"
         case .sessionRename: "session.rename"
         case .projectBranches: "project.branches"
+        case .linkPreview: "link.preview"
         case .layoutApply: "layout.apply"
         case .sessionMarkSeen: "session.markSeen"
         case .agentPrompt: "agent.prompt"
@@ -164,6 +167,7 @@ public enum Request: Sendable, Equatable {
         case .sessionUnarchive(let target): try container.encode(target, forKey: key)
         case .sessionRename(let params): try container.encode(params, forKey: key)
         case .projectBranches(let params): try container.encode(params, forKey: key)
+        case .linkPreview(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
         case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
         case .agentPrompt(let params): try container.encode(params, forKey: key)
@@ -227,6 +231,7 @@ public enum Request: Sendable, Equatable {
         case "session.unarchive": .sessionUnarchive(try container.decode(SessionTarget.self, forKey: key))
         case "session.rename": .sessionRename(try container.decode(SessionRenameParams.self, forKey: key))
         case "project.branches": .projectBranches(try container.decode(ProjectBranchesParams.self, forKey: key))
+        case "link.preview": .linkPreview(try container.decode(LinkPreviewParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
@@ -301,6 +306,8 @@ public enum Response: Sendable, Equatable {
     case branches(ProjectBranches)
     /// host.browse's answer. Added in 42 (#208).
     case hostDirectory(HostDirectory)
+    /// `link.preview`'s answer. Added in 43 (#228).
+    case linkPreview(LinkPreview)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -359,6 +366,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .hostDirectory(let value):
             try container.encode("hostDirectory", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .linkPreview(let value):
+            try container.encode("linkPreview", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
@@ -428,6 +438,7 @@ public enum Response: Sendable, Equatable {
         case "workspacePreview": .workspacePreview(try container.decode(WorkspacePreview.self, forKey: key))
         case "branches": .branches(try container.decode(ProjectBranches.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
+        case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))

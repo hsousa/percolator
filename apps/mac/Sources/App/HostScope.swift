@@ -1,7 +1,9 @@
+import AppKit
 import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 
 /// Everything the app keeps per host: that host's `DaemonStore` and what follows it (trust, the shared agent, diff and
 /// terminal sessions, the notification controller). Views get the scope of the host their window shows as an explicit
@@ -22,13 +24,17 @@ final class HostScope {
     let terminalSessions: TerminalSessionRegistry
     /// Posts notifications for this host's sessions that need you, and clears unread for what a window is showing.
     let notifications: NotificationController
+    /// This host's link previews (asked of its daemon, kept for the client TTLs).
+    let linkPreviews: LinkPreviewCache
+    /// The transcript's link previewer for this host: one instance per scope (the transcript compares it by identity).
+    let linkPreviewer: LinkPreviewer
 
     var ref: HostRef { connection.ref }
 
     /// `viewing` is the sessions windows are showing on this host (read by the notification controller; never
     /// another host's, whose session ids may be equal). Notifications stay unposted until the app gives the
-    /// controller a centre (`notifications.useCenter`).
-    init(connection: HostConnection, viewing: @escaping @MainActor () -> Set<SessionID>) {
+    /// controller a centre (`notifications.useCenter`). `isUITesting`: a link preview's Open never opens a real browser.
+    init(connection: HostConnection, isUITesting: Bool, viewing: @escaping @MainActor () -> Set<SessionID>) {
         self.connection = connection
         let store = connection.store
         self.store = store
@@ -46,6 +52,18 @@ final class HostScope {
             projects: { store.projects },
             viewing: viewing,
             markSeen: { id in _ = try? await store.markSeen(id) }
+        )
+        let linkPreviews = LinkPreviewCache(fetch: { [store] url in try await store.linkPreview(url) })
+        self.linkPreviews = linkPreviews
+        linkPreviewer = LinkPreviewer(
+            hostName: ref == .local ? nil : builtName,
+            lookup: { url in await linkPreviews.outcome(for: url) },
+            cached: { url in linkPreviews.cached(url) },
+            open: { url in
+                // The same guard as the transcript's other links: web links only, never a real browser under UI tests.
+                guard AccountLoginFlow.opensInBrowser(url, isUITesting: isUITesting) else { return }
+                NSWorkspace.shared.open(url)
+            }
         )
     }
 

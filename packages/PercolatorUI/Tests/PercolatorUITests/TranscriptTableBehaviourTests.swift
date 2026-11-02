@@ -82,6 +82,43 @@ import Testing
         #expect(Self.firstCell(probe)?.rootView.providerInfo == codex)
     }
 
+    private static func previewer() -> LinkPreviewer {
+        LinkPreviewer(hostName: nil, lookup: { _ in .unavailable }, cached: { _ in nil }, open: { _ in })
+    }
+
+    @Test func aNewLinkPreviewerReachesExistingCells() throws {
+        let first = Self.previewer()
+        let second = Self.previewer()
+        let model = Model(Self.rows(), hasMore: false)
+        model.linkPreviewer = first
+        let probe = Probe(model)
+        try #require(Self.firstCell(probe)?.rootView.linkPreviewer === first)
+        model.linkPreviewer = second
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.linkPreviewer === second)
+        model.linkPreviewer = nil
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.linkPreviewer == nil)
+    }
+
+    /// Identity-compared: handing the table the same previewer again doesn't refresh the cells (a cell marked with
+    /// another previewer keeps it).
+    @Test func theSameLinkPreviewerDoesNotRefreshCells() throws {
+        let previewer = Self.previewer()
+        let model = Model(Self.rows(), hasMore: false)
+        model.linkPreviewer = previewer
+        let probe = Probe(model)
+        let cell = try #require(Self.firstCell(probe))
+        let marker = Self.previewer()
+        cell.rootView.linkPreviewer = marker
+        model.linkPreviewer = previewer
+        probe.settle()
+        #expect(cell.rootView.linkPreviewer === marker)
+        model.linkPreviewer = Self.previewer()
+        probe.settle()
+        #expect(cell.rootView.linkPreviewer !== marker)
+    }
+
     private static func queueActions(canEdit: Bool, revision: Int) -> QueueActions {
         QueueActions(sendNow: { _ in }, cancel: { _ in }, edit: { _ in }, canEdit: canEdit, revision: revision)
     }

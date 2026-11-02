@@ -116,7 +116,9 @@ private struct AgentTab: View {
                     // New Session's first prompt couldn't start: said above the composer until the next send.
                     startError: startErrorSlot.message,
                     onSent: startErrorSlot.onSent,
-                    provider: providerInfo
+                    provider: providerInfo,
+                    // One per host scope: the transcript compares it by identity.
+                    linkPreviewer: host.linkPreviewer
                 )
                 .id(agentID)
             }

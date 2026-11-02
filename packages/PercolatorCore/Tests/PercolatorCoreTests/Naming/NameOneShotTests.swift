@@ -95,7 +95,8 @@ import Testing
         #expect(await r.generate(r.oneShot()) == GeneratedName(title: "Fix It", branch: "fix-it"))
         #expect(try r.argv() == [
             "-p", "--model", "haiku", "--output-format", "json", "--tools", "", "--setting-sources", "", "--disable-slash-commands",
-            "--no-session-persistence", "--system-prompt", NamingPrompt.system, NamingPrompt.user(task: "fix the flaky sync", instructions: "Prefer short words.")
+            "--no-session-persistence", "--strict-mcp-config",
+            "--system-prompt", NamingPrompt.system, NamingPrompt.user(task: "fix the flaky sync", instructions: "Prefer short words.")
         ])
         #expect(try r.read("cwd") == r.home.path)
         #expect(try r.read("stdin").isEmpty, "stdin is closed at once")

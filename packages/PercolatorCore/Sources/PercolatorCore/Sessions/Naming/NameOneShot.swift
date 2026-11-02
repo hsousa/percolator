@@ -9,8 +9,8 @@ protocol NameGenerating: Sendable {
 }
 
 /// The `claude -p` one-shot (spec §2 "One-shot"): launched like the catalog probe (the binary and environment an agent of
-/// `account` would get, from the global config), with no tools, no settings sources, no slash commands and no session
-/// persistence (no transcript is written), the daemon
+/// `account` would get, from the global config), with no tools, no MCP servers, no settings sources, no slash commands and no
+/// session persistence (no transcript is written), the daemon
 /// home as working directory (so no repo `.claude/` hooks run) and stdin closed at once. Its single JSON answer
 /// (`{result, is_error}`) goes through `NameNormalizer`. The process runs through `ManagedProcess` and is always ended
 /// (its whole group) before this returns: on its own exit, the timeout or cancellation.
@@ -50,7 +50,11 @@ struct NameOneShot: NameGenerating {
         [
             "-p", "--model", model, "--output-format", "json", "--tools", "", "--setting-sources", "", "--disable-slash-commands",
             // No transcript on disk: a naming run is not a conversation anyone resumes.
-            "--no-session-persistence", "--system-prompt", NamingPrompt.system, NamingPrompt.user(task: task, instructions: instructions)
+            "--no-session-persistence",
+            // No MCP servers: `--tools ""` drops only the built-in tools, and the account's claude.ai connectors (or
+            // `~/.claude.json` servers) that connect before the request is sent add their tool schemas to it (#218: ~47k
+            // input tokens per name instead of ~1.2k).
+            "--strict-mcp-config", "--system-prompt", NamingPrompt.system, NamingPrompt.user(task: task, instructions: instructions)
         ]
     }
 

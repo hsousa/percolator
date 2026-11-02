@@ -67,6 +67,10 @@ struct SessionWorkspaceView: View {
                         Task { await actions.openDiff(in: session) }
                     }
                     .accessibilityIdentifier("add-diff")
+                    Button("Files", systemImage: "folder") {
+                        Task { await actions.openFiles(in: session) }
+                    }
+                    .accessibilityIdentifier("add-files")
                     if tasksSupported {
                         Button(tasksTitle, systemImage: "list.bullet.rectangle") {
                             guard let agent = tasksAgent else { return }
@@ -76,7 +80,7 @@ struct SessionWorkspaceView: View {
                         .accessibilityIdentifier("add-tasks")
                     }
                 }
-                .help("Add a tab (⌘T for a terminal, ⌘D for the diff)")
+                .help("Add a tab (⌘T for a terminal, ⌘D for the diff, ⇧⌘E for files)")
                 .accessibilityIdentifier("toolbar-add")
             }
             SlotQueueToolbarItem(slots: host.slots, scene: scene)

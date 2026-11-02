@@ -1,6 +1,6 @@
 # Git (daemon): runner, worktrees, live git summary
 
-- `Git.run` = only git entry (`GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`); read-only callers prefix `DiffComputer.readOnly` (never take `index.lock`).
+- `Git.run` = only git entry (`GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`); read-only callers prefix `DiffComputer.readOnly` (never take `index.lock`); stdin via `Git.run(_:in:input:timeout:)` (`CommandRunning.run(…input:)`: `ProcessRunner` writes on a GCD thread, `F_SETNOSIGPIPE`, read end closed so an early exit is EPIPE; runners without it throw `CommandInputUnsupported`; `GatedRunner` forwards).
 
 ## GitStatusService (#196)
 - `Session.git: GitSummary?` derived, never persisted: `StateStore.save` strips `git` from every session it writes; `StateStore.setGit` updates memory only and publishes `.sessionUpserted` only on change (nil = unchanged). Only path that sets `git`.

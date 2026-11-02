@@ -42,6 +42,41 @@ public struct SurfaceSelection: Codable, Equatable, Sendable {
     }
 }
 
+/// One window's Files tab state for a session (#226): expanded folders and the selected path, workspace-relative.
+public struct FilesViewState: Codable, Equatable, Sendable {
+    /// Bounds what a window keeps (and writes to its scene storage) per session.
+    public static let maxExpanded = 500
+
+    /// Sorted, at most `maxExpanded`.
+    public private(set) var expanded: [String]
+    public var selected: String?
+
+    public init(expanded: Set<String> = [], selected: String? = nil) {
+        self.expanded = Array(expanded.sorted().prefix(Self.maxExpanded))
+        self.selected = selected
+    }
+
+    public var isEmpty: Bool { expanded.isEmpty && selected == nil }
+
+    private enum CodingKeys: String, CodingKey { case expanded, selected }
+
+    /// Tolerant: a field in a form this version can't read is dropped, not the window's whole state; the bound and the
+    /// order hold for whatever was written.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let expanded = (try? container.decodeIfPresent([String].self, forKey: .expanded)) ?? nil
+        let selected = (try? container.decodeIfPresent(String.self, forKey: .selected)) ?? nil
+        self.init(expanded: Set(expanded ?? []), selected: selected)
+    }
+}
+
+/// One `files` entry decoded on its own, so an unreadable one drops alone.
+private struct TolerantFilesViewState: Decodable {
+    let state: FilesViewState?
+
+    init(from decoder: any Decoder) throws { state = try? FilesViewState(from: decoder) }
+}
+
 /// What one window restores on relaunch: selected host and session, per-session tab selection, composer drafts, sidebar filter
 /// and collapsed groups. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
 public struct ClientSceneState: Codable, Equatable, Sendable {
@@ -61,11 +96,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     /// The sidebar's collapsed project groups, one `<host>\n<parent folder path>` key per group (the path is the raw
     /// `Project.parentPath`), so a folder shared by two hosts collapses on one only. Use `isCollapsed(group:)`.
     public var collapsedGroups: Set<String>
+    /// Each session's Files tab state in this window, keyed like `selections` (#226). Empty states are not stored.
+    public var files: [String: FilesViewState]
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
         sidebarFilter: String = "",
-        focus: [String: Surface] = [:], drafts: [String: String] = [:], collapsedGroups: Set<String> = []
+        focus: [String: Surface] = [:], drafts: [String: String] = [:], collapsedGroups: Set<String> = [],
+        files: [String: FilesViewState] = [:]
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -74,9 +112,10 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.focus = focus
         self.drafts = drafts
         self.collapsedGroups = collapsedGroups
+        self.files = files.filter { !$0.value.isEmpty }
     }
 
-    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, focus, drafts, collapsedGroups }
+    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, focus, drafts, collapsedGroups, files }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
     /// `showArchived`, `collapsedProjects`) are ignored and not written back.
@@ -91,6 +130,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
         collapsedGroups = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedGroups)) ?? []
+        let files = (try? container.decodeIfPresent([String: TolerantFilesViewState].self, forKey: .files)) ?? nil
+        self.files = (files ?? [:]).compactMapValues { entry in entry.state.flatMap { $0.isEmpty ? nil : $0 } }
     }
 
     public func selection(in session: Session) -> SurfaceSelection {
@@ -138,8 +179,17 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if text.isEmpty { drafts[agent.description] = nil } else { drafts[agent.description] = text }
     }
 
-    /// Drops the selected session, the per-session selections and focus, and the drafts of sessions that are gone. An
-    /// archived session is kept: the Home tab's history opens one though no sidebar lists it.
+    // MARK: Files (#226)
+
+    public func filesState(for session: SessionID) -> FilesViewState { files[session.description] ?? FilesViewState() }
+
+    /// An empty state is removed rather than kept.
+    public mutating func setFilesState(_ state: FilesViewState, for session: SessionID) {
+        files[session.description] = state.isEmpty ? nil : state
+    }
+
+    /// Drops the selected session, the per-session selections, focus and Files state, and the drafts of sessions that
+    /// are gone. An archived session is kept: the Home tab's history opens one though no sidebar lists it.
     public func reconciled(with sessions: [Session]) -> ClientSceneState {
         var result = self
         let keptIDs = Set(sessions.map(\.id))
@@ -149,6 +199,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         result.focus = result.focus.filter { keptKeys.contains($0.key) }
         let keptAgents = Set(sessions.flatMap(\.agents).map(\.id.description))
         result.drafts = result.drafts.filter { keptAgents.contains($0.key) }
+        result.files = result.files.filter { keptKeys.contains($0.key) }
         return result
     }
 

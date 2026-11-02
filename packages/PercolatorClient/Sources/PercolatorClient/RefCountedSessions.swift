@@ -10,6 +10,7 @@ public protocol FollowingSession: AnyObject {
 
 extension DiffSession: FollowingSession {}
 extension AgentSession: FollowingSession {}
+extension FilesSession: FollowingSession {}
 
 /// One session object per key, shared by every view showing it (two windows on one session): a connection holds one stream
 /// per key, so separate objects would replace each other's subscription. Reference-counted: the first `acquire` starts the
@@ -106,17 +107,28 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
 public typealias DiffSessionRegistry = RefCountedSessions<SessionID, DiffSession>
 
 extension RefCountedSessions where Key == SessionID, Session == DiffSession {
-    /// Sessions that follow `store`'s current connection.
+    /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226).
     public convenience init(store: DaemonStore) {
-        self.init { DiffSession(session: $0, source: { store.client }) }
+        self.init { DiffSession(session: $0, source: { store.client }, topic: SessionTopic(store, session: $0)) }
+    }
+}
+
+public typealias FilesSessionRegistry = RefCountedSessions<SessionID, FilesSession>
+
+extension RefCountedSessions where Key == SessionID, Session == FilesSession {
+    /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226).
+    public convenience init(store: DaemonStore) {
+        self.init { FilesSession(session: $0, source: { store.client }, topic: SessionTopic(store, session: $0)) }
     }
 }
 
 public typealias AgentSessionRegistry = RefCountedSessions<AgentID, AgentSession>
 
 extension RefCountedSessions where Key == AgentID, Session == AgentSession {
-    /// Sessions that follow `store`'s current connection.
+    /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226).
     public convenience init(store: DaemonStore, warmCapacity: Int = 0) {
-        self.init(warmCapacity: warmCapacity) { AgentSession(agent: $0, source: { store.client }) }
+        self.init(warmCapacity: warmCapacity) { agent in
+            AgentSession(agent: agent, source: { store.client }, topic: SessionTopic(store, session: { store.sessionID(forAgent: agent) }))
+        }
     }
 }

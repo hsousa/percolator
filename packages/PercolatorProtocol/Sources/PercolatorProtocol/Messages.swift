@@ -313,6 +313,11 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case permissionDenied
         /// Added in 43 (#228): no provider could resolve the link.
         case previewUnavailable
+        /// Added in 48 (#226): a `files.*` path leaves the session's workspace (`..`, an absolute path, or a symlink).
+        case outsideWorkspace
+        /// Added in 48 (#226): a remote connection asked for a session's stream (agent, terminal, diff, files) without
+        /// joining its topic (`sub session:<id>`) first. Joining and asking again recovers.
+        case notSubscribed
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

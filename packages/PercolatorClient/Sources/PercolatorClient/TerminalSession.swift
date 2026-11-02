@@ -96,14 +96,18 @@ public final class TerminalSession: FollowingSession {
     @ObservationIgnored private let outgoingContinuation: AsyncStream<Outgoing>.Continuation
     @ObservationIgnored private let outgoingStream: AsyncStream<Outgoing>
     @ObservationIgnored private var lastSize: (cols: Int, rows: Int)?
+    /// The terminal's session topic, held from the first attach until `stop` (#226).
+    @ObservationIgnored private let hold: TopicHold
 
     public init(
         terminal: TerminalID,
         source: @escaping @MainActor () -> (any TerminalSource)?,
         backoff: Backoff = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        pendingLimit: Int = TerminalSession.maxPendingBytes
+        pendingLimit: Int = TerminalSession.maxPendingBytes,
+        topic: SessionTopic? = nil
     ) {
+        hold = TopicHold(topic)
         terminalID = terminal
         provider = source
         self.backoff = backoff
@@ -208,8 +212,9 @@ public final class TerminalSession: FollowingSession {
         await running?.value
         task = nil
         outgoingTask = nil
-        guard running != nil, let source = provider() else { return }
-        try? await source.detach(terminal: terminalID)
+        guard running != nil else { return }
+        if let source = provider() { try? await source.detach(terminal: terminalID) }
+        await hold.leave()
     }
 
     /// Attaches again from a fresh replay: after a restart (the old streams ended with the shell) or when a renderer joins.
@@ -245,6 +250,9 @@ public final class TerminalSession: FollowingSession {
     private func run() async {
         var attempt = 0
         while !Task.isCancelled {
+            // Remote daemons admit the stream only once the session's topic is joined (#226).
+            await hold.join()
+            if Task.isCancelled { return }
             if let source = provider() {
                 do {
                     let (subscription, events) = try await source.attach(terminal: terminalID)
@@ -289,6 +297,9 @@ public final class TerminalSession: FollowingSession {
                     if received, await source.isConnected(), !Task.isCancelled { continue }
                 } catch is CancellationError {
                     return
+                } catch let error as ProtocolError where error.code == .notSubscribed {
+                    // The connection lost (or never got) the topic: join again, then retry after the backoff.
+                    await hold.rejoin()
                 } catch let error as ProtocolError where error.code == .notFound {
                     phase = .unavailable(error.message)
                     return
@@ -307,8 +318,13 @@ public final class TerminalSession: FollowingSession {
 public typealias TerminalSessionRegistry = RefCountedSessions<TerminalID, TerminalSession>
 
 extension RefCountedSessions where Key == TerminalID, Session == TerminalSession {
-    /// Sessions that follow `store`'s current connection.
+    /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226).
     public convenience init(store: DaemonStore, warmCapacity: Int = 0) {
-        self.init(warmCapacity: warmCapacity) { TerminalSession(terminal: $0, source: { store.client }) }
+        self.init(warmCapacity: warmCapacity) { terminal in
+            TerminalSession(
+                terminal: terminal, source: { store.client },
+                topic: SessionTopic(store, session: { store.sessionID(forTerminal: terminal) })
+            )
+        }
     }
 }

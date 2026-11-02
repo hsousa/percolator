@@ -13,12 +13,23 @@ extension FileWatchHandle {
     var isWatching: Bool { true }
 }
 
+/// One FSEvents callback's worth of changes.
+struct FileEvents: Sendable, Equatable {
+    /// The relevant changed paths (see `FSEventsWatcher.isRelevant`).
+    var paths: [String]
+    /// FSEvents coalesced or lost events (`MustScanSubDirs` on a relevant path, `UserDropped`, `KernelDropped`) or the
+    /// watched root moved (`RootChanged`): anything may have changed, not just `paths`' parents.
+    var rescan = false
+}
+
 /// Reports that something under a folder changed. Coalesced by the system, not per file: callers recompute and compare.
 /// `gitDirs` are git directories outside `root` (a linked worktree's `.git` is a file; its HEAD and index live elsewhere):
 /// their HEAD, index and refs count. `sharedGitDirs` is the common directory of a linked worktree, which other worktrees
 /// write to as well: only its refs and `packed-refs` count (a base branch moving), never its own HEAD or index.
+/// `onChange` gets the batch's relevant paths (absolute, as FSEvents reports them: canonical) and whether FSEvents asked
+/// for a rescan (`FileEvents.rescan`); a batch with neither is never delivered.
 protocol FileWatching: Sendable {
-    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle
 }
 
 struct FSEventsWatching: FileWatching {
@@ -28,7 +39,7 @@ struct FSEventsWatching: FileWatching {
         self.latency = latency
     }
 
-    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
         FSEventsWatcher(root: root, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs, latency: latency, onChange: onChange)
     }
 }
@@ -36,10 +47,10 @@ struct FSEventsWatching: FileWatching {
 /// An FSEvents stream over a folder, delivering on its own serial queue.
 final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private final class Box {
-        let onChange: @Sendable () -> Void
+        let onChange: @Sendable (FileEvents) -> Void
         let gitDirs: [String]
         let sharedGitDirs: [String]
-        init(gitDirs: [String], sharedGitDirs: [String], _ onChange: @escaping @Sendable () -> Void) {
+        init(gitDirs: [String], sharedGitDirs: [String], _ onChange: @escaping @Sendable (FileEvents) -> Void) {
             self.gitDirs = gitDirs
             self.sharedGitDirs = sharedGitDirs
             self.onChange = onChange
@@ -50,7 +61,7 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private let queue = DispatchQueue(label: "percolator.file-watcher")
 
-    init(root: URL, gitDirs: [URL] = [], sharedGitDirs: [URL] = [], latency: TimeInterval, onChange: @escaping @Sendable () -> Void) {
+    init(root: URL, gitDirs: [URL] = [], sharedGitDirs: [URL] = [], latency: TimeInterval, onChange: @escaping @Sendable (FileEvents) -> Void) {
         let gitPaths = gitDirs.map { $0.canonicalized.path }
         let sharedPaths = sharedGitDirs.map { $0.canonicalized.path }
         let box = Box(gitDirs: gitPaths, sharedGitDirs: sharedPaths, onChange)
@@ -61,14 +72,19 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             },
             copyDescription: nil
         )
-        let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
+        let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
             guard let info else { return }
             let box = Unmanaged<Box>.fromOpaque(info).takeUnretainedValue()
             let changed = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] ?? []
-            if changed.prefix(count).contains(where: { FSEventsWatcher.isRelevant($0, gitDirs: box.gitDirs, sharedGitDirs: box.sharedGitDirs) }) { box.onChange() }
+            let events = FSEventsWatcher.events(
+                Array(changed.prefix(count)), flags: Array(UnsafeBufferPointer(start: flags, count: count)),
+                gitDirs: box.gitDirs, sharedGitDirs: box.sharedGitDirs
+            )
+            if let events { box.onChange(events) }
         }
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagWatchRoot
         )
         let paths = [root.path] + gitPaths + sharedPaths.filter { !gitPaths.contains($0) }
         guard let created = FSEventStreamCreate(
@@ -107,6 +123,24 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     /// A path under one of `gitDirs` is judged like `.git`; under `sharedGitDirs` (a linked worktree's common directory,
     /// which every worktree writes to) only refs and `packed-refs` count. A worktree's own directory usually sits inside the
     /// common one (`.git/worktrees/<name>`), so `gitDirs` is checked first.
+    static let droppedFlags = FSEventStreamEventFlags(
+        kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagRootChanged
+    )
+    static let mustScanFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)
+
+    /// One callback's `paths` and `flags` (paired by index) as `FileEvents`: relevant paths kept; a drop or root change
+    /// (any path) or a must-scan on a relevant path sets `rescan`. Nil when neither remains.
+    static func events(_ paths: [String], flags: [FSEventStreamEventFlags], gitDirs: [String], sharedGitDirs: [String]) -> FileEvents? {
+        var result = FileEvents(paths: [])
+        for (index, path) in paths.enumerated() {
+            let flag = index < flags.count ? flags[index] : 0
+            let relevant = isRelevant(path, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs)
+            if relevant { result.paths.append(path) }
+            if flag & droppedFlags != 0 || (relevant && flag & mustScanFlag != 0) { result.rescan = true }
+        }
+        return result.paths.isEmpty && !result.rescan ? nil : result
+    }
+
     static func isRelevant(_ path: String, gitDirs: [String] = [], sharedGitDirs: [String] = []) -> Bool {
         for dir in gitDirs where path.hasPrefix(dir + "/") {
             return isGitFileRelevant(path[path.index(path.startIndex, offsetBy: dir.count + 1)...])

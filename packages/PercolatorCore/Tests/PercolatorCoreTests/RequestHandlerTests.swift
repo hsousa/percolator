@@ -383,4 +383,43 @@ import PercolatorProtocol
         }
         #expect(directory.path == f.repo.deletingLastPathComponent().path)
     }
+
+    @Test func filesListAndReadAreRoutedToTheFileService() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try #require(project.homeSessionID)
+        let handler = RequestHandler(
+            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: FileService(store: f.store),
+            hostID: ManagerFixture.host, gate: .test
+        )
+        guard case .fileListing(let listing) = await handler.handle(.filesList(FilePathParams(sessionID: session, path: ""))) else {
+            Issue.record("expected entries")
+            return
+        }
+        #expect(listing.entries.contains { $0.name == "README.md" })
+        #expect(listing.truncated == nil)
+        #expect(await handler.handle(.filesRead(FilePathParams(sessionID: session, path: "README.md"))) == .fileContent(.text("hello\n", truncated: false, size: 6)))
+        guard case .failure(let error) = await handler.handle(.filesRead(FilePathParams(sessionID: session, path: "../x"))) else {
+            Issue.record("expected a refusal")
+            return
+        }
+        #expect(error.code == .outsideWorkspace)
+        guard case .fileSearch(let found) = await handler.handle(.filesSearch(FileSearchParams(sessionID: session, query: "read"))) else {
+            Issue.record("expected search results")
+            return
+        }
+        #expect(found.paths == ["README.md"])
+    }
+
+    @Test func filesRequestsWithoutAFileServiceAreRefused() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = SessionID(host: ManagerFixture.host, local: "s")
+        guard case .failure(let error) = await handler(f).handle(.filesList(FilePathParams(sessionID: session, path: ""))) else {
+            Issue.record("expected a refusal")
+            return
+        }
+        #expect(error.code == .invalidRequest)
+    }
 }

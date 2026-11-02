@@ -50,6 +50,17 @@ import PercolatorProtocol
         #expect(harness.box.urls[a.id] == a.url)
     }
 
+    /// This Mac's daemon gates no stream on a topic: its store sends no `sub`/`unsub` (#226). A remote's does.
+    @Test(.timeLimit(.minutes(1)))
+    func onlyRemoteStoresJoinSessionTopics() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let a = try harness.registry.add(name: "A", url: HostFixtures.url("a"))
+        let hosts = harness.makeStore()
+        #expect(hosts.local.store.joinsTopics == false)
+        #expect(hosts.store(for: a.ref)?.joinsTopics == true)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func eventsAndFailuresOnOneHostNeverTouchAnother() async throws {
         let harness = Harness()

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import PercolatorCore
 
@@ -136,6 +137,95 @@ import Testing
             )
         }.value
         #expect(result.stdout == "ok\n")
+    }
+
+    @Test func feedsInputToTheCommandsStdin() async throws {
+        let result = try await ProcessRunner().run(
+            URL(fileURLWithPath: "/bin/cat"), arguments: [], currentDirectory: nil, environment: nil, timeout: .seconds(10),
+            input: Data("a\0b\0".utf8)
+        )
+        #expect(result == CommandResult(status: 0, stdout: "a\0b\0", stderr: ""))
+    }
+
+    @Test func aLargeInputDoesNotDeadlockOnThePipeBuffer() async throws {
+        let big = Data(repeating: 0x61, count: 4 << 20)
+        let result = try await ProcessRunner().run(
+            URL(fileURLWithPath: "/bin/cat"), arguments: [], currentDirectory: nil, environment: nil, timeout: .seconds(30),
+            input: big
+        )
+        #expect(result.status == 0)
+        #expect(result.stdout.utf8.count == big.count)
+    }
+
+    @Test func aCommandThatExitsBeforeReadingItsInputDoesNotKillTheCaller() async throws {
+        // `true` never reads: the write hits a closed pipe and must fail quietly (EPIPE), not raise SIGPIPE.
+        let result = try await ProcessRunner().run(
+            URL(fileURLWithPath: "/usr/bin/true"), arguments: [], currentDirectory: nil, environment: nil, timeout: .seconds(10),
+            input: Data(count: 1 << 20)
+        )
+        #expect(result.status == 0)
+    }
+
+    @Test func gitReadsCheckIgnorePathsFromStdin() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        try "build/\n".write(to: repo.appending(path: ".gitignore"), atomically: true, encoding: .utf8)
+        let output = try await Git().run(["check-ignore", "--stdin", "-z"], in: repo, input: Data("build/\0README.md\0".utf8))
+        #expect(output == "build/\0")
+    }
+
+    @Test func aRunnerWithoutStdinSupportThrowsWhenGivenInput() async throws {
+        let runner = NoInputRunner()
+        await #expect(throws: CommandInputUnsupported.self) {
+            try await runner.run(
+                URL(fileURLWithPath: "/bin/cat"), arguments: [], currentDirectory: nil, environment: nil, timeout: nil,
+                input: Data("x".utf8)
+            )
+        }
+        let result = try await runner.run(
+            URL(fileURLWithPath: "/bin/cat"), arguments: [], currentDirectory: nil, environment: nil, timeout: nil, input: nil
+        )
+        #expect(result.stdout == "plain")
+    }
+
+    @Test func theGatedRunnerForwardsInput() async throws {
+        let base = InputRecordingRunner()
+        let gated = PercolatorCore.GatedRunner(base: base, gate: GitGate(limit: 1))
+        _ = try await gated.run(
+            URL(fileURLWithPath: "/bin/cat"), arguments: [], currentDirectory: nil, environment: nil, timeout: nil,
+            input: Data("fed".utf8)
+        )
+        #expect(base.inputs.withLock { $0 } == [Data("fed".utf8)])
+    }
+
+    private struct NoInputRunner: CommandRunning {
+        func run(
+            _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
+        ) async throws -> CommandResult {
+            CommandResult(status: 0, stdout: "plain", stderr: "")
+        }
+    }
+
+    private final class InputRecordingRunner: CommandRunning {
+        let inputs = Mutex<[Data?]>([])
+
+        func run(
+            _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
+        ) async throws -> CommandResult {
+            try await run(
+                executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout,
+                input: nil
+            )
+        }
+
+        func run(
+            _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
+            input: Data?
+        ) async throws -> CommandResult {
+            inputs.withLock { $0.append(input) }
+            return CommandResult(status: 0, stdout: "", stderr: "")
+        }
     }
 
     private static func eventuallyGone(_ pattern: String) async -> Bool {

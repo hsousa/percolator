@@ -94,6 +94,7 @@ public final class Daemon: Sendable {
     }
     /// Internal for tests (watch counts).
     let diffs: DiffService
+    let files: FileService
     /// Keeps `Session.git` current for live sessions.
     let gitStatus: GitStatusService
     private let gitStatusEnabled: Bool
@@ -222,7 +223,11 @@ public final class Daemon: Sendable {
             registry: registry,
             paths: paths
         )
-        let diffs = DiffService(store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()))
+        // One FSEvents stream per session, shared by Diff and Files (#226).
+        let watches = SessionWatches()
+        let diffs = DiffService(
+            store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()), watches: watches
+        )
         let slots = Self.makeSlots(environment: environment, sessions: store)
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
@@ -267,9 +272,10 @@ public final class Daemon: Sendable {
         let gate = VersionGate(daemonVersion: version, protocolVersion: protocolVersion)
         let shutdownRequests = ShutdownRequests()
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
+        let files = FileService(store: store, watches: watches, hub: hub)
         let handler = RequestHandler(
-            manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, slots: slots, accounts: accountService,
-            remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
+            manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
+            accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
             fullDiskAccess: fullDiskAccess
         )
         self.shutdownRequests = shutdownRequests
@@ -289,12 +295,14 @@ public final class Daemon: Sendable {
         self.probers = probers
         self.namer = namer
         self.diffs = diffs
+        self.files = files
         self.gitStatusEnabled = gitStatus
         self.gitStatus = gitStatusService
         self.slots = slots
         self.remote = remote
         let server = DaemonServer(
-            socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, slots: slots,
+            socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
+            slots: slots,
             remote: remote, sessions: store, gate: gate
         )
         self.server = server
@@ -546,13 +554,14 @@ public final class Daemon: Sendable {
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()
         async let diffsDone: Void = diffs.shutdown()
+        async let filesDone: Void = files.shutdown()
         async let gitStatusDone: Void = gitStatus.stop()
         async let slotsDone: Void = slots.shutdown()
         async let loginsDone: Void = accountService.shutdown()
         async let remoteDone: Void = remote.shutdown()
         async let probesDone: Void = probers.shutdown()
         async let namesDone: Void? = namer?.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone, gitStatusDone, slotsDone, loginsDone, remoteDone, probesDone, namesDone)
+        _ = await (agentsDone, terminalsDone, diffsDone, filesDone, gitStatusDone, slotsDone, loginsDone, remoteDone, probesDone, namesDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }

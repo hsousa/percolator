@@ -37,7 +37,7 @@ private struct Rig {
         let watching = FakeWatching()
         let service = DiffService(
             store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
-            watching: watching, debounce: .milliseconds(20)
+            watches: SessionWatches(watching: watching), debounce: .milliseconds(20)
         )
         return Rig(f: f, watching: watching, service: service)
     }

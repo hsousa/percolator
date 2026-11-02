@@ -244,4 +244,10 @@ import Testing
         let reconciled = layout.reconciled(from: session([keep, gone]), to: session([keep]))
         #expect(reconciled.main == [.agent(keep), .tasks(keep)])
     }
+
+    @Test func aFilesTabIsKeptWhenTheSessionChanges() {
+        let session = Self.session()
+        let layout = SessionLayout(main: [.files])
+        #expect(layout.reconciled(from: session, to: session).main == [.files])
+    }
 }

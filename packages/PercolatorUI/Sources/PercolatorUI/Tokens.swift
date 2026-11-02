@@ -5,6 +5,8 @@ extension ShapeStyle where Self == Color {
     public static var diffAdded: Color { Color("DiffAdded", bundle: .module) }
     /// Removed lines in a diff (used at low opacity behind a `−` gutter; never the only cue).
     public static var diffRemoved: Color { Color("DiffRemoved", bundle: .module) }
+    /// A modified file's mark (Files tab `M`; the letter, never the colour alone, carries it). A fixed system colour.
+    public static var diffModified: Color { .orange }
 }
 
 extension ShapeStyle where Self == Color {

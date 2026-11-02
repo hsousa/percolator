@@ -51,7 +51,7 @@ enum LayoutEngine {
             guard session.terminals.contains(where: { $0.id == id }) else {
                 throw ProtocolError(code: .notFound, message: "No such terminal \(id) in this session")
             }
-        case .diff, .settings, .home:
+        case .diff, .files, .settings, .home:
             break
         case .unknown(let kind, _, _):
             throw ProtocolError(code: .invalidRequest, message: "Cannot open a \(kind) tab: unsupported by this daemon")

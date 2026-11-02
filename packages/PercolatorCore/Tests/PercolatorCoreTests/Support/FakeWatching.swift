@@ -3,17 +3,17 @@ import Synchronization
 @testable import PercolatorCore
 
 extension FileWatching {
-    func watch(_ root: URL, gitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+    func watch(_ root: URL, gitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
         watch(root, gitDirs: gitDirs, sharedGitDirs: [], onChange: onChange)
     }
 }
 
-/// A `FileWatching` the test drives: `fire()` stands in for the file system reporting a change.
+/// A `FileWatching` the test drives: `fire(_:)` stands in for the file system reporting a change.
 final class FakeWatching: FileWatching, Sendable {
     private struct State {
         var started = 0
         var stopped = 0
-        var callbacks: [Int: @Sendable () -> Void] = [:]
+        var callbacks: [Int: @Sendable (FileEvents) -> Void] = [:]
         var gitDirs: [[URL]] = []
         var sharedGitDirs: [[URL]] = []
     }
@@ -25,7 +25,7 @@ final class FakeWatching: FileWatching, Sendable {
     var sharedGitDirs: [[URL]] { state.withLock { $0.sharedGitDirs } }
     var stopped: Int { state.withLock { $0.stopped } }
 
-    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
         let id = state.withLock { state -> Int in
             state.started += 1
             state.callbacks[state.started] = onChange
@@ -36,9 +36,9 @@ final class FakeWatching: FileWatching, Sendable {
         return Handle(owner: self, id: id)
     }
 
-    func fire() {
+    func fire(_ paths: [String] = [], rescan: Bool = false) {
         let callbacks = state.withLock { Array($0.callbacks.values) }
-        for callback in callbacks { callback() }
+        for callback in callbacks { callback(FileEvents(paths: paths, rescan: rescan)) }
     }
 
     private struct Handle: FileWatchHandle {

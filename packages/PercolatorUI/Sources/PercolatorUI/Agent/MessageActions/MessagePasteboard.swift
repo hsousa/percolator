@@ -5,7 +5,7 @@ import UIKit
 #endif
 import SwiftUI
 
-/// Where Copy writes. A value with a closure (not a protocol) so the environment default is `Sendable`; tests record.
+/// Where Copy writes (message Copy; the Mac app's Files Copy Path too). A value with a closure (not a protocol) so the environment default is `Sendable`; tests record.
 public struct MessagePasteboard: Sendable {
     private let write: @MainActor @Sendable (String) -> Void
 
@@ -17,7 +17,7 @@ public struct MessagePasteboard: Sendable {
     public static let system = named(.general)
 
     /// Writes plain text to the pasteboard of this name (tests use a private one, never the person's clipboard).
-    static func named(_ name: NSPasteboard.Name) -> MessagePasteboard {
+    public static func named(_ name: NSPasteboard.Name) -> MessagePasteboard {
         MessagePasteboard { string in
             let pasteboard = NSPasteboard(name: name)
             pasteboard.clearContents()

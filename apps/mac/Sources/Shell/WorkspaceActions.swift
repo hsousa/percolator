@@ -45,8 +45,15 @@ struct WorkspaceActions {
         }
     }
 
-    func openDiff(in session: Session) async {
+    /// Opens (or focuses) the Diff tab; `path` preselects that changed file in this window (Files' Open in Diff).
+    func openDiff(in session: Session, selecting path: String? = nil) async {
+        if let path { scene.diffSelections[session.id] = path }
         await apply(.openTab(.diff, in: .main, at: nil), to: session, selecting: .diff)
+    }
+
+    /// Opens the session's Files tab, or focuses it when it is open already.
+    func openFiles(in session: Session) async {
+        await openSingleton(.files, in: session)
     }
 
     /// True when the daemon accepted the change.
@@ -109,7 +116,7 @@ struct WorkspaceActions {
         }
     }
 
-    /// A tab a session holds at most one of (Home, Settings): opened through the daemon unless open and visible.
+    /// A tab a session holds at most one of (Home, Settings, Files): opened through the daemon unless open and visible.
     private func openSingleton(_ surface: Surface, in session: Session) async {
         var target = session
         let ops = TasksOpening.ops(for: surface, in: session.effectiveLayout)

@@ -80,7 +80,7 @@ private struct FailingWatching: FileWatching {
         func stop() {}
     }
 
-    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
         Handle()
     }
 }
@@ -91,8 +91,8 @@ private struct EagerWatching: FileWatching {
         func stop() {}
     }
 
-    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
-        onChange()
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
+        onChange(FileEvents(paths: [root.path]))
         return Handle()
     }
 }

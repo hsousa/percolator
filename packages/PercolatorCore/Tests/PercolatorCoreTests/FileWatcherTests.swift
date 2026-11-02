@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 import Synchronization
 import Testing
@@ -59,7 +60,7 @@ import Testing
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         let changes = ChangeCounter()
-        let handle = FSEventsWatching(latency: 0.05).watch(root, gitDirs: [own], sharedGitDirs: [common]) { changes.record() }
+        let handle = FSEventsWatching(latency: 0.05).watch(root, gitDirs: [own], sharedGitDirs: [common]) { _ in changes.record() }
         defer { handle.stop() }
         // Prime: the stream starts asynchronously, so keep touching the worktree's own HEAD until it fires.
         #expect(try await changes.rewrite(own.appending(path: "HEAD"), untilPast: 0))
@@ -78,7 +79,7 @@ import Testing
         let temp = try TempDir()
         defer { temp.remove() }
         let changes = ChangeCounter()
-        let handle = FSEventsWatching(latency: 0.05).watch(temp.url, gitDirs: []) { changes.record() }
+        let handle = FSEventsWatching(latency: 0.05).watch(temp.url, gitDirs: []) { _ in changes.record() }
         #expect(try await changes.rewrite(temp.url.appending(path: "a.txt"), untilPast: 0))
 
         handle.stop() // waits out a callback still running on the watcher's queue, so the count is final
@@ -86,6 +87,48 @@ import Testing
         try "y".write(to: temp.url.appending(path: "b.txt"), atomically: true, encoding: .utf8)
         try await Task.sleep(for: .milliseconds(600))
         #expect(changes.count == settled)
+    }
+
+    @Test func dropsRootChangesAndRelevantMustScansAskForARescan() {
+        let plain = FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified)
+        let mustScan = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)
+        func events(_ path: String, _ flag: FSEventStreamEventFlags) -> FileEvents? {
+            FSEventsWatcher.events([path], flags: [flag], gitDirs: [], sharedGitDirs: [])
+        }
+        #expect(events("/w/a.txt", plain) == FileEvents(paths: ["/w/a.txt"]))
+        #expect(events("/w/.git/objects/ab", plain) == nil)
+        #expect(events("/w/src", mustScan) == FileEvents(paths: ["/w/src"], rescan: true))
+        // A must-scan on git noise is still noise.
+        #expect(events("/w/.git/objects", mustScan) == nil)
+        for dropped in [kFSEventStreamEventFlagUserDropped, kFSEventStreamEventFlagKernelDropped, kFSEventStreamEventFlagRootChanged] {
+            let flag = FSEventStreamEventFlags(dropped | kFSEventStreamEventFlagMustScanSubDirs)
+            #expect(events("/w/.git/objects", flag) == FileEvents(paths: [], rescan: true))
+            #expect(events("/w", flag) == FileEvents(paths: ["/w"], rescan: true))
+        }
+        let mixed = FSEventsWatcher.events(["/w/a", "/w/b"], flags: [plain, mustScan], gitDirs: [], sharedGitDirs: [])
+        #expect(mixed == FileEvents(paths: ["/w/a", "/w/b"], rescan: true))
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func reportsTheChangedPathsAndDropsGitNoise() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let root = temp.url.canonicalized
+        try FileManager.default.createDirectory(at: root.appending(path: ".git/objects"), withIntermediateDirectories: true)
+        let paths = Mutex<[String]>([])
+        let handle = FSEventsWatching(latency: 0.05).watch(root, gitDirs: []) { batch in paths.withLock { $0 += batch.paths } }
+        defer { handle.stop() }
+        let target = root.appending(path: "seen.txt").path
+        // The stream starts asynchronously: keep writing until the path shows up (never a fixed pause, #188).
+        var attempts = 0
+        while !paths.withLock({ $0.contains(target) }), attempts < 200 {
+            try "x\(attempts)".write(toFile: target, atomically: false, encoding: .utf8)
+            try "o".write(to: root.appending(path: ".git/objects/ab"), atomically: false, encoding: .utf8)
+            try await Task.sleep(for: .milliseconds(50))
+            attempts += 1
+        }
+        #expect(paths.withLock { $0.contains(target) })
+        #expect(paths.withLock { !$0.contains { $0.contains("/.git/objects") } })
     }
 }
 

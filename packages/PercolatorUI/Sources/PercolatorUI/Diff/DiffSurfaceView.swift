@@ -8,11 +8,15 @@ public struct DiffSurfaceView: View {
     let session: DiffSession
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
-    @State private var selection: String?
+    /// Used when the caller passes no `selection` (previews, layout tests).
+    @State private var ownSelection: String?
+    private let externalSelection: Binding<String?>?
     @State private var restore = FocusRestoreOnce()
 
-    public init(session: DiffSession, wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil) {
+    /// `selection`: the window's selected file (Open in Diff preselects one); nil keeps it in the view.
+    public init(session: DiffSession, selection: Binding<String?>? = nil, wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil) {
         self.session = session
+        externalSelection = selection
         self.wantsFocus = wantsFocus
         self.onFocusGained = onFocusGained
     }
@@ -42,8 +46,8 @@ public struct DiffSurfaceView: View {
         } else {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    DiffFileList(files: files, selection: $selection, wantsFocus: restore.isPending(wanted: wantsFocus), onFocusGained: onFocusGained,
-                                 onFocusRestored: { restore.spend() }).frame(width: 260)
+                    DiffFileList(files: files, selection: selection, wantsFocus: restore.isPending(wanted: wantsFocus), onFocusGained: onFocusGained,
+                                 onFocusRestored: { restore.spend() }).frame(width: DiffFileList.width)
                     if session.summary?.truncated == true {
                         Text("Showing the first files only.", bundle: .module).font(.caption).foregroundStyle(.secondary)
                             .padding(Spacing.m).accessibilityIdentifier("diff-truncated")
@@ -53,14 +57,23 @@ public struct DiffSurfaceView: View {
                 detail(files: files)
             }
             .onChange(of: files.map(\.path), initial: true) { _, paths in
-                if selection == nil || !paths.contains(selection ?? "") { selection = paths.first }
+                let kept = Self.keptSelection(selection.wrappedValue, among: paths)
+                if kept != selection.wrappedValue { selection.wrappedValue = kept }
             }
         }
     }
 
+    private var selection: Binding<String?> { externalSelection ?? $ownSelection }
+
+    /// A selection among the changed files (one Open in Diff asked for) stays; anything else falls back to the first.
+    static func keptSelection(_ selection: String?, among paths: [String]) -> String? {
+        if let selection, paths.contains(selection) { return selection }
+        return paths.first
+    }
+
     @ViewBuilder
     private func detail(files: [DiffFileSummary]) -> some View {
-        if let path = selection, let entry = files.first(where: { $0.path == path }) {
+        if let path = selection.wrappedValue, let entry = files.first(where: { $0.path == path }) {
             Group {
                 if let file = session.files[path], file.hash == entry.hash {
                     DiffFileView(file: file).id(file.path)

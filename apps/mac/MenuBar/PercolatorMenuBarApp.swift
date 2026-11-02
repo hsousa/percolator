@@ -24,7 +24,8 @@ struct PercolatorMenuBarApp: App {
 @MainActor
 final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
     let model = MenuBarHelperModel(
-        store: DaemonStore(connector: SocketConnector(socket: PercolatorHome.socket())),
+        // A local daemon gates no stream on a session topic (#226).
+        store: DaemonStore(connector: SocketConnector(socket: PercolatorHome.socket()), joinsTopics: false),
         effects: MenuBarHelperModel.Effects(
             confirm: DaemonActionAlert.confirm,
             showFailure: DaemonActionAlert.showFailure,

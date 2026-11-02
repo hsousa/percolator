@@ -167,6 +167,11 @@ extension WireSurfaceTests {
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
              "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable"],
+        48: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
+             "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed"],
     ]
 }
 
@@ -563,6 +568,16 @@ extension WireSurfaceTests {
              "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings", "project.setAgentDefaults",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
              "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub"],
+        48: ["hello", "project.add", "host.browse", "project.trust", "project.setTrust", "project.setTint", "project.branches", "link.preview", "project.rename", "project.remove", "projects.setGrouping", "session.create", "session.previewWorkspace",
+             "session.archive", "session.unarchive", "session.rename",
+             "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "agent.clear", "agent.queueSendNow", "agent.queueCancel", "agent.queueTake", "task.output", "task.stop", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "files.list", "files.read", "files.search", "files.subscribe", "files.unsubscribe", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings", "project.setAgentDefaults",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
+             "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub"],
     ]
 }
 
@@ -677,6 +692,16 @@ extension WireSurfaceTests {
                 "sessions", "slashCommands", "usage",
             ],
         ],
+        48: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProjectAndSnapshotFields() throws {
@@ -695,5 +720,186 @@ extension WireSurfaceTests {
         )
         let current = try ["Project": keys(project), "Snapshot": keys(snapshot)]
         #expect(Self.projectAndSnapshotFields[ProtocolVersion.current] == current)
+    }
+}
+
+extension WireSurfaceTests {
+    /// The message structs' JSON keys with every field set; pinned from 32, which added `sentAt` (#146); 33 adds the queue (#148).
+    static let messageFieldSurfaces: [Int: [String: [String]]] = [
+        32: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+        ],
+        33: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        34: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        35: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        36: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        37: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        38: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        39: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        40: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        41: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        42: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        43: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+        ],
+        44: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+            "HostAccess": ["fullDiskAccess"],
+        ],
+        45: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+            "HostAccess": ["fullDiskAccess"],
+        ],
+        46: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+            "HostAccess": ["fullDiskAccess"],
+        ],
+        47: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+            "HostAccess": ["fullDiskAccess"],
+            "AgentNotice": ["id", "level", "sentAt", "text"],
+        ],
+        48: [
+            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+            "HostAccess": ["fullDiskAccess"],
+            "AgentNotice": ["id", "level", "sentAt", "text"],
+        ],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedMessageFields() throws {
+        let date = Date(timeIntervalSince1970: 0)
+        func keys(_ value: some Encodable) throws -> [String] {
+            (try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any])?.keys.sorted() ?? []
+        }
+        let current = try [
+            "UserMessage": keys(UserMessage(id: "u", text: "", parentToolUseID: "p", sentAt: date)),
+            "AssistantMessage": keys(AssistantMessage(id: "m", parentToolUseID: "p", blocks: [], sentAt: date)),
+            "AssistantBlocks": keys(AssistantBlocks(messageID: "m", parentToolUseID: "p", startIndex: 0, blocks: [], sentAt: date)),
+            "Conversation": keys(Conversation(queue: PromptQueue(items: [QueuedPrompt(id: "q", text: "t", queuedAt: date)]))),
+            "PromptQueue": keys(PromptQueue(items: [], paused: true)),
+            "QueuedPrompt": keys(QueuedPrompt(id: "q", text: "t", queuedAt: date)),
+            "QueuedPromptTarget": keys(QueuedPromptTarget(agentID: Self.agent, id: "q")),
+            "HostAccess": keys(HostAccess(fullDiskAccess: true)),
+            "AgentNotice": keys(AgentNotice(id: "n", level: .warning, text: "t", sentAt: date)),
+        ]
+        #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == current)
     }
 }

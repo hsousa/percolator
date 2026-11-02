@@ -1,0 +1,486 @@
+import Foundation
+import os
+import PercolatorProtocol
+
+/// What `files.*` needs from the daemon; implemented by `FileService`. Tests script their own.
+protocol FilesServing: Sendable {
+    func list(_ session: SessionID, path: String) async throws -> FileListing
+    func read(_ session: SessionID, path: String) async throws -> FileContent
+    func search(_ session: SessionID, query: String) async throws -> FileSearchResult
+    /// Batches of folders whose listing may have changed; ends when the session is archived or deleted, or the service
+    /// shuts down.
+    func subscribe(_ session: SessionID) async throws -> AsyncStream<FilesChanged>
+}
+
+/// `files.list`, `files.read`, `files.search`, `files.subscribe` (#226): one session's workspace, read-only, every path
+/// through `Confinement`. Live changes ride the session's `SessionWatches` stream (shared with `DiffService`).
+///
+/// Listings, per session and folder (`Confinement.normalized`): at most one running and one queued. A caller arriving
+/// while one runs joins the queued one (never the running one, whose result may predate a change), which starts when
+/// the running one's work returns, not when callers stop waiting: a hung volume parks one thread per folder, however
+/// often clients retry or re-list on `files.changed`. Each caller waits under its own deadline from its arrival and
+/// stops waiting when cancelled; `check-ignore` gets `checkIgnoreTimeout` (well under it), then nothing is ignored.
+actor FileService: FilesServing {
+    static let timeoutSeconds = 5.0
+    /// Well under a caller's deadline: a slow `check-ignore` falls back to nothing ignored instead of failing the listing.
+    static let checkIgnoreTimeout: Duration = .seconds(2)
+    static let searchGitTimeout: Duration = .seconds(10)
+    static let timeoutMessage = "Reading the workspace took too long. Try again."
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "files")
+
+    struct Workspace: Sendable {
+        let root: URL
+        let isGit: Bool
+    }
+
+    private struct Waiter {
+        let continuation: CheckedContinuation<FileListing, any Error>
+        let timer: Task<Void, Never>
+    }
+
+    /// One folder's running listing (`running`, whose work has started) and the callers for the next one (`queued`).
+    private struct Slot {
+        let session: SessionID
+        let path: String
+        var running: [UInt64: Waiter] = [:]
+        var queued: [UInt64: Waiter]?
+    }
+
+    private let store: StateStore
+    private let computer: DiffComputer
+    private let timeout: Double
+    private let checkIgnoreTimeout: Duration
+    private let maxListed: Int
+    private let lister: @Sendable (URL) throws -> [DirectoryLister.Entry]
+    private let reader: @Sendable (URL, String) throws -> FileContent
+    private var slots: [String: Slot] = [:]
+    private var nextWaiter: UInt64 = 0
+    private let sessionWatches: SessionWatches
+    private let coalesce: Duration
+    private var subscriptions: [SessionID: Watch] = [:]
+    private var shuttingDown = false
+    private let hub: EventHub?
+    /// Follows the hub for archived sessions while the service lives (`followArchives`).
+    private var archives: Task<Void, Never>?
+
+    /// `checkIgnoreTimeout`, `maxListed`, `lister` and `reader` are test seams (slow git, a small cap, a hung volume); the
+    /// defaults list through `DirectoryLister.listConfined` (no symlink in any component) and read through `FileReader`.
+    init(
+        store: StateStore, computer: DiffComputer = DiffComputer(), watches: SessionWatches = SessionWatches(),
+        hub: EventHub? = nil, coalesce: Duration = .milliseconds(200), timeout: Double = FileService.timeoutSeconds,
+        checkIgnoreTimeout: Duration = FileService.checkIgnoreTimeout, maxListed: Int = FileListing.maxEntries,
+        lister: @escaping @Sendable (URL) throws -> [DirectoryLister.Entry] = { try DirectoryLister().listConfined($0) },
+        reader: @escaping @Sendable (URL, String) throws -> FileContent = { try FileReader.content(at: $0, path: $1) }
+    ) {
+        self.maxListed = maxListed
+        self.store = store
+        self.computer = computer
+        self.sessionWatches = watches
+        self.coalesce = coalesce
+        self.hub = hub
+        self.timeout = timeout
+        self.checkIgnoreTimeout = checkIgnoreTimeout
+        self.lister = lister
+        self.reader = reader
+    }
+
+    // MARK: List
+
+    func list(_ sessionID: SessionID, path: String) async throws -> FileListing {
+        try await list(sessionID, path: path, timeout: timeout)
+    }
+
+    /// `timeout` per call is a test seam (a short deadline for one caller, a long one for the next).
+    func list(_ sessionID: SessionID, path rawPath: String, timeout: Double) async throws -> FileListing {
+        let path = Confinement.normalized(rawPath)
+        let key = Self.key(sessionID, path)
+        let id = nextWaiter
+        nextWaiter += 1
+        try Task.checkCancellation()
+        return try await withTaskCancellationHandler {
+            try await wait(key, id, session: sessionID, path: path, timeout: timeout)
+        } onCancel: {
+            Task { await self.expire(key, id, with: CancellationError()) }
+        }
+    }
+
+    /// Joins (or starts) `key`'s listing as waiter `id`.
+    private func wait(_ key: String, _ id: UInt64, session sessionID: SessionID, path: String, timeout: Double) async throws -> FileListing {
+        try await withCheckedThrowingContinuation { continuation in
+            let timer = Task {
+                do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+                self.expire(key, id, with: ProtocolError(code: .internalError, message: Self.timeoutMessage))
+            }
+            let waiter = Waiter(continuation: continuation, timer: timer)
+            if var slot = slots[key] {
+                var queued = slot.queued ?? [:]
+                queued[id] = waiter
+                slot.queued = queued
+                slots[key] = slot
+            } else {
+                var slot = Slot(session: sessionID, path: path)
+                slot.running[id] = waiter
+                slots[key] = slot
+                start(key)
+            }
+        }
+    }
+
+    /// Callers waiting for `path`'s running and queued listings (test hook: a caller has joined).
+    func waiting(_ sessionID: SessionID, path: String) -> Int {
+        guard let slot = slots[Self.key(sessionID, Confinement.normalized(path))] else { return 0 }
+        return slot.running.count + (slot.queued?.count ?? 0)
+    }
+
+    private static func key(_ sessionID: SessionID, _ path: String) -> String { "\(sessionID)\u{0}\(path)" }
+
+    private func start(_ key: String) {
+        guard let slot = slots[key] else { return }
+        let (session, path) = (slot.session, slot.path)
+        Task {
+            let result: Result<FileListing, any Error>
+            do { result = .success(try await self.listNow(session, path: path)) } catch { result = .failure(error) }
+            self.finish(key, result)
+        }
+    }
+
+    /// The running listing's work returned: answer whoever still waits, then start the queued one if anyone waits for it.
+    private func finish(_ key: String, _ result: Result<FileListing, any Error>) {
+        guard var slot = slots[key] else { return }
+        for waiter in slot.running.values {
+            waiter.timer.cancel()
+            waiter.continuation.resume(with: result)
+        }
+        guard let queued = slot.queued, !queued.isEmpty else {
+            slots[key] = nil
+            return
+        }
+        slot.running = queued
+        slot.queued = nil
+        slots[key] = slot
+        start(key)
+    }
+
+    /// A caller's deadline passed or it was cancelled: it stops waiting (answered `error`); the work it waits for (running
+    /// or queued) is left alone. No-op once answered.
+    private func expire(_ key: String, _ id: UInt64, with error: any Error) {
+        guard var slot = slots[key] else { return }
+        let waiter = slot.running.removeValue(forKey: id) ?? slot.queued?.removeValue(forKey: id)
+        slots[key] = slot
+        waiter?.timer.cancel()
+        waiter?.continuation.resume(throwing: error)
+    }
+
+    /// Sorted, then capped at `maxListed` (folders first, so a huge folder still shows its subfolders); `check-ignore`
+    /// asks only about the entries kept.
+    private func listNow(_ sessionID: SessionID, path: String) async throws -> FileListing {
+        let workspace = try await resolve(sessionID)
+        let lister = self.lister
+        let all = try await Self.offload {
+            let url = try Confinement.resolve(relative: path, in: workspace.root)
+            return try lister(url).filter { $0.name != ".git" }.map { entry in
+                let kind: FileEntry.Kind = entry.isSymlink ? .symlink : entry.isDirectory ? .dir : .file
+                return FileEntry(name: entry.name, kind: kind, size: kind == .file ? entry.size : nil)
+            }
+        }
+        var entries = Self.sorted(all)
+        let truncated = entries.count > maxListed
+        if truncated { entries.removeSubrange(maxListed...) }
+        if workspace.isGit {
+            let ignored = await ignoredNames(entries, in: path, root: workspace.root)
+            for index in entries.indices where ignored.contains(entries[index].name) { entries[index].ignored = true }
+        }
+        return FileListing(entries: entries, truncated: truncated ? true : nil)
+    }
+
+    /// Blocking work on a GCD thread with no deadline (callers keep their own, `expire`).
+    private static func offload<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
+    /// Folders first, then everything else, each in Finder order.
+    static func sorted(_ entries: [FileEntry]) -> [FileEntry] {
+        entries.sorted { lhs, rhs in
+            if (lhs.kind == .dir) != (rhs.kind == .dir) { return lhs.kind == .dir }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    /// One `git check-ignore --stdin -z` for the folder's entries (folders with a trailing `/`, so `build/` rules match).
+    /// Exit status 1 = nothing ignored; any other failure (a folder inside a submodule) = nothing ignored.
+    private func ignoredNames(_ entries: [FileEntry], in dir: String, root: URL) async -> Set<String> {
+        guard !entries.isEmpty else { return [] }
+        let prefix = dir.isEmpty ? "" : dir + "/"
+        let input = entries.map { prefix + $0.name + ($0.kind == .dir ? "/" : "") + "\0" }.joined()
+        do {
+            let output = try await computer.git.run(
+                DiffComputer.readOnly + ["check-ignore", "--stdin", "-z"], in: root, input: Data(input.utf8), timeout: checkIgnoreTimeout
+            )
+            return Self.ignoredNames(fromCheckIgnore: output, prefix: prefix)
+        } catch let error as GitError where error.status == 1 {
+            return []
+        } catch let error as GitError where error.status == 128 {
+            // Expected inside a submodule (the superproject's check-ignore refuses its paths).
+            Self.logger.debug("check-ignore exited 128 in \(root.path, privacy: .public): \(error.stderr, privacy: .public)")
+            return []
+        } catch {
+            Self.logger.error("check-ignore failed in \(root.path, privacy: .public): \(String(describing: error), privacy: .public)")
+            return []
+        }
+    }
+
+    static func ignoredNames(fromCheckIgnore output: String, prefix: String) -> Set<String> {
+        Set(output.split(separator: "\0").map { path in
+            var name = String(path.dropFirst(prefix.count))
+            if name.hasSuffix("/") { name.removeLast() }
+            return name
+        })
+    }
+
+    // MARK: Read
+
+    func read(_ sessionID: SessionID, path: String) async throws -> FileContent {
+        let workspace = try await resolve(sessionID)
+        let reader = self.reader
+        return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage) {
+            try reader(try Confinement.resolve(relative: path, in: workspace.root), path)
+        }
+    }
+
+    // MARK: Search
+
+    func search(_ sessionID: SessionID, query: String) async throws -> FileSearchResult {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return FileSearchResult(paths: [], truncated: false) }
+        let workspace = try await resolve(sessionID)
+        let root = workspace.root
+        let candidates: [String]
+        if workspace.isGit {
+            do {
+                let output = try await computer.git.run(
+                    DiffComputer.readOnly + ["ls-files", "-co", "--exclude-standard", "-z"], in: root, timeout: Self.searchGitTimeout
+                )
+                // `-c` lists an unmerged path once per stage: dedupe. Folders (`dir/` for an untracked nested repo) are
+                // never results.
+                var seenPaths = Set<Substring>()
+                candidates = output.split(separator: "\0").filter { !$0.hasSuffix("/") && seenPaths.insert($0).inserted }.map(String.init)
+            } catch is CommandTimedOut {
+                throw ProtocolError(code: .internalError, message: "Searching the workspace took too long. Try again.")
+            } catch let error as GitError {
+                throw ProtocolError(code: .gitFailed, message: error.description)
+            }
+        } else {
+            candidates = try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage) {
+                FileSearch.walk(root, limit: FileSearch.maxWalkEntries)
+            }
+        }
+        return try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage) {
+            // Tracked files deleted from the working tree are still in the index: only what is on disk counts.
+            var matches: [String] = []
+            // A tier is sorted only when reached; later tiers stay unsorted once the cap is exceeded. A submodule's gitlink
+            // is a directory on disk: never a result.
+            for tier in FileSearch.tiers(candidates, query: trimmed) where matches.count <= FileSearchResult.maxPaths {
+                for path in FileSearch.sorted(tier) {
+                    var info = stat()
+                    guard lstat(root.appending(path: path).path, &info) == 0, (info.st_mode & S_IFMT) != S_IFDIR else { continue }
+                    matches.append(path)
+                    if matches.count > FileSearchResult.maxPaths { break }
+                }
+            }
+            return FileSearchResult(paths: Array(matches.prefix(FileSearchResult.maxPaths)), truncated: matches.count > FileSearchResult.maxPaths)
+        }
+    }
+
+    // MARK: Subscribe
+
+    static let maxDirsPerBatch = 2_000
+
+    /// One followed session: its `SessionWatches` listener, subscribers and the folders changed since the last batch.
+    private final class Watch {
+        /// Canonical workspace root, as FSEvents reports paths.
+        let root: String
+        var token: UUID?
+        var subscribers: [UUID: AsyncStream<FilesChanged>.Continuation] = [:]
+        var pending: Set<String> = []
+        /// The next batch is `overflow`: a rescan event, or more than `maxDirsPerBatch` folders (`pending` then stays empty).
+        var overflowed = false
+        var flush: Task<Void, Never>?
+        var batches = 0
+
+        init(root: String) {
+            self.root = root
+        }
+    }
+
+    func subscribe(_ sessionID: SessionID) async throws -> AsyncStream<FilesChanged> {
+        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
+        let workspace = try await resolve(sessionID)
+        if subscriptions[sessionID] == nil {
+            // The same git dirs as `DiffService`, whichever of the two starts the session's shared stream.
+            let (gitDirs, sharedGitDirs) = workspace.isGit ? await computer.externalGitDirs(of: workspace.root) : ([], [])
+            // Another subscriber may have created the watch meanwhile.
+            if subscriptions[sessionID] == nil, !shuttingDown {
+                let watch = Watch(root: workspace.root.canonicalized.path)
+                subscriptions[sessionID] = watch
+                watch.token = sessionWatches.acquire(
+                    sessionID, root: workspace.root, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs
+                ) { [weak self] events in
+                    Task { await self?.changed(sessionID, events: events) }
+                }
+                followArchives()
+            }
+        }
+        guard let watch = subscriptions[sessionID] else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: FilesChanged.self, bufferingPolicy: .bufferingNewest(16))
+        watch.subscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.drop(id, from: sessionID) }
+        }
+        return stream
+    }
+
+    /// Workspace-relative folders whose listing the changed `paths` may have changed: each path's parent (the root itself
+    /// = `""`). Paths outside `root` (a linked worktree's git dirs) and inside any `.git` are dropped.
+    static func dirs(for paths: [String], root: String) -> Set<String> {
+        var dirs = Set<String>()
+        for raw in paths {
+            let path = raw.count > 1 && raw.hasSuffix("/") ? String(raw.dropLast()) : raw
+            guard path == root || path.hasPrefix(root + "/") else { continue }
+            let components = path == root ? [] : path.dropFirst(root.count + 1).split(separator: "/")
+            guard !components.contains(".git") else { continue }
+            dirs.insert(components.dropLast().joined(separator: "/"))
+        }
+        return dirs
+    }
+
+    private func changed(_ sessionID: SessionID, events: FileEvents) {
+        guard let watch = subscriptions[sessionID] else { return }
+        // A rescan (FSEvents coalesced or lost events under some folder) can't be pinned to folders: re-list everything.
+        if events.rescan { watch.overflowed = true }
+        if !watch.overflowed {
+            for dir in Self.dirs(for: events.paths, root: watch.root) {
+                watch.pending.insert(dir)
+                if watch.pending.count > Self.maxDirsPerBatch {
+                    watch.overflowed = true
+                    break
+                }
+            }
+        }
+        if watch.overflowed { watch.pending = [] }
+        guard watch.flush == nil, watch.overflowed || !watch.pending.isEmpty else { return }
+        let delay = coalesce
+        watch.flush = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.flush(sessionID)
+        }
+    }
+
+    /// Sends the folders gathered over one `coalesce` window. A change landing while this awaits the store starts the next
+    /// window (`flush` is already nil) and its folders may go out in this batch; that next one then sends nothing.
+    private func flush(_ sessionID: SessionID) async {
+        guard let watch = subscriptions[sessionID] else { return }
+        watch.flush = nil
+        // An archived or deleted session's workspace may be gone: end its streams instead of reporting into it.
+        let current = await store.session(sessionID)
+        guard subscriptions[sessionID] === watch else { return }
+        if current == nil || current?.status == .archived {
+            end(sessionID)
+            return
+        }
+        let dirs = watch.pending.sorted()
+        let overflowed = watch.overflowed
+        watch.pending = []
+        watch.overflowed = false
+        guard overflowed || !dirs.isEmpty else { return }
+        let change = overflowed
+            ? FilesChanged(sessionID: sessionID, dirs: [], overflow: true)
+            : FilesChanged(sessionID: sessionID, dirs: dirs)
+        watch.batches += 1
+        for continuation in watch.subscribers.values {
+            // A dropped batch is unknown change: tell that subscriber to re-list everything.
+            if case .dropped = continuation.yield(change) {
+                continuation.yield(FilesChanged(sessionID: sessionID, dirs: [], overflow: true))
+            }
+        }
+    }
+
+    private func drop(_ id: UUID, from sessionID: SessionID) {
+        guard let watch = subscriptions[sessionID] else { return }
+        watch.subscribers[id] = nil
+        guard watch.subscribers.isEmpty else { return }
+        watch.flush?.cancel()
+        if let token = watch.token { sessionWatches.release(sessionID, token: token) }
+        subscriptions[sessionID] = nil
+    }
+
+    /// Releases the session's watch and finishes its subscribers' streams.
+    private func end(_ sessionID: SessionID) {
+        guard let watch = subscriptions.removeValue(forKey: sessionID) else { return }
+        watch.flush?.cancel()
+        if let token = watch.token { sessionWatches.release(sessionID, token: token) }
+        for continuation in watch.subscribers.values { continuation.finish() }
+    }
+
+    /// Sessions with a live watch (for tests).
+    func watchCount() -> Int { subscriptions.count }
+
+    /// Batches the session's watch has sent (for tests).
+    func batchesSent(_ sessionID: SessionID) -> Int { subscriptions[sessionID]?.batches ?? 0 }
+
+    /// Folders waiting for the next batch (for tests: capped at `maxDirsPerBatch`).
+    func pendingCount(_ sessionID: SessionID) -> Int { subscriptions[sessionID]?.pending.count ?? 0 }
+
+    /// Ends a followed session's streams as soon as the hub says it was archived (or the hub cut this follower off and the
+    /// store says so), not on its next file change. Started with the first watch; without a hub only `flush` checks.
+    private func followArchives() {
+        guard archives == nil, let hub else { return }
+        archives = Task { [weak self] in
+            var events = hub.subscribe()
+            while !Task.isCancelled {
+                for await event in events {
+                    if case let .sessionUpserted(session) = event.event, session.status == .archived {
+                        await self?.endIfFollowed(session.id)
+                    }
+                }
+                guard !Task.isCancelled, self != nil else { return }
+                // Overflowed: an archive may have been missed.
+                events = hub.subscribe()
+                await self?.endArchivedOrGone()
+            }
+        }
+    }
+
+    private func endIfFollowed(_ sessionID: SessionID) {
+        if subscriptions[sessionID] != nil { end(sessionID) }
+    }
+
+    private func endArchivedOrGone() async {
+        for sessionID in Array(subscriptions.keys) {
+            let current = await store.session(sessionID)
+            if current == nil || current?.status == .archived { end(sessionID) }
+        }
+    }
+
+    func shutdown() {
+        shuttingDown = true
+        archives?.cancel()
+        archives = nil
+        for sessionID in Array(subscriptions.keys) { end(sessionID) }
+    }
+
+    // MARK: Lookup
+
+    func resolve(_ id: SessionID) async throws -> Workspace {
+        guard let session = await store.session(id), let project = await store.project(session.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such session \(id)")
+        }
+        guard session.status != .archived else {
+            throw ProtocolError(code: .invalidRequest, message: "\(session.name) is archived")
+        }
+        return Workspace(root: AgentSupervisor.workspace(of: session, in: project), isGit: project.isGitRepository)
+    }
+}

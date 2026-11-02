@@ -39,17 +39,21 @@ public final class DiffSession {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Fetches in flight, by path and hash: a newer hash is fetched even while an older one is still running.
     @ObservationIgnored private var loading: Set<String> = []
+    /// The session's topic, held from the first subscribe until `stop` (#226).
+    @ObservationIgnored private let hold: TopicHold
 
     public init(
         session: SessionID,
         source: @escaping @MainActor () -> (any DiffSource)?,
         backoff: Backoff = .standard,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        topic: SessionTopic? = nil
     ) {
         sessionID = session
         provider = source
         self.backoff = backoff
         self.sleep = sleep
+        hold = TopicHold(topic)
     }
 
     public func start(after previous: Task<Void, Never>? = nil) {
@@ -60,14 +64,15 @@ public final class DiffSession {
         }
     }
 
-    /// Stops following and unsubscribes, so the daemon stops watching when nobody else is.
+    /// Stops following and unsubscribes, so the daemon stops watching when nobody else is; then leaves the topic.
     public func stop() async {
         let running = task
         running?.cancel()
         await running?.value
         task = nil
-        guard running != nil, let source = provider() else { return }
-        try? await source.unsubscribe(diff: sessionID)
+        guard running != nil else { return }
+        if let source = provider() { try? await source.unsubscribe(diff: sessionID) }
+        await hold.leave()
     }
 
     /// Fetches `path`'s hunks unless the current ones match the summary's hash. A file that has no changes any more
@@ -97,6 +102,9 @@ public final class DiffSession {
     private func run() async {
         var attempt = 0
         while !Task.isCancelled {
+            // Remote daemons admit the stream only once the session's topic is joined (#226).
+            await hold.join()
+            if Task.isCancelled { return }
             if let source = provider() {
                 do {
                     let (first, events) = try await source.follow(diff: sessionID)
@@ -106,6 +114,9 @@ public final class DiffSession {
                     for await next in events { apply(next) }
                 } catch is CancellationError {
                     return
+                } catch let error as ProtocolError where error.code == .notSubscribed {
+                    // The connection lost (or never got) the topic: join again, then retry after the backoff.
+                    await hold.rejoin()
                 } catch let error as ProtocolError where [.notAGitRepo, .notFound, .invalidRequest].contains(error.code) {
                     phase = .unavailable(error.message)
                     return

@@ -1,0 +1,191 @@
+import PercolatorProtocol
+import XCTest
+
+final class FilesTabUITests: PercolatorUITestCase {
+    /// `demo` with `Sources/main.swift` committed, `build/` ignored, and README.md changed.
+    private func seedWorkspace() async throws -> TestDaemon.Seed {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let sources = seed.repo.appending(path: "Sources", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+        try "let greeting = 1\n".write(to: sources.appending(path: "main.swift"), atomically: true, encoding: .utf8)
+        try "build/\n".write(to: seed.repo.appending(path: ".gitignore"), atomically: true, encoding: .utf8)
+        try daemon.git(["add", "."], in: seed.repo)
+        try daemon.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "sources"], in: seed.repo)
+        try FileManager.default.createDirectory(at: seed.repo.appending(path: "build"), withIntermediateDirectories: true)
+        try "# demo\nchanged\n".write(to: seed.repo.appending(path: "README.md"), atomically: true, encoding: .utf8)
+        return seed
+    }
+
+    /// Launches on the project's home and opens its Files tab with Session > Show Files (⇧⌘E).
+    private func openFiles() {
+        launchApp()
+        selectHome(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        app.typeKey("e", modifierFlags: [.command, .shift])
+        XCTAssertTrue(element("files-surface").waitForExistence(timeout: 10))
+    }
+
+    /// The selectable path text exposes its string as `value` (harness note in `apps/mac/AGENTS.md`).
+    private func previewPath() -> String {
+        let path = element("files-preview-path")
+        return path.value as? String ?? path.label
+    }
+
+    func testTheToolbarsAddMenuOpensTheFilesTab() async throws {
+        let seed = try await seedWorkspace()
+        launchApp()
+        selectHome(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-files").waitForExistence(timeout: 5), "the Add menu has no Files item")
+        element("add-files").click()
+        XCTAssertTrue(element("tab-files").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("files-surface").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("files-row-README.md").waitForExistence(timeout: 10))
+
+        // The daemon's layout holds the tab before the second open, so that open sees it.
+        let home = seed.home.id
+        _ = try await daemon.poll("the home's layout has a Files tab", timeout: .seconds(10)) {
+            try await daemon.sessions().first { $0.id == home }?.effectiveLayout.main.contains(.files) == true ? true : nil
+        }
+        // A second open focuses the same tab instead of adding another: no second tab shows up while the layout settles.
+        app.typeKey("e", modifierFlags: [.command, .shift])
+        XCTAssertTrue(element("files-surface").waitForExistence(timeout: 10))
+        let tabs = app.descendants(matching: .any).matching(identifier: "tab-files")
+        let second = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count > 1"), object: tabs)
+        second.isInverted = true
+        XCTAssertEqual(XCTWaiter().wait(for: [second], timeout: 3), .completed, "a second Files tab opened")
+        let layout = try await daemon.sessions().first { $0.id == home }?.effectiveLayout
+        XCTAssertEqual(layout.map { $0.main.filter { $0 == .files }.count }, 1)
+    }
+
+    func testTheTreeExpandsPreviewsTextAndMarksIgnoredAndChangedFiles() async throws {
+        _ = try await seedWorkspace()
+        openFiles()
+        XCTAssertTrue(element("files-row-Sources").waitForExistence(timeout: 10))
+        XCTAssertTrue((element("files-row-build").value as? String ?? "").contains("ignored"))
+        XCTAssertTrue(element("files-row-README.md").waitForExistence(timeout: 10))
+        // The mark comes from the diff summary, which arrives after the listing.
+        let marked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'modified'"), object: element("files-row-README.md"))
+        XCTAssertEqual(XCTWaiter().wait(for: [marked], timeout: 15), .completed, "README.md isn't marked modified")
+
+        // A click on the folder's row (not its chevron) opens it; a second click closes it again.
+        let sources = element("files-row-Sources")
+        sources.click()
+        XCTAssertTrue(element("files-row-Sources/main.swift").waitForExistence(timeout: 10), "clicking the folder's row didn't expand it")
+        XCTAssertTrue((sources.value as? String ?? "").contains("expanded"))
+        sources.click()
+        let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element("files-row-Sources/main.swift"))
+        XCTAssertEqual(XCTWaiter().wait(for: [collapsed], timeout: 5), .completed, "a second click on the folder's row didn't collapse it")
+        XCTAssertTrue((sources.value as? String ?? "").contains("collapsed"))
+        sources.click()
+        XCTAssertTrue(element("files-row-Sources/main.swift").waitForExistence(timeout: 10))
+        element("files-row-Sources/main.swift").click()
+        XCTAssertTrue(element("files-preview-text").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("files-preview").staticTexts["let greeting = 1"].waitForExistence(timeout: 10))
+        XCTAssertEqual(previewPath(), "Sources/main.swift")
+        // An unchanged file offers no Open in Diff.
+        XCTAssertFalse(element("files-open-in-diff").exists)
+        // This Mac's files can be revealed in Finder.
+        XCTAssertTrue(element("files-reveal").exists)
+
+        // Copy Path puts the workspace-relative path on the pasteboard: pasted into the filter (the app reads its own
+        // copy, so no paste-privacy prompt).
+        element("files-copy-path").click()
+        let filter = element("files-filter")
+        filter.click()
+        filter.typeKey("v", modifierFlags: .command)
+        let pasted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Sources/main.swift'"), object: filter)
+        XCTAssertEqual(XCTWaiter().wait(for: [pasted], timeout: 5), .completed, "Copy Path didn't copy Sources/main.swift")
+    }
+
+    /// Waits for the preview's path to satisfy `format` (an NSPredicate over `value`).
+    private func waitForPreviewPath(_ format: String, _ path: String, _ message: String) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, path), object: element("files-preview-path"))
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 5), .completed, message)
+    }
+
+    func testFoldersAreNeverSelectedAndArrowsMoveBetweenFiles() async throws {
+        _ = try await seedWorkspace()
+        openFiles()
+        let readme = element("files-row-README.md")
+        XCTAssertTrue(readme.waitForExistence(timeout: 10))
+        readme.click()
+        XCTAssertTrue(element("files-preview").staticTexts["changed"].waitForExistence(timeout: 10))
+
+        // Clicking a folder only expands it: README.md stays selected and previewed.
+        let sources = element("files-row-Sources")
+        sources.click()
+        XCTAssertTrue(element("files-row-Sources/main.swift").waitForExistence(timeout: 10))
+        XCTAssertEqual(previewPath(), "README.md")
+        XCTAssertTrue(element("files-preview").staticTexts["changed"].exists, "a folder click blanked the preview")
+        // ↑ moves from README.md (still the list's selection) to the file above it.
+        app.typeKey(.upArrow, modifierFlags: [])
+        waitForPreviewPath("value != %@", "README.md", "↑ didn't move from README.md: a folder click took the selection")
+
+        // ↑ past the first file skips the folders above it (`Sources`, `build`): the selection stays on main.swift, so ↓
+        // then leaves it for the next file.
+        app.typeKey(.upArrow, modifierFlags: [])
+        app.typeKey(.upArrow, modifierFlags: [])
+        app.typeKey(.upArrow, modifierFlags: [])
+        waitForPreviewPath("value == %@", "Sources/main.swift", "↑ didn't reach Sources/main.swift")
+        app.typeKey(.downArrow, modifierFlags: [])
+        waitForPreviewPath("value != %@", "Sources/main.swift", "↓ didn't leave main.swift: ↑ had selected a folder")
+        // Arrows never toggle a folder.
+        XCTAssertTrue((sources.value as? String ?? "").contains("expanded"))
+        XCTAssertTrue((element("files-row-build").value as? String ?? "").contains("collapsed"))
+    }
+
+    func testTheFilterFindsFilesAcrossTheWorkspace() async throws {
+        _ = try await seedWorkspace()
+        openFiles()
+        let filter = element("files-filter")
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        filter.click()
+        filter.typeText("main")
+        XCTAssertTrue(element("files-result-Sources/main.swift").waitForExistence(timeout: 10))
+        element("files-result-Sources/main.swift").click()
+        XCTAssertTrue(element("files-preview").staticTexts["let greeting = 1"].waitForExistence(timeout: 10))
+        XCTAssertEqual(previewPath(), "Sources/main.swift")
+    }
+
+    func testOpenInDiffShowsThatFilesDiff() async throws {
+        let repo = try await seedWorkspace().repo
+        // A changed file listed before README.md: Diff would show it first unless Open in Diff picked README.md.
+        try "unrelated note\n".write(to: repo.appending(path: "Notes.txt"), atomically: true, encoding: .utf8)
+        openFiles()
+        XCTAssertTrue(element("files-row-README.md").waitForExistence(timeout: 10))
+        element("files-row-README.md").click()
+        XCTAssertTrue(element("files-open-in-diff").waitForExistence(timeout: 15))
+        element("files-open-in-diff").click()
+        XCTAssertTrue(element("diff-surface").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("diff-file-Notes.txt").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("diff-file-view").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["changed"].waitForExistence(timeout: 10), "Diff doesn't show README.md")
+        XCTAssertFalse(app.staticTexts["unrelated note"].exists, "Diff shows Notes.txt instead of README.md")
+    }
+
+    func testAFileWrittenWhileTheTabIsOpenAppearsAndARemovedOneSaysSo() async throws {
+        let repo = try await seedWorkspace().repo
+        openFiles()
+        XCTAssertTrue(element("files-toggle-Sources").waitForExistence(timeout: 10))
+        // The chevron toggles once (it and the row's click are one toggle, never two).
+        element("files-toggle-Sources").click()
+        XCTAssertTrue(element("files-row-Sources/main.swift").waitForExistence(timeout: 10))
+        XCTAssertTrue((element("files-row-Sources").value as? String ?? "").contains("expanded"), "the chevron toggled twice")
+
+        try "let added = 2\n".write(to: repo.appending(path: "Sources/Added.swift"), atomically: true, encoding: .utf8)
+        XCTAssertTrue(element("files-row-Sources/Added.swift").waitForExistence(timeout: 15))
+
+        element("files-row-Sources/main.swift").click()
+        XCTAssertTrue(element("files-preview-text").waitForExistence(timeout: 10))
+        try FileManager.default.removeItem(at: repo.appending(path: "Sources/main.swift"))
+        // Committed, so the diff says deleted: either way the preview says it's gone.
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true"), object: app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier IN %@", ["files-preview-removed", "files-preview-deleted"])
+            ).firstMatch
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 15), .completed, "the preview doesn't say main.swift is gone")
+    }
+}

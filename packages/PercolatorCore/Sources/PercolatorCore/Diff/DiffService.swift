@@ -9,7 +9,8 @@ protocol DiffSubscribing: Sendable {
 }
 
 /// Watches the workspaces of the sessions someone is following, recomputes their diff after changes settle, and pushes a
-/// new summary only when its content changed. One watcher per session, shared by every subscriber and stopped with the last.
+/// new summary only when its content changed. One `SessionWatches` listener per session (the stream is shared with
+/// `FileService`), shared by every subscriber and released with the last.
 actor DiffService: DiffSubscribing {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "diff")
 
@@ -19,7 +20,7 @@ actor DiffService: DiffSubscribing {
         let baseRef: String
         var latest: DiffSummary
         var subscribers: [UUID: AsyncStream<DiffSummary>.Continuation] = [:]
-        var handle: (any FileWatchHandle)?
+        var token: UUID?
         var debounce: Task<Void, Never>?
         var refreshing = false
         var dirty = false
@@ -42,7 +43,7 @@ actor DiffService: DiffSubscribing {
     private let store: StateStore
     private let configs: ProjectConfigs
     private let computer: DiffComputer
-    private let watching: any FileWatching
+    private let sessionWatches: SessionWatches
     private let debounce: Duration
     private var watches: [SessionID: Watch] = [:]
     private var shuttingDown = false
@@ -53,12 +54,12 @@ actor DiffService: DiffSubscribing {
 
     init(
         store: StateStore, configs: ProjectConfigs, computer: DiffComputer = DiffComputer(),
-        watching: any FileWatching = FSEventsWatching(), debounce: Duration = .milliseconds(300)
+        watches: SessionWatches = SessionWatches(), debounce: Duration = .milliseconds(300)
     ) {
         self.store = store
         self.configs = configs
         self.computer = computer
-        self.watching = watching
+        self.sessionWatches = watches
         self.debounce = debounce
     }
 
@@ -79,7 +80,7 @@ actor DiffService: DiffSubscribing {
                 let summary = DiffSummary(sessionID: sessionID, revision: 1, base: base.label, files: files, truncated: truncated)
                 let watch = Watch(workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef, latest: summary)
                 watches[sessionID] = watch
-                watch.handle = watching.watch(context.workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] in
+                watch.token = sessionWatches.acquire(sessionID, root: context.workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] _ in
                     Task { await self?.changed(sessionID) }
                 }
             }
@@ -100,7 +101,7 @@ actor DiffService: DiffSubscribing {
         watch.subscribers[id] = nil
         guard watch.subscribers.isEmpty else { return }
         watch.debounce?.cancel()
-        watch.handle?.stop()
+        if let token = watch.token { sessionWatches.release(sessionID, token: token) }
         watches[sessionID] = nil
     }
 
@@ -108,7 +109,7 @@ actor DiffService: DiffSubscribing {
     private func end(_ sessionID: SessionID) {
         guard let watch = watches.removeValue(forKey: sessionID) else { return }
         watch.debounce?.cancel()
-        watch.handle?.stop()
+        if let token = watch.token { sessionWatches.release(sessionID, token: token) }
         for continuation in watch.subscribers.values { continuation.finish() }
     }
 

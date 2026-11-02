@@ -134,7 +134,7 @@ actor GitStatusService {
         let workspace = AgentSupervisor.workspace(of: session, in: project)
         let (gitDirs, sharedGitDirs) = await computer.externalGitDirs(of: workspace)
         guard watches[id] === watch else { return }
-        let handle = watching.watch(workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] in
+        let handle = watching.watch(workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] _ in
             Task { await self?.changed(id) }
         }
         watch.handle = handle
@@ -371,10 +371,21 @@ struct GatedRunner: CommandRunning {
     func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
     ) async throws -> CommandResult {
+        try await run(
+            executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout,
+            input: nil
+        )
+    }
+
+    func run(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
+        input: Data?
+    ) async throws -> CommandResult {
         try await gate.acquire()
         do {
             let result = try await base.run(
-                executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout
+                executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout,
+                input: input
             )
             await gate.release()
             return result

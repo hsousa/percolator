@@ -170,4 +170,11 @@ import PercolatorProtocol
         #expect(!expanded.bottomCollapsed)
         #expect(expanded == Self.layout())
     }
+
+    @Test func opensAFilesTabOnceAndMovesItLikeAnyTab() throws {
+        let opened = try LayoutEngine.apply(.openTab(.files, in: .main, at: nil), to: Self.layout(), in: Self.session())
+        #expect(opened.main == [.agent(Self.agent), .files])
+        let again = try LayoutEngine.apply(.openTab(.files, in: .main, at: nil), to: opened, in: Self.session())
+        #expect(again.main == [.agent(Self.agent), .files])
+    }
 }

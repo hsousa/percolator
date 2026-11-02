@@ -40,7 +40,7 @@ public struct TabCloseConfirmation: Equatable, Sendable, Identifiable {
                   let agent = session.agents.first(where: { $0.id == agentID }), agent.mode == .terminal else { return nil }
             name = nameFor(agent.resolvedProvider)
             kind = .handoffTerminal
-        case .home, .diff, .settings, .tasks, .unknown:
+        case .home, .diff, .files, .settings, .tasks, .unknown:
             return nil
         }
         self.surface = surface

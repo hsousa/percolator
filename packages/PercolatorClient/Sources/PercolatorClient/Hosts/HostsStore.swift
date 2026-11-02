@@ -336,7 +336,8 @@ public final class HostsStore {
         self.makeRemoteStore = makeRemoteStore
         self.local = HostConnection(
             ref: .local, name: String(localized: "This Mac"), remote: nil, lookUp: { nil },
-            makeStore: { DaemonStore(connector: $0, backoff: backoff, sleep: sleep, onVersionMismatch: onLocalVersionMismatch) },
+            // This Mac's daemon gates no stream on a session topic: its store sends no `sub`/`unsub` (#226).
+            makeStore: { DaemonStore(connector: $0, backoff: backoff, sleep: sleep, onVersionMismatch: onLocalVersionMismatch, joinsTopics: false) },
             connector: { _ in local }
         )
         remotes = registry.hosts.map { makeConnection($0) }

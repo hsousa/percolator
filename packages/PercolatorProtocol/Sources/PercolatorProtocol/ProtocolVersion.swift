@@ -44,6 +44,7 @@
 /// 45: project.remove + ProjectRemoveParams, the projectRemoved result (ProjectRemoval, KeptWorktree), the project.removed event (ProjectRemoved) (#242)
 /// 46: slots.subscribe/unsubscribe/prioritize/cancel, slotSnapshot result, slots envelope (#192)
 /// 47: agent event `notice`, conversation item `notice`, `AgentNotice` (#246)
+/// 48: files.list/files.read/files.search/files.subscribe/files.unsubscribe (FilePathParams, FileSearchParams), results fileListing/fileContent/fileSearch (FileListing, FileEntry, FileContent, FileSearchResult), the files envelope (FilesChanged), Surface.files, ProtocolError.Code.outsideWorkspace, ProtocolError.Code.notSubscribed (#226)
 public enum ProtocolVersion {
-    public static let current = 47
+    public static let current = 48
 }

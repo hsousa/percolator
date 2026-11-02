@@ -405,4 +405,65 @@ import PercolatorProtocol
         #expect(result.isCollapsed(group: "/a"))
         #expect(state.reconciled(withHosts: [.local, .remote("h-1")]).collapsedGroups.count == 2)
     }
+
+    // MARK: Files (#226)
+
+    @Test func filesStateRoundTripsAndIsDroppedWithItsSession() throws {
+        let other = Fixtures.session("other", in: Self.project)
+        var state = ClientSceneState()
+        state.setFilesState(FilesViewState(expanded: ["b", "a"], selected: "a/x.swift"), for: Self.session.id)
+        state.setFilesState(FilesViewState(expanded: ["c"]), for: other.id)
+        #expect(state.filesState(for: Self.session.id) == FilesViewState(expanded: ["a", "b"], selected: "a/x.swift"))
+        #expect(state.filesState(for: Self.session.id).expanded == ["a", "b"])
+        let restored = try #require(ClientSceneState(encoded: state.encoded()))
+        #expect(restored == state)
+        let kept = restored.reconciled(with: [Self.session])
+        #expect(kept.files.keys.sorted() == [Self.session.id.description])
+        #expect(restored.reconciled(with: []).files.isEmpty)
+        // Unknown session: an empty state, nothing stored.
+        #expect(state.filesState(for: SessionID(host: Fixtures.host, local: "nope")) == FilesViewState())
+    }
+
+    @Test func anEmptyFilesStateIsNotStored() {
+        var state = ClientSceneState()
+        state.setFilesState(FilesViewState(expanded: ["a"]), for: Self.session.id)
+        state.setFilesState(FilesViewState(), for: Self.session.id)
+        #expect(state.files.isEmpty)
+        #expect(!state.encoded().contains("\"a\""))
+        state.setFilesState(FilesViewState(selected: "README.md"), for: Self.session.id)
+        #expect(state.files.count == 1)
+    }
+
+    @Test func aStateWrittenBeforeFilesExistedDecodesWithNone() throws {
+        let older = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x","drafts":{"h:a":"hi"}}"#))
+        #expect(older.files.isEmpty)
+        #expect(older.sidebarFilter == "x")
+        #expect(older.drafts == ["h:a": "hi"])
+    }
+
+    @Test func hostileFilesValuesDropOnlyWhatCantBeRead() throws {
+        let garbage = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x","files":42}"#))
+        #expect(garbage.files.isEmpty)
+        #expect(garbage.sidebarFilter == "x")
+
+        let mixed = try #require(ClientSceneState(encoded: """
+            {"files":{"h:good":{"expanded":["b","a","a"],"selected":"a/x"},"h:bad":7,"h:badFields":{"expanded":3,"selected":["no"]},\
+            "h:halfBad":{"expanded":"nope","selected":"keep"},"h:empty":{}}}
+            """))
+        #expect(mixed.files["h:good"] == FilesViewState(expanded: ["a", "b"], selected: "a/x"))
+        #expect(mixed.files["h:good"]?.expanded == ["a", "b"])
+        #expect(mixed.files["h:halfBad"] == FilesViewState(selected: "keep"))
+        // Unreadable or empty entries are not kept.
+        #expect(mixed.files.keys.sorted() == ["h:good", "h:halfBad"])
+    }
+
+    @Test func filesStateKeepsAtMostFiveHundredExpandedFolders() throws {
+        let many = Set((0 ..< 600).map { "d\($0)" })
+        let state = FilesViewState(expanded: many)
+        #expect(state.expanded.count == FilesViewState.maxExpanded)
+        #expect(state.expanded == state.expanded.sorted())
+        let list = (0 ..< 600).map { "\"d\($0)\"" }.joined(separator: ",")
+        let decoded = try #require(ClientSceneState(encoded: #"{"files":{"h:s":{"expanded":["# + list + "]}}}"))
+        #expect(decoded.files["h:s"]?.expanded.count == FilesViewState.maxExpanded)
+    }
 }

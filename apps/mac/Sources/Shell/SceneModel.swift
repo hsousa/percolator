@@ -58,6 +58,8 @@ final class SceneModel {
     private var dismissedRestoreNotices: [TerminalID: Date] = [:]
 
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
+    /// The Diff tab's selected file per session in this window (transient). Open in Diff sets it before showing the tab.
+    var diffSelections: [SessionID: String] = [:]
 
     /// This window's Tasks tab state for `agent` (selection, cleared rows, polled output); transient, never persisted.
     func tasksModel(for agent: AgentID) -> TasksModel {
@@ -194,11 +196,12 @@ final class SceneModel {
         if selectedHost != before { clearHostState() }
     }
 
-    /// Drops the transient state that names the previous host's ids (its trust review, New Session and tint
+    /// Drops the transient state that names the previous host's ids (Diff selections, its trust review, New Session and tint
     /// projects, hand-off, return, close, archive, account-switch and remove-project confirmations, the kept-worktrees
     /// alert): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
+        diffSelections.removeAll()
         confirmingRemoveProject = nil
         removeProjectKept = nil
         confirmingArchive = nil
@@ -347,6 +350,16 @@ final class SceneModel {
     func reconcile(with sessions: [Session]) {
         state = state.reconciled(with: sessions)
         pruneStartErrors(keeping: sessions)
+        pruneDiffSelections(keeping: sessions)
+    }
+
+    /// Drops the Diff selections of sessions gone or archived. A live session's stays even while its Diff tab is closed:
+    /// Open in Diff sets it before the daemon has opened the tab.
+    func pruneDiffSelections(keeping sessions: [Session]) {
+        guard !diffSelections.isEmpty else { return }
+        let live = Set(sessions.filter { $0.status != .archived }.map(\.id))
+        let kept = diffSelections.filter { live.contains($0.key) }
+        if kept.count != diffSelections.count { diffSelections = kept }
     }
 
     /// The host's projects changed (a removal here or elsewhere, an add): transient state naming a project or session

@@ -55,6 +55,8 @@ public actor DaemonClient {
     private var diffStreams: [SessionID: DiffSubscription] = [:]
     /// The one slot-queue subscription (`DaemonClient+Slots.swift`).
     var slotStream: SlotSubscription?
+    /// `files.subscribe` streams by session (`DaemonClient+Files.swift`). Pushes are hints to re-list: nothing to order.
+    var filesStreams: [SessionID: FilesSubscription] = [:]
     private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
@@ -331,29 +333,6 @@ public actor DaemonClient {
         continuation.finish()
         if let current = pendingAgentStreams[agent], current.continuation == continuation {
             pendingAgentStreams[agent] = nil
-        }
-    }
-
-    // MARK: Projects
-
-    /// What the project's repo commits that needs approval before it runs, and where approval stands. Evaluated fresh
-    /// each call; the daemon ignores those commands until `setProjectTrust` approves exactly the `hash` shown.
-    public func projectTrust(_ id: ProjectID) async throws -> ProjectTrustStatus {
-        switch try await request(.projectTrust(ProjectTarget(projectID: id))) {
-        case .projectTrust(let status): return status
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
-        }
-    }
-
-    /// Approves the commands that hash to `hash` (from `projectTrust`), or revokes approval with nil. Refused if the
-    /// repo's commands no longer hash to `hash`.
-    @discardableResult
-    public func setProjectTrust(_ id: ProjectID, hash: String?) async throws -> Project {
-        switch try await request(.projectSetTrust(SetTrustParams(projectID: id, hash: hash))) {
-        case .project(let project): return project
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
         }
     }
 
@@ -919,6 +898,7 @@ public actor DaemonClient {
             receiveNotice(notice)
         case let .diff(summary): deliverDiff(summary)
         case let .slots(snapshot): deliverSlots(snapshot)
+        case let .filesChanged(change): deliverFiles(change)
         case .request:
             break
         }
@@ -980,6 +960,7 @@ public actor DaemonClient {
         for subscription in diffs { subscription.continuation.finish() }
         slotStream?.continuation.finish()
         slotStream = nil
+        finishFilesStreams()
         let terminals = terminalStreams.values
         terminalStreams.removeAll()
         currentTerminalStream.removeAll()

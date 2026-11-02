@@ -53,6 +53,16 @@ public enum Request: Sendable, Equatable {
     case diffSubscribe(SessionTarget)
     case diffUnsubscribe(SessionTarget)
     case diffFile(DiffFileParams)
+    /// Added in 48 (#226). Result: .fileListing.
+    case filesList(FilePathParams)
+    /// Added in 48 (#226). Result: .fileContent.
+    case filesRead(FilePathParams)
+    /// Added in 48 (#226). Result: .fileSearch.
+    case filesSearch(FileSearchParams)
+    /// Added in 48 (#226). Result: .accepted, then `files` envelopes until `files.unsubscribe`.
+    case filesSubscribe(SessionTarget)
+    /// Added in 48 (#226). Result: .accepted.
+    case filesUnsubscribe(SessionTarget)
     case accountList
     case accountCreate(AccountCreateParams)
     case accountRename(AccountRenameParams)
@@ -135,6 +145,11 @@ public enum Request: Sendable, Equatable {
         case .diffSubscribe: "diff.subscribe"
         case .diffUnsubscribe: "diff.unsubscribe"
         case .diffFile: "diff.file"
+        case .filesList: "files.list"
+        case .filesRead: "files.read"
+        case .filesSearch: "files.search"
+        case .filesSubscribe: "files.subscribe"
+        case .filesUnsubscribe: "files.unsubscribe"
         case .accountList: "account.list"
         case .accountCreate: "account.create"
         case .accountRename: "account.rename"
@@ -212,6 +227,9 @@ public enum Request: Sendable, Equatable {
         case .diffSubscribe(let params): try container.encode(params, forKey: key)
         case .diffUnsubscribe(let params): try container.encode(params, forKey: key)
         case .diffFile(let params): try container.encode(params, forKey: key)
+        case .filesList(let params), .filesRead(let params): try container.encode(params, forKey: key)
+        case .filesSearch(let params): try container.encode(params, forKey: key)
+        case .filesSubscribe(let params), .filesUnsubscribe(let params): try container.encode(params, forKey: key)
         case .accountList: break
         case .accountCreate(let params): try container.encode(params, forKey: key)
         case .accountRename(let params): try container.encode(params, forKey: key)
@@ -279,6 +297,11 @@ public enum Request: Sendable, Equatable {
         case "diff.subscribe": .diffSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "diff.unsubscribe": .diffUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "diff.file": .diffFile(try container.decode(DiffFileParams.self, forKey: key))
+        case "files.list": .filesList(try container.decode(FilePathParams.self, forKey: key))
+        case "files.read": .filesRead(try container.decode(FilePathParams.self, forKey: key))
+        case "files.search": .filesSearch(try container.decode(FileSearchParams.self, forKey: key))
+        case "files.subscribe": .filesSubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "files.unsubscribe": .filesUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "account.list": .accountList
         case "account.create": .accountCreate(try container.decode(AccountCreateParams.self, forKey: key))
         case "account.rename": .accountRename(try container.decode(AccountRenameParams.self, forKey: key))
@@ -348,6 +371,12 @@ public enum Response: Sendable, Equatable {
     case terminalStream(TerminalSubscription)
     case diffSummary(DiffSummary)
     case diffFile(DiffFile)
+    /// files.list's answer. Added in 48 (#226).
+    case fileListing(FileListing)
+    /// files.read's answer. Added in 48 (#226).
+    case fileContent(FileContent)
+    /// files.search's answer. Added in 48 (#226).
+    case fileSearch(FileSearchResult)
     case accounts([Account])
     case account(Account)
     /// `account.login`'s answer: Claude's sign-in link (http or https), for the client to open.
@@ -432,6 +461,15 @@ public enum Response: Sendable, Equatable {
         case .diffFile(let value):
             try container.encode("diffFile", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .fileListing(let value):
+            try container.encode("fileListing", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .fileContent(let value):
+            try container.encode("fileContent", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .fileSearch(let value):
+            try container.encode("fileSearch", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .accounts(let value):
             try container.encode("accounts", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
@@ -491,6 +529,9 @@ public enum Response: Sendable, Equatable {
         case "terminalStream": .terminalStream(try container.decode(TerminalSubscription.self, forKey: key))
         case "diffSummary": .diffSummary(try container.decode(DiffSummary.self, forKey: key))
         case "diffFile": .diffFile(try container.decode(DiffFile.self, forKey: key))
+        case "fileListing": .fileListing(try container.decode(FileListing.self, forKey: key))
+        case "fileContent": .fileContent(try container.decode(FileContent.self, forKey: key))
+        case "fileSearch": .fileSearch(try container.decode(FileSearchResult.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))
@@ -642,6 +683,9 @@ public enum Envelope: Sendable, Equatable {
     case diff(DiffSummary)
     /// The machine-wide build/test queue, pushed to connections subscribed with `slots.subscribe` whenever it changes. Added in 46 (#192).
     case slots(SlotSnapshot)
+    /// Folders of a session whose listing may have changed, pushed to connections subscribed with `files.subscribe`.
+    /// Added in 48 (#226).
+    case filesChanged(FilesChanged)
 }
 
 extension Envelope: Codable {
@@ -690,6 +734,8 @@ extension Envelope: Codable {
             self = .diff(try container.decode(DiffSummary.self, forKey: .payload))
         case "slots":
             self = .slots(try container.decode(SlotSnapshot.self, forKey: .payload))
+        case "files":
+            self = .filesChanged(try container.decode(FilesChanged.self, forKey: .payload))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown envelope type \(type)")
         }
@@ -735,6 +781,9 @@ extension Envelope: Codable {
         case let .slots(snapshot):
             try container.encode("slots", forKey: .type)
             try container.encode(snapshot, forKey: .payload)
+        case let .filesChanged(change):
+            try container.encode("files", forKey: .type)
+            try container.encode(change, forKey: .payload)
         }
     }
 }

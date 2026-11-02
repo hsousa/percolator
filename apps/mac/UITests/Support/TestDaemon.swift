@@ -581,7 +581,8 @@ final class TestDaemon: @unchecked Sendable {
         return repo
     }
 
-    private func git(_ arguments: [String], in directory: URL) throws {
+    /// Runs `git` in `directory` (a suite shaping its seeded repo: commits, ignores).
+    func git(_ arguments: [String], in directory: URL) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = arguments

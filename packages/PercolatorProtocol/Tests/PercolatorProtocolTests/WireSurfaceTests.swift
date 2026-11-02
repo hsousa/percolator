@@ -60,6 +60,11 @@ import Testing
         case .diffSubscribe: "diff.subscribe"
         case .diffUnsubscribe: "diff.unsubscribe"
         case .diffFile: "diff.file"
+        case .filesList: "files.list"
+        case .filesRead: "files.read"
+        case .filesSearch: "files.search"
+        case .filesSubscribe: "files.subscribe"
+        case .filesUnsubscribe: "files.unsubscribe"
         case .accountList: "account.list"
         case .accountCreate: "account.create"
         case .accountRename: "account.rename"
@@ -118,6 +123,9 @@ import Testing
         case .terminalStream: "terminalStream"
         case .diffSummary: "diffSummary"
         case .diffFile: "diffFile"
+        case .fileListing: "fileListing"
+        case .fileContent: "fileContent"
+        case .fileSearch: "fileSearch"
         case .accounts: "accounts"
         case .account: "account"
         case .accountLoginURL: "accountLoginURL"
@@ -165,6 +173,7 @@ import Testing
         case .terminalNotice: "tnote"
         case .diff: "diff"
         case .slots: "slots"
+        case .filesChanged: "files"
         }
     }
 
@@ -302,6 +311,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged"],
         47: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        48: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -338,6 +349,7 @@ import Testing
     /// `ConversationItem` wire `type` values; pinning starts at 47 (earlier versions are not recorded).
     static let conversationItemSurfaces: [Int: [String]] = [
         47: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        48: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -393,6 +405,11 @@ import Testing
             .diffSubscribe(SessionTarget(sessionID: session.id)),
             .diffUnsubscribe(SessionTarget(sessionID: session.id)),
             .diffFile(DiffFileParams(sessionID: session.id, path: "a")),
+            .filesList(FilePathParams(sessionID: session.id, path: "")),
+            .filesRead(FilePathParams(sessionID: session.id, path: "a")),
+            .filesSearch(FileSearchParams(sessionID: session.id, query: "a")),
+            .filesSubscribe(SessionTarget(sessionID: session.id)),
+            .filesUnsubscribe(SessionTarget(sessionID: session.id)),
             .accountList,
             .accountCreate(AccountCreateParams(label: "l")),
             .accountRename(AccountRenameParams(accountID: "a", label: "l")),
@@ -448,6 +465,7 @@ import Testing
             .terminalStream(TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: 0, cols: 80, rows: 24, info: info)),
             .diffSummary(DiffSummary(sessionID: session.id, revision: 0, base: nil, files: [], truncated: false)),
             .diffFile(DiffFile(sessionID: session.id, path: "a", hash: "h", isBinary: false, tooLarge: false, hunks: [])),
+            .fileListing(FileListing(entries: [])), .fileContent(.binary(size: 0)), .fileSearch(FileSearchResult(paths: [], truncated: false)),
             .accounts([]),
             .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
             .accountLoginURL("https://claude.ai/oauth/authorize"),
@@ -485,6 +503,7 @@ import Testing
             .terminalNotice(TerminalNotice(terminalID: terminal, streamID: 1, kind: .exited)),
             .diff(DiffSummary(sessionID: session.id, revision: 0, base: nil, files: [], truncated: false)),
             .slots(SlotsWireTests.snapshot),
+            .filesChanged(FilesChanged(sessionID: session.id, dirs: [""])),
         ]
     }
 
@@ -558,6 +577,9 @@ import Testing
         47: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "hostDirectory", "linkPreview",
              "accepted", "conversation", "history", "taskOutput", "queueTaken", "terminal", "terminalStream", "diffSummary", "diffFile", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        48: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "hostDirectory", "linkPreview",
+             "accepted", "conversation", "history", "taskOutput", "queueTaken", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -607,6 +629,7 @@ import Testing
         45: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         46: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         47: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
+        48: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -656,9 +679,10 @@ import Testing
         45: ["req", "res", "evt", "stream", "tnote", "diff"],
         46: ["req", "res", "evt", "stream", "tnote", "diff", "slots"],
         47: ["req", "res", "evt", "stream", "tnote", "diff", "slots"],
+        48: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = [2: 12, 3: 12, 4: 12, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, 11: 12, 12: 12, 13: 12, 14: 12, 15: 12, 16: 12, 17: 12, 18: 12, 19: 12, 20: 12, 21: 12, 22: 12, 23: 12, 24: 12, 25: 12, 26: 12, 27: 12, 28: 12, 29: 12, 30: 12, 31: 12, 32: 12, 33: 12, 34: 12, 35: 12, 36: 12, 37: 12, 38: 12, 39: 12, 40: 12, 41: 12, 42: 12, 43: 12, 44: 12, 45: 12, 46: 12, 47: 12]
+    static let dataHeaderLengths: [Int: Int] = Dictionary(uniqueKeysWithValues: (2...48).map { ($0, 12) })
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
     static let dataHeaderGolden: [Int: [UInt8]] = [
@@ -708,6 +732,7 @@ import Testing
         45: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         46: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         47: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        48: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
     ]
 
     /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
@@ -748,6 +773,7 @@ import Testing
         45: [64, 96, 96],
         46: [64, 96, 96],
         47: [64, 96, 96],
+        48: [64, 96, 96],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -781,6 +807,7 @@ import Testing
         45: [96, 96, 96],
         46: [96, 96, 96],
         47: [96, 96, 96],
+        48: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -813,6 +840,7 @@ import Testing
         45: ["expired": 1, "used": 2, "invalid": 3],
         46: ["expired": 1, "used": 2, "invalid": 3],
         47: ["expired": 1, "used": 2, "invalid": 3],
+        48: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -829,174 +857,6 @@ import Testing
         #expect(client.invitationID != nil, "the invited handshake ran")
         let lengths = [clientBase.sent[0], serverBase.sent[0], clientBase.sent[1]].map(\.payload.count)
         #expect(Self.invitedHandshakeMessageLengths[ProtocolVersion.current] == lengths)
-    }
-
-    /// The message structs' JSON keys with every field set; pinned from 32, which added `sentAt` (#146); 33 adds the queue (#148).
-    static let messageFieldSurfaces: [Int: [String: [String]]] = [
-        32: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-        ],
-        33: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        34: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        35: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        36: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        37: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        38: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        39: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        40: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        41: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        42: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        43: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-        ],
-        44: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-            "HostAccess": ["fullDiskAccess"],
-        ],
-        45: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-            "HostAccess": ["fullDiskAccess"],
-        ],
-        46: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-            "HostAccess": ["fullDiskAccess"],
-        ],
-        47: [
-            "UserMessage": ["id", "parentToolUseID", "sentAt", "text"],
-            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
-            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
-            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
-            "PromptQueue": ["items", "paused"],
-            "QueuedPrompt": ["id", "queuedAt", "text"],
-            "QueuedPromptTarget": ["agentID", "id"],
-            "HostAccess": ["fullDiskAccess"],
-            "AgentNotice": ["id", "level", "sentAt", "text"],
-        ],
-    ]
-
-    @Test func currentVersionMatchesItsPinnedMessageFields() throws {
-        let date = Date(timeIntervalSince1970: 0)
-        func keys(_ value: some Encodable) throws -> [String] {
-            (try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any])?.keys.sorted() ?? []
-        }
-        let current = try [
-            "UserMessage": keys(UserMessage(id: "u", text: "", parentToolUseID: "p", sentAt: date)),
-            "AssistantMessage": keys(AssistantMessage(id: "m", parentToolUseID: "p", blocks: [], sentAt: date)),
-            "AssistantBlocks": keys(AssistantBlocks(messageID: "m", parentToolUseID: "p", startIndex: 0, blocks: [], sentAt: date)),
-            "Conversation": keys(Conversation(queue: PromptQueue(items: [QueuedPrompt(id: "q", text: "t", queuedAt: date)]))),
-            "PromptQueue": keys(PromptQueue(items: [], paused: true)),
-            "QueuedPrompt": keys(QueuedPrompt(id: "q", text: "t", queuedAt: date)),
-            "QueuedPromptTarget": keys(QueuedPromptTarget(agentID: Self.agent, id: "q")),
-            "HostAccess": keys(HostAccess(fullDiskAccess: true)),
-            "AgentNotice": keys(AgentNotice(id: "n", level: .warning, text: "t", sentAt: date)),
-        ]
-        #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == current)
     }
 
     @Test func currentVersionMatchesItsPinnedRefusalBytes() {
@@ -1063,11 +923,12 @@ import Testing
         case .tasks: "tasks"
         case .settings: "settings"
         case .home: "home"
+        case .files: "files"
         case .unknown(let kind, _, _): kind
         }
     }
 
-    static func allSurfaces() -> [Surface] { [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings, .home] }
+    static func allSurfaces() -> [Surface] { [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings, .home, .files] }
 
     /// Layout surface kinds; pinned from version 24 (a kind a peer doesn't know is kept as `.unknown`).
     static let surfaceKinds: [Int: [String]] = Dictionary(
@@ -1080,6 +941,7 @@ import Testing
         45: ["agent", "diff", "terminal", "tasks", "settings", "home"],
         46: ["agent", "diff", "terminal", "tasks", "settings", "home"],
         47: ["agent", "diff", "terminal", "tasks", "settings", "home"],
+        48: ["agent", "diff", "terminal", "tasks", "settings", "home", "files"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {

@@ -47,6 +47,9 @@ struct SessionCommands: Commands {
             Button("Show Diff") { actions?.openDiff() }
                 .keyboardShortcut("d")
                 .disabled(actions?.hasSession != true)
+            Button("Show Files") { actions?.openFiles() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(actions?.hasSession != true)
             Divider()
             Button("Toggle Bottom Panel") { actions?.toggleBottom() }
                 .keyboardShortcut("j")

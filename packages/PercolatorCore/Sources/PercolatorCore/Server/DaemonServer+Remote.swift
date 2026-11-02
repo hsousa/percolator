@@ -24,7 +24,7 @@ extension DaemonServer {
     }
 
     static func notSubscribed(_ session: SessionID) -> ProtocolError {
-        ProtocolError(code: .invalidRequest, message: "Subscribe to session:\(session) first")
+        ProtocolError(code: .notSubscribed, message: "Subscribe to session:\(session) first")
     }
 
     /// Why a remote connection may not open a stream of `owner`'s session, or nil when it may (or `owner` is unknown, which

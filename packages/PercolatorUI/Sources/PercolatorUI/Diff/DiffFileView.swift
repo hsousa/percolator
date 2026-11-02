@@ -126,8 +126,12 @@ public struct DiffFileView: View {
 
     /// The width of a line-number column wide enough for the file's largest number.
     private static func gutterWidth(for file: DiffFile) -> CGFloat {
-        let largest = file.hunks.flatMap(\.lines).compactMap { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0
-        return CGFloat(max(String(largest).count, 2)) * 8 + 4
+        gutterWidth(largestNumber: file.hunks.flatMap(\.lines).compactMap { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0)
+    }
+
+    /// A line-number column wide enough for `largestNumber` (at least two digits). Shared with the Files preview.
+    static func gutterWidth(largestNumber: Int) -> CGFloat {
+        CGFloat(max(String(largestNumber).count, 2)) * 8 + 4
     }
 
     /// The width the widest row needs: its text at the monospaced callout advance (`DiffPresentation.columns`), plus the

@@ -59,6 +59,56 @@ import PercolatorProtocol
         #expect(error?.code == .notFound)
     }
 
+    // MARK: listConfined (Files tab, #226)
+
+    @Test func listConfinedListsEverythingAndKeepsSymlinksAsUnfollowedLeaves() throws {
+        let temp = try makeTree()
+        defer { temp.remove() }
+        let entries = try DirectoryLister().listConfined(temp.url)
+        #expect(entries.map(\.name) == [".hidden", "Alpha", "beta", "broken", "file.txt", "link"])
+        #expect(entries.first { $0.name == "file.txt" } == .init(name: "file.txt", isDirectory: false, isSymlink: false, size: 1, isReadable: true))
+        #expect(entries.first { $0.name == "beta" } == .init(name: "beta", isDirectory: true, isSymlink: false, size: nil, isReadable: true))
+        // A link to a folder is a leaf: never followed, so no size and nothing read through it.
+        #expect(entries.first { $0.name == "link" } == .init(name: "link", isDirectory: false, isSymlink: true, size: nil, isReadable: false))
+        #expect(entries.first { $0.name == "broken" }?.isSymlink == true)
+    }
+
+    @Test func listConfinedRefusesASymlinkInAnyComponent() throws {
+        let temp = try makeTree()
+        defer { temp.remove() }
+        let outside = try TempDir()
+        defer { outside.remove() }
+        try FileManager.default.createDirectory(at: outside.url.appending(path: "inner"), withIntermediateDirectories: true)
+        try "secret".write(to: outside.url.appending(path: "inner/secret.txt"), atomically: true, encoding: .utf8)
+        // As if swapped in after `Confinement` resolved the path: an intermediate component, and the folder itself.
+        let swapped = temp.url.appending(path: "swapped")
+        try FileManager.default.createSymbolicLink(atPath: swapped.path, withDestinationPath: outside.url.path)
+        for url in [swapped.appending(path: "inner"), swapped] {
+            let error = #expect(throws: ProtocolError.self) { try DirectoryLister().listConfined(url) }
+            #expect(error?.code == .notFound)
+            #expect(error?.message.contains("secret") == false)
+        }
+        // The unconfined `host.browse` lister still follows it.
+        #expect(try DirectoryLister().list(swapped.appending(path: "inner"), foldersOnly: false, includeHidden: true).map(\.name) == ["secret.txt"])
+    }
+
+    @Test func listConfinedMapsMissingFileAndLockedFolders() throws {
+        let temp = try makeTree()
+        let beta = temp.url.appending(path: "beta")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: beta.path)
+            temp.remove()
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: beta.path)
+        let cases: [(URL, ProtocolError.Code)] = [
+            (temp.url.appending(path: "nope"), .notFound), (temp.url.appending(path: "file.txt"), .invalidRequest), (beta, .permissionDenied),
+        ]
+        for (url, code) in cases {
+            let error = #expect(throws: ProtocolError.self) { try DirectoryLister().listConfined(url) }
+            #expect(error?.code == code)
+        }
+    }
+
     @Test func deadlineReturnsFastWork() async throws {
         let value = try await Deadline.run(seconds: 5, timeoutMessage: "slow") { 42 }
         #expect(value == 42)

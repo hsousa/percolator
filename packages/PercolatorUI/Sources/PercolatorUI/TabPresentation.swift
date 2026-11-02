@@ -21,6 +21,10 @@ public struct TabPresentation: Equatable, Sendable {
             title = String(localized: "Diff", bundle: #bundle)
             symbol = "plusminus"
             isExited = false
+        case .files:
+            title = String(localized: "Files", bundle: #bundle)
+            symbol = "folder"
+            isExited = false
         case .terminal(let id):
             let info = session.terminals.first { $0.id == id }
             title = info?.name ?? String(localized: "Terminal", bundle: #bundle)

@@ -3,6 +3,9 @@ import SwiftUI
 
 /// The changed files of a session: status glyph, path, counts. Selecting a row selects its path.
 public struct DiffFileList: View {
+    /// The list's width beside a file (Diff and Files).
+    static let width: CGFloat = 260
+
     let files: [DiffFileSummary]
     @Binding var selection: String?
     let wantsFocus: Bool

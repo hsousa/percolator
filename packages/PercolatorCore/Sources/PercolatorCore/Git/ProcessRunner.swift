@@ -14,9 +14,21 @@ public protocol CommandRunning: Sendable {
     func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
     ) async throws -> CommandResult
+
+    /// As `run`, with `input` written to the command's stdin (then closed); nil = no stdin (`/dev/null`).
+    func run(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?, input: Data?
+    ) async throws -> CommandResult
 }
 
 extension CommandRunning {
+    public func run(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?, input: Data?
+    ) async throws -> CommandResult {
+        guard input == nil else { throw CommandInputUnsupported() }
+        return try await run(executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout)
+    }
+
     public func run(_ executable: URL, arguments: [String], currentDirectory: URL?) async throws -> CommandResult {
         try await run(executable, arguments: arguments, currentDirectory: currentDirectory, environment: nil, timeout: nil)
     }
@@ -26,6 +38,9 @@ extension CommandRunning {
 public struct CommandTimedOut: Error, Sendable, Equatable {
     public let timeout: Duration
 }
+
+/// A runner that can't feed stdin was asked to.
+public struct CommandInputUnsupported: Error, Sendable, Equatable {}
 
 /// Runs a short-lived command to completion, draining stdout and stderr concurrently
 /// so a chatty process can't deadlock on a full pipe.
@@ -39,12 +54,23 @@ public struct ProcessRunner: CommandRunning {
     public func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
     ) async throws -> CommandResult {
+        try await run(
+            executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout,
+            input: nil
+        )
+    }
+
+    public func run(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
+        input: Data?
+    ) async throws -> CommandResult {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectory
         if let environment { process.environment = environment }
-        process.standardInput = FileHandle.nullDevice
+        let inPipe = input.map { _ in Pipe() }
+        process.standardInput = inPipe ?? FileHandle.nullDevice
         let outPipe = Pipe()
         let errPipe = Pipe()
         process.standardOutput = outPipe
@@ -67,6 +93,17 @@ public struct ProcessRunner: CommandRunning {
         }
 
         let pid = process.processIdentifier
+        if let input, let inPipe {
+            // Our copy of the read end goes, so the child's exit closes the pipe; a write after that fails with EPIPE
+            // instead of raising SIGPIPE (tests run without the daemon's SIGPIPE ignore).
+            try? inPipe.fileHandleForReading.close()
+            let writer = inPipe.fileHandleForWriting
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+            DispatchQueue.global().async {
+                try? writer.write(contentsOf: input)
+                try? writer.close()
+            }
+        }
         // Foundation's `Process` spawns the child as the leader of its own process group; the timeout signals the whole
         // group so a grandchild holding a pipe (`sleep … &`) can't keep `drain` blocked. A leader that already exited
         // (ESRCH) still had its own group, which may live on in that grandchild. Fall back to the pid alone only if the

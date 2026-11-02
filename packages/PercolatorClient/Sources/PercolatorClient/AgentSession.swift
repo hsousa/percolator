@@ -69,6 +69,8 @@ public final class AgentSession {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
     @ObservationIgnored private var working = Conversation()
+    /// The agent's session topic, held from the first subscribe until `stop` (#226).
+    @ObservationIgnored private let hold: TopicHold
 
     /// `source` is asked for the connection on every (re)subscribe: `DaemonStore.client` changes when the app reconnects.
     public init(
@@ -77,8 +79,10 @@ public final class AgentSession {
         flushInterval: Duration = .milliseconds(33),
         backoff: Backoff = .standard,
         stopTimeout: Duration = .seconds(10),
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        topic: SessionTopic? = nil
     ) {
+        hold = TopicHold(topic)
         self.stopTimeout = stopTimeout
         agentID = agent
         provider = source
@@ -107,8 +111,9 @@ public final class AgentSession {
         await running?.value
         task = nil
         flushTask = nil
-        guard running != nil, let source = provider() else { return }
-        try? await source.unsubscribe(agent: agentID)
+        guard running != nil else { return }
+        if let source = provider() { try? await source.unsubscribe(agent: agentID) }
+        await hold.leave()
     }
 
     // MARK: Intents
@@ -234,6 +239,9 @@ public final class AgentSession {
         var immediateStreak = 0
         while !Task.isCancelled {
             var endedByDaemon = false
+            // Remote daemons admit the stream only once the agent's session topic is joined (#226).
+            await hold.join()
+            if Task.isCancelled { return }
             if let source = provider() {
                 do {
                     let (snapshot, events) = try await source.follow(agent: agentID)
@@ -255,6 +263,9 @@ public final class AgentSession {
                     }
                 } catch is CancellationError {
                     return
+                } catch let error as ProtocolError where error.code == .notSubscribed {
+                    // The connection lost (or never got) the topic: join again, then retry after the backoff.
+                    await hold.rejoin()
                 } catch let error as ProtocolError where error.code == .notFound {
                     failure = error.message
                     phase = .unavailable

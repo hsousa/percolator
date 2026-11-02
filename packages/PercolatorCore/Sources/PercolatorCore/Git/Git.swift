@@ -40,12 +40,12 @@ public struct Git: Sendable {
     }
 
     /// Runs git in `directory`; returns stdout or throws `GitError` on a non-zero exit, `CommandTimedOut` past `timeout`
-    /// (this call's, else the instance's). Cancelling the calling task kills the command.
+    /// (this call's, else the instance's). `input` goes to git's stdin. Cancelling the calling task kills the command.
     @discardableResult
-    public func run(_ arguments: [String], in directory: URL, timeout: Duration? = nil) async throws -> String {
+    public func run(_ arguments: [String], in directory: URL, input: Data? = nil, timeout: Duration? = nil) async throws -> String {
         let result = try await runner.run(
             executable, arguments: arguments, currentDirectory: directory, environment: Self.environment(),
-            timeout: timeout ?? self.timeout
+            timeout: timeout ?? self.timeout, input: input
         )
         guard result.status == 0 else {
             throw GitError(arguments: arguments, status: result.status, stderr: result.stderr)

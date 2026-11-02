@@ -71,6 +71,8 @@ enum UserMessage {
             String(localized: "This session's worktree was removed, so it can't be restored. Start a new session instead.")
         case .permissionDenied: String(localized: "Percolator isn't allowed to read that folder.")
         case .previewUnavailable: String(localized: "No preview is available for that link.")
+        case .outsideWorkspace: String(localized: "That path is outside the session's folder.")
+        case .notSubscribed: String(localized: "This session isn't connected yet. Try again.")
         }
     }
 

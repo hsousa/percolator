@@ -17,7 +17,13 @@ struct DiffTab: View {
             Color.clear
             if let diffSession = lease?.session {
                 DiffSurfaceView(
-                    session: diffSession, wantsFocus: scene.hasFocus(.diff, in: session),
+                    session: diffSession,
+                    // The window's selection, so Files' Open in Diff can preselect a file (`SceneModel.diffSelections`).
+                    selection: Binding(
+                        get: { [scene, id = session.id] in scene.diffSelections[id] },
+                        set: { [scene, id = session.id] in scene.diffSelections[id] = $0 }
+                    ),
+                    wantsFocus: scene.hasFocus(.diff, in: session),
                     onFocusGained: { [scene, session] in scene.setFocus(.diff, in: session) }
                 )
             }

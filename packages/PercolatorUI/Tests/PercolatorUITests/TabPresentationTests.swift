@@ -55,4 +55,10 @@ import Testing
         #expect(presentation.title == "simulator")
         #expect(presentation.symbol == "questionmark.square.dashed")
     }
+
+    @Test func filesTabIsNamedFiles() {
+        let presentation = TabPresentation(surface: .files, session: Self.session())
+        #expect(presentation.title == "Files")
+        #expect(presentation.symbol == "folder")
+    }
 }

@@ -5,7 +5,7 @@ import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 
-/// Everything the app keeps per host: that host's `DaemonStore` and what follows it (trust, the shared agent, diff and
+/// Everything the app keeps per host: that host's `DaemonStore` and what follows it (trust, the shared agent, diff, files and
 /// terminal sessions, the notification controller). Views get the scope of the host their window shows as an explicit
 /// `host:` parameter.
 ///
@@ -20,6 +20,8 @@ final class HostScope {
     /// One `AgentSession` per agent, shared by every window showing it.
     let agentSessions: AgentSessionRegistry
     let diffSessions: DiffSessionRegistry
+    /// One `FilesSession` per session, shared by every window showing its Files tab.
+    let filesSessions: FilesSessionRegistry
     /// One `TerminalSession` per terminal, shared by every window showing it.
     let terminalSessions: TerminalSessionRegistry
     /// Posts notifications for this host's sessions that need you, and clears unread for what a window is showing.
@@ -45,6 +47,7 @@ final class HostScope {
         trust = TrustCenter(store: store)
         agentSessions = AgentSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
         diffSessions = DiffSessionRegistry(store: store)
+        filesSessions = FilesSessionRegistry(store: store)
         terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
         let ref = connection.ref
         // The name when the scope was built: a remote's title never reads as This Mac's, even without its connection.

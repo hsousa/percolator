@@ -16,6 +16,8 @@ public enum LayoutRegion: String, Codable, Hashable, Sendable, CaseIterable {
 public enum Surface: Hashable, Sendable {
     case agent(AgentID)
     case diff
+    /// The session's workspace files: a tree and a read-only preview. One per session. Added in 48 (#226).
+    case files
     /// The session's settings (and, in the home session, the project's). One per session. Added in 38.
     case settings
     /// The project's Home page: details and archived-session history. Home session only. Added in 39 (#216).
@@ -32,6 +34,7 @@ extension Surface: Identifiable {
         switch self {
         case .agent(let id): "agent:\(id)"
         case .diff: "diff"
+        case .files: "files"
         case .settings: "settings"
         case .home: "home"
         case .terminal(let id): "terminal:\(id)"
@@ -68,6 +71,8 @@ extension Surface: Codable {
             self = .settings
         case "diff":
             self = .diff
+        case "files":
+            self = .files
         case "terminal":
             if let rawID, let id = TerminalID(string: rawID) { self = .terminal(id) } else { self = try Self.unknown(kind, rawID, container) }
         case "tasks":
@@ -97,6 +102,8 @@ extension Surface: Codable {
             try container.encode("settings", forKey: Self.kindKey)
         case .diff:
             try container.encode("diff", forKey: Self.kindKey)
+        case .files:
+            try container.encode("files", forKey: Self.kindKey)
         case .terminal(let id):
             try container.encode("terminal", forKey: Self.kindKey)
             try container.encode(id, forKey: Self.idKey)
@@ -226,7 +233,7 @@ public struct SessionLayout: Codable, Hashable, Sendable {
                 switch surface {
                 case .agent(let id), .tasks(let id): liveAgents.contains(id)
                 case .terminal(let id): liveTerminals.contains(id)
-                case .diff, .settings, .home, .unknown: true
+                case .diff, .files, .settings, .home, .unknown: true
                 }
             }, in: region)
         }

@@ -77,5 +77,74 @@ import Testing
         #expect(document.frame.width >= CGFloat(Self.longLine.count) * 6)
         #expect(document.frame.width >= detail.width)
     }
+
+    // MARK: Selection (#226)
+
+    @Test func aSelectionAmongTheChangedFilesIsKeptElseTheFirst() {
+        #expect(DiffSurfaceView.keptSelection("b", among: ["a", "b"]) == "b")
+        #expect(DiffSurfaceView.keptSelection("gone", among: ["a", "b"]) == "a")
+        #expect(DiffSurfaceView.keptSelection(nil, among: ["a", "b"]) == "a")
+        #expect(DiffSurfaceView.keptSelection("a", among: []) == nil)
+    }
+
+    final class TwoFiles: DiffSource, @unchecked Sendable {
+        func follow(diff: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
+            let files = ["a.txt", "b.txt"].map { DiffFileSummary(path: $0, status: .modified, additions: 1, deletions: 0, hash: $0) }
+            return (DiffSummary(sessionID: diff, revision: 1, base: "HEAD", files: files, truncated: false), AsyncStream { _ in })
+        }
+        func diffFile(session: SessionID, path: String) async throws -> DiffFile {
+            DiffFile(sessionID: session, path: path, hash: path, isBinary: false, tooLarge: false, hunks: [])
+        }
+        func unsubscribe(diff: SessionID) async throws {}
+    }
+
+    /// Lays the surface out until its summary arrived and the selection rule ran.
+    private func render(_ view: DiffSurfaceView, session: DiffSession) async throws {
+        let host = NSHostingView(rootView: view.frame(width: 800, height: 400))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        for _ in 0 ..< 100 where session.summary == nil {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        for _ in 0 ..< 10 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
+        #expect(session.summary != nil)
+    }
+
+    @Test func aPreselectedChangedFileSurvivesTheFirstLayout() async throws {
+        let source = TwoFiles()
+        let session = DiffSession(session: Self.session, source: { source })
+        session.start()
+        defer { Task { await session.stop() } }
+        var selected: String? = "b.txt"
+        let binding = Binding(get: { selected }, set: { selected = $0 })
+        try await render(DiffSurfaceView(session: session, selection: binding), session: session)
+        #expect(selected == "b.txt")
+        #expect(session.files["b.txt"] != nil)
+        #expect(session.files["a.txt"] == nil)
+    }
+
+    @Test func aSelectionNotAmongTheChangedFilesFallsBackToTheFirst() async throws {
+        let source = TwoFiles()
+        let session = DiffSession(session: Self.session, source: { source })
+        session.start()
+        defer { Task { await session.stop() } }
+        var selected: String? = "elsewhere.txt"
+        let binding = Binding(get: { selected }, set: { selected = $0 })
+        try await render(DiffSurfaceView(session: session, selection: binding), session: session)
+        #expect(selected == "a.txt")
+    }
+
+    @Test func withoutABindingTheSurfaceSelectsTheFirstFileItself() async throws {
+        let source = TwoFiles()
+        let session = DiffSession(session: Self.session, source: { source })
+        session.start()
+        defer { Task { await session.stop() } }
+        try await render(DiffSurfaceView(session: session), session: session)
+        #expect(session.files["a.txt"] != nil)
+        #expect(session.files["b.txt"] == nil)
+    }
 }
 #endif

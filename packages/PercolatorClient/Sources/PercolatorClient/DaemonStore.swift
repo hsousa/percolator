@@ -1,5 +1,3 @@
-// swiftlint:disable file_length - the mirror (projects, sessions, agents) is private to the store so it changes only from
-// Welcome, events or the answers listed in AGENTS.md; every writer stays beside it
 import Foundation
 import Observation
 import OSLog
@@ -148,9 +146,13 @@ public final class DaemonStore {
     /// Why the store stopped trying, while `connection` is `.blocked`.
     public private(set) var blockingError: (any PermanentConnectError)?
 
-    /// Sessions whose topic callers follow, with how many; re-sent on every connect.
-    @ObservationIgnored private static let logger = Logger(subsystem: "dev.percolator.client", category: "store")
-    @ObservationIgnored private var followedSessions: [SessionID: Int] = [:]
+    @ObservationIgnored static let logger = Logger(subsystem: "dev.percolator.client", category: "store")
+    /// Sessions whose topic callers hold, with how many holds; re-sent on every connect (`DaemonStore+Topics.swift`).
+    @ObservationIgnored var topicHolds: [SessionID: Int] = [:]
+    /// Each session's topic requests in flight, chained so they reach the daemon in order.
+    @ObservationIgnored var topicTails: [SessionID: Task<Void, Never>] = [:]
+    /// False for a daemon that gates no stream on a topic (This Mac's): holds are counted, nothing is sent.
+    @ObservationIgnored let joinsTopics: Bool
     @ObservationIgnored private let connector: any DaemonConnecting
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
@@ -185,8 +187,10 @@ public final class DaemonStore {
         onVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil,
         remoteRefreshTimeout: Duration = .seconds(5),
         stableAfter: Duration = .seconds(10),
-        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        joinsTopics: Bool = true
     ) {
+        self.joinsTopics = joinsTopics
         self.stableAfter = stableAfter
         self.now = now
         self.remoteRefreshTimeout = remoteRefreshTimeout
@@ -405,49 +409,6 @@ public final class DaemonStore {
         blockingError = error
         connection = .blocked(reason: String(describing: error))
         runEnded = true
-    }
-
-    // MARK: Topics
-
-    /// Follows `session`'s topic (`sub session:<id>`): a remote daemon delivers a session's agent, terminal and diff
-    /// streams only to connections that did. Reference-counted per session: the first follow sends `sub`, the last
-    /// `unfollowSession` sends `unsub`. Held across reconnects (re-sent before the new link is exposed); a send that
-    /// fails or has no connection is not an error, the next connect sends it.
-    public func followSession(_ session: SessionID) async {
-        followedSessions[session, default: 0] += 1
-        guard followedSessions[session] == 1, let link else { return }
-        _ = try? await link.request(.sub(.session(session)))
-    }
-
-    public func unfollowSession(_ session: SessionID) async {
-        guard let count = followedSessions[session] else { return }
-        guard count == 1 else {
-            followedSessions[session] = count - 1
-            return
-        }
-        followedSessions[session] = nil
-        guard let link else { return }
-        _ = try? await link.request(.unsub(.session(session)))
-    }
-
-    /// Brings the daemon's topics for `link` in line with `followedSessions`. The sends suspend, and a follow or unfollow
-    /// arriving meanwhile finds no link to send on, so it repeats until nothing changed during a pass.
-    private func resendTopics(on link: any DaemonLink) async throws {
-        var sent: Set<SessionID> = []
-        while true {
-            let wanted = Set(followedSessions.keys)
-            let toSend = wanted.subtracting(sent)
-            let toDrop = sent.subtracting(wanted)
-            if toSend.isEmpty, toDrop.isEmpty { return }
-            for session in toSend {
-                sent.insert(session)
-                if case .failure(let error) = try await link.request(.sub(.session(session))) { throw error }
-            }
-            for session in toDrop {
-                sent.remove(session)
-                _ = try? await link.request(.unsub(.session(session)))
-            }
-        }
     }
 
     private func adopt(_ link: any DaemonLink) {

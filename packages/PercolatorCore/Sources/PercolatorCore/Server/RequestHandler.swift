@@ -33,6 +33,7 @@ public struct RequestHandler: RequestHandling {
     let terminals: TerminalSupervisor
     let diffs: (any DiffSubscribing)?
     let slots: (any SlotSubscribing)?
+    let files: (any FilesServing)?
     let accounts: AccountService?
     let remote: RemoteService?
     let hostID: HostID
@@ -44,8 +45,8 @@ public struct RequestHandler: RequestHandling {
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
-        diffs: (any DiffSubscribing)? = nil, slots: (any SlotSubscribing)? = nil, accounts: AccountService? = nil,
-        remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
+        diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, slots: (any SlotSubscribing)? = nil,
+        accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil
     ) {
         self.manager = manager
@@ -54,6 +55,7 @@ public struct RequestHandler: RequestHandling {
         self.terminals = terminals
         self.diffs = diffs
         self.slots = slots
+        self.files = files
         self.accounts = accounts
         self.remote = remote
         self.hostID = hostID
@@ -137,7 +139,8 @@ public struct RequestHandler: RequestHandling {
                 return .accepted
             case .agentHistory(let params):
                 return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
-            case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub:
+            case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
+                .filesUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             case .slotsPrioritize, .slotsCancel:
@@ -157,6 +160,8 @@ public struct RequestHandler: RequestHandling {
             case .diffFile(let params):
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
                 return .diffFile(try await diffs.file(params.sessionID, path: params.path))
+            case .filesList, .filesRead, .filesSearch:
+                return try await routeFiles(request)
             case .agentOpenInTerminal(let params):
                 return .terminal(try await manager.openAgentInTerminal(params))
             case .agentReturnToRendered(let target):
@@ -195,6 +200,24 @@ public struct RequestHandler: RequestHandling {
             return .failure(error)
         } catch {
             return .failure(ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+    }
+
+    /// `files.*` one-shot requests, split out of `route` to keep it within the lint length limit.
+    private func routeFiles(_ request: Request) async throws -> Response {
+        let unavailable = Response.failure(ProtocolError(code: .invalidRequest, message: "Files aren't available"))
+        switch request {
+        case .filesList(let params):
+            guard let files else { return unavailable }
+            return .fileListing(try await files.list(params.sessionID, path: params.path))
+        case .filesRead(let params):
+            guard let files else { return unavailable }
+            return .fileContent(try await files.read(params.sessionID, path: params.path))
+        case .filesSearch(let params):
+            guard let files else { return unavailable }
+            return .fileSearch(try await files.search(params.sessionID, query: params.query))
+        default:
+            return unavailable
         }
     }
 

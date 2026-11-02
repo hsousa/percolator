@@ -293,6 +293,8 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case invitationInvalid, invitationExpired, invitationUsed, remoteUnavailable, invalidBranchName
         case branchExists, branchCheckedOut
         case providerUnavailable
+        /// Added in 39 (#216): the session's worktree directory is gone.
+        case worktreeMissing
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

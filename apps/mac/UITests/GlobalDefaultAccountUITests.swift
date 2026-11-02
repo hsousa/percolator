@@ -111,7 +111,8 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         menu.click()
         XCTAssertTrue(app.menuItems["Use global default (Work)"].waitForExistence(timeout: 5), "items: \(app.menuItems.allElementsBoundByIndex.map(\.title))")
-        app.menuItems["System"].click()
+        // The header menu's Account submenu (the home's account) has a System item too: take Default Account's.
+        menu.menuItems["System"].click()
         // The menu shows no lasting state to wait on: read the project's default through the daemon.
         let stored = try await projectDefault(seed.project.id, becomes: Account.defaultID)
         XCTAssertEqual(stored, Account.defaultID)

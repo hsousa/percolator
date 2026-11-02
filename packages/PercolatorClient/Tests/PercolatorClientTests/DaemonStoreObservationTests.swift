@@ -51,6 +51,28 @@ import PercolatorProtocol
     private func readSidebar(_ store: DaemonStore) { _ = store.sidebarSessions }
 
     @Test(.timeLimit(.minutes(1)))
+    func archivingAndRestoringReachTheSidebarButAnArchivedSessionsChangesDoNot() async {
+        var h = await connected(projects: [Self.project], sessions: [Self.a, Self.b])
+        let store = h.store
+        var archived = Self.b
+        archived.status = .archived
+        let onArchive = track { readSidebar(store) }
+        await upsert(&h, archived)
+        #expect(onArchive.value == 1)
+        // The sidebar no longer lists it: a rename or activity change of the archived session leaves the rows alone.
+        let onArchivedEdit = track { readSidebar(store) }
+        archived.name = "renamed"
+        archived.lastActivityAt = Date(timeIntervalSince1970: 50)
+        await upsert(&h, archived)
+        #expect(onArchivedEdit.value == 0)
+        let onRestore = track { readSidebar(store) }
+        archived.status = .idle
+        await upsert(&h, archived)
+        #expect(onRestore.value == 1)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aBareActivityChangeReachesOnlyThatSessionsReader() async {
         var h = await connected(projects: [Self.project], sessions: [Self.a, Self.b])
         let store = h.store

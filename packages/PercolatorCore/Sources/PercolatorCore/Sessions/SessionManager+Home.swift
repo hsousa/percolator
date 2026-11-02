@@ -57,20 +57,26 @@ extension SessionManager {
             throw ProtocolError(code: .notFound, message: "No such project \(projectID)")
         }
         if let id = project.homeSessionID, let current = await store.session(id), current.projectID == projectID, current.status != .archived {
-            return try await nameHome(current, of: projectID)
+            return try await layOutHome(try await nameHome(current, of: projectID))
         }
         // `sessions(in:)` is sorted by creation time; ties fall to the id.
         let roots = await store.sessions(in: projectID)
             .filter { $0.status != .archived && $0.workspace == .root }
             .sorted { ($0.createdAt, $0.id.description) < ($1.createdAt, $1.id.description) }
-        let home: Session
+        var home: Session
         if let oldest = roots.first {
             home = oldest
         } else {
+            // Created laid out: its first `session.upserted` already leads with the Home tab.
             home = try await createSession(
-                SessionCreateParams(projectID: projectID, name: project.name, workspace: .root), requiringAvailableProvider: false
+                SessionCreateParams(projectID: projectID, name: project.name, workspace: .root), requiringAvailableProvider: false,
+                asHome: true
             ).session
         }
+        // Laid out before the project names it, so a client learning it is the home already sees its Home tab.
+        // A failed `updateProject` below leaves a stored `.home` on a session that isn't (yet) the home; the next start
+        // adopts the same oldest root again.
+        home = try await layOutHome(home)
         let homeID = home.id
         do {
             _ = try await store.updateProject(projectID) { $0.homeSessionID = homeID }
@@ -78,6 +84,19 @@ extension SessionManager {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's home session: \(error.localizedDescription)")
         }
         return try await nameHome(home, of: projectID)
+    }
+
+    /// A home nobody has arranged yet gets its default layout stored, Home tab first (`SessionLayout.default(for:isHome:)`;
+    /// clients can't tell a home from its `Session`). A stored layout, with or without `.home`, is the person's: kept.
+    private func layOutHome(_ home: Session) async throws -> Session {
+        guard home.layout == nil else { return home }
+        do {
+            return try await store.updateSession(home.id) {
+                if $0.layout == nil { $0.layout = .default(for: $0, isHome: true) }
+            }
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't save the session: \(error.localizedDescription)")
+        }
     }
 
     /// The home carries the project's name, read from the store when written: a rename can land while `resolveHome`

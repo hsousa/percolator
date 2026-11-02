@@ -311,7 +311,8 @@ public actor StateStore {
         guard let current = sessionsByID[id] else { throw StateError.unknownSession(id) }
         var updated = current
         var layout = current.effectiveLayout
-        for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current) }
+        let isHome = projectsByID[current.projectID]?.homeSessionID == id
+        for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current, isHome: isHome) }
         updated.layout = layout
         guard updated != current else { return current }
         try save(updated)

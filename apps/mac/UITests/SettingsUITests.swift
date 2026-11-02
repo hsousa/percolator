@@ -1,17 +1,10 @@
 import PercolatorProtocol
 import XCTest
 
-/// The project's home (the sidebar's project header, a session of its own) and the Settings tab (#115).
+/// The project's home (the sidebar's project header, a session of its own) and its Settings tab (#115): project-only,
+/// opened from Home's Edit in Settings (or the header's Project Settings…); no other session has settings (#216).
 final class SettingsUITests: PercolatorUITestCase {
     static let config = #"{"terminals":[{"name":"build","command":"make"}]}"#
-
-    /// Opens the selected session's Settings tab from the toolbar and waits for it.
-    private func showSettingsTab() {
-        let button = element("toolbar-settings")
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "no toolbar-settings")
-        button.click()
-        XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10), "the Settings tab didn't open")
-    }
 
     /// Waits until the element's label or value contains `text` (a plain `Text` shows it as its label, a selectable one
     /// as its value).
@@ -29,101 +22,30 @@ final class SettingsUITests: PercolatorUITestCase {
         waitForWindowTitle(name)
     }
 
-    /// Picks a page of the home's Settings tab (`settings-scope`, a segmented control: radio buttons on macOS).
-    private func showPage(_ title: String) {
-        let scope = element("settings-scope")
-        XCTAssertTrue(scope.waitForExistence(timeout: 10), "no settings-scope")
-        let radio = scope.radioButtons[title]
-        let segment = radio.waitForExistence(timeout: 2) ? radio : scope.buttons[title]
-        XCTAssertTrue(segment.waitForExistence(timeout: 5), "settings-scope has no \(title)")
-        segment.click()
-    }
-
-    func testTheToolbarOpensTheSettingsTab() async throws {
+    func testEditInSettingsOpensTheProjectsSettings() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome()
-        XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
-        showSettingsTab()
+        openProjectSettings()
         XCTAssertTrue(element("tab-settings").waitForExistence(timeout: 10))
-        // The home opens on its Project page.
-        XCTAssertTrue(element("settings-scope").waitForExistence(timeout: 10))
         XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
-        XCTAssertFalse(element("settings-session-name").exists, "the Project page shows the session's settings")
+        XCTAssertTrue(element("settings-tint").exists)
+        XCTAssertTrue(element("settings-default-model").exists)
+        // Project only: no scope to switch, no session page.
+        XCTAssertFalse(element("settings-scope").exists, "Settings still offers a Session/Project scope")
+        XCTAssertFalse(element("settings-session-name").exists, "Settings shows a session page")
+        XCTAssertFalse(element("toolbar-settings").exists, "the toolbar still has a Settings button")
     }
 
-    func testSwitchingTheHomesScopeShowsTheSessionPage() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        launchApp()
-        selectHome()
-        showSettingsTab()
-        XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
-
-        showPage("Session")
-        XCTAssertTrue(element("settings-session-name").waitForExistence(timeout: 10), "Session showed no session page")
-        XCTAssertTrue(element("settings-session-account").exists)
-        waitUntilGone("settings-project-name")
-        XCTAssertFalse(element("settings-tint").exists, "the Session page shows the project's tint")
-
-        showPage("Project")
-        XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10), "Project showed no project page")
-        waitUntilGone("settings-session-name")
-    }
-
-    func testProjectSettingsFromTheHeaderSwitchesAnOpenTabToTheProjectPage() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        launchApp()
-        selectHome()
-        showSettingsTab()
-        showPage("Session")
-        XCTAssertTrue(element("settings-session-name").waitForExistence(timeout: 10))
-
-        let header = homeHeader()
-        header.rightClick()
-        let item = app.menuItems["Project Settings…"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "no Project Settings… item")
-        item.click()
-        XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10), "the open tab stayed on Session")
-        waitUntilGone("settings-session-name")
-    }
-
-    func testASessionIsRenamedFromItsSettings() async throws {
+    func testAWorktreeSessionHasNoSettings() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
         selectRow("feature")
-        showSettingsTab()
-        XCTAssertTrue(element("settings-session-name").waitForExistence(timeout: 10))
-        element("settings-rename").click()
-        let field = element("rename-session-name")
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "no rename sheet")
-        field.click()
-        field.typeKey("a", modifierFlags: .command)
-        field.typeText("renamed\r")
-        expectText("settings-session-name", contains: "renamed")
-    }
-
-    func testTheHomeHasNoRenameInItsSettings() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        launchApp()
-        selectHome()
-        showSettingsTab()
-        showPage("Session")
-        XCTAssertTrue(element("settings-session-name").waitForExistence(timeout: 10))
-        XCTAssertFalse(element("settings-rename").exists, "the home offers a rename")
-    }
-
-    func testAWorktreeSessionHasOnlyTheSessionPage() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
-        launchApp()
-        selectRow("feature")
-        showSettingsTab()
-        XCTAssertTrue(element("settings-session-name").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("settings-archive").exists)
-        XCTAssertFalse(element("settings-scope").exists, "a worktree session offers a scope")
-        XCTAssertFalse(element("settings-project-name").exists, "a worktree session shows the project's name")
-        XCTAssertFalse(element("settings-tint").exists, "a worktree session shows the project's tint")
-        XCTAssertFalse(element("settings-default-model").exists, "a worktree session shows the agent defaults")
-        XCTAssertFalse(element("settings-open-project").exists, "a worktree session still links to the project's settings")
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("toolbar-settings").exists, "the toolbar has a Settings button")
+        element("session-row-feature").rightClick()
+        XCTAssertTrue(app.menuItems["Archive…"].waitForExistence(timeout: 5), "the row's menu has no Archive…")
+        XCTAssertFalse(app.menuItems["Session Settings…"].exists, "the row's menu still offers Session Settings…")
+        app.typeKey(.escape, modifierFlags: [])
     }
 
     func testTheHeaderSelectsTheHome() async throws {
@@ -140,8 +62,7 @@ final class SettingsUITests: PercolatorUITestCase {
     func testRenamingTheProjectRenamesTheHeaderAndTheTitle() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome()
-        showSettingsTab()
+        openProjectSettings()
         let name = element("settings-project-name")
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.click()
@@ -152,11 +73,12 @@ final class SettingsUITests: PercolatorUITestCase {
         waitUntilGone("project-header-demo")
         waitForHomeTitle("renamed")
         // The home is named after the project, so it follows.
-        showPage("Session")
-        expectText("settings-session-name", contains: "renamed")
-        let stored = try await daemon.withConnection { _, welcome in
-            (welcome.snapshot.projects.first { $0.id == seed.project.id }?.name,
-             welcome.snapshot.sessions.first { $0.id == seed.home.id }?.name)
+        let stored = try await daemon.poll("the project and home renamed", timeout: .seconds(10)) { () -> (String?, String?)? in
+            try await self.daemon.withConnection { _, welcome in
+                let names = (welcome.snapshot.projects.first { $0.id == seed.project.id }?.name,
+                             welcome.snapshot.sessions.first { $0.id == seed.home.id }?.name)
+                return names.1 == "renamed" ? names : nil
+            }
         }
         XCTAssertEqual(stored.0, "renamed")
         XCTAssertEqual(stored.1, "renamed")
@@ -165,8 +87,7 @@ final class SettingsUITests: PercolatorUITestCase {
     func testAnAgentDefaultPickedInSettingsIsKeptByTheDaemon() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome()
-        showSettingsTab()
+        openProjectSettings()
         let effort = element("settings-default-effort")
         XCTAssertTrue(effort.waitForExistence(timeout: 10))
         effort.click()
@@ -183,24 +104,7 @@ final class SettingsUITests: PercolatorUITestCase {
         }
     }
 
-    func testTheHomeCannotBeArchivedButAWorktreeSessionCan() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
-        launchApp()
-        selectHome()
-        showSettingsTab()
-        // The project's own settings show only in the home, which opens on them; its session page has no Archive.
-        XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
-        showPage("Session")
-        XCTAssertTrue(element("settings-session-name").waitForExistence(timeout: 10))
-        XCTAssertFalse(element("settings-archive").exists, "the home offers Archive")
-
-        selectRow("feature")
-        showSettingsTab()
-        XCTAssertTrue(element("settings-archive").waitForExistence(timeout: 10), "a worktree session offers no Archive")
-        XCTAssertFalse(element("settings-project-name").exists, "a worktree session shows the project's settings")
-    }
-
-    // MARK: Archive (the window's confirmation, from the Settings tab or the sidebar)
+    // MARK: Archive (the window's confirmation, from the sidebar)
 
     /// Clicks Archive in the "Archive this session?" confirmation (a sheet on macOS, else a dialog).
     private func confirmArchive() {
@@ -220,17 +124,15 @@ final class SettingsUITests: PercolatorUITestCase {
         }
     }
 
-    func testArchivingFromSettingsArchivesTheSession() async throws {
-        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+    func testTheHomeCannotBeArchived() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectRow("feature")
-        showSettingsTab()
-        let archive = element("settings-archive")
-        XCTAssertTrue(archive.waitForExistence(timeout: 10))
-        archive.click()
-        confirmArchive()
-        waitUntilGone("session-row-feature")
-        try await expectArchived(seed.sessions[1])
+        selectHome()
+        waitForHomeTitle()
+        homeHeader().rightClick()
+        XCTAssertTrue(app.menuItems["Tint…"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.menuItems["Archive…"].exists, "the header's menu offers Archive…")
+        app.typeKey(.escape, modifierFlags: [])
     }
 
     func testArchivingFromARowsContextMenuArchivesTheSession() async throws {
@@ -285,26 +187,12 @@ final class SettingsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("settings-project-name").waitForExistence(timeout: 10))
     }
 
-    func testARowsSessionSettingsItemOpensThatSessionsSettings() async throws {
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
-        launchApp()
-        let row = element("session-row-feature")
-        XCTAssertTrue(row.waitForExistence(timeout: 20))
-        row.rightClick()
-        let item = app.menuItems["Session Settings…"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "the row's menu has no Session Settings…")
-        item.click()
-        waitForWindowTitle("feature")
-        XCTAssertTrue(element("settings-archive").waitForExistence(timeout: 10))
-    }
-
     // MARK: Trust
 
     func testTheCommandsSectionReviewsAndRevokesTrust() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"], committedConfig: Self.config)
         launchApp()
-        selectHome()
-        showSettingsTab()
+        openProjectSettings()
         expectText("settings-trust-status", contains: "Needs review")
         XCTAssertFalse(element("settings-trust-revoke").exists, "untrusted commands offer Revoke")
 
@@ -342,10 +230,7 @@ final class ProjectDefaultProviderUITests: PercolatorUITestCase {
         // Claude is the default, so a Claude session carries no badge.
         XCTAssertFalse(element("session-row-other").label.contains("Provider:"))
 
-        selectHome()
-        let settings = element("toolbar-settings")
-        XCTAssertTrue(settings.waitForExistence(timeout: 10), "no toolbar-settings")
-        settings.click()
+        openProjectSettings()
         let picker = element("settings-default-account")
         XCTAssertTrue(picker.waitForExistence(timeout: 10), "no default-account picker")
         XCTAssertTrue(waitForValue(of: picker, toContain: "Claude"), "the picker isn't on Claude: \(picker.value ?? "")")
@@ -388,10 +273,7 @@ final class RemovedDefaultProviderUITests: PercolatorUITestCase {
         try setDefaultProvider("gone", of: seed.project)
         try await daemon.start()
         launchApp()
-        selectHome()
-        let settings = element("toolbar-settings")
-        XCTAssertTrue(settings.waitForExistence(timeout: 20), "no toolbar-settings")
-        settings.click()
+        openProjectSettings()
         let picker = element("settings-default-account")
         XCTAssertTrue(picker.waitForExistence(timeout: 10), "no default picker")
         let shown = NSPredicate(format: "value CONTAINS 'gone'")

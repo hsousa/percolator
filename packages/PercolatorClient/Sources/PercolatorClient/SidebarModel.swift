@@ -14,8 +14,7 @@ public struct SidebarModel: Equatable, Sendable {
         public let badge: Badge
         /// Another live session of the same project uses this session's folder.
         public let sharedWorkspace: Bool
-        public let isArchived: Bool
-        /// Tasks the session's agents are running; 0 for an archived session.
+        /// Tasks the session's agents are running.
         public let runningTasks: Int
         fileprivate let lastActivityAt: Date
 
@@ -23,8 +22,7 @@ public struct SidebarModel: Equatable, Sendable {
         /// the same places show the same sidebar, so `DaemonStore` doesn't wake the sidebar for a bare activity change.
         public static func == (lhs: Row, rhs: Row) -> Bool {
             lhs.id == rhs.id && lhs.name == rhs.name && lhs.kind == rhs.kind && lhs.badge == rhs.badge
-                && lhs.sharedWorkspace == rhs.sharedWorkspace && lhs.isArchived == rhs.isArchived
-                && lhs.runningTasks == rhs.runningTasks
+                && lhs.sharedWorkspace == rhs.sharedWorkspace && lhs.runningTasks == rhs.runningTasks
         }
     }
 
@@ -44,8 +42,8 @@ public struct SidebarModel: Equatable, Sendable {
         public let name: String
         /// The project's home session (`Project.homeSessionID`) when it names a live session of the project; it is not in `rows`.
         public let home: Row?
+        /// The project's live sessions; archived ones are listed only by the project's Home tab (`HomeModel`).
         public let rows: [Row]
-        public let archivedCount: Int
         /// The parent folder (home shown as `~`), on the first section of each run of projects with the same parent
         /// folder; nil elsewhere and when the sidebar is not grouped.
         public let groupHeader: String?
@@ -81,19 +79,17 @@ public struct SidebarModel: Equatable, Sendable {
     public var quickSwitchOrder: [SessionID] { quickSwitch.map(\.id) }
 
     public init(
-        projects: [Project], sessions: [Session], filter: String = "", showArchived: Set<ProjectID> = [], groupByParent: Bool = false,
+        projects: [Project], sessions: [Session], filter: String = "", groupByParent: Bool = false,
         collapsedGroups: Set<String> = [], home: String = NSHomeDirectory(), now: Date = Date()
     ) {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         var sections: [ProjectSection] = []
         var previousParent: String?
         for project in projects {
-            let all = sessions.filter { $0.projectID == project.id }
-            let live = all.filter { $0.status != .archived }
-            let shown = showArchived.contains(project.id) ? all : live
-            var rows = shown.map { Row(session: $0, shared: Self.isShared($0, among: live), now: now) }
+            let live = sessions.filter { $0.projectID == project.id && $0.status != .archived }
+            var rows = live.map { Row(session: $0, shared: Self.isShared($0, among: live), now: now) }
             var homeRow: Row?
-            if let homeID = project.homeSessionID, let index = rows.firstIndex(where: { $0.id == homeID && !$0.isArchived }) {
+            if let homeID = project.homeSessionID, let index = rows.firstIndex(where: { $0.id == homeID }) {
                 homeRow = rows.remove(at: index)
             }
             if !query.isEmpty {
@@ -109,7 +105,7 @@ public struct SidebarModel: Equatable, Sendable {
             previousParent = parent
             let collapsed = groupByParent && query.isEmpty && collapsedGroups.contains(parent)
             sections.append(ProjectSection(
-                id: project.id, name: project.name, home: homeRow, rows: rows, archivedCount: all.count - live.count, groupHeader: header,
+                id: project.id, name: project.name, home: homeRow, rows: rows, groupHeader: header,
                 groupParentPath: startsRun ? parent : nil, isCollapsed: collapsed
             ))
         }
@@ -120,7 +116,6 @@ public struct SidebarModel: Equatable, Sendable {
         quickSwitch = sections
             .filter { !$0.isCollapsed }
             .flatMap { [$0.home].compactMap { $0 } + $0.rows }
-            .filter { !$0.isArchived }
             .prefix(9)
             .map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }
@@ -154,12 +149,11 @@ public struct SidebarModel: Equatable, Sendable {
     }
 
     private static func isShared(_ session: Session, among live: [Session]) -> Bool {
-        session.status != .archived && live.contains { $0.id != session.id && workspaceKey($0) == workspaceKey(session) }
+        live.contains { $0.id != session.id && workspaceKey($0) == workspaceKey(session) }
     }
 
-    /// Live before archived, root before worktree, then most recent activity, then id for a stable order.
+    /// Root before worktree, then most recent activity, then id for a stable order.
     private static func isOrderedBefore(_ lhs: Row, _ rhs: Row) -> Bool {
-        if lhs.isArchived != rhs.isArchived { return !lhs.isArchived }
         if lhs.kind != rhs.kind { return lhs.kind == .root }
         if lhs.lastActivityAt != rhs.lastActivityAt { return lhs.lastActivityAt > rhs.lastActivityAt }
         return lhs.id.description < rhs.id.description
@@ -171,8 +165,7 @@ extension SidebarModel.Row {
         id = session.id
         name = session.name
         badge = SidebarModel.badge(for: session.status, unread: session.unread, limit: session.activeLimit(at: now), now: now)
-        isArchived = session.status == .archived
-        runningTasks = session.status == .archived ? 0 : session.runningTasks
+        runningTasks = session.runningTasks
         sharedWorkspace = shared
         lastActivityAt = session.lastActivityAt
         switch session.workspace {

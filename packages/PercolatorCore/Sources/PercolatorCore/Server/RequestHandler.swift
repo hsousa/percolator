@@ -102,6 +102,8 @@ public struct RequestHandler: RequestHandling {
                 return .workspacePreview(try await manager.previewWorkspace(params))
             case .sessionArchive(let params):
                 return .session(try await manager.archiveSession(params))
+            case .sessionUnarchive(let target):
+                return .session(try await manager.unarchiveSession(target))
             case .layoutApply(let params):
                 return .session(try await manager.applyLayout(params))
             case .agentPrompt(let params):

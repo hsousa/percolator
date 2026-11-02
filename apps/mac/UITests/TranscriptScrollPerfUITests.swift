@@ -64,7 +64,7 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         XCTAssertGreaterThan(size, 5_000_000, "the transcript must exceed the daemon's 4 MiB snapshot budget, so earlier items page in")
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))

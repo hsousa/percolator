@@ -49,9 +49,31 @@ import Testing
         func close() async {}
     }
 
+    /// A daemon link answering `session.unarchive` with `result`.
+    private final class UnarchiveLink: DaemonLink, Sendable {
+        let welcome: Welcome
+        let events = AsyncStream<SequencedEvent>.makeStream().stream
+        let result: Result<Session, ProtocolError>
+
+        init(host: HostID, result: Result<Session, ProtocolError>, projects: [Project] = []) {
+            welcome = Welcome(
+                protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host,
+                snapshot: Snapshot(projects: projects, sessions: []), seq: 0
+            )
+            self.result = result
+        }
+
+        func request(_ request: Request) async throws -> Response {
+            guard case .sessionUnarchive = request else { return .accepted }
+            return .session(try result.get())
+        }
+
+        func close() async {}
+    }
+
     private final class SingleLinkConnector: DaemonConnecting, Sendable {
-        let link: ArchiveRefusingLink
-        init(_ link: ArchiveRefusingLink) { self.link = link }
+        let link: any DaemonLink
+        init(_ link: any DaemonLink) { self.link = link }
         func connect() async throws -> any DaemonLink { link }
     }
 
@@ -153,6 +175,79 @@ import Testing
         await actions.openSettings(in: session)
         #expect(model.errorMessage != nil)
         #expect(model.state.selection(in: session).main != .settings)
+    }
+
+    @Test func openingHomeFocusesTheOpenHomeTabWithoutAskingTheDaemon() async {
+        var session = Self.session
+        session.layout = SessionLayout(main: [.home, .diff, .settings])
+        let model = SceneModel()
+        model.state.select(.diff, in: session)
+        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
+        await actions.openHome(in: session)
+        #expect(model.selectedSessionID == session.id)
+        #expect(model.state.selection(in: session).main == .home)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func openingAClosedHomeAsksTheDaemonToOpenItFirst() async {
+        let session = Self.session
+        #expect(TasksOpening.ops(for: .home, in: session.effectiveLayout) == [.openTab(.home, in: .main, at: 0)])
+        let model = SceneModel()
+        let actions = WorkspaceActions(store: DaemonStore(connector: HostScopeFixtures.NeverConnects()), scene: model)
+        await actions.openHome(in: session)
+        #expect(model.errorMessage != nil)
+        #expect(model.state.selection(in: session).main != .home)
+    }
+
+    @Test func restoringSelectsTheRestoredSession() async {
+        var archived = Self.session
+        archived.status = .archived
+        var restored = archived
+        restored.status = .idle
+        let link = UnarchiveLink(host: Self.host, result: .success(restored))
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        let failure = await WorkspaceActions(store: store, scene: model).restore(archived.id)
+        #expect(failure == nil)
+        #expect(model.selectedSessionID == restored.id)
+        #expect(model.errorMessage == nil)
+        await store.stop()
+    }
+
+    /// The restored session is revealed as a shown one is: a filter hiding it is cleared, its collapsed group expanded.
+    @Test func restoringRevealsTheRestoredSessionInTheSidebar() async {
+        let project = Project(id: Self.session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
+        var restored = Self.session
+        restored.status = .idle
+        let link = UnarchiveLink(host: Self.host, result: .success(restored), projects: [project])
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        model.state.sidebarFilter = "zzz"
+        model.state.setGroup(project.parentPath, collapsed: true)
+        let failure = await WorkspaceActions(store: store, scene: model).restore(restored.id)
+        #expect(failure == nil)
+        #expect(model.selectedSessionID == restored.id)
+        #expect(model.state.sidebarFilter == "")
+        #expect(!model.state.isCollapsed(group: project.parentPath))
+        await store.stop()
+    }
+
+    @Test func aRefusedRestoreIsReportedInlineAndSelectsNothing() async {
+        let link = UnarchiveLink(host: Self.host, result: .failure(ProtocolError(code: .worktreeMissing, message: "gone")))
+        let store = DaemonStore(connector: SingleLinkConnector(link))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
+        let model = SceneModel()
+        let failure = await WorkspaceActions(store: store, scene: model).restore(Self.session.id)
+        #expect(failure == UserMessage.text(for: ProtocolError(code: .worktreeMissing, message: "gone")))
+        // Inline on Home, never the window's alert.
+        #expect(model.errorMessage == nil)
+        #expect(model.selectedSessionID == nil)
+        await store.stop()
     }
 
     @Test func anArchiveConfirmationIsWindowModal() {
@@ -359,23 +454,28 @@ import Testing
         #expect(model.trustReview != nil)
     }
 
-    @Test func showingAnArchivedOrFilteredOutSessionRevealsItInTheSidebar() {
+    @Test func showingAFilteredOutSessionRevealsItButAnArchivedOneOnlySelects() {
         let project = Project(id: Self.session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
-        var archived = Self.session
-        archived.status = .archived
         let model = SceneModel()
         model.state.sidebarFilter = "zzz"
-        model.show(HostSession(host: .local, session: archived.id), sessions: [archived], projects: [project])
-        #expect(model.selectedSessionID == archived.id)
-        #expect(model.state.showArchived == [project.id])
+        model.show(HostSession(host: .local, session: Self.session.id), sessions: [Self.session], projects: [project])
+        #expect(model.selectedSessionID == Self.session.id)
         #expect(model.state.sidebarFilter == "")
+
+        // An archived session is in no sidebar list (it is opened from Home): selected, the filter left alone.
+        var archived = Self.session
+        archived.status = .archived
+        let hidden = SceneModel()
+        hidden.state.sidebarFilter = "zzz"
+        hidden.show(HostSession(host: .local, session: archived.id), sessions: [archived], projects: [project])
+        #expect(hidden.selectedSessionID == archived.id)
+        #expect(hidden.state.sidebarFilter == "zzz")
 
         // A session the store doesn't know (yet) is still selected, and nothing is revealed.
         let unknown = SceneModel()
         unknown.state.sidebarFilter = "zzz"
         unknown.show(HostSession(host: .local, session: archived.id), sessions: [], projects: [project])
         #expect(unknown.selectedSessionID == archived.id)
-        #expect(unknown.state.showArchived.isEmpty)
         #expect(unknown.state.sidebarFilter == "zzz")
     }
 

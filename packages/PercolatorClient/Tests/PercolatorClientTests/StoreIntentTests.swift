@@ -111,4 +111,54 @@ import PercolatorProtocol
         #expect(error?.code == .turnActive)
         await store.stop()
     }
+
+    // MARK: unarchiveSession
+
+    private func connectedStore(
+        sessions: [Session], answer: @escaping @Sendable (Request) -> Response
+    ) async -> (DaemonStore, ScriptedLink) {
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [Fixtures.project()], sessions: sessions), responder: answer)
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        return (store, link)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unarchiveSessionSendsTheRequestAndReturnsTheDaemonsSession() async throws {
+        let archived = Fixtures.session("old", in: Fixtures.project(), status: .archived)
+        var draft = archived
+        draft.status = .idle
+        let restored = draft
+        let (store, link) = await connectedStore(sessions: [archived]) { request in
+            if case .sessionUnarchive(let target) = request, target.sessionID == archived.id { return .session(restored) }
+            return .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
+        }
+        let result = try await store.unarchiveSession(archived.id)
+        #expect(result == restored)
+        #expect(link.intents == [.sessionUnarchive(SessionTarget(sessionID: archived.id))])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unarchiveSessionSurfacesAMissingWorktree() async throws {
+        let archived = Fixtures.session("old", in: Fixtures.project(), status: .archived)
+        let (store, _) = await connectedStore(sessions: [archived]) { _ in
+            .failure(ProtocolError(code: .worktreeMissing, message: "The worktree folder is gone."))
+        }
+        let error = await #expect(throws: ProtocolError.self) { try await store.unarchiveSession(archived.id) }
+        #expect(error?.code == .worktreeMissing)
+        #expect(store.session(archived.id)?.status == .archived)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unarchiveSessionRejectsAnUnexpectedAnswer() async throws {
+        let archived = Fixtures.session("old", in: Fixtures.project(), status: .archived)
+        let (store, _) = await connectedStore(sessions: [archived]) { _ in .accepted }
+        await #expect(throws: ClientError.self) { try await store.unarchiveSession(archived.id) }
+        await store.stop()
+    }
 }

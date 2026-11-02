@@ -14,7 +14,7 @@ final class HandoffUITests: PercolatorUITestCase {
         for await streamed in events { if case .turnCompleted = streamed.event { break } }
 
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         XCTAssertTrue(element("composer-field").waitForExistence(timeout: 10))
         XCTAssertTrue(element("composer-field").isEnabled)

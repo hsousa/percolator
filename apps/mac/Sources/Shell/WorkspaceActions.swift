@@ -81,10 +81,38 @@ struct WorkspaceActions {
         scene.select(surface, in: target)
     }
 
-    /// Opens the session's Settings tab (one per session), or focuses it when it is open already.
+    /// Opens the project's Settings tab, or focuses it when it is open already. Only for the project's home (Home's
+    /// Edit in Settings, the project header's Project Settings…): no other session has settings.
     func openSettings(in session: Session) async {
+        await openSingleton(.settings, in: session)
+    }
+
+    /// Selects the project's home session and opens its Home tab, or focuses it when it is open already. Only for the
+    /// home session: the daemon would accept `.home` on any session, so callers offer it on the home alone.
+    func openHome(in home: Session) async {
+        scene.selectedSessionID = home.id
+        await openSingleton(.home, in: home)
+    }
+
+    /// Restores an archived session, reveals it in the sidebar (a filter hiding it cleared, its collapsed group
+    /// expanded) and selects it. The refusal's text (nil on success) is for the caller to show inline (Home's
+    /// history), never the window's alert; `worktreeMissing` leaves the session archived.
+    func restore(_ id: SessionID) async -> String? {
+        do {
+            let restored = try await store.unarchiveSession(id)
+            scene.state.reveal(restored, in: store.projects)
+            scene.expandGroup(containing: restored, in: store.projects)
+            scene.selectedSessionID = restored.id
+            return nil
+        } catch {
+            return UserMessage.text(for: error)
+        }
+    }
+
+    /// A tab a session holds at most one of (Home, Settings): opened through the daemon unless open and visible.
+    private func openSingleton(_ surface: Surface, in session: Session) async {
         var target = session
-        let ops = TasksOpening.ops(for: .settings, in: session.effectiveLayout)
+        let ops = TasksOpening.ops(for: surface, in: session.effectiveLayout)
         if !ops.isEmpty {
             do {
                 target = try await store.applyLayout(ops, to: session.id)
@@ -93,7 +121,7 @@ struct WorkspaceActions {
                 return
             }
         }
-        scene.select(.settings, in: target)
+        scene.select(surface, in: target)
     }
 
     /// Archives the session (after `scene.confirmingArchive` asked). Uncommitted changes in a worktree being removed

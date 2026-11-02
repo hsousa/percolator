@@ -14,7 +14,7 @@ private struct SidebarSessionRow: View {
     var body: some View {
         SessionRow(
             name: row.name, kind: row.kind, badge: row.badge,
-            sharedWorkspace: row.sharedWorkspace, isArchived: row.isArchived,
+            sharedWorkspace: row.sharedWorkspace,
             account: accountBadge(for: store.session(row.id)), runningTasks: row.runningTasks,
             providerBadge: providerBadge(for: store.session(row.id), store: store, modeRaw: providerBadgeMode)
         )
@@ -91,7 +91,7 @@ struct SidebarView: View {
         let store = host.store
         let model = SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions,
-            filter: scene.state.sidebarFilter, showArchived: scene.state.showArchived,
+            filter: scene.state.sidebarFilter,
             groupByParent: store.projectGrouping.groupByParent, collapsedGroups: scene.state.collapsedParentPaths
         )
         return List(selection: $scene.selectedSessionID) {
@@ -111,11 +111,6 @@ struct SidebarView: View {
                                 .accessibilityIdentifier("session-row-\(row.name)")
                                 .tag(row.id)
                                 .contextMenu { rowMenu(row, store: store) }
-                                .transition(.opacity)
-                        }
-                        if showsArchiveToggle(section) {
-                            archiveToggle(section)
-                                .selectionDisabled()
                                 .transition(.opacity)
                         }
                     }
@@ -239,15 +234,18 @@ struct SidebarView: View {
         let project = store.projects.first { $0.id == section.id }
         return HStack(spacing: Spacing.m) {
             HStack(spacing: Spacing.m) {
-                Circle().fill(color(of: project)).frame(width: 8, height: 8)
-                Text(section.name)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: Spacing.m) {
+                    Circle().fill(color(of: project)).frame(width: 8, height: 8)
+                    Text(section.name)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("project-header-\(section.name)")
+                .accessibilityValue(project?.tint ?? "default")
+                Spacer()
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("project-header-\(section.name)")
-            .accessibilityValue(project?.tint ?? "default")
-            Spacer()
+            .contentShape(Rectangle())
             if let home = section.home {
                 SessionStatusAccessories(
                     badge: home.badge, runningTasks: home.runningTasks,
@@ -262,16 +260,16 @@ struct SidebarView: View {
         }
         .contextMenu {
             if let home = section.home, let session = store.session(home.id) {
-                Button("Project Settings…") {
-                    scene.settingsPages[session.id] = .project
-                    openSettings(of: session, store: store)
-                }
+                Button("Open Home") { openHome(of: section) }
+                    .accessibilityIdentifier("project-home-\(section.name)")
+                Button("Project Settings…") { openSettings(of: session, store: store) }
                     .accessibilityIdentifier("project-settings-\(section.name)")
+                // The home's own account (it isn't a row, so its row menu's Account isn't offered).
+                if offersAccountMenu(for: session, store: store) {
+                    SessionAccountMenu(session: session, scene: scene, host: host)
+                }
             }
             Button("Tint…") { scene.tintProject = section.id }
-            if showsArchiveToggle(section) {
-                Button(archiveToggleTitle(section)) { toggleArchived(section.id) }
-            }
             if let project, AccountPickerModel.offersChoice(
                 accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: store.accounts),
                 projectDefault: project.defaultAccountID,
@@ -294,23 +292,6 @@ struct SidebarView: View {
         .popover(isPresented: tintBinding(section.id)) {
             if let project { TintPopover(project: project, scene: scene, host: host) }
         }
-    }
-
-    private func showsArchiveToggle(_ section: SidebarModel.ProjectSection) -> Bool {
-        section.archivedCount > 0 || scene.state.showArchived.contains(section.id)
-    }
-
-    private func archiveToggleTitle(_ section: SidebarModel.ProjectSection) -> String {
-        scene.state.showArchived.contains(section.id) ? "Hide Archived" : "Show \(section.archivedCount) Archived"
-    }
-
-    /// The section's last row: shows or hides the project's archived sessions.
-    private func archiveToggle(_ section: SidebarModel.ProjectSection) -> some View {
-        Button(archiveToggleTitle(section)) { toggleArchived(section.id) }
-            .buttonStyle(.borderless)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .accessibilityIdentifier("show-archived-\(section.name)")
     }
 
     /// The account new sessions in the project start with: nil inherits the global default, `default` is an explicit
@@ -344,7 +325,7 @@ struct SidebarView: View {
     /// The session's account, shown only when it isn't the project's default (or needs attention).
     @ViewBuilder
     private func rowMenu(_ row: SidebarModel.Row, store: DaemonStore) -> some View {
-        if let session = store.session(row.id), !row.isArchived {
+        if let session = store.session(row.id) {
             Button("Rename…") { renaming = session }
                 .disabled(!RenameSessionModel.canRename(session))
                 .accessibilityIdentifier("session-menu-rename")
@@ -362,12 +343,9 @@ struct SidebarView: View {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                 }
             }
-            if ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts).contains(where: { !Account.isSystem($0.id) })
-                || session.accountID != nil {
+            if offersAccountMenu(for: session, store: store) {
                 SessionAccountMenu(session: session, scene: scene, host: host)
             }
-            Button("Session Settings…") { openSettings(of: session, store: store) }
-                .accessibilityIdentifier("session-settings-\(row.name)")
             Divider()
             // The project's home is never archived from here (it isn't a row, but be defensive).
             if store.projects.first(where: { $0.id == session.projectID })?.homeSessionID != session.id {
@@ -378,21 +356,25 @@ struct SidebarView: View {
 
     // MARK: Actions
 
-    /// Selects the session and opens its Settings tab.
+    /// Selects the project's home session and opens its Home tab (nothing for a project without a home).
+    private func openHome(of section: SidebarModel.ProjectSection) {
+        let store = host.store
+        guard let home = section.home, let session = store.session(home.id) else { return }
+        let actions = WorkspaceActions(store: store, scene: scene)
+        Task { await actions.openHome(in: session) }
+    }
+
+    /// The Account menu: offered when the session's provider has an account beyond System, or it is pinned to one.
+    private func offersAccountMenu(for session: Session, store: DaemonStore) -> Bool {
+        ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts).contains { !Account.isSystem($0.id) }
+            || session.accountID != nil
+    }
+
+    /// Selects the home and opens its (project) Settings tab.
     private func openSettings(of session: Session, store: DaemonStore) {
         scene.selectedSessionID = session.id
         let actions = WorkspaceActions(store: store, scene: scene)
         Task { await actions.openSettings(in: session) }
-    }
-
-    /// Shows or hides the project's archived sessions; hiding drops an archived selection (and its tab state).
-    private func toggleArchived(_ id: ProjectID) {
-        if scene.state.showArchived.contains(id) {
-            scene.state.showArchived.remove(id)
-            scene.reconcile(with: host.store.sessions)
-        } else {
-            scene.state.showArchived.insert(id)
-        }
     }
 
     private func tintBinding(_ id: ProjectID) -> Binding<Bool> {

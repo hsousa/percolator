@@ -18,7 +18,6 @@ import PercolatorProtocol
         var state = ClientSceneState()
         state.selectedSession = Self.session.id
         state.sidebarFilter = "x"
-        state.showArchived = [Self.project.id]
         state.select(.diff, in: Self.session)
         let decoded = try #require(ClientSceneState(encoded: state.encoded()))
         #expect(decoded == state)
@@ -56,21 +55,20 @@ import PercolatorProtocol
         #expect(state.selection(in: session).main == .agent(session.agents[0].id))
     }
 
-    @Test func reconcilingDropsSessionsThatAreGoneOrArchivedAndTheirSelections() {
-        var archived = Fixtures.session("old", in: Self.project)
-        archived.status = .archived
-        archived.layout = SessionLayout(main: [.agent(archived.agents[0].id), .diff])
+    @Test func reconcilingDropsSessionsThatAreGoneAndTheirSelections() {
+        var gone = Fixtures.session("old", in: Self.project)
+        gone.layout = SessionLayout(main: [.agent(gone.agents[0].id), .diff])
         var live = Self.session
         live.layout = SessionLayout(main: [.agent(live.agents[0].id), .diff])
         var state = ClientSceneState()
-        state.selectedSession = archived.id
-        state.select(.diff, in: archived)
+        state.selectedSession = gone.id
+        state.select(.diff, in: gone)
         state.select(.diff, in: live)
         #expect(state.selections.count == 2)
-        let result = state.reconciled(with: [live, archived])
+        let result = state.reconciled(with: [live])
         #expect(result.selectedSession == nil)
         #expect(result.selections.keys.contains(Self.session.id.description))
-        #expect(!result.selections.keys.contains(archived.id.description))
+        #expect(!result.selections.keys.contains(gone.id.description))
         #expect(state.reconciled(with: []).selections.isEmpty)
     }
 
@@ -84,8 +82,19 @@ import PercolatorProtocol
         // Written while sidebar projects could be collapsed: the key is ignored, the rest kept.
         let old = try #require(ClientSceneState(encoded: #"{"collapsedProjects":["\#(Self.project.id.description)"],"sidebarFilter":"x","showArchived":["\#(Self.project.id.description)"]}"#))
         #expect(old.sidebarFilter == "x")
-        #expect(old.showArchived == [Self.project.id])
         #expect(!old.encoded().contains("collapsedProjects"))
+    }
+
+    @Test func aStringWrittenWithShowArchivedStillDecodesAndDropsTheKey() throws {
+        // Written while the sidebar could list a project's archived sessions: the key is ignored, the rest kept.
+        let old = try #require(ClientSceneState(encoded: #"{"selectedSession":"\#(Self.session.id.description)","showArchived":["\#(Self.project.id.description)"]}"#))
+        #expect(old.selectedSession == Self.session.id)
+        #expect(!old.encoded().contains("showArchived"))
+    }
+
+    @Test func aLegacyShowArchivedOfAnUnreadableFormStillDecodes() throws {
+        let old = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x","showArchived":42}"#))
+        #expect(old.sidebarFilter == "x")
     }
 
     // MARK: archived sessions
@@ -101,10 +110,9 @@ import PercolatorProtocol
         return (archived, state)
     }
 
-    @Test func reconcilingKeepsAnArchivedSessionWhoseArchiveIsShown() {
-        let (archived, initial) = Self.archivedState()
-        var state = initial
-        state.showArchived = [Self.project.id]
+    @Test func reconcilingKeepsAnArchivedSession() {
+        // Opened from the Home tab's history: it is listed in no sidebar, yet stays selected with its tabs and draft.
+        let (archived, state) = Self.archivedState()
         let result = state.reconciled(with: [Self.session, archived])
         #expect(result.selectedSession == archived.id)
         #expect(result.selections.keys.contains(archived.id.description))
@@ -112,29 +120,8 @@ import PercolatorProtocol
         #expect(result.draft(for: archived.agents[0].id) == "draft")
     }
 
-    @Test func reconcilingDropsAnArchivedSessionWhoseArchiveIsHidden() {
-        let (archived, state) = Self.archivedState()
-        let result = state.reconciled(with: [Self.session, archived])
-        #expect(result.selectedSession == nil)
-        #expect(result.selections.isEmpty)
-        #expect(result.focus.isEmpty)
-        #expect(result.drafts.isEmpty)
-    }
-
-    @Test func reconcilingDropsAnArchivedSessionWhenOnlyAnotherProjectsArchiveIsShown() {
-        let (archived, initial) = Self.archivedState()
-        var state = initial
-        state.showArchived = [Fixtures.project("other").id]
-        let result = state.reconciled(with: [Self.session, archived])
-        #expect(result.selectedSession == nil)
-        #expect(result.selections.isEmpty)
-        #expect(result.focus.isEmpty)
-        #expect(result.drafts.isEmpty)
-    }
-
-    @Test func reconcilingDropsADeletedSessionEvenWithItsArchiveShown() {
-        var state = Self.archivedState().1
-        state.showArchived = [Self.project.id]
+    @Test func reconcilingDropsADeletedArchivedSession() {
+        let state = Self.archivedState().1
         let result = state.reconciled(with: [Self.session])
         #expect(result.selectedSession == nil)
         #expect(result.selections.isEmpty)
@@ -144,11 +131,15 @@ import PercolatorProtocol
 
     // MARK: reveal
 
-    @Test func revealingAnArchivedSessionShowsItsProjectsArchive() {
-        let (archived, _) = Self.archivedState()
-        var state = ClientSceneState()
+    @Test func revealingAnArchivedSessionChangesNothingAndKeepsItSelectable() {
+        let (archived, initial) = Self.archivedState()
+        var filtered = initial
+        filtered.sidebarFilter = "zzz"
+        var state = filtered
         state.reveal(archived, in: [Self.project])
-        #expect(state.showArchived == [Self.project.id])
+        // No sidebar lists it, so a filter that hides it is kept.
+        #expect(state == filtered)
+        #expect(state.reconciled(with: [archived]).selectedSession == archived.id)
     }
 
     @Test func revealingASessionTheFilterHidesClearsTheFilter() {
@@ -283,17 +274,18 @@ import PercolatorProtocol
         #expect(state.focus(in: b) == .agent(b.agents[0].id))
     }
 
-    @Test func reconcilingPrunesFocusOfGoneOrArchivedSessions() {
+    @Test func reconcilingPrunesFocusOfGoneSessionsButKeepsArchivedOnes() {
         var archived = Self.sessionWithDiff("old")
         archived.status = .archived
         let live = Self.sessionWithDiff("main")
+        let gone = Self.sessionWithDiff("gone")
         var state = ClientSceneState()
         state.setFocus(.diff, in: archived)
         state.setFocus(.diff, in: live)
-        #expect(state.focus.count == 2)
+        state.setFocus(.diff, in: gone)
+        #expect(state.focus.count == 3)
         let result = state.reconciled(with: [live, archived])
-        #expect(result.focus.keys.contains(live.id.description))
-        #expect(!result.focus.keys.contains(archived.id.description))
+        #expect(Set(result.focus.keys) == [live.id.description, archived.id.description])
         #expect(state.reconciled(with: []).focus.isEmpty)
     }
 
@@ -324,7 +316,7 @@ import PercolatorProtocol
         #expect(state.draft(for: b) == "world")
     }
 
-    @Test func reconcilingPrunesDraftsOfGoneAgentsAndArchivedSessions() {
+    @Test func reconcilingPrunesDraftsOfGoneAgentsButKeepsArchivedSessionsOnes() {
         var archived = Self.sessionWithDiff("old")
         archived.status = .archived
         let live = Self.sessionWithDiff("main")
@@ -334,7 +326,7 @@ import PercolatorProtocol
         state.setDraft("b", for: archived.agents[0].id)
         state.setDraft("c", for: gone)
         let result = state.reconciled(with: [live, archived])
-        #expect(result.drafts == [live.agents[0].id.description: "a"])
+        #expect(result.drafts == [live.agents[0].id.description: "a", archived.agents[0].id.description: "b"])
         #expect(state.reconciled(with: []).drafts.isEmpty)
     }
 

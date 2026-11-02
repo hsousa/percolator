@@ -85,7 +85,7 @@ final class ProviderCapabilitiesUITests: PercolatorUITestCase {
         try installControlFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         send("hello")
         waitForReply()

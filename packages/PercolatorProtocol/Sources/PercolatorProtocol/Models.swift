@@ -408,9 +408,13 @@ extension Session {
     /// The agent the session was created with. Its tab is permanent: not stored, derived from creation order.
     public var coreAgentID: AgentID? { agents.first?.id }
 
-    /// False for the core agent's tab; every other tab can be closed.
-    public func canClose(_ surface: Surface) -> Bool {
-        guard case .agent(let id) = surface else { return true }
-        return id != coreAgentID
+    /// False for the core agent's tab and, in the project's home (`isHome`), its pinned Home tab; every other tab can be
+    /// closed (a stray Home tab in another session included).
+    public func canClose(_ surface: Surface, isHome: Bool = false) -> Bool {
+        switch surface {
+        case .agent(let id): id != coreAgentID
+        case .home: !isHome
+        default: true
+        }
     }
 }

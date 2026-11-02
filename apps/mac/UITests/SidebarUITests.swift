@@ -111,25 +111,19 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(homeHeader().exists)
     }
 
-    func testShowArchivedListsAnArchivedSessionAndHidingItDropsItsSelection() async throws {
-        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+    /// The sidebar lists live sessions only (#216): an archived one is in the project's Home history instead.
+    func testAnArchivedSessionIsListedInHomeHistoryNotTheSidebar() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature", "other"])
         try await daemon.archive(seed.sessions[1])
         launchApp()
 
-        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+        XCTAssertTrue(element("session-row-other").waitForExistence(timeout: 20))
+        XCTAssertFalse(element("session-row-feature").exists, "an archived session is listed in the sidebar")
+
+        selectHome()
+        XCTAssertTrue(element("home-history").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("home-history-row-\(seed.sessions[1].id.description)").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("home-history-row-\(seed.sessions[2].id.description)").exists, "a live session is in the history")
         XCTAssertFalse(element("session-row-feature").exists)
-        let toggle = element("show-archived-demo")
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        toggle.click()
-
-        XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 5))
-        element("session-row-feature").click()
-        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
-        waitForWindowTitle("feature")
-
-        element("show-archived-demo").click()
-        waitUntilGone("session-row-feature")
-        waitUntilGone("workspace")
-        XCTAssertTrue(homeHeader().exists)
     }
 }

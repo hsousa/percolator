@@ -18,22 +18,21 @@ struct EditorTabStrip: View {
     let host: HostScope
 
     var body: some View {
+        let isHome = self.isHome
+        // The home's Home tab leads main and stays there: outside the reorderable tabs, with no close affordance.
+        let pinned: Surface? = isHome && region == .main && surfaces.first == .home ? .home : nil
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Spacing.xs) {
-                ForEach(surfaces) { surface in
-                    TabItem(
-                        surface: surface, presentation: TabPresentation(surface: surface, session: session),
-                        isSelected: surface == selected, style: style, isCloseable: session.canClose(surface),
-                        select: { scene.select(surface, in: session) },
-                        close: { requestClose(surface) }
-                    )
+                if let pinned { tab(pinned, isHome: isHome) }
+                ForEach(surfaces.filter { $0 != pinned }) { surface in
+                    tab(surface, isHome: isHome)
                 }
                 .reorderable()
             }
             .padding(.horizontal, Spacing.m)
             .reorderContainer(for: Surface.self) { difference in
                 let before: String? = if case .before(let id) = difference.destination.position { id } else { nil }
-                let ops = TabReorder.ops(moving: difference.sources, before: before, in: region, surfaces: surfaces)
+                let ops = TabReorder.ops(moving: difference.sources, before: before, in: region, surfaces: surfaces, pinned: pinned)
                 guard !ops.isEmpty else { return }
                 Task { await actions.reorder(ops, in: session) }
             }
@@ -41,6 +40,18 @@ struct EditorTabStrip: View {
         .frame(height: style == .editor ? 32 : 26)
         .scrollBounceBehavior(.basedOnSize)
     }
+
+    private func tab(_ surface: Surface, isHome: Bool) -> some View {
+        TabItem(
+            surface: surface, presentation: TabPresentation(surface: surface, session: session),
+            isSelected: surface == selected, style: style, isCloseable: session.canClose(surface, isHome: isHome),
+            select: { scene.select(surface, in: session) },
+            close: { requestClose(surface) }
+        )
+    }
+
+    /// The session is its project's home.
+    private var isHome: Bool { host.store.projects.first { $0.id == session.projectID }?.homeSessionID == session.id }
 
     private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }
 

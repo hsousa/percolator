@@ -12,6 +12,8 @@ public enum Request: Sendable, Equatable {
     case sessionCreate(SessionCreateParams)
     case sessionPreviewWorkspace(SessionPreviewParams)
     case sessionArchive(SessionArchiveParams)
+    /// Added in 39 (#216). Result: `.session`.
+    case sessionUnarchive(SessionTarget)
     /// `session.rename`: change the name and/or worktree branch; answered with `.session`. Added in 37.
     case sessionRename(SessionRenameParams)
     /// `project.branches`: the project's local branches; answered with `.branches`. Added in 37.
@@ -86,6 +88,7 @@ public enum Request: Sendable, Equatable {
         case .sessionCreate: "session.create"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
         case .sessionArchive: "session.archive"
+        case .sessionUnarchive: "session.unarchive"
         case .sessionRename: "session.rename"
         case .projectBranches: "project.branches"
         case .layoutApply: "layout.apply"
@@ -154,6 +157,7 @@ public enum Request: Sendable, Equatable {
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionPreviewWorkspace(let params): try container.encode(params, forKey: key)
         case .sessionArchive(let params): try container.encode(params, forKey: key)
+        case .sessionUnarchive(let target): try container.encode(target, forKey: key)
         case .sessionRename(let params): try container.encode(params, forKey: key)
         case .projectBranches(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
@@ -215,6 +219,7 @@ public enum Request: Sendable, Equatable {
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.previewWorkspace": .sessionPreviewWorkspace(try container.decode(SessionPreviewParams.self, forKey: key))
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
+        case "session.unarchive": .sessionUnarchive(try container.decode(SessionTarget.self, forKey: key))
         case "session.rename": .sessionRename(try container.decode(SessionRenameParams.self, forKey: key))
         case "project.branches": .projectBranches(try container.decode(ProjectBranchesParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))

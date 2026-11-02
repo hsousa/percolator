@@ -458,6 +458,60 @@ public actor SessionManager {
         return try await store.updateSession(archived.id) { _ in }
     }
 
+    /// Brings an archived session back as idle and seen. Its agents start on the next prompt (archive forgot them).
+    /// `worktreeMissing` when its owned worktree is gone (removed by the archive or since): it stays archived, nothing
+    /// recreates the worktree. A pin to an account removed since is cleared (the default account), never refused.
+    public func unarchiveSession(_ target: SessionTarget) async throws -> Session {
+        guard await store.session(target.sessionID) != nil else {
+            throw ProtocolError(code: .notFound, message: "No such session \(target.sessionID)")
+        }
+        try await beginOperation(on: target.sessionID)
+        defer { endOperation(on: target.sessionID) }
+        guard let session = await store.session(target.sessionID) else {
+            throw ProtocolError(code: .notFound, message: "No such session \(target.sessionID)")
+        }
+        // A home is never archived, so this also refuses it.
+        guard session.status == .archived else {
+            throw ProtocolError(code: .invalidRequest, message: "\(session.name) isn't archived.")
+        }
+        if case let .worktree(path, _, _, owned) = session.workspace, owned, !FileManager.default.fileExists(atPath: path) {
+            throw ProtocolError(code: .worktreeMissing, message: "\(session.name)'s worktree was removed, so it can't be restored.")
+        }
+        // The registry, not `account(_:)`: an account mid-removal whose removal then fails must keep its pin.
+        let stalePin: Bool
+        if let pin = session.accountID, !Account.isSystem(pin) {
+            stalePin = await !accounts.list().contains { $0.id == pin }
+        } else {
+            stalePin = false
+        }
+        // A former home (replaced while archived) must not bring its Home tab into a session that isn't one.
+        let isHome = await store.project(session.projectID)?.homeSessionID == session.id
+        let timestamp = now()
+        do {
+            return try await store.updateSession(session.id) {
+                guard $0.status == .archived else { return }
+                $0.status = .idle
+                $0.lastActivityAt = timestamp
+                $0.unread = false
+                if stalePin { $0.accountID = nil }
+                if !isHome, var layout = $0.layout {
+                    for region in LayoutRegion.allCases {
+                        layout.setSurfaces(layout.surfaces(in: region).filter { $0 != .home }, in: region)
+                    }
+                    $0.layout = layout
+                }
+            }
+        } catch {
+            throw Self.unarchiveSaveError(error, session: session.id)
+        }
+    }
+
+    /// A session gone between the guard and the commit is `notFound`, like one gone before; any other failure is internal.
+    static func unarchiveSaveError(_ error: any Error, session id: SessionID) -> ProtocolError {
+        if case StateError.unknownSession = error { return ProtocolError(code: .notFound, message: "No such session \(id)") }
+        return ProtocolError(code: .internalError, message: "Couldn't save the session: \(error.localizedDescription)")
+    }
+
     /// Kills the session's terminal processes but keeps them listed (exited), so a refused archive loses no more than the
     /// running shells. Same guard reasoning as `stopTerminals`.
     private func haltTerminals(of id: SessionID) async {

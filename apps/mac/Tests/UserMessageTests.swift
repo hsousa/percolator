@@ -48,4 +48,9 @@ import Testing
         #expect(UserMessage.text(for: ProtocolError(code: .accountInUse, message: "2 sessions use this account"))
             == "Sessions still use this account. (2 sessions use this account)")
     }
+
+    @Test func worktreeMissingSaysWhyItCantBeRestoredOnce() {
+        let text = UserMessage.text(for: ProtocolError(code: .worktreeMissing, message: "fix's worktree was removed, so it can't be restored."))
+        #expect(text == "This session's worktree was removed, so it can't be restored. Start a new session instead.")
+    }
 }

@@ -415,6 +415,8 @@ import PercolatorProtocol
         #expect(await iterator.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])))
         guard case let .sessionUpserted(home)? = await iterator.next()?.event else { Issue.record("expected the home session"); return }
         #expect(home.id == project.homeSessionID)
+        // Created laid out (#216): its first upsert already carries the Home tab, no second write.
+        #expect(home.layout?.main.first == .home)
         #expect(await iterator.next()?.event == .projectUpserted(project))
         #expect(await iterator.next()?.event == .sessionUpserted(session))
     }

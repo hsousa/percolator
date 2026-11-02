@@ -3,15 +3,22 @@ import PercolatorProtocol
 
 /// Validates a `LayoutOp` against the session and applies it. Pure: `StateStore` persists the result.
 enum LayoutEngine {
-    static func apply(_ op: LayoutOp, to layout: SessionLayout, in session: Session) throws -> SessionLayout {
+    /// `isHome`: the session is its project's home, whose Home tab is pinned first in main: it can't be closed or placed
+    /// anywhere else, and a tab opened or moved before it lands right after it. A stored home layout without it (older
+    /// daemons let it close) takes it back at main index 0.
+    static func apply(_ op: LayoutOp, to layout: SessionLayout, in session: Session, isHome: Bool = false) throws -> SessionLayout {
         var result = layout
         switch op {
         case let .openTab(surface, region, index):
             try requireExists(surface, in: session)
+            try requirePinnedHomeStays(surface, region: region, index: index, isHome: isHome)
             remove(surface, from: &result)
-            insert(surface, into: region, at: index, of: &result)
+            insert(surface, into: region, at: index, of: &result, isHome: isHome)
         case let .closeTab(surface):
-            guard session.canClose(surface) else {
+            if surface == .home, isHome {
+                throw ProtocolError(code: .invalidRequest, message: "The project's Home tab cannot be closed")
+            }
+            guard session.canClose(surface, isHome: isHome) else {
                 throw ProtocolError(code: .invalidRequest, message: "The session's main agent tab cannot be closed")
             }
             remove(surface, from: &result)
@@ -19,8 +26,9 @@ enum LayoutEngine {
             guard result.region(of: surface) != nil else {
                 throw ProtocolError(code: .notFound, message: "Tab \(surface.id) is not open")
             }
+            try requirePinnedHomeStays(surface, region: region, index: index, isHome: isHome)
             remove(surface, from: &result)
-            insert(surface, into: region, at: index, of: &result)
+            insert(surface, into: region, at: index, of: &result, isHome: isHome)
         case let .setFraction(region, value):
             guard region != .main else { throw ProtocolError(code: .invalidRequest, message: "The main region has no size") }
             guard value.isFinite else { throw ProtocolError(code: .invalidRequest, message: "Fraction is not a number") }
@@ -43,7 +51,7 @@ enum LayoutEngine {
             guard session.terminals.contains(where: { $0.id == id }) else {
                 throw ProtocolError(code: .notFound, message: "No such terminal \(id) in this session")
             }
-        case .diff, .settings:
+        case .diff, .settings, .home:
             break
         case .unknown(let kind, _, _):
             throw ProtocolError(code: .invalidRequest, message: "Cannot open a \(kind) tab: unsupported by this daemon")
@@ -56,9 +64,21 @@ enum LayoutEngine {
         }
     }
 
-    private static func insert(_ surface: Surface, into region: LayoutRegion, at index: Int?, of layout: inout SessionLayout) {
+    /// The home's Home tab goes only to main index 0 (nil and clamped indexes included: a nil index means the end).
+    private static func requirePinnedHomeStays(_ surface: Surface, region: LayoutRegion, index: Int?, isHome: Bool) throws {
+        guard isHome, surface == .home else { return }
+        guard region == .main, let index, index <= 0 else {
+            throw ProtocolError(code: .invalidRequest, message: "The project's Home tab stays first and cannot be moved")
+        }
+    }
+
+    private static func insert(
+        _ surface: Surface, into region: LayoutRegion, at index: Int?, of layout: inout SessionLayout, isHome: Bool
+    ) {
         var surfaces = layout.surfaces(in: region)
-        let position = min(max(index ?? surfaces.count, 0), surfaces.count)
+        // In the home, nothing goes before its pinned Home tab.
+        let floor = isHome && region == .main && surface != .home && surfaces.first == .home ? 1 : 0
+        let position = min(max(index ?? surfaces.count, floor), surfaces.count)
         surfaces.insert(surface, at: position)
         layout.setSurfaces(surfaces, in: region)
     }

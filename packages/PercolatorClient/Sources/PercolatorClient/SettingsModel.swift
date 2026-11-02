@@ -1,38 +1,20 @@
 import Foundation
 import PercolatorProtocol
 
-/// What the Settings tab shows for one session: pure, from the store's values.
+/// A session's facts as the window title, Home and the (project-only) Settings tab show them, plus the Settings tab's
+/// pure helpers: from the store's values.
 public struct SettingsModel: Equatable, Sendable {
     /// One of a project's agent defaults, as a Settings picker changes it.
     public enum AgentDefaultField: Sendable { case model, effort, permissionMode }
 
-    /// A page of the Settings tab: the session's settings, or (the home only) the project's.
-    public enum Page: Hashable, Sendable, CaseIterable { case session, project }
-
-    /// The session is its project's home (`Project.homeSessionID`).
+    /// The session is its project's home (`Project.homeSessionID`): the only session whose Settings tab shows the
+    /// project's settings. Any other session's (a `.settings` tab stored before Settings became project-only) shows
+    /// an empty state pointing at the project's Home.
     public let isHome: Bool
-    /// The pages this session's Settings tab has, in picker order: Session and Project for the home (the only session
-    /// with the project's settings), just Session otherwise.
-    public var pages: [Page] { isHome ? [.session, .project] : [.session] }
-    /// The page the tab opens on: Project for the home, Session otherwise.
-    public var defaultPage: Page { isHome ? .project : .session }
-
-    /// The page shown for `picked` (the tab's transient choice; nil = not chosen yet): the default page until one is
-    /// picked, and never a page the session doesn't have.
-    public func page(for picked: Page?) -> Page {
-        guard let picked, pages.contains(picked) else { return defaultPage }
-        return picked
-    }
-    /// "Project folder" or "Worktree".
-    public let workspaceKind: String
     /// The project's path for a root session, the worktree's path otherwise.
     public let workspacePath: String
     /// The worktree's branch; nil for a root session or a detached HEAD.
     public let branch: String?
-    /// The account is fixed: an agent has a Claude conversation (the daemon's `accountLocked` rule).
-    public let accountLocked: Bool
-    /// Neither the home nor already archived.
-    public let canArchive: Bool
     /// The window title: the project's name for the home, else the session's.
     public let title: String
     /// The window subtitle: "Home" for the home, else "project · branch" (just the project without a branch).
@@ -42,17 +24,10 @@ public struct SettingsModel: Equatable, Sendable {
         let isHome = project.homeSessionID == session.id
         self.isHome = isHome
         switch session.workspace {
-        case .root:
-            workspaceKind = String(localized: "Project folder")
-            workspacePath = project.path
-            branch = nil
-        case .worktree(let path, let branch, _, _):
-            workspaceKind = String(localized: "Worktree")
-            workspacePath = path
-            self.branch = branch
+        case .root: workspacePath = project.path
+        case .worktree(let path, _, _, _): workspacePath = path
         }
-        accountLocked = AccountDisplay.isLocked(session)
-        canArchive = !isHome && session.status != .archived
+        branch = Self.branch(of: session)
         title = isHome ? project.name : session.name
         if isHome {
             subtitle = String(localized: "Home")
@@ -60,6 +35,14 @@ public struct SettingsModel: Equatable, Sendable {
             subtitle = "\(project.name) · \(branch)"
         } else {
             subtitle = project.name
+        }
+    }
+
+    /// A session's branch: the worktree's; nil for a root session or a detached HEAD.
+    public static func branch(of session: Session) -> String? {
+        switch session.workspace {
+        case .root: nil
+        case .worktree(_, let branch, _, _): branch
         }
     }
 

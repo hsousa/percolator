@@ -180,8 +180,10 @@ extension SessionManager {
     /// `createSession`; `requiringAvailableProvider` false (a project's home, which must exist even before any agent CLI is
     /// installed) still resolves and stores the provider but doesn't refuse one that can't run now: its prompts will, with
     /// `providerUnavailable` for an unregistered provider and `launchFailed` (the provider's `missingBinaryMessage`) for a
-    /// registered one whose binary doesn't resolve.
-    func createSession(_ params: SessionCreateParams, requiringAvailableProvider: Bool) async throws -> SessionCreated {
+    /// registered one whose binary doesn't resolve. `asHome` stores the home's default layout (Home tab first) at insert.
+    func createSession(
+        _ params: SessionCreateParams, requiringAvailableProvider: Bool, asHome: Bool = false
+    ) async throws -> SessionCreated {
         guard let project = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
@@ -204,7 +206,7 @@ extension SessionManager {
 
         let timestamp = now()
         let agent = Agent(id: AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
-        let session = Session(
+        var session = Session(
             id: SessionID(host: hostID),
             projectID: project.id,
             name: naming.name,
@@ -217,6 +219,7 @@ extension SessionManager {
             // Pending only when something will name it (no namer: `PERCOLATOR_AUTONAME=0`, or tests).
             namePending: naming.autoNaming && namer != nil ? true : nil
         )
+        if asHome { session.layout = .default(for: session, isHome: true) }
         do {
             try await store.insert(session)
         } catch {

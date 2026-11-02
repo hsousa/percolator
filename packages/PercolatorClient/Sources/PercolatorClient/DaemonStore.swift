@@ -186,7 +186,9 @@ public final class DaemonStore {
     public var sessions: [Session] { Self.byCreation(sessionsByID.values) }
 
     /// The sessions for building a `SidebarModel`: the same list as `sessions`, but a reader is woken only by a change
-    /// that alters that model (a row shown, its order or a displayed field), not by every session update.
+    /// that alters that model (a row shown, its order or a displayed field), not by every session update. The sidebar
+    /// lists live sessions only, so an archived session's edits (rename, activity) don't wake it: anything showing
+    /// archived sessions (`HomeModel`) reads `sessions` instead.
     public var sidebarSessions: [Session] {
         _$observationRegistrar.access(self, keyPath: \.sidebarSessions)
         return Self.byCreation(sessionStore.values)
@@ -225,12 +227,11 @@ public final class DaemonStore {
         for (id, session) in updated where old[id] != session { notify(\.[observedSession: id]) }
         for id in old.keys where updated[id] == nil { notify(\.[observedSession: id]) }
         notify(\.sessionsByID)
-        // Compared as the sidebar would show them (every project's archived rows included), so a field it doesn't
-        // render, or an activity time that keeps the order, leaves it alone.
-        let shown = Set(projects.map(\.id))
+        // Compared as the sidebar would show them, so a field it doesn't render, or an activity time that keeps the
+        // order, leaves it alone. An archive or restore changes the rows, so it still wakes the sidebar.
         let at = Date()
-        let before = SidebarModel(projects: projects, sessions: Array(old.values), showArchived: shown, now: at)
-        let after = SidebarModel(projects: projects, sessions: Array(updated.values), showArchived: shown, now: at)
+        let before = SidebarModel(projects: projects, sessions: Array(old.values), now: at)
+        let after = SidebarModel(projects: projects, sessions: Array(updated.values), now: at)
         if before != after { notify(\.sidebarSessions) }
         for notifier in notifiers { notifier.willSet() }
         sessionStore = updated
@@ -589,6 +590,14 @@ public final class DaemonStore {
     public func archiveSession(_ id: SessionID, removeWorktree: Bool, force: Bool) async throws -> Session {
         let params = SessionArchiveParams(sessionID: id, removeWorktree: removeWorktree, force: force)
         guard case .session(let session) = try await send(.sessionArchive(params)) else { throw ClientError.unexpectedResponse }
+        return session
+    }
+
+    /// Restores an archived session (`session.unarchive`); the change arrives as an event. A worktree session whose folder
+    /// is gone fails with `worktreeMissing` and stays archived.
+    @discardableResult
+    public func unarchiveSession(_ id: SessionID) async throws -> Session {
+        guard case .session(let session) = try await send(.sessionUnarchive(SessionTarget(sessionID: id))) else { throw ClientError.unexpectedResponse }
         return session
     }
 

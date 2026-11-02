@@ -422,10 +422,11 @@ final class TestDaemon: @unchecked Sendable {
         try await withConnection { _, welcome in welcome.snapshot.sessions }
     }
 
-    /// Archives a session (`session.archive`, as the sidebar's Archive… does), keeping any worktree.
-    func archive(_ session: Session) async throws {
+    /// Archives a session (`session.archive`, as the sidebar's Archive… does), keeping its worktree unless
+    /// `removeWorktree` (then a restore is refused `worktreeMissing`).
+    func archive(_ session: Session, removeWorktree: Bool = false) async throws {
         try await withConnection { client, _ in
-            let params = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true)
+            let params = SessionArchiveParams(sessionID: session.id, removeWorktree: removeWorktree, force: true)
             switch try await client.request(.sessionArchive(params)) {
             case .session: return
             case .failure(let error): throw error

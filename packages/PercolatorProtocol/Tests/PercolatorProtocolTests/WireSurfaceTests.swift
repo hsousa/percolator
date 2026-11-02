@@ -30,6 +30,7 @@ import Testing
         case .sessionCreate: "session.create"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
         case .sessionArchive: "session.archive"
+        case .sessionUnarchive: "session.unarchive"
         case .sessionRename: "session.rename"
         case .layoutApply: "layout.apply"
         case .sessionMarkSeen: "session.markSeen"
@@ -293,6 +294,7 @@ import Testing
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionPreviewWorkspace(SessionPreviewParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false)),
+            .sessionUnarchive(SessionTarget(sessionID: session.id)),
             .sessionRename(SessionRenameParams(sessionID: session.id, name: "n", branch: "b")),
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
             .sessionMarkSeen(SessionTarget(sessionID: session.id)),
@@ -699,7 +701,7 @@ import Testing
              "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
-             "providerUnavailable"],
+             "providerUnavailable", "worktreeMissing"],
     ]
 
     /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
@@ -1002,16 +1004,17 @@ import Testing
         case .terminal: "terminal"
         case .tasks: "tasks"
         case .settings: "settings"
+        case .home: "home"
         case .unknown(let kind, _, _): kind
         }
     }
 
-    static func allSurfaces() -> [Surface] { [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings] }
+    static func allSurfaces() -> [Surface] { [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings, .home] }
 
     /// Layout surface kinds; pinned from version 24 (a kind a peer doesn't know is kept as `.unknown`).
     static let surfaceKinds: [Int: [String]] = Dictionary(
         uniqueKeysWithValues: (24...37).map { ($0, ["agent", "diff", "terminal", "tasks"]) }
-    ).merging([38: ["agent", "diff", "terminal", "tasks", "settings"], 39: ["agent", "diff", "terminal", "tasks", "settings"]]) { $1 }
+    ).merging([38: ["agent", "diff", "terminal", "tasks", "settings"], 39: ["agent", "diff", "terminal", "tasks", "settings", "home"]]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
         #expect(Self.surfaceKinds[ProtocolVersion.current] == Self.allSurfaces().map(Self.surfaceKind))
@@ -1347,7 +1350,7 @@ extension WireSurfaceTests {
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
              "invitation.create", "invitation.cancel", "daemon.shutdown", "sub", "unsub"],
         39: ["hello", "project.add", "project.trust", "project.setTrust", "project.setTint", "project.branches", "project.rename", "projects.setGrouping", "session.create", "session.previewWorkspace",
-             "session.archive", "session.rename",
+             "session.archive", "session.unarchive", "session.rename",
              "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
              "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "agent.clear", "agent.queueSendNow", "agent.queueCancel", "agent.queueTake", "task.output", "task.stop", "terminal.open",
              "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",

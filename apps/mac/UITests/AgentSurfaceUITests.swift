@@ -31,7 +31,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         await client.close()
 
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let loadEarlier = element("load-earlier")
         XCTAssertTrue(loadEarlier.waitForExistence(timeout: 20))
@@ -49,7 +49,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -68,7 +68,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -100,7 +100,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         try installToolFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -138,11 +138,13 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         try installFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-empty-state").waitForExistence(timeout: 10))
-        // The composer already has the cursor: typing needs no click.
+        // Reached from the Home tab, the agent surface appears with its empty state already shown, so nothing has to
+        // move the cursor into the composer: click it first.
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
         app.typeText("hello")
         XCTAssertEqual(field.value as? String, "hello")
         element("composer-send").click()
@@ -153,7 +155,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
     func testAnUnsentPromptSurvivesSwitchingSessions() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "other"])
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
@@ -161,7 +163,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         element("session-row-other").click()
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertNotEqual(field.value as? String, "half typed")
-        homeHeader().click()
+        selectHomeAgent()
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "half typed")
     }
@@ -274,7 +276,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         try installToolFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         // Return sends, so the multi-line prompt goes in through the pasteboard.

@@ -39,10 +39,6 @@ final class SceneModel {
     /// daemon restart restores the terminal again with a new `restoredAt`, so its notice shows again. Transient.
     private var dismissedRestoreNotices: [TerminalID: Date] = [:]
 
-    /// The Settings page picked per session's tab (nil = its default page); transient. The sidebar's Project Settings…
-    /// sets `.project` here, so it takes an open tab to the project's page too.
-    var settingsPages: [SessionID: SettingsModel.Page] = [:]
-
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
 
     /// This window's Tasks tab state for `agent` (selection, cleared rows, polled output); transient, never persisted.
@@ -175,7 +171,6 @@ final class SceneModel {
     /// projects, hand-off, return, close and archive confirmations): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
-        settingsPages.removeAll()
         confirmingArchive = nil
         dirtyArchive = nil
         trustReview = nil

@@ -7,7 +7,6 @@ public struct SessionRow: View {
     private let kind: SidebarModel.Kind
     private let badge: SidebarModel.Badge
     private let sharedWorkspace: Bool
-    private let isArchived: Bool
     private let account: AccountBadge?
     private let runningTasks: Int
     private let providerBadge: ProviderBadge.Label?
@@ -27,7 +26,7 @@ public struct SessionRow: View {
     }
 
     public init(
-        name: String, kind: SidebarModel.Kind, badge: SidebarModel.Badge, sharedWorkspace: Bool, isArchived: Bool,
+        name: String, kind: SidebarModel.Kind, badge: SidebarModel.Badge, sharedWorkspace: Bool,
         account: AccountBadge? = nil, runningTasks: Int = 0, providerBadge: ProviderBadge.Label? = nil
     ) {
         self.providerBadge = providerBadge
@@ -37,7 +36,6 @@ public struct SessionRow: View {
         self.kind = kind
         self.badge = badge
         self.sharedWorkspace = sharedWorkspace
-        self.isArchived = isArchived
     }
 
     public var body: some View {
@@ -47,7 +45,6 @@ public struct SessionRow: View {
                 .frame(width: 16)
             Text(name)
                 .lineLimit(1)
-                .foregroundStyle(isArchived ? .secondary : .primary)
                 .contentTransition(.opacity)
                 .animation(Motion.toggle(reduceMotion: reduceMotion), value: name)
             Spacer(minLength: Spacing.s)

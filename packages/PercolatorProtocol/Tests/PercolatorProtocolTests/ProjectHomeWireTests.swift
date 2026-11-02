@@ -43,4 +43,43 @@ import Testing
         let data = try PercolatorJSON.encoder().encode(envelope)
         #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: data) == envelope)
     }
+
+    @Test func homeSurfaceEncodesAsKindOnly() throws {
+        let data = try PercolatorJSON.encoder().encode(Surface.home)
+        let json = try object(data)
+        #expect(json["kind"] as? String == "home")
+        #expect(json.count == 1)
+        #expect(try PercolatorJSON.decoder().decode(Surface.self, from: data) == .home)
+        #expect(Surface.home.id == "home")
+    }
+
+    @Test func aLayoutHoldingHomeRoundTrips() throws {
+        let layout = SessionLayout(main: [.home, .diff], side: [.settings], sideCollapsed: false)
+        let data = try PercolatorJSON.encoder().encode(layout)
+        let decoded = try PercolatorJSON.decoder().decode(SessionLayout.self, from: data)
+        #expect(decoded == layout)
+        #expect(decoded.main.first == .home)
+    }
+
+    @Test func homeSurfaceSurvivesReconcile() {
+        let session = Session(
+            id: SessionID(host: Self.host, local: "s"), projectID: Self.projectID, name: "n", workspace: .root,
+            status: .idle, agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+        let layout = SessionLayout(main: [.home])
+        #expect(layout.reconciled(from: session, to: session).main == [.home])
+    }
+
+    @Test func sessionUnarchiveRoundTripsWithItsMethod() throws {
+        let request = Request.sessionUnarchive(SessionTarget(sessionID: SessionID(host: Self.host, local: "s")))
+        #expect(request.method == "session.unarchive")
+        let envelope = Envelope.request(id: 4, request)
+        let data = try PercolatorJSON.encoder().encode(envelope)
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: data) == envelope)
+    }
+
+    @Test func worktreeMissingCodeDecodes() throws {
+        let code = try PercolatorJSON.decoder().decode(ProtocolError.Code.self, from: Data(#""worktreeMissing""#.utf8))
+        #expect(code == .worktreeMissing)
+    }
 }

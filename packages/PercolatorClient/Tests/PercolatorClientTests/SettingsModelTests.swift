@@ -24,7 +24,6 @@ import PercolatorProtocol
         let home = Fixtures.session("demo", in: Self.project())
         let model = SettingsModel(session: home, project: Self.project(home: home.id))
         #expect(model.isHome)
-        #expect(model.workspaceKind == "Project folder")
         #expect(model.workspacePath == "/code/demo")
         #expect(model.branch == nil)
         #expect(model.title == "demo")
@@ -36,7 +35,6 @@ import PercolatorProtocol
         let other = Fixtures.session("scratch", in: Self.project())
         let model = SettingsModel(session: other, project: Self.project(home: home.id))
         #expect(!model.isHome)
-        #expect(model.workspaceKind == "Project folder")
         #expect(model.workspacePath == "/code/demo")
         #expect(model.branch == nil)
         #expect(model.title == "scratch")
@@ -47,7 +45,6 @@ import PercolatorProtocol
         let session = Self.worktree("feature", branch: "feature/x")
         let model = SettingsModel(session: session, project: Self.project())
         #expect(!model.isHome)
-        #expect(model.workspaceKind == "Worktree")
         #expect(model.workspacePath == "/code/.worktrees/feature")
         #expect(model.branch == "feature/x")
         #expect(model.title == "feature")
@@ -57,52 +54,29 @@ import PercolatorProtocol
     @Test func aDetachedWorktreeHasNoBranch() {
         let session = Self.worktree("detached", branch: nil)
         let model = SettingsModel(session: session, project: Self.project())
-        #expect(model.workspaceKind == "Worktree")
         #expect(model.workspacePath == "/code/.worktrees/detached")
         #expect(model.branch == nil)
         #expect(model.subtitle == "demo")
     }
 
-    // MARK: Account and archive
+    // MARK: Project-only
 
-    @Test func theAccountLocksOnceAnAgentHasAConversation() {
-        var session = Fixtures.session("s", in: Self.project())
-        #expect(!SettingsModel(session: session, project: Self.project()).accountLocked)
-        session.agents[0].conversationID = "c-1"
-        #expect(SettingsModel(session: session, project: Self.project()).accountLocked)
-    }
-
-    @Test func onlyALiveSessionThatIsNotTheHomeCanBeArchived() {
+    @Test func onlyTheHomeShowsTheProjectsSettings() {
         let home = Fixtures.session("demo", in: Self.project())
-        #expect(!SettingsModel(session: home, project: Self.project(home: home.id)).canArchive)
-        let live = Self.worktree("live", branch: "b")
-        #expect(SettingsModel(session: live, project: Self.project(home: home.id)).canArchive)
-        let archived = Self.worktree("old", branch: "b", status: .archived)
-        #expect(!SettingsModel(session: archived, project: Self.project(home: home.id)).canArchive)
-    }
-
-    // MARK: Pages
-
-    @Test func theHomeHasASessionAndAProjectPageAndOpensOnProject() {
-        let home = Fixtures.session("demo", in: Self.project())
-        let model = SettingsModel(session: home, project: Self.project(home: home.id))
-        #expect(model.pages == [.session, .project])
-        #expect(model.defaultPage == .project)
-        #expect(model.page(for: nil) == .project)
-        #expect(model.page(for: .session) == .session)
-        #expect(model.page(for: .project) == .project)
-    }
-
-    @Test func anyOtherSessionHasOnlyTheSessionPage() {
-        let home = Fixtures.session("demo", in: Self.project())
+        #expect(SettingsModel(session: home, project: Self.project(home: home.id)).isHome)
         for session in [Self.worktree("feature", branch: "b"), Fixtures.session("scratch", in: Self.project())] {
-            let model = SettingsModel(session: session, project: Self.project(home: home.id))
-            #expect(model.pages == [.session])
-            #expect(model.defaultPage == .session)
-            // A project pick never shows the project's settings outside the home.
-            #expect(model.page(for: .project) == .session)
-            #expect(model.page(for: nil) == .session)
+            #expect(!SettingsModel(session: session, project: Self.project(home: home.id)).isHome)
         }
+    }
+
+    @Test func aSettingsTabStoredOnAnotherSessionStillDecodes() throws {
+        let home = Fixtures.session("demo", in: Self.project())
+        var other = Fixtures.session("scratch", in: Self.project())
+        other.layout = SessionLayout(main: [.agent(other.agents[0].id), .settings])
+        let decoded = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(other))
+        #expect(decoded.effectiveLayout.main.last == .settings)
+        // The Settings tab shows the empty state there, never the project's settings.
+        #expect(!SettingsModel(session: decoded, project: Self.project(home: home.id)).isHome)
     }
 
     // MARK: Helpers

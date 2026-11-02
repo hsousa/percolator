@@ -25,7 +25,7 @@ final class SlashCommandsUITests: PercolatorUITestCase {
 
     private func openMain() {
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         XCTAssertTrue(element("composer-field").waitForExistence(timeout: 10))
     }

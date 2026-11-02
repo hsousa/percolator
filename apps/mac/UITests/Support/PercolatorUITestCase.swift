@@ -106,6 +106,30 @@ class PercolatorUITestCase: XCTestCase {
         header.click()
     }
 
+    /// Selects the project's home and then its agent's tab, for tests that talk to the home's agent. The home shows its
+    /// last selected tab (#216): a fresh home is on Home, one left on its agent tab stays there.
+    func selectHomeAgent(_ project: String = "demo", timeout: TimeInterval = 20) {
+        selectHome(project, timeout: timeout)
+        waitForHomeTitle(project)
+        let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-agent:'")).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "the home has no agent tab")
+        // The title and the tab strip change together; give a fresh home's Home tab a moment to draw.
+        if element("home-surface").waitForExistence(timeout: 2) || !tab.isSelected {
+            // Not the strip's first tab (Home is): its centre lands on it (see `clickCenter`).
+            tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        }
+        waitUntilGone("home-surface")
+    }
+
+    /// Opens the project's Settings tab the way a person does: select the home (a fresh one shows Home), Edit in Settings.
+    func openProjectSettings(_ project: String = "demo", timeout: TimeInterval = 20) {
+        selectHome(project, timeout: timeout)
+        let edit = element("home-edit-settings")
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "the home shows no Edit in Settings")
+        edit.click()
+        XCTAssertTrue(element("settings-surface").waitForExistence(timeout: 10), "the Settings tab didn't open")
+    }
+
     /// Waits until the window shows the project's home: its title is "<project> – Home".
     func waitForHomeTitle(_ project: String = "demo", timeout: TimeInterval = 10) {
         let window = app.windows.firstMatch

@@ -80,7 +80,7 @@ final class QueuedMessagesUITests: PercolatorUITestCase {
         try installQueueFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome()
+        selectHomeAgent()
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10), file: file, line: line)
         field.click()

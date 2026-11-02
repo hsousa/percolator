@@ -15,7 +15,7 @@ final class ResumeUITests: PercolatorUITestCase {
         try installResumeFakeClaude()
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
-        selectHome(timeout: 20)
+        selectHomeAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         send("first")
         XCTAssertTrue(app.staticTexts["First turn."].waitForExistence(timeout: 20))

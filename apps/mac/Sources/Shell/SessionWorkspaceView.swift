@@ -79,13 +79,6 @@ struct SessionWorkspaceView: View {
                 .help("Add a tab (⌘T for a terminal, ⌘D for the diff)")
                 .accessibilityIdentifier("toolbar-add")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button("Settings", systemImage: "gearshape") {
-                    Task { await actions.openSettings(in: session) }
-                }
-                .help("Show the session's settings")
-                .accessibilityIdentifier("toolbar-settings")
-            }
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
                 Button("Toggle Bottom Panel", systemImage: "rectangle.bottomhalf.inset.filled") {

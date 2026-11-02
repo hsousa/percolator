@@ -24,6 +24,14 @@ import Testing
         #expect(session.canClose(.diff))
     }
 
+    @Test func theHomesHomeTabCannotCloseButAnotherSessionsCan() {
+        let session = Self.session(agents: [Self.core])
+        #expect(!session.canClose(.home, isHome: true))
+        #expect(session.canClose(.home))
+        #expect(session.canClose(.diff, isHome: true))
+        #expect(!session.canClose(.agent(Self.core), isHome: true))
+    }
+
     @Test func aSessionWithoutAgentsHasNoCore() {
         let session = Self.session(agents: [])
         #expect(session.coreAgentID == nil)

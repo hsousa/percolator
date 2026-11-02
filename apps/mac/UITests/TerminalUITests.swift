@@ -75,6 +75,9 @@ final class TerminalUITests: PercolatorUITestCase {
             }
         }
         XCTAssertEqual(ended, .exited)
+        // The home is made laid out (#216) with its empty bottom panel collapsed, and the daemon adds the terminal's tab
+        // there without un-collapsing it (the app's own New Terminal reveals the panel): reveal it as the app would.
+        _ = try await client.applyLayout(.setCollapsed(.bottom, false), to: seed.sessions[0].id)
 
         launchApp()
         selectHome(timeout: 20)

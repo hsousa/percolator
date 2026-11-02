@@ -15,6 +15,8 @@ enum UserMessage {
     private static func text(for error: ProtocolError) -> String {
         // The daemon's message names the branch and the rule it breaks; the fixed text is the fallback.
         if error.code == .invalidBranchName, !error.message.isEmpty { return error.message }
+        // The daemon's message says the same thing as the fixed text: never both.
+        if error.code == .worktreeMissing { return summary(for: error.code) }
         let detail = error.message.isEmpty ? "" : " (\(error.message))"
         return summary(for: error.code) + detail
     }
@@ -48,6 +50,8 @@ enum UserMessage {
         case .branchExists: String(localized: "A branch with that name already exists.")
         case .branchCheckedOut: String(localized: "That branch is already checked out in another worktree.")
         case .providerUnavailable: String(localized: "That agent isn't available on this Mac.")
+        case .worktreeMissing:
+            String(localized: "This session's worktree was removed, so it can't be restored. Start a new session instead.")
         }
     }
 

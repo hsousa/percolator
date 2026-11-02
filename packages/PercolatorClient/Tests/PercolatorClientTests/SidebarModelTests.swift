@@ -94,11 +94,12 @@ import PercolatorProtocol
         #expect(none.sections[0].rows[0].runningTasks == 0)
     }
 
-    @Test func anArchivedRowShowsNoRunningTasks() {
+    @Test func anArchivedSessionWithRunningTasksIsNotListed() {
         let archived = Self.session("gone", status: .archived, runningTasks: [1])
-        let model = SidebarModel(projects: [Self.alpha], sessions: [archived], showArchived: [Self.alpha.id])
-        #expect(model.sections[0].rows[0].isArchived)
-        #expect(model.sections[0].rows[0].runningTasks == 0)
+        let model = SidebarModel(projects: [Self.alpha], sessions: [archived])
+        #expect(model.sections.map(\.name) == ["alpha"])
+        #expect(model.sections[0].rows.isEmpty)
+        #expect(model.quickSwitch.isEmpty)
     }
 
     @Test func theRunningCountTakesPartInEquality() {
@@ -109,15 +110,21 @@ import PercolatorProtocol
         #expect(one == again)
     }
 
-    @Test func archivedSessionsAreHiddenUnlessTheProjectAsksForThem() {
+    @Test func archivedSessionsNeverAppearInRows() {
+        let live = Fixtures.session("live", in: Self.alpha)
+        let archived = Fixtures.session("gone", in: Self.alpha, status: .archived, activity: 99)
+        let model = SidebarModel(projects: [Self.alpha], sessions: [live, archived])
+        #expect(model.sections.first?.rows.map(\.name) == ["live"])
+        // Not even when the filter names it.
+        let filtered = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [live, archived], filter: "gone")
+        #expect(filtered.sections.isEmpty)
+    }
+
+    @Test func anArchivedSessionDoesNotMakeALiveOneShared() {
         let live = Fixtures.session("live", in: Self.alpha)
         let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)
-        let hidden = SidebarModel(projects: [Self.alpha], sessions: [live, archived])
-        #expect(hidden.sections.first?.rows.map(\.name) == ["live"])
-        #expect(hidden.sections.first?.archivedCount == 1)
-        let shown = SidebarModel(projects: [Self.alpha], sessions: [live, archived], showArchived: [Self.alpha.id])
-        #expect(shown.sections.first?.rows.map(\.name) == ["live", "gone"])
-        #expect(shown.sections.first?.rows.last?.isArchived == true)
+        let model = SidebarModel(projects: [Self.alpha], sessions: [live, archived])
+        #expect(model.sections[0].rows[0].sharedWorkspace == false)
     }
 
     @Test func sessionsSharingAWorkspaceAreMarked() {
@@ -143,9 +150,9 @@ import PercolatorProtocol
         let worktree = Self.worktree("wt", in: Self.alpha, path: "/w/wt", activity: 9)
         let archived = Fixtures.session("old", in: Self.alpha, status: .archived, activity: 50)
         let other = Fixtures.session("other", in: Self.beta, activity: 100)
-        let model = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [other, archived, worktree, root], showArchived: [Self.alpha.id])
+        let model = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [other, archived, worktree, root])
         #expect(model.quickSwitchOrder == [root.id, worktree.id, other.id])
-        #expect(model.quickSwitchOrder == model.sections.flatMap(\.rows).filter { !$0.isArchived }.map(\.id))
+        #expect(model.quickSwitchOrder == model.sections.flatMap(\.rows).map(\.id))
     }
 
     @Test func equalActivityFallsBackToTheIDWhateverTheInputOrder() {
@@ -160,13 +167,12 @@ import PercolatorProtocol
     }
 
     @Test func tiesBreakWithinEachGroupAndGroupsKeepTheirPrecedence() {
-        let archivedNew = Fixtures.session("archived-new", in: Self.alpha, status: .archived, activity: 99)
         let wtB = Self.worktree("wt-b", in: Self.alpha, path: "/w/b", activity: 9)
         let wtA = Self.worktree("wt-a", in: Self.alpha, path: "/w/a", activity: 9)
         let rootB = Fixtures.session("root-b", in: Self.alpha, activity: 1)
         let rootA = Fixtures.session("root-a", in: Self.alpha, activity: 1)
-        let model = SidebarModel(projects: [Self.alpha], sessions: [archivedNew, wtB, rootB, wtA, rootA], showArchived: [Self.alpha.id])
-        #expect(model.sections[0].rows.map(\.name) == ["root-a", "root-b", "wt-a", "wt-b", "archived-new"])
+        let model = SidebarModel(projects: [Self.alpha], sessions: [wtB, rootB, wtA, rootA])
+        #expect(model.sections[0].rows.map(\.name) == ["root-a", "root-b", "wt-a", "wt-b"])
         #expect(model.quickSwitchOrder == [rootA.id, rootB.id, wtA.id, wtB.id])
     }
 
@@ -192,7 +198,7 @@ import PercolatorProtocol
         let b = Fixtures.session("beta-one", in: Self.beta, activity: 100)
         let a = Fixtures.session("alpha-one", in: Self.alpha, activity: 1)
         let old = Fixtures.session("old", in: Self.alpha, status: .archived, activity: 50)
-        let model = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [b, old, a], showArchived: [Self.alpha.id])
+        let model = SidebarModel(projects: [Self.alpha, Self.beta], sessions: [b, old, a])
         #expect(model.quickSwitch.map(\.name) == ["alpha-one", "beta-one"])
         #expect(model.quickSwitch.map(\.id) == model.quickSwitchOrder)
     }
@@ -381,17 +387,15 @@ extension SidebarModelTests {
     @Test func aNilArchivedOrUnknownHomeLeavesTheRowsUnchanged() {
         let live = Fixtures.session("live", in: Self.alpha)
         let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)
-        let plain = SidebarModel(projects: [Self.alpha], sessions: [live, archived], showArchived: [Self.alpha.id])
+        let plain = SidebarModel(projects: [Self.alpha], sessions: [live, archived])
         #expect(plain.sections[0].home == nil)
+        #expect(plain.sections[0].rows.map(\.name) == ["live"])
         let ghost = SessionID(host: live.id.host, local: "ghost")
         for id in [archived.id, ghost] {
-            let model = SidebarModel(projects: [Self.withHome(Self.alpha, id)], sessions: [live, archived], showArchived: [Self.alpha.id])
+            let model = SidebarModel(projects: [Self.withHome(Self.alpha, id)], sessions: [live, archived])
             #expect(model.sections[0].home == nil)
             #expect(model.sections[0].rows == plain.sections[0].rows)
         }
-        let hidden = SidebarModel(projects: [Self.withHome(Self.alpha, archived.id)], sessions: [live, archived])
-        #expect(hidden.sections[0].home == nil)
-        #expect(hidden.sections[0].rows.map(\.name) == ["live"])
     }
 
     @Test func aHomeOfAnotherProjectIsIgnored() {
@@ -474,15 +478,12 @@ extension SidebarModelTests {
         #expect(model.quickSwitch.map(\.name) == ["home-m"])
     }
 
-    @Test func anArchivedRowsStayOutOfQuickSwitchButAHomeWithShowArchivedIsStillLifted() {
+    @Test func aLiveHomeIsLiftedBesideArchivedSessionsThatAreNotListed() {
         let home = Fixtures.session("home", in: Self.alpha)
         let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)
-        let model = SidebarModel(
-            projects: [Self.withHome(Self.alpha, home.id)], sessions: [home, archived], showArchived: [Self.alpha.id]
-        )
+        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [home, archived])
         #expect(model.sections[0].home?.id == home.id)
-        #expect(model.sections[0].rows.map(\.name) == ["gone"])
-        #expect(model.sections[0].archivedCount == 1)
+        #expect(model.sections[0].rows.isEmpty)
         #expect(model.quickSwitchOrder == [home.id])
     }
 

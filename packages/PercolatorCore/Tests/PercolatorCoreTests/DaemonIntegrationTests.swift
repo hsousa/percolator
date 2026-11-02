@@ -81,6 +81,7 @@ import PercolatorClient
         #expect(await bobEvents.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])))
         guard case let .sessionUpserted(home)? = await bobEvents.next()?.event else { Issue.record("expected the home session"); return }
         #expect(home.id == project.homeSessionID)
+        #expect(home.layout?.main.first == .home)
         #expect(await bobEvents.next()?.event == .projectUpserted(project))
         #expect(await bobEvents.next()?.event == .sessionUpserted(session))
 

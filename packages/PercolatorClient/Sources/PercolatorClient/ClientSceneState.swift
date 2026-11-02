@@ -42,8 +42,8 @@ public struct SurfaceSelection: Codable, Equatable, Sendable {
     }
 }
 
-/// What one window restores on relaunch: selected host and session, per-session tab selection, composer drafts, sidebar filter and
-/// which projects show their archived sessions. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
+/// What one window restores on relaunch: selected host and session, per-session tab selection, composer drafts, sidebar filter
+/// and collapsed groups. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
 public struct ClientSceneState: Codable, Equatable, Sendable {
     /// The host the sidebar shows; nil is This Mac (`.local` is stored as nil, so This Mac has one form). A session's
     /// id is qualified by the daemon's `HostID`, not by this.
@@ -54,8 +54,6 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     /// Keyed by `SessionID.description` (JSON object keys must be strings).
     public var selections: [String: SurfaceSelection]
     public var sidebarFilter: String
-    /// Projects whose archived sessions the sidebar lists.
-    public var showArchived: Set<ProjectID>
     /// The focused surface per session, keyed like `selections`.
     public var focus: [String: Surface]
     /// Unsent composer text per agent, keyed by `AgentID.description`. Client state: a draft is not the daemon's.
@@ -66,22 +64,22 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
-        sidebarFilter: String = "", showArchived: Set<ProjectID> = [],
+        sidebarFilter: String = "",
         focus: [String: Surface] = [:], drafts: [String: String] = [:], collapsedGroups: Set<String> = []
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
         self.selections = selections
         self.sidebarFilter = sidebarFilter
-        self.showArchived = showArchived
         self.focus = focus
         self.drafts = drafts
         self.collapsedGroups = collapsedGroups
     }
 
-    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, showArchived, focus, drafts, collapsedGroups }
+    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, focus, drafts, collapsedGroups }
 
-    /// Tolerant: any field may be missing (an older app version wrote the string).
+    /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
+    /// `showArchived`, `collapsedProjects`) are ignored and not written back.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         // A host in a form this version can't read (a newer app's) falls back to This Mac instead of losing the rest.
@@ -90,7 +88,6 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selectedSession = try container.decodeIfPresent(SessionID.self, forKey: .selectedSession)
         selections = try container.decodeIfPresent([String: SurfaceSelection].self, forKey: .selections) ?? [:]
         sidebarFilter = try container.decodeIfPresent(String.self, forKey: .sidebarFilter) ?? ""
-        showArchived = try container.decodeIfPresent(Set<ProjectID>.self, forKey: .showArchived) ?? []
         focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
         collapsedGroups = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedGroups)) ?? []
@@ -141,25 +138,24 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if text.isEmpty { drafts[agent.description] = nil } else { drafts[agent.description] = text }
     }
 
-    /// Drops the selected session, the per-session selections and focus, and the drafts of sessions that are gone, or
-    /// archived while their project's archive is hidden (`showArchived`).
+    /// Drops the selected session, the per-session selections and focus, and the drafts of sessions that are gone. An
+    /// archived session is kept: the Home tab's history opens one though no sidebar lists it.
     public func reconciled(with sessions: [Session]) -> ClientSceneState {
         var result = self
-        let kept = sessions.filter { $0.status != .archived || showArchived.contains($0.projectID) }
-        let keptIDs = Set(kept.map(\.id))
+        let keptIDs = Set(sessions.map(\.id))
         if let selected = result.selectedSession, !keptIDs.contains(selected) { result.selectedSession = nil }
         let keptKeys = Set(keptIDs.map(\.description))
         result.selections = result.selections.filter { keptKeys.contains($0.key) }
         result.focus = result.focus.filter { keptKeys.contains($0.key) }
-        let keptAgents = Set(kept.flatMap(\.agents).map(\.id.description))
+        let keptAgents = Set(sessions.flatMap(\.agents).map(\.id.description))
         result.drafts = result.drafts.filter { keptAgents.contains($0.key) }
         return result
     }
 
-    /// Makes the sidebar list `session`: shows its project's archive if it is archived, and clears a filter that neither
-    /// its name nor its project's matches (the `SidebarModel` rule).
+    /// Makes the sidebar list `session`: clears a filter that neither its name nor its project's matches (the
+    /// `SidebarModel` rule). An archived session is listed by no sidebar, so revealing one changes nothing.
     public mutating func reveal(_ session: Session, in projects: [Project]) {
-        if session.status == .archived { showArchived.insert(session.projectID) }
+        guard session.status != .archived else { return }
         let query = sidebarFilter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
         let projectName = projects.first { $0.id == session.projectID }?.name ?? ""

@@ -11,7 +11,7 @@ final class TasksUITests: PercolatorUITestCase {
             XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
             element("session-row-work").click()
         } else {
-            selectHome(timeout: 20)
+            selectHomeAgent(timeout: 20)
         }
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let field = element("composer-field")

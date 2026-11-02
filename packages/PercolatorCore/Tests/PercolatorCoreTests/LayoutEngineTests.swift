@@ -76,6 +76,61 @@ import PercolatorProtocol
         #expect(closed.main == [.agent(Self.agent)])
     }
 
+    // MARK: The home's pinned Home tab
+
+    static func homeLayout() -> SessionLayout { SessionLayout.default(for: session(), isHome: true) }
+
+    private func homeCode(_ op: LayoutOp, on layout: SessionLayout = LayoutEngineTests.homeLayout()) -> ProtocolError.Code? {
+        do { _ = try LayoutEngine.apply(op, to: layout, in: Self.session(), isHome: true); return nil } catch let error as ProtocolError {
+            return error.code
+        } catch { return .internalError }
+    }
+
+    @Test func theHomesHomeTabCannotBeClosedOrMovedAway() {
+        #expect(homeCode(.closeTab(.home)) == .invalidRequest)
+        #expect(homeCode(.moveTab(.home, to: .side, at: nil)) == .invalidRequest)
+        #expect(homeCode(.moveTab(.home, to: .main, at: 1)) == .invalidRequest)
+        #expect(homeCode(.openTab(.home, in: .bottom, at: nil)) == .invalidRequest)
+        #expect(homeCode(.openTab(.home, in: .main, at: 1)) == .invalidRequest)
+        // Where it already is: a no-op.
+        #expect(homeCode(.moveTab(.home, to: .main, at: 0)) == nil)
+        #expect(homeCode(.openTab(.home, in: .main, at: 0)) == nil)
+    }
+
+    @Test func theHomesHomeTabRefusalSaysWhy() {
+        do {
+            _ = try LayoutEngine.apply(.closeTab(.home), to: Self.homeLayout(), in: Self.session(), isHome: true)
+            Issue.record("closing Home was accepted")
+        } catch let error as ProtocolError {
+            #expect(error.message.contains("Home tab"))
+        } catch { Issue.record("\(error)") }
+    }
+
+    @Test func tabsOpenedOrMovedBeforeTheHomeTabLandAfterIt() throws {
+        let opened = try LayoutEngine.apply(.openTab(.diff, in: .main, at: 0), to: Self.homeLayout(), in: Self.session(), isHome: true)
+        #expect(opened.main == [.home, .diff, .agent(Self.agent)])
+        let moved = try LayoutEngine.apply(.moveTab(.agent(Self.agent), to: .main, at: -3), to: opened, in: Self.session(), isHome: true)
+        #expect(moved.main == [.home, .agent(Self.agent), .diff])
+        let fromBottom = try LayoutEngine.apply(.moveTab(.terminal(Self.t2), to: .main, at: 0), to: Self.homeLayout(), in: Self.session(), isHome: true)
+        #expect(fromBottom.main.first == .home)
+    }
+
+    @Test func aStoredHomeLayoutWithoutTheHomeTabReopensItFirst() throws {
+        let reopened = try LayoutEngine.apply(.openTab(.home, in: .main, at: 0), to: Self.layout(), in: Self.session(), isHome: true)
+        #expect(reopened.main == [.home, .agent(Self.agent)])
+        // Until it is back, other tabs move freely.
+        let moved = try LayoutEngine.apply(.openTab(.diff, in: .main, at: 0), to: Self.layout(), in: Self.session(), isHome: true)
+        #expect(moved.main == [.diff, .agent(Self.agent)])
+    }
+
+    @Test func anotherSessionsHomeTabIsAnOrdinaryTab() throws {
+        let layout = SessionLayout(main: [.home, .agent(Self.agent)])
+        let closed = try LayoutEngine.apply(.closeTab(.home), to: layout, in: Self.session())
+        #expect(closed.main == [.agent(Self.agent)])
+        let moved = try LayoutEngine.apply(.openTab(.diff, in: .main, at: 0), to: layout, in: Self.session())
+        #expect(moved.main == [.diff, .home, .agent(Self.agent)])
+    }
+
     @Test func movingATabNeedsItToBeOpen() throws {
         let moved = try LayoutEngine.apply(.moveTab(.terminal(Self.t2), to: .bottom, at: 0), to: Self.layout(), in: Self.session())
         #expect(moved.bottom == [.terminal(Self.t2), .terminal(Self.t1)])

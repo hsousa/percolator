@@ -3,9 +3,9 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The Settings tab: the session's page and, in the project's home only, the project's (`SettingsModel.pages`), picked
-/// with the `settings-scope` control. Every change goes to the daemon and shows when its event or answer comes back; a
-/// refusal shows in the window's alert.
+/// The Settings tab: the project's settings, on the project's home only (opened from Home's Edit in Settings). Another
+/// session's Settings tab (stored before Settings became project-only) shows an empty state instead. Every change goes
+/// to the daemon and shows when its event or answer comes back; a refusal shows in the window's alert.
 struct SettingsSurface: View {
     let session: Session
     let scene: SceneModel
@@ -13,52 +13,25 @@ struct SettingsSurface: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let project = host.store.projects.first(where: { $0.id == session.projectID }) {
-            let model = SettingsModel(session: session, project: project)
-            let page = model.page(for: scene.settingsPages[session.id])
+        if let project = host.store.projects.first(where: { $0.id == session.projectID }),
+           SettingsModel(session: session, project: project).isHome {
             let trust = host.trust.status(for: project.id)?.state
-            let titled = model.pages.count == 1
-            VStack(spacing: 0) {
-                if model.pages.count > 1 {
-                    // Outside the grouped `Form`, so it has no card behind it.
-                    Picker("Settings", selection: pageSelection(model)) {
-                        Text("Session").tag(SettingsModel.Page.session)
-                        Text("Project").tag(SettingsModel.Page.project)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
-                    .accessibilityIdentifier("settings-scope")
-                    .transition(.opacity)
-                }
-                // A grouped `Form` scrolls by itself on macOS.
-                Form {
-                    switch page {
-                    case .session:
-                        SessionSettingsSection(session: session, model: model, scene: scene, host: host, titled: titled)
-                            .transition(.opacity)
-                    case .project:
-                        ProjectSettingsSection(project: project, scene: scene, host: host)
-                            .transition(.opacity)
-                    }
-                }
-                .formStyle(.grouped)
+            // A grouped `Form` scrolls by itself on macOS.
+            Form {
+                ProjectSettingsSection(project: project, scene: scene, host: host)
             }
-            .animation(Motion.toggle(reduceMotion: reduceMotion), value: model)
-            .animation(Motion.toggle(reduceMotion: reduceMotion), value: page)
+            .formStyle(.grouped)
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: trust)
             .task(id: project.id) { await host.trust.refresh(project.id) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("settings-surface")
         } else {
-            ContentUnavailableView("No Project", systemImage: "questionmark.folder")
-                .accessibilityIdentifier("settings-surface")
+            ContentUnavailableView(
+                "No Settings Here", systemImage: "gearshape",
+                description: Text("Project settings are on the project's Home.")
+            )
+            .accessibilityIdentifier("settings-surface")
         }
-    }
-
-    private func pageSelection(_ model: SettingsModel) -> Binding<SettingsModel.Page> {
-        Binding(get: { model.page(for: scene.settingsPages[session.id]) }, set: { scene.settingsPages[session.id] = $0 })
     }
 }
 
@@ -73,23 +46,6 @@ private func perform(_ scene: SceneModel, _ work: @escaping @MainActor () async 
 @MainActor
 private func revealInFinder(_ path: String) {
     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-}
-
-/// The account picker's entries (nil is Default); a reference to a removed account shows as unavailable.
-private struct AccountChoices: View {
-    let accounts: [Account]
-    let selection: AccountID?
-
-    var body: some View {
-        ForEach(AccountPickerModel.entries(accounts: accounts, selection: selection)) { entry in
-            let title = entry.subtitle.map { "\(entry.title) (\($0))" } ?? entry.title
-            if entry.isUnavailable || entry.needsReauth {
-                Label(title, systemImage: "exclamationmark.triangle.fill").tag(entry.accountID)
-            } else {
-                Text(verbatim: title).tag(entry.accountID)
-            }
-        }
-    }
 }
 
 /// A `LabeledContent` value that changes while shown. In a grouped `Form` on macOS a row's content shows up twice in the
@@ -131,77 +87,6 @@ private struct PathValue: View {
     }
 }
 
-// MARK: - Session
-
-private struct SessionSettingsSection: View {
-    let session: Session
-    let model: SettingsModel
-    let scene: SceneModel
-    let host: HostScope
-    /// Whether the section has its own title; the page selector already names it when there is one.
-    let titled: Bool
-    @State private var renaming: Session?
-
-    var body: some View {
-        Section {
-            LabeledContent {
-                HStack(spacing: 8) {
-                    ChangingValue(text: session.name, id: "settings-session-name")
-                        .textSelection(.enabled)
-                    // The home is named after its project (renamed on the Project page).
-                    if !model.isHome {
-                        Button("Rename…") { renaming = session }
-                            .buttonStyle(.borderless)
-                            .accessibilityIdentifier("settings-rename")
-                    }
-                }
-            } label: {
-                Text("Name")
-                if model.isHome { Text("Named after the project") }
-            }
-            .sheet(item: $renaming) { session in
-                RenameSessionSheet(session: session, host: host)
-            }
-            LabeledContent("Workspace", value: model.workspaceKind)
-            LabeledContent("Path") {
-                PathValue(path: model.workspacePath, canReveal: host.ref == .local, revealID: "settings-reveal")
-            }
-            if let branch = model.branch {
-                LabeledContent("Branch") { Text(verbatim: branch).textSelection(.enabled) }
-                    .transition(.opacity)
-            }
-            Picker(selection: accountSelection) {
-                AccountChoices(
-                    accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: host.store.accounts),
-                    selection: session.accountID)
-            } label: {
-                Text("Account")
-                if model.accountLocked { Text("Locked after the first prompt") }
-            }
-            .disabled(model.accountLocked)
-            .accessibilityIdentifier("settings-session-account")
-            if model.canArchive {
-                Button("Archive…", role: .destructive) { scene.confirmingArchive = session }
-                    .accessibilityIdentifier("settings-archive")
-                    .transition(.opacity)
-            }
-        } header: {
-            if titled { Text("Session") }
-        } footer: {
-            Text(model.isHome ? "This is the project's home session." : "These settings apply to this session only.")
-        }
-    }
-
-    private var accountSelection: Binding<AccountID?> {
-        Binding(
-            get: { AccountPickerModel.tag(for: session.accountID) },
-            set: { [scene, store = host.store, id = session.id] account in
-                SessionAccountMenu.setAccount(account, for: id, store: store, scene: scene)
-            }
-        )
-    }
-}
-
 // MARK: - Project (the home only)
 
 private struct ProjectSettingsSection: View {
@@ -238,6 +123,8 @@ private struct ProjectSettingsSection: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("settings-tint")
             }
+        } header: {
+            Text("Project")
         } footer: {
             Text("The name and tint apply to the whole project.")
         }

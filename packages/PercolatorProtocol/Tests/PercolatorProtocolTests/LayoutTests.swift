@@ -123,6 +123,24 @@ import Testing
         #expect(SessionLayout.default(for: Self.session()).bottomCollapsed)
     }
 
+    @Test func aHomesDefaultLayoutLeadsWithHome() {
+        let session = Self.session(terminals: [Self.terminalA])
+        let home = SessionLayout.default(for: session, isHome: true)
+        #expect(home.main == [.home, .agent(Self.agent)])
+        #expect(home.bottom == [.terminal(Self.terminalA)])
+        #expect(!home.bottomCollapsed)
+        // Not a home: no Home tab.
+        #expect(!SessionLayout.default(for: session).main.contains(.home))
+    }
+
+    @Test func aStoredLayoutWithoutHomeIsKeptAndReconcilingKeepsHome() {
+        let stored = SessionLayout(main: [.agent(Self.agent)])
+        #expect(Self.session(layout: stored).effectiveLayout == stored)
+        let withHome = SessionLayout(main: [.home, .agent(Self.agent)])
+        let session = Self.session()
+        #expect(withHome.reconciled(from: session, to: session).main == [.home, .agent(Self.agent)])
+    }
+
     @Test func reconcilingDropsGoneSurfacesAndAppendsNewOnesToTheirDefaultRegion() {
         let old = Self.session(terminals: [Self.terminalA])
         let new = Self.session(terminals: [Self.terminalB])

@@ -2,10 +2,9 @@ import PercolatorProtocol
 import XCTest
 
 final class UnreadUITests: PercolatorUITestCase {
-    /// The row is one combined element that macOS exposes as static text: its children's labels ("other, Unread") are
-    /// its AXValue, not its label (AXDescription/AXTitle are empty), so the query reads `value`.
+    /// The row's text block is one element whose label combines its parts ("other, Unread"); the query reads the label.
     private func waitForValue(_ identifier: String, containing text: String, present: Bool, timeout: TimeInterval = 20) {
-        let predicate = NSPredicate(format: "value CONTAINS %@", text)
+        let predicate = NSPredicate(format: "label CONTAINS %@", text)
         let expectation = XCTNSPredicateExpectation(predicate: present ? predicate : NSCompoundPredicate(notPredicateWithSubpredicate: predicate), object: element(identifier))
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed)
     }

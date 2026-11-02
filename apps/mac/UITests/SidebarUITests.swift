@@ -22,8 +22,7 @@ final class SidebarUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
 
-        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
-        element("new-session-demo").click()
+        newSessionButton().click()
         // Prompt first (#209); a name alone still creates a session (no prompt is sent).
         let prompt = element("new-session-prompt")
         XCTAssertTrue(prompt.waitForExistence(timeout: 5))
@@ -46,8 +45,7 @@ final class SidebarUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
 
-        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
-        element("new-session-demo").click()
+        newSessionButton().click()
         // A prompt and no name: the name and the branch are previewed from the prompt.
         let prompt = element("new-session-prompt")
         XCTAssertTrue(prompt.waitForExistence(timeout: 5))
@@ -75,8 +73,7 @@ final class SidebarUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
 
-        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
-        element("new-session-demo").click()
+        newSessionButton().click()
         let name = element("new-session-name")
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.click()
@@ -125,5 +122,23 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(element("home-history-row-\(seed.sessions[1].id.description)").waitForExistence(timeout: 10))
         XCTAssertFalse(element("home-history-row-\(seed.sessions[2].id.description)").exists, "a live session is in the history")
         XCTAssertFalse(element("session-row-feature").exists)
+    }
+
+    /// A home never prompted (its agent unused) has the one-line header: tile and name, no state, no subtitle, so its
+    /// label is the project's name alone. Once a prompt runs there the header is the home's full row: its label gains
+    /// the state ("Working": the fake turn never ends).
+    func testProjectHeaderIsMinimalUntilHomeIsUsed() async throws {
+        try installWorkingFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+
+        let header = homeHeader()
+        XCTAssertTrue(header.waitForExistence(timeout: 20))
+        XCTAssertEqual(header.label, "demo", "a fresh home's header isn't minimal")
+
+        selectHomeAgent()
+        sendPrompt("hello")
+        let working = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'demo, Working'"), object: header)
+        XCTAssertEqual(XCTWaiter().wait(for: [working], timeout: 20), .completed, "the used home's header is not full: \"\(header.label)\"")
     }
 }

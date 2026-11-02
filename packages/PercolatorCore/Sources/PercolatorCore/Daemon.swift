@@ -89,6 +89,9 @@ public final class Daemon: Sendable {
     }
     /// Internal for tests (watch counts).
     let diffs: DiffService
+    /// Keeps `Session.git` current for live sessions.
+    let gitStatus: GitStatusService
+    private let gitStatusEnabled: Bool
     /// Internal for tests.
     let remote: RemoteService
     /// Always present: it listens nowhere while remote access is off (or has no host key), and `remote.configure`
@@ -116,6 +119,8 @@ public final class Daemon: Sendable {
     ///     background (the executable passes `SystemStatusSwitch.isEnabled()`); off, a test daemon never starts that `claude`.
     ///   - autoName: Whether prompt-first sessions are named by a `claude -p` one-shot (`SessionNamer`). Off unless asked
     ///     for (the executable passes `AutoNameSwitch.isEnabled()`); without it a session keeps its placeholder name.
+    ///   - gitStatus: Whether `start` runs `GitStatusService` (live `Session.git`, one FSEvents watcher per session). Off
+    ///     unless asked for (the executable passes `GitStatusSwitch.isEnabled()`), so test daemons that don't care watch nothing.
     ///   - protocolVersion: The protocol this daemon speaks: hellos at any other version are refused, and Welcome states
     ///     it. Only the DEBUG executable passes another (`ProtocolVersionOverride`, for UI tests of a mismatch).
     ///   - testProviders: Ids registered as Claude-backed `TestAliasProvider`s after Claude (`TestProviderSwitch.ids()`,
@@ -123,12 +128,13 @@ public final class Daemon: Sendable {
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
-        protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false
+        protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false,
+        gitStatus: Bool = false
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
             catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion,
-            testProviders: testProviders, systemAccountStatus: systemAccountStatus
+            testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus
         )
     }
 
@@ -139,13 +145,13 @@ public final class Daemon: Sendable {
     ///   - catalogProbeTimeout: How long a probe waits for Claude's `initialize` answer.
     ///   - knownEnvironment: What the providers' availability reads without waiting (`ShellEnvironment.known()`); nil:
     ///     the shell's, or an injected `environment` taken as current.
-    init(
+    init( // swiftlint:disable:this function_body_length - the composition root: one line per collaborator it builds and wires.
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         knownEnvironment: (@Sendable () async -> KnownEnvironment)? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [],
-        systemAccountStatus: Bool = false
+        systemAccountStatus: Bool = false, gitStatus: Bool = false
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -276,6 +282,8 @@ public final class Daemon: Sendable {
         self.probers = probers
         self.namer = namer
         self.diffs = diffs
+        self.gitStatusEnabled = gitStatus
+        self.gitStatus = GitStatusService(store: store, hub: hub, configs: ProjectConfigs(loader: loader, worktrees: WorktreeService()))
         self.remote = remote
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, remote: remote,
@@ -404,6 +412,8 @@ public final class Daemon: Sendable {
             try await manager.reconcile()
             // Every project has a home session; this backfills older state and a lost home.
             await manager.ensureHomes()
+            // Returns at once: the first git scan runs detached, never delaying the first Welcome.
+            if gitStatusEnabled { await gitStatus.start() }
             // Usage limits that reset while the daemon was down go; the rest get their reset timers again.
             await agents.restoreLimits()
             // No task survives a restart, so no stored running count does either.
@@ -473,11 +483,12 @@ public final class Daemon: Sendable {
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()
         async let diffsDone: Void = diffs.shutdown()
+        async let gitStatusDone: Void = gitStatus.stop()
         async let loginsDone: Void = accountService.shutdown()
         async let remoteDone: Void = remote.shutdown()
         async let probesDone: Void = probers.shutdown()
         async let namesDone: Void? = namer?.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone, loginsDone, remoteDone, probesDone, namesDone)
+        _ = await (agentsDone, terminalsDone, diffsDone, gitStatusDone, loginsDone, remoteDone, probesDone, namesDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }

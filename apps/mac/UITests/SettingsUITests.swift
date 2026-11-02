@@ -256,8 +256,7 @@ final class ProjectDefaultProviderUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [badged], timeout: 10), .completed, "the Claude row isn't badged: \(element("session-row-other").label)")
 
         // New Session opens on the project's default provider and account.
-        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 10))
-        element("new-session-demo").click()
+        newSessionButton().click()
         let account = element("new-session-account")
         XCTAssertTrue(account.waitForExistence(timeout: 10), "no picker in New Session")
         XCTAssertTrue(waitForValue(of: account, toContain: "Codex (CodexAcct)"), "New Session isn't on the project default: \(account.value ?? "")")

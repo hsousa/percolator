@@ -9,14 +9,14 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
 
 - Audience = agents only; no human reads these. Max density: facts, ids, invariants, numbers, rationale only when it prevents a wrong change. No prose padding, markdown decoration, intros, recaps, tutorials, history/changelog narration.
 - Keep root short (always loaded, cost paid every turn). Area notes go in the AGENTS.md of the dir that owns the code; create one if absent. Root holds only cross-cutting rules + the index below.
-- Nested AGENTS.md are auto-loaded by Claude Code only via a sibling `CLAUDE.md` containing exactly `@AGENTS.md` (nothing else). Never put content in CLAUDE.md. Create the stub with each new AGENTS.md.
+- Nested AGENTS.md are auto-loaded by Claude Code only via a sibling `CLAUDE.md` containing exactly `@AGENTS.md` (nothing else). Never put content in CLAUDE.md. Create the stub with each new AGENTS.md; inside a SwiftPM target's sources also list both in that target's `exclude:` (else "unhandled files" warning).
 - Update the owning file in the same change that alters the documented behavior. Delete notes made false; don't append contradictions.
 - Index (read the one for the dir you touch):
   - `apps/mac/` Mac app, menu bar helper, hosts/remote/settings/sidebar UI, UI tests harness
   - `packages/PercolatorUI/` transcript, message actions, composer/slash, status bar, capability-driven UI, motion
   - `packages/PercolatorClient/` DaemonStore, Hosts
   - `packages/PercolatorProtocol/` wire, Noise
-  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`
+  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`), `Git/` (live `Session.git`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`
 
 ## Build & Test
 
@@ -50,7 +50,7 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 - Only the daemon touches git, processes, PTYs, filesystem.
 - IDs host-qualified (`QualifiedID<Tag>`, wire `"host:local"`).
 - Persisted/wire models: new fields optional (or `decodeIfPresent` + default). Bump `StateStore.schemaVersion` only for changes older daemons can't read.
-- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` (now 39) on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
+- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` (now 40) on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
 - Layout ownership: daemon owns each session's layout, changes only via `layout.apply` (no whole-layout writes). Tab selection, window frames, sidebar state per client (`ClientSceneState`).
 - Diff (`Diff/`: `DiffService`, `DiffComputer`, `FileWatcher` = one FSEvents watcher per followed session): `DiffService` only code running `git diff` for clients; summaries to connections that sent `diff.subscribe` (pushed `diff` envelope, newest-only); hunks per file (`diff.file`). Read-only: no stage/discard/commit.
 - Unread: `Session.unread` daemon-owned (set when turn ends; cleared when next starts or `session.markSeen`). Notifications are the Mac app's (`NotificationPolicy` decides, `NotificationController` posts); session shown by a window never notified.

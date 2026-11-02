@@ -491,3 +491,45 @@ enum LargeTranscript {
         String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]), as: UTF8.self)
     }
 }
+
+extension PercolatorUITestCase {
+    /// The recorded tool-approval turn (`Bash` asking to `touch made-by-bash.txt`).
+    static let toolApprovalFixture = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appending(path: "packages/PercolatorCore/Tests/PercolatorCoreTests/Fixtures/claude/tool-approval.jsonl")
+
+    /// A fake `claude` whose turn stops on an approval: after the prompt it prints the recorded tool-approval turn up to
+    /// and including its `can_use_tool` control request, then reads stdin. With `finishingOnAnswer`, the daemon's
+    /// `control_response` makes it print the rest of the recorded turn (the tool result, the closing text, `result`), so
+    /// the turn ends (the received line is written to `<home>/permission-answer.txt`); otherwise it idles and the session waits on that approval until the test ends.
+    func installPermissionFakeClaude(finishingOnAnswer: Bool = false) throws {
+        let lines = try String(contentsOf: Self.toolApprovalFixture, encoding: .utf8).split(separator: "\n").map(String.init)
+        let request = try XCTUnwrap(
+            lines.firstIndex { $0.contains(#""type":"control_request""#) && $0.contains(#""subtype":"can_use_tool""#) },
+            "the tool-approval fixture has no can_use_tool request"
+        )
+        let turn = lines[...request].joined(separator: "\n") + "\n"
+        guard finishingOnAnswer else { return try installFakeClaude(turn: turn) }
+        let first = daemon.home.appending(path: "turn.jsonl")
+        let rest = daemon.home.appending(path: "turn-after-answer.jsonl")
+        try turn.write(to: first, atomically: true, encoding: .utf8)
+        try (lines[(request + 1)...].joined(separator: "\n") + "\n").write(to: rest, atomically: true, encoding: .utf8)
+        let script = daemon.home.appending(path: "fake-claude")
+        let answerFile = daemon.home.appending(path: "permission-answer.txt").path
+        let waitForAnswer = #"while IFS= read -r input || exit 0; do if [[ $input == *'"type":"control_response"'* ]]; then print -r -- "$input" > '"# + answerFile + #"'; break; fi; done"#
+        try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(first.path)\n\(waitForAnswer)\ncat \(rest.path)\nwhile IFS= read -r input; do :; done\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let config = #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#
+        try config.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+    }
+
+    /// A fake `claude` whose turn never ends: after the prompt it prints only the recorded text turn's `init` line, then
+    /// idles, so the session stays running (glyph working) until the test ends.
+    func installWorkingFakeClaude() throws {
+        let lines = try String(contentsOf: Self.textTurnFixture, encoding: .utf8).split(separator: "\n").map(String.init)
+        let initLine = try XCTUnwrap(lines.first { $0.contains(#""subtype":"init""#) }, "the text-turn fixture has no init line")
+        try installFakeClaude(turn: initLine + "\n")
+    }
+}

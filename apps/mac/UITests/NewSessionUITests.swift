@@ -16,8 +16,7 @@ final class NewSessionUITests: PercolatorUITestCase {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         for branch in seedBranches { try daemon.seedBranch(branch, in: seed.repo) }
         launchApp()
-        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
-        element("new-session-demo").click()
+        newSessionButton().click()
         XCTAssertTrue(element("new-session-prompt").waitForExistence(timeout: 5))
     }
 
@@ -251,8 +250,7 @@ final class NewSessionTwoProvidersUITests: PercolatorUITestCase {
         _ = try await daemon.createAccount("ClaudeAcct")
         let codexID = try await daemon.createAccount("CodexAcct", provider: "codex")
         launchApp()
-        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
-        element("new-session-demo").click()
+        newSessionButton().click()
 
         let picker = element("new-session-account")
         XCTAssertTrue(picker.waitForExistence(timeout: 10), "no account picker with two providers")

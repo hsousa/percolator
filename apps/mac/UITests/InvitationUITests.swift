@@ -118,7 +118,7 @@ final class InvitationUITests: PercolatorUITestCase {
     private func launchShowingThisMac() {
         launchApp()
         XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
-        XCTAssertFalse(element("host-button").exists, "one host: no host button")
+        assertOnlyThisMacInHostPopover("one host: the footer lists only This Mac")
     }
 
     /// Hands `url` to the running app the way Launch Services does for a link the person clicks. Not XCUI's
@@ -164,7 +164,7 @@ final class InvitationUITests: PercolatorUITestCase {
         }
         XCTAssertFalse(element("add-host-cancel").exists, "the sheet didn't close once paired")
         XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
-        XCTAssertTrue(element("host-button").waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForSavedRemoteHosts(1), "the paired host isn't saved")
         let devices = try await remote.pairedDevices()
         XCTAssertEqual(devices.count, 1)
     }
@@ -185,10 +185,10 @@ final class InvitationUITests: PercolatorUITestCase {
 
         waitForError(containing: "Already used")
         XCTAssertFalse(element("add-host-code").exists)
-        XCTAssertFalse(element("host-button").exists, "the refused host was removed again")
+        XCTAssertTrue(waitForSavedRemoteHosts(0), "the refused host was removed again")
         element("add-host-cancel").click()
         XCTAssertTrue(element("add-host-link").waitForNonExistence(timeout: 10))
-        XCTAssertFalse(element("host-button").exists)
+        assertOnlyThisMacInHostPopover()
     }
 
     func testExpiredLookingLinkWarnsAndTheHostDecides() async throws {
@@ -208,7 +208,10 @@ final class InvitationUITests: PercolatorUITestCase {
         // The host answers invitationInvalid for a cancelled invitation. A real 5-minute expiry (invitationExpired) can't
         // be shortened for the harness daemon: its copy is covered by the unit tests only (AddHostLinkTests).
         waitForError(containing: "didn't accept this invitation")
-        XCTAssertFalse(element("host-button").exists, "the refused host was removed again")
+        XCTAssertTrue(waitForSavedRemoteHosts(0), "the refused host was removed again")
+        element("add-host-cancel").click()
+        XCTAssertTrue(element("add-host-link").waitForNonExistence(timeout: 10))
+        assertOnlyThisMacInHostPopover()
     }
 
     func testOpenedLinkPrefillsAddHostAndDoesNotConnect() async throws {
@@ -225,7 +228,7 @@ final class InvitationUITests: PercolatorUITestCase {
         assertOneWindow()
         // Nothing connects by itself: no host added and no device paired, for a few seconds after the sheet showed.
         let unchanged = try await stays(for: 3) {
-            guard !element("host-button").exists else { return false }
+            guard savedRemoteHostNames().isEmpty else { return false }
             return try await remote.pairedDevices().isEmpty
         }
         XCTAssertTrue(unchanged, "opening the link connected by itself")
@@ -237,7 +240,7 @@ final class InvitationUITests: PercolatorUITestCase {
     func testOpenedLinkWaitsForAnotherSheet() async throws {
         let invitation = try await remote.createInvitation()
         launchShowingThisMac()
-        element("new-session-demo").click()
+        newSessionButton().click()
         XCTAssertTrue(element("new-session-name").waitForExistence(timeout: 10))
         try await openLink(try XCTUnwrap(URL(string: invitation.link)))
 
@@ -280,17 +283,18 @@ final class InvitationUITests: PercolatorUITestCase {
         let message = element("add-host-unreachable")
         XCTAssertTrue(message.exists)
         XCTAssertTrue("\(message.label) \(message.value ?? "")".contains("Couldn't reach"))
-        XCTAssertTrue(element("host-button").waitForExistence(timeout: 10), "the host stays while the invitation may be good")
+        XCTAssertTrue(waitForSavedRemoteHosts(1), "the host stays while the invitation may be good")
 
         element("add-host-cancel").click()
         XCTAssertTrue(app.buttons["add-host-retry"].waitForNonExistence(timeout: 10))
-        XCTAssertTrue(element("host-button").waitForNonExistence(timeout: 10), "cancel removes the host it added")
+        XCTAssertTrue(waitForSavedRemoteHosts(0), "cancel removes the host it added")
+        assertOnlyThisMacInHostPopover()
     }
 
     func testLinkForAPairedHostReinvitesIt() async throws {
         launchShowingThisMac()
         try await pairFromLink()
-        XCTAssertTrue(element("host-button").waitForExistence(timeout: 10))
+        XCTAssertEqual(hostPopoverRows().keys.sorted(), [Self.hostName, "This Mac"].sorted())
 
         let again = try await remote.createInvitation()
         openAddHostFromMenu()
@@ -328,7 +332,10 @@ final class InvitationUITests: PercolatorUITestCase {
         app.buttons["add-host-connect"].click()
 
         waitForError(containing: "Wrong Mac answered")
-        XCTAssertFalse(element("host-button").exists, "the host was removed again")
+        XCTAssertTrue(waitForSavedRemoteHosts(0), "the host was removed again")
+        element("add-host-cancel").click()
+        XCTAssertTrue(element("add-host-link").waitForNonExistence(timeout: 10))
+        assertOnlyThisMacInHostPopover()
         let devices = try await remote.pairedDevices()
         XCTAssertTrue(devices.isEmpty, "nothing was sent to the other key")
         let open = try await remote.remoteStatus().invitation

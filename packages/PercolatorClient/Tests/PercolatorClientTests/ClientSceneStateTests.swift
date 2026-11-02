@@ -83,6 +83,7 @@ import PercolatorProtocol
         let old = try #require(ClientSceneState(encoded: #"{"collapsedProjects":["\#(Self.project.id.description)"],"sidebarFilter":"x","showArchived":["\#(Self.project.id.description)"]}"#))
         #expect(old.sidebarFilter == "x")
         #expect(!old.encoded().contains("collapsedProjects"))
+        #expect(!old.encoded().contains("showArchived"))
     }
 
     @Test func aStringWrittenWithShowArchivedStillDecodesAndDropsTheKey() throws {

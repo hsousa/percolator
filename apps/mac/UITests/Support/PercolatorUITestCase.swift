@@ -99,6 +99,79 @@ class PercolatorUITestCase: XCTestCase {
         element("project-header-\(project)")
     }
 
+    /// The project header's `+` (`new-session-<project>`), which shows only while the header is hovered or selected:
+    /// hovers the header first (moving the pointer onto the `+` to click it keeps the header hovered).
+    func newSessionButton(_ project: String = "demo", timeout: TimeInterval = 20) -> XCUIElement {
+        let header = homeHeader(project)
+        XCTAssertTrue(header.waitForExistence(timeout: timeout), "no header for project \(project)")
+        header.hover()
+        let plus = element("new-session-\(project)")
+        if plus.waitForExistence(timeout: 5) { return plus }
+        // Hover didn't take (pointer events can be lost): the `+` also shows while the header is selected.
+        header.click()
+        XCTAssertTrue(plus.waitForExistence(timeout: 5), "no + on the hovered or selected header of \(project)")
+        return plus
+    }
+
+    /// The host rows the footer's popover lists (`host-row-<name>` → whether it is the window's host, value
+    /// `selected`), opening it and closing it again (Escape).
+    func hostPopoverRows(timeout: TimeInterval = 10) -> [String: Bool] {
+        let button = element("host-button")
+        XCTAssertTrue(button.waitForExistence(timeout: timeout), "no host button")
+        button.click()
+        let popover = element("host-popover")
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), "the host button opened no popover")
+        let rows = popover.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'host-row-'"))
+        var listed: [String: Bool] = [:]
+        for row in rows.allElementsBoundByIndex {
+            listed[String(row.identifier.dropFirst("host-row-".count))] = (row.value as? String) == "selected"
+        }
+        XCTAssertTrue(element("host-add").exists, "the popover has no Add Host…")
+        XCTAssertTrue(element("host-manage").exists, "the popover has no Manage Hosts…")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5), "the host popover didn't close")
+        return listed
+    }
+
+    /// One host: the footer's host button is there and its popover lists only This Mac, checked.
+    func assertOnlyThisMacInHostPopover(_ message: String = "", timeout: TimeInterval = 10) {
+        XCTAssertEqual(hostPopoverRows(timeout: timeout), ["This Mac": true], message)
+    }
+
+    /// The remote hosts the app has saved (`<PERCOLATOR_HOME>/hosts.json` under `-UITesting`), by name. Readable while a
+    /// sheet blocks the window (the footer's popover isn't).
+    func savedRemoteHostNames() -> [String] {
+        let url = daemon.home.appending(path: "hosts.json")
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let hosts = root["hosts"] as? [[String: Any]] else { return [] }
+        return hosts.compactMap { $0["name"] as? String }
+    }
+
+    /// Waits until the app has `count` remote hosts saved (This Mac never is).
+    func waitForSavedRemoteHosts(_ count: Int, timeout: TimeInterval = 10) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while savedRemoteHostNames().count != count {
+            guard Date() < deadline else { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return true
+    }
+
+    /// Whether the footer's popover, within `timeout`, lists only This Mac (a removed host may take a moment to go).
+    func hostPopoverListsOnlyThisMac(timeout: TimeInterval = 10) -> Bool {
+        waitForSavedRemoteHosts(0, timeout: timeout) && hostPopoverRows().keys.sorted() == ["This Mac"]
+    }
+
+    /// Types `text` into the shown session's composer and sends it.
+    func sendPrompt(_ text: String) {
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "no composer")
+        field.click()
+        field.typeText(text)
+        element("composer-send").click()
+    }
+
     /// Selects the project's home session by clicking its header, once the header exists.
     func selectHome(_ project: String = "demo", timeout: TimeInterval = 20) {
         let header = homeHeader(project)

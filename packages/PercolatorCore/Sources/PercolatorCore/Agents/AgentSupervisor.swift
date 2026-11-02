@@ -689,6 +689,7 @@ actor AgentSupervisor {
                 switch update {
                 case .turnStarted:
                     session.agents[index].turn = .running
+                    session.agents[index].turnStartedAt = timestamp
                     session.agents[index].lastExit = nil
                     session.agents[index].limit = nil
                     session.status = Self.status(of: session.agents)
@@ -703,6 +704,8 @@ actor AgentSupervisor {
                     session.status = Self.status(of: session.agents)
                 case .turnEnded:
                     session.agents[index].turn = nil
+                    session.agents[index].turnStartedAt = nil
+                    session.agents[index].pendingRequest = nil
                     session.status = Self.status(of: session.agents)
                     session.lastActivityAt = timestamp
                     session.unread = true
@@ -713,14 +716,22 @@ actor AgentSupervisor {
                     session.agents[index].conversationID = id
                 case .exited(let exit?):
                     session.agents[index].turn = nil
+                    session.agents[index].turnStartedAt = nil
+                    session.agents[index].pendingRequest = nil
                     session.agents[index].lastExit = exit
                     session.status = Self.status(of: session.agents)
                 case .exited(nil):
+                    session.agents[index].turnStartedAt = nil
+                    session.agents[index].pendingRequest = nil
                     guard session.agents[index].turn != nil else { return }
                     session.agents[index].turn = nil
                     session.status = Self.status(of: session.agents)
                 case .runningTasks(let count):
                     session.agents[index].runningTasks = count > 0 ? count : nil
+                case .pendingRequest(let summary):
+                    // A late summary after the turn ended or the process exited would outlive what it describes.
+                    guard session.agents[index].turn != nil else { return }
+                    session.agents[index].pendingRequest = summary
                 case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .plan, .effective:
                     break
                 }
@@ -840,24 +851,6 @@ actor AgentSupervisor {
         }
         guard stored.status != .archived else { return }
         armLimitTimer(agent: agentID, session: sessionID, limit: stored.agents.first { $0.id == agentID }?.limit)
-    }
-
-    /// What `new` leaves stored over `stored`. One that has already reset clears only a limit of its own kind: an active
-    /// stored limit of another kind stays. One without a reset (a 429 result after the rate limit event that said when)
-    /// keeps an active stored limit's reset and kind unless it names another kind.
-    static func merged(_ new: AgentLimit, over stored: AgentLimit?, at date: Date, accountID: AccountID?) -> AgentLimit? {
-        var limit = new
-        limit.accountID = accountID
-        if new.resetsAt != nil {
-            if new.isActive(at: date) { return limit }
-            guard let stored, stored.isActive(at: date), stored.kind != new.kind else { return nil }
-            return stored
-        }
-        guard let stored, stored.isActive(at: date), new.kind == .other || new.kind == stored.kind else { return limit }
-        limit.kind = stored.kind
-        limit.resetsAt = stored.resetsAt
-        limit.overageAvailable = new.overageAvailable ?? stored.overageAvailable
-        return limit
     }
 
     /// How long a limit Claude gave no reset time for stays stored (unless the next turn or a restart clears it first).

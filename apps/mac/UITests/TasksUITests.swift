@@ -63,9 +63,8 @@ final class TasksUITests: PercolatorUITestCase {
         XCTAssertTrue(chip.label.contains("View tasks"), "got \(chip.label)")
     }
 
-    /// The row is one combined element: the capsule's label ("1 running task") joins the row's label ("work, 1 running
-    /// task"; the status badges land in its value instead), so the capsule's own `session-running-tasks` id isn't exposed
-    /// and the query reads the row.
+    /// The row's text block is one element: the capsule's label ("1 running task") joins the row's combined label, so the
+    /// capsule's own `session-running-tasks` id isn't exposed and the query reads the row.
     func testTheSidebarRowCountsARunningBackgroundCommand() async throws {
         _ = try await startTasks(worktree: true)
         XCTAssertTrue(element("tasks-chip").waitForExistence(timeout: 20))

@@ -5,6 +5,12 @@ import os
 /// Stops a running watch. Safe to call more than once.
 protocol FileWatchHandle: Sendable {
     func stop()
+    /// False when the watch never started (FSEvents refused the folder): the caller polls instead.
+    var isWatching: Bool { get }
+}
+
+extension FileWatchHandle {
+    var isWatching: Bool { true }
 }
 
 /// Reports that something under a folder changed. Coalesced by the system, not per file: callers recompute and compare.
@@ -76,6 +82,8 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
         FSEventStreamStart(created)
         stream = created
     }
+
+    var isWatching: Bool { lock.withLock { stream != nil } }
 
     func stop() {
         let stopping = lock.withLock { () -> FSEventStreamRef? in

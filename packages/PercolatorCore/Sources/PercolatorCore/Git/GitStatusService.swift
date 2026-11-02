@@ -1,0 +1,373 @@
+import Foundation
+import os
+import PercolatorProtocol
+
+/// Whether the daemon executable runs `GitStatusService`. Always on in Release; a DEBUG daemon turns it off with
+/// `PERCOLATOR_GIT_STATUS=0`, so UI-test daemons that don't show git summaries watch nothing (any other value, or none,
+/// keeps it on). The variable is ignored in Release.
+public enum GitStatusSwitch {
+    public static func isEnabled(environment: [String: String] = ProcessInfo.processInfo.environment, debug: Bool = PercolatorHome.isDebugBuild) -> Bool {
+        guard debug else { return true }
+        return environment["PERCOLATOR_GIT_STATUS"] != "0"
+    }
+}
+
+/// Keeps `Session.git` (branch, +/−, ahead/behind, dirty files) current for every live session: one watcher per session
+/// workspace, a debounced recompute after changes, polling when the watcher can't start. Publishes through
+/// `StateStore.setGit` only when the summary changed; the value is derived and never persisted. Independent of
+/// `DiffService`, which computes on demand for diff subscribers.
+actor GitStatusService {
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "git-status")
+
+    private final class Watch {
+        var handle: (any FileWatchHandle)?
+        var debounce: Task<Void, Never>?
+        var poll: Task<Void, Never>?
+        /// The first refresh after the watch started.
+        var initial: Task<Void, Never>?
+        var refreshing = false
+        var dirty = false
+
+        func cancel() {
+            debounce?.cancel()
+            poll?.cancel()
+            initial?.cancel()
+            handle?.stop()
+        }
+    }
+
+    private let store: StateStore
+    private let hub: EventHub
+    private let computer: DiffComputer
+    private let watching: any FileWatching
+    private let debounce: Duration
+    private let pollInterval: Duration
+    private let configs: ProjectConfigs?
+    private var watches: [SessionID: Watch] = [:]
+    private var consumer: Task<Void, Never>?
+    private var stopped = false
+    /// Per session: the newest computation started and the newest one applied, so a slow older run never overwrites a newer one.
+    private var started: [SessionID: UInt64] = [:]
+    private var applied: [SessionID: UInt64] = [:]
+
+    /// `configs` supplies the configured base for a worktree that stored none (nil: `HEAD`), as `DiffService` uses it.
+    init(
+        store: StateStore, hub: EventHub, git: Git = Git(), watching: any FileWatching = FSEventsWatching(),
+        debounce: Duration = .milliseconds(500), pollInterval: Duration = .seconds(30), maxConcurrent: Int = 2,
+        configs: ProjectConfigs? = nil
+    ) {
+        self.store = store
+        self.hub = hub
+        let gated = GatedRunner(base: git.runner, gate: GitGate(limit: max(1, maxConcurrent)))
+        self.computer = DiffComputer(git: Git(executable: git.executable, runner: gated, timeout: min(git.timeout, .seconds(30))))
+        self.watching = watching
+        self.debounce = debounce
+        self.pollInterval = pollInterval
+        self.configs = configs
+    }
+
+    // MARK: Lifecycle
+
+    /// Subscribes to session changes and watches every live session. Returns at once: the first scan runs detached.
+    func start() {
+        guard consumer == nil, !stopped else { return }
+        let events = hub.subscribe()
+        consumer = Task.detached { [weak self] in await self?.follow(events) }
+    }
+
+    func stop() {
+        stopped = true
+        consumer?.cancel()
+        consumer = nil
+        for watch in watches.values { watch.cancel() }
+        watches.removeAll()
+    }
+
+    /// Scans, then follows `.sessionUpserted`. A subscription the hub ended (overflow) is replaced and rescanned.
+    private func follow(_ first: AsyncStream<SequencedEvent>) async {
+        var events = first
+        while !Task.isCancelled {
+            await scan()
+            for await event in events {
+                if case let .sessionUpserted(session) = event.event { await upserted(session) }
+            }
+            guard !Task.isCancelled, !stopped else { return }
+            events = hub.subscribe()
+        }
+    }
+
+    private func scan() async {
+        for session in await store.snapshot.sessions { await upserted(session) }
+    }
+
+    private static func isLive(_ status: SessionStatus) -> Bool {
+        status != .archived && status != .missing
+    }
+
+    private func upserted(_ session: Session) async {
+        guard !stopped else { return }
+        let id = session.id
+        if !Self.isLive(session.status) {
+            if let watch = watches.removeValue(forKey: id) { watch.cancel() }
+            if session.git != nil { _ = try? await store.setGit(id, nil) }
+            return
+        }
+        // A session still being created may not have its worktree yet; its next upsert starts the watch.
+        guard session.status != .creating, watches[id] == nil else { return }
+        guard let project = await store.project(session.projectID) else { return }
+        guard watches[id] == nil, !stopped else { return }
+        let watch = Watch()
+        watches[id] = watch
+        let workspace = AgentSupervisor.workspace(of: session, in: project)
+        let (gitDirs, sharedGitDirs) = await computer.externalGitDirs(of: workspace)
+        guard watches[id] === watch else { return }
+        let handle = watching.watch(workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] in
+            Task { await self?.changed(id) }
+        }
+        watch.handle = handle
+        if !handle.isWatching {
+            Self.logger.notice("Polling git status of \(id, privacy: .public): its workspace can't be watched")
+            let interval = pollInterval
+            watch.poll = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: interval)
+                    guard !Task.isCancelled else { return }
+                    await self?.changed(id)
+                }
+            }
+        }
+        watch.initial = Task { [weak self] in await self?.refreshWatched(id, viaDebounce: false) }
+    }
+
+    // MARK: Refresh
+
+    private func changed(_ id: SessionID) {
+        guard let watch = watches[id] else { return }
+        watch.dirty = true
+        guard !watch.refreshing, watch.debounce == nil else { return }
+        let delay = debounce
+        watch.debounce = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.refreshWatched(id, viaDebounce: true)
+        }
+    }
+
+    /// The watcher's path: one run at a time per session, rerun while changes arrived meanwhile.
+    /// `viaDebounce`: called by the debounce task itself, which stays tracked in `watch.debounce` until the run ends so
+    /// `stop()` can cancel it. Otherwise (the first refresh) a still-sleeping debounce is cancelled: this run covers it.
+    private func refreshWatched(_ id: SessionID, viaDebounce: Bool) async {
+        guard let watch = watches[id] else { return }
+        if viaDebounce {
+            defer { watch.debounce = nil }
+            await runRefreshes(id, watch)
+        } else {
+            if !watch.refreshing {
+                watch.debounce?.cancel()
+                watch.debounce = nil
+            }
+            await runRefreshes(id, watch)
+        }
+    }
+
+    private func runRefreshes(_ id: SessionID, _ watch: Watch) async {
+        guard !watch.refreshing else {
+            watch.dirty = true
+            return
+        }
+        watch.refreshing = true
+        defer { watch.refreshing = false }
+        while true {
+            watch.dirty = false
+            await refresh(id)
+            guard watch.dirty, watches[id] === watch, !Task.isCancelled else { return }
+            // Changes arrived during the run: wait a debounce before the next one (still `refreshing`, so further
+            // changes only mark it dirty), so continuous churn runs git at most once per debounce, never back to back.
+            try? await Task.sleep(for: debounce)
+            guard watches[id] === watch, !Task.isCancelled else { return }
+        }
+    }
+
+    /// Recomputes the session's summary now and publishes it if it changed (also the test seam).
+    func refresh(_ id: SessionID) async {
+        guard !stopped, let session = await store.session(id), Self.isLive(session.status),
+              let project = await store.project(session.projectID) else { return }
+        let ticket = (started[id] ?? 0) + 1
+        started[id] = ticket
+        // A transient failure (git failed or timed out) keeps the last published summary.
+        guard case let .value(summary) = await compute(session, in: project) else { return }
+        guard !stopped, !Task.isCancelled, ticket > (applied[id] ?? 0) else { return }
+        // Archived meanwhile: its upsert clears git; don't bring it back.
+        guard let current = await store.session(id), Self.isLive(current.status) else { return }
+        guard ticket > (applied[id] ?? 0) else { return }
+        applied[id] = ticket
+        _ = try? await store.setGit(id, summary)
+    }
+
+    private enum Outcome {
+        /// Publish this (nil: missing workspace or not a repo).
+        case value(GitSummary?)
+        /// Git failed for another reason (timeout, a lock, a crash): keep what was published.
+        case keep
+    }
+
+    private func compute(_ session: Session, in project: Project) async -> Outcome {
+        let workspace = AgentSupervisor.workspace(of: session, in: project)
+        guard FileManager.default.fileExists(atPath: workspace.path) else { return .value(nil) }
+        let isWorktree: Bool
+        let baseRef: String
+        switch session.workspace {
+        case .root:
+            (isWorktree, baseRef) = (false, "HEAD")
+        case let .worktree(_, _, stored, _):
+            var configured = "HEAD"
+            if stored == nil, let configs { configured = await configs.config(for: project).baseRef }
+            (isWorktree, baseRef) = (true, stored ?? configured)
+        }
+        do {
+            let status = try await computer.read(["status", "--porcelain=v2", "--branch"], in: workspace)
+            let base = await computer.base(workspace: workspace, isWorktree: isWorktree, baseRef: baseRef)
+            let files = try await computer.summary(workspace: workspace, base: base).files
+            let counts: (ahead: Int, behind: Int)? = isWorktree ? await aheadBehind(workspace, baseRef: baseRef) : nil
+            return .value(Self.parse(
+                status: status, additions: files.reduce(0) { $0 + $1.additions }, deletions: files.reduce(0) { $0 + $1.deletions },
+                baseAheadBehind: counts
+            ))
+        } catch let error as GitError where Self.isNotARepository(error) {
+            return .value(nil)
+        } catch {
+            Self.logger.debug("Git status of \(session.id, privacy: .public) kept: \(String(describing: error), privacy: .public)")
+            return .keep
+        }
+    }
+
+    /// Git's own refusal for a folder outside any repository (`LC_ALL=C`, so the text is stable).
+    nonisolated static func isNotARepository(_ error: GitError) -> Bool {
+        error.stderr.localizedCaseInsensitiveContains("not a git repository")
+    }
+
+    /// Commits on HEAD not in `baseRef` (ahead) and the reverse (behind); zero when the base can't be resolved.
+    private func aheadBehind(_ workspace: URL, baseRef: String) async -> (ahead: Int, behind: Int) {
+        // baseRef comes from config and branch names: never let it be read as an option.
+        guard !baseRef.isEmpty, !baseRef.hasPrefix("-"),
+              let output = try? await computer.read(["rev-list", "--left-right", "--count", "\(baseRef)...HEAD"], in: workspace)
+        else { return (0, 0) }
+        let parts = output.split(whereSeparator: \.isWhitespace)
+        guard parts.count == 2, let behind = Int(parts[0]), let ahead = Int(parts[1]) else { return (0, 0) }
+        return (ahead, behind)
+    }
+
+    // MARK: Parse
+
+    /// Reads `git status --porcelain=v2 --branch`. Ahead/behind from `baseAheadBehind` (a worktree's base) when given,
+    /// else from `# branch.ab` (upstream), else 0. A detached HEAD shows the short hash.
+    nonisolated static func parse(status: String, additions: Int, deletions: Int, baseAheadBehind: (ahead: Int, behind: Int)?) -> GitSummary {
+        var head: String?
+        var oid: String?
+        var upstream: (ahead: Int, behind: Int)?
+        var dirty = 0
+        for line in status.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.hasPrefix("#") else {
+                dirty += 1
+                continue
+            }
+            let parts = line.split(separator: " ", maxSplits: 2)
+            guard parts.count == 3 else { continue }
+            switch parts[1] {
+            case "branch.oid": oid = String(parts[2])
+            case "branch.head": head = String(parts[2])
+            case "branch.ab":
+                let values = parts[2].split(separator: " ")
+                if values.count == 2, let ahead = Int(values[0].dropFirst()), let behind = Int(values[1].dropFirst()) {
+                    upstream = (ahead, behind)
+                }
+            default: break
+            }
+        }
+        let detached = head == "(detached)"
+        let branch = detached ? oid.flatMap { $0 == "(initial)" ? nil : String($0.prefix(7)) } : head
+        let counts = baseAheadBehind ?? upstream ?? (0, 0)
+        return GitSummary(
+            branch: branch, detached: detached, additions: additions, deletions: deletions, ahead: counts.ahead, behind: counts.behind,
+            dirtyFiles: dirty
+        )
+    }
+}
+
+/// At most `limit` holders at once; the rest wait in arrival order.
+actor GitGate {
+    private let limit: Int
+    private var held = 0
+    private var nextWaiter: UInt64 = 0
+    private struct Waiter {
+        let id: UInt64
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
+    private var waiters: [Waiter] = []
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    /// Throws `CancellationError` when the caller is cancelled before or while waiting; a cancelled waiter holds no slot.
+    func acquire() async throws {
+        try Task.checkCancellation()
+        if held < limit {
+            held += 1
+            return
+        }
+        nextWaiter += 1
+        let id = nextWaiter
+        try await withTaskCancellationHandler {
+            try await self.wait(id)
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
+    }
+
+    private func wait(_ id: UInt64) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            if Task.isCancelled {
+                continuation.resume(throwing: CancellationError())
+            } else {
+                waiters.append(Waiter(id: id, continuation: continuation))
+            }
+        }
+    }
+
+    private func cancelWaiter(_ id: UInt64) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+
+    func release() {
+        if waiters.isEmpty {
+            held -= 1
+        } else {
+            waiters.removeFirst().continuation.resume() // the slot passes straight to the next waiter
+        }
+    }
+}
+
+/// Runs each command through `gate`, so no more than its limit of git processes run at once.
+struct GatedRunner: CommandRunning {
+    let base: any CommandRunning
+    let gate: GitGate
+
+    func run(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
+    ) async throws -> CommandResult {
+        try await gate.acquire()
+        do {
+            let result = try await base.run(
+                executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout
+            )
+            await gate.release()
+            return result
+        } catch {
+            await gate.release()
+            throw error
+        }
+    }
+}

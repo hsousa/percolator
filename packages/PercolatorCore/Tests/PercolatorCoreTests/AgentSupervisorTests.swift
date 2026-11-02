@@ -562,3 +562,265 @@ private actor EnvironmentGate {
         releaseWaiters = []
     }
 }
+
+extension AsyncStream<SequencedEvent>.Iterator {
+    /// The states of agent `id` in `session` after each session upsert, up to and including the first one `stop` accepts.
+    mutating func agentStates(of id: AgentID, in session: SessionID, until stop: (Agent) -> Bool) async -> [Agent] {
+        var seen: [Agent] = []
+        while let event = await next() {
+            guard case let .sessionUpserted(upserted) = event.event, upserted.id == session,
+                  let agent = upserted.agents.first(where: { $0.id == id }) else { continue }
+            seen.append(agent)
+            if stop(agent) { break }
+        }
+        return seen
+    }
+}
+
+/// `Agent.turnStartedAt` and `Agent.pendingRequest`: what the sidebar shows about a running or blocked agent.
+@Suite struct AgentSupervisorPendingTests {
+    private static func question(requestID: String) -> String {
+        #"{"type":"control_request","request_id":"\#(requestID)","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Tea or coffee?","header":"Drink","options":[{"label":"Tea","description":"Pick tea"}],"multiSelect":false}]},"tool_use_id":"tq"}}"#
+    }
+
+    private static func cancel(requestID: String) -> String {
+        #"{"type":"control_cancel_request","request_id":"\#(requestID)"}"#
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func turnStartedAtIsSetOnTurnStartKeptWhileWaitingAndClearedOnTurnEnd() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(),
+            FakeLine.toolUse(id: "t1", command: "ls"),
+            FakeLine.permission(requestID: "r1", toolUseID: "t1", command: "ls"),
+            "#await",
+            FakeLine.result("done"),
+        ])
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "list"))
+        let toWaiting = await events.agentStates(of: agent, in: session.id) { $0.turn == .waiting }
+        #expect(toWaiting.first { $0.turn != nil }?.turn == .running)
+        #expect(toWaiting.filter { $0.turn != nil }.allSatisfy { $0.turnStartedAt == ManagerFixture.now })
+        try await f.agents.respond(to: "r1", from: agent, with: .allow)
+        let toIdle = await events.agentStates(of: agent, in: session.id) { $0.turn == nil }
+        #expect(toIdle.dropLast().allSatisfy { $0.turnStartedAt == ManagerFixture.now })
+        #expect(toIdle.last?.turnStartedAt == nil)
+        #expect(await f.store.session(session.id)?.agents[0].turnStartedAt == nil)
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPermissionRequestPublishesASummaryAndAnsweringClearsIt() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(),
+            FakeLine.toolUse(id: "t1", command: "ls -la"),
+            FakeLine.permission(requestID: "r1", toolUseID: "t1", command: "ls -la"),
+            "#await",
+            FakeLine.toolResult(toolUseID: "t1", content: "a.txt"),
+            "#await",
+        ])
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "list"))
+        let waiting = await events.agentStates(of: agent, in: session.id) { $0.turn == .waiting }
+        #expect(waiting.last?.pendingRequest == PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: "ls -la", count: 1))
+        try await f.agents.respond(to: "r1", from: agent, with: .allow)
+        let after = await events.agentStates(of: agent, in: session.id) { $0.turn == .running && $0.pendingRequest == nil }
+        #expect(after.last?.pendingRequest == nil)
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func twoPendingRequestsReportCountTwoAndTheFirst() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(),
+            FakeLine.permission(requestID: "r1", toolUseID: "t1", command: "first"),
+            FakeLine.permission(requestID: "r2", toolUseID: "t2", command: "second"),
+            "#await",
+            "#await",
+        ])
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        let both = await events.agentStates(of: agent, in: session.id) { $0.pendingRequest?.count == 2 }
+        #expect(both.last?.pendingRequest?.requestID == "r1")
+        #expect(both.last?.pendingRequest?.detail == "first")
+        // Answering the first leaves the second as the summary.
+        try await f.agents.respond(to: "r1", from: agent, with: .allow)
+        let rest = await events.agentStates(of: agent, in: session.id) { $0.pendingRequest?.requestID == "r2" }
+        #expect(rest.last?.pendingRequest?.count == 1)
+        #expect(rest.last?.turn == .waiting)
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledRequestClearsTheSummary() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(),
+            FakeLine.permission(requestID: "r1", toolUseID: "t1", command: "ls"),
+            "#waitfile go",
+            Self.cancel(requestID: "r1"),
+            "#await",
+        ])
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        let waiting = await events.agentStates(of: agent, in: session.id) { $0.pendingRequest != nil }
+        #expect(waiting.last?.pendingRequest?.requestID == "r1")
+        try f.fake.touch("go")
+        let after = await events.agentStates(of: agent, in: session.id) { $0.turn == .running && $0.pendingRequest == nil }
+        #expect(after.last?.turn == .running)
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aQuestionRequestIsKindQuestion() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue(["#await", FakeLine.initialize(), Self.question(requestID: "q1"), "#await"])
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "ask"))
+        let waiting = await events.agentStates(of: agent, in: session.id) { $0.pendingRequest != nil }
+        let summary = try #require(waiting.last?.pendingRequest)
+        #expect(summary.kind == .question)
+        #expect(summary.tool == "AskUserQuestion")
+        #expect(summary.requestID == "q1")
+        #expect(summary.detail == "Tea or coffee?")
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func exitClearsBothFields() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(),
+            FakeLine.permission(requestID: "r1", toolUseID: "t1", command: "ls"),
+            "#waitfile go",
+            "#exit 2",
+        ])
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        _ = await events.agentStates(of: agent, in: session.id) { $0.pendingRequest != nil }
+        try f.fake.touch("go")
+        let ended = await events.agentStates(of: agent, in: session.id) { $0.lastExit != nil }
+        #expect(ended.last?.turnStartedAt == nil)
+        #expect(ended.last?.pendingRequest == nil)
+        let stored = try #require(await f.store.session(session.id)?.agents[0])
+        #expect(stored.turnStartedAt == nil && stored.pendingRequest == nil)
+    }
+
+    @Test func aDaemonRestartLeavesNoStaleTurnStartOrPendingRequest() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let created = try await f.rootSession()
+        let stale = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: "ls", count: 1)
+        _ = try await f.store.updateSession(created.id) {
+            $0.status = .waiting
+            $0.agents[0].conversationID = "c1"
+            $0.agents[0].turn = .waiting
+            $0.agents[0].turnStartedAt = ManagerFixture.now
+            $0.agents[0].pendingRequest = stale
+        }
+
+        try await f.manager.reconcile()
+        let restored = try #require(await f.store.session(created.id)?.agents[0])
+        #expect(restored.turn == nil)
+        #expect(restored.turnStartedAt == nil)
+        #expect(restored.pendingRequest == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLongDetailIsTruncatedTo120() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        let command = String(repeating: "x", count: 300)
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(),
+            FakeLine.permission(requestID: "r1", toolUseID: "t1", command: command),
+            "#await",
+        ])
+        var events = f.hub.subscribe().makeAsyncIterator()
+
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "go"))
+        let waiting = await events.agentStates(of: agent, in: session.id) { $0.pendingRequest != nil }
+        let detail = try #require(waiting.last?.pendingRequest?.detail)
+        #expect(detail.count == 120)
+        #expect(detail.hasSuffix("…"))
+        await f.agents.stop([agent])
+    }
+
+    @Test func summaryUsesTheDescriptionBeforeTheCommandAndIsNilForNoRequests() {
+        let described = PermissionRequest(
+            id: "a", toolName: "Bash", toolUseID: nil, input: .object(["command": .string("rm x")]), description: "Remove x", questions: nil
+        )
+        #expect(PendingRequestSummary.make(from: [described])?.detail == "Remove x")
+        let bare = PermissionRequest(id: "b", toolName: "Read", toolUseID: nil, input: .object([:]), description: nil, questions: nil)
+        #expect(PendingRequestSummary.make(from: [bare])?.detail == nil)
+        #expect(PendingRequestSummary.make(from: []) == nil)
+    }
+}
+
+@Suite struct DeliveryQueuePendingTests {
+    private func drain(_ queue: DeliveryQueue) async -> [AgentRunnerUpdate] {
+        queue.finish()
+        var out: [AgentRunnerUpdate] = []
+        while let item = await queue.next() { if case let .update(update) = item { out.append(update) } }
+        return out
+    }
+
+    @Test func aLaterSummaryReplacesAnUndeliveredEarlierOne() async {
+        let queue = DeliveryQueue()
+        let first = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: nil, count: 1)
+        let second = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: nil, count: 2)
+        queue.push(.pendingRequest(first))
+        queue.push(.pendingRequest(second))
+        #expect(await drain(queue) == [.pendingRequest(second)])
+    }
+
+    @Test func aSummaryIsNeverReorderedAcrossTurnEnded() async {
+        let queue = DeliveryQueue()
+        let summary = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: nil, count: 1)
+        queue.push(.pendingRequest(summary))
+        queue.push(.turnEnded(succeeded: true))
+        queue.push(.pendingRequest(nil))
+        #expect(await drain(queue) == [.pendingRequest(summary), .turnEnded(succeeded: true), .pendingRequest(nil)])
+    }
+
+    @Test func aFloodOfRaisesAndCancelsStaysBounded() async {
+        let queue = DeliveryQueue()
+        for count in 1 ... 1000 {
+            queue.push(.pendingRequest(PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash", detail: nil, count: count)))
+            queue.push(.waitingForUser)
+        }
+        #expect(queue.count <= 2)
+        queue.push(.pendingRequest(nil))
+        queue.push(.resumed)
+        #expect(await drain(queue) == [.pendingRequest(nil)])
+    }
+}

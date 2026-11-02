@@ -40,15 +40,24 @@ import Testing
         func connect() async throws -> any DaemonLink { SessionsLink(host: host, sessions: sessions) }
     }
 
-    @Test func theButtonIsHiddenWithOneHostAndShownWithMore() throws {
-        #expect(!HostButtonModel.showsHostButton(hostCount: 1))
+    @Test func theButtonIsShownWithOneHostOrMoreAndHiddenWithNone() throws {
+        #expect(!HostButtonModel.showsHostButton(hostCount: 0))
+        #expect(HostButtonModel.showsHostButton(hostCount: 1))
         #expect(HostButtonModel.showsHostButton(hostCount: 2))
         #expect(HostButtonModel.showsHostButton(hostCount: 5))
 
         let hosts = F.hosts()
-        #expect(!HostButtonModel(hosts: hosts, selected: .local).isVisible)
+        #expect(HostButtonModel(hosts: hosts, selected: .local).isVisible)
         try hosts.addHost(name: "Studio", url: F.url("studio"))
         #expect(HostButtonModel(hosts: hosts, selected: .local).isVisible)
+    }
+
+    @Test func withThisMacAloneThePopoverListsOnlyThisMacCheckedAndNoBadge() {
+        let model = HostButtonModel(hosts: F.hosts(), selected: .local)
+        #expect(model.rows.map(\.name) == ["This Mac"])
+        #expect(model.rows.map(\.isSelected) == [true])
+        #expect(model.badge == HostActivity(waiting: 0, unread: 0))
+        #expect(model.title == "This Mac")
     }
 
     @Test func rowsListThisMacFirstThenTheRemotes() throws {

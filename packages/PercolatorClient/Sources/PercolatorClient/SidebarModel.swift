@@ -7,6 +7,11 @@ public struct SidebarModel: Equatable, Sendable {
     public enum Badge: Equatable, Sendable { case none, running, waiting, limited, stopped, missing, unread }
     public enum Kind: Equatable, Sendable { case root, worktree }
 
+    /// The state glyph a row shows: the badge refined by session status (creating) and the kind of pending request.
+    public enum GlyphState: Equatable, Sendable, CaseIterable {
+        case idle, working, waitingApproval, waitingQuestion, unread, limited, stopped, missing, creating
+    }
+
     public struct Row: Identifiable, Equatable, Sendable {
         public let id: SessionID
         public let name: String
@@ -16,13 +21,29 @@ public struct SidebarModel: Equatable, Sendable {
         public let sharedWorkspace: Bool
         /// Tasks the session's agents are running.
         public let runningTasks: Int
+        public let glyph: GlyphState
+        /// When the running turn started (earliest across the session's agents); nil when none runs.
+        public let turnStartedAt: Date?
+        /// The session's first pending approval or question (`Session.firstPendingRequest`), with that agent's id in
+        /// `pendingAgentID`.
+        public let pending: PendingRequestSummary?
+        public let pendingAgentID: AgentID?
+        public let git: GitSummary?
+        /// The session has an agent that has been used (`SidebarModel.hasUsedAgent`). Every session gets an agent when
+        /// it is made, so a project's home that was never prompted has one too: that one doesn't count.
+        public let hasAgent: Bool
         fileprivate let lastActivityAt: Date
+
+        /// The session has a used agent (`hasAgent`) and is not missing.
+        public var isAlive: Bool { hasAgent && glyph != .missing }
 
         /// The activity time only orders rows, and the order is the rows' position: two models with the same rows in
         /// the same places show the same sidebar, so `DaemonStore` doesn't wake the sidebar for a bare activity change.
         public static func == (lhs: Row, rhs: Row) -> Bool {
             lhs.id == rhs.id && lhs.name == rhs.name && lhs.kind == rhs.kind && lhs.badge == rhs.badge
-                && lhs.sharedWorkspace == rhs.sharedWorkspace && lhs.runningTasks == rhs.runningTasks
+                && lhs.sharedWorkspace == rhs.sharedWorkspace
+                && lhs.runningTasks == rhs.runningTasks && lhs.glyph == rhs.glyph && lhs.turnStartedAt == rhs.turnStartedAt
+                && lhs.pending == rhs.pending && lhs.pendingAgentID == rhs.pendingAgentID && lhs.git == rhs.git && lhs.hasAgent == rhs.hasAgent
         }
     }
 
@@ -132,6 +153,19 @@ public struct SidebarModel: Equatable, Sendable {
         }
     }
 
+    static func glyph(status: SessionStatus, badge: Badge, pending: PendingRequestSummary?) -> GlyphState {
+        if status == .creating { return .creating }
+        switch badge {
+        case .waiting: return pending?.kind == .approval ? .waitingApproval : .waitingQuestion
+        case .running: return .working
+        case .limited: return .limited
+        case .stopped: return .stopped
+        case .missing: return .missing
+        case .unread: return .unread
+        case .none: return .idle
+        }
+    }
+
     /// `path` with the home directory shown as `~`; a path outside home stays absolute.
     static func abbreviated(_ path: String, home: String) -> String {
         var home = home
@@ -160,6 +194,20 @@ public struct SidebarModel: Equatable, Sendable {
     }
 }
 
+extension SidebarModel {
+    /// An agent of the session has been used: it has a conversation (now, or before a `/clear`), a turn in flight or a
+    /// last exit, or runs in terminal mode, or the session is running, waiting or stopped. The agent `session.create`
+    /// makes is unused until its first prompt, so a fresh home's header stays minimal.
+    static func hasUsedAgent(_ session: Session) -> Bool {
+        guard !session.agents.isEmpty else { return false }
+        if [.running, .waiting, .stopped].contains(session.status) { return true }
+        return session.agents.contains {
+            $0.conversationID != nil || !$0.previousConversationIDs.isEmpty || $0.turn != nil || $0.lastExit != nil
+                || $0.mode == .terminal
+        }
+    }
+}
+
 extension SidebarModel.Row {
     fileprivate init(session: Session, shared: Bool, now: Date) {
         id = session.id
@@ -168,6 +216,13 @@ extension SidebarModel.Row {
         runningTasks = session.runningTasks
         sharedWorkspace = shared
         lastActivityAt = session.lastActivityAt
+        hasAgent = SidebarModel.hasUsedAgent(session)
+        let first = session.firstPendingRequest
+        pending = first?.request
+        pendingAgentID = first?.agent
+        git = session.git
+        turnStartedAt = session.agents.compactMap(\.turnStartedAt).min()
+        glyph = SidebarModel.glyph(status: session.status, badge: badge, pending: pending)
         switch session.workspace {
         case .root: kind = .root
         case .worktree: kind = .worktree

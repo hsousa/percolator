@@ -27,9 +27,6 @@ public enum ProviderBadge {
             self.name = name
             self.icon = icon
         }
-
-        /// The `session-provider-<id>` identifier.
-        public var accessibilityID: String { "session-provider-\(provider.rawValue)" }
     }
 
     /// The provider of the first agent (in session order) that qualifies under `mode`: any agent for `always`, one whose

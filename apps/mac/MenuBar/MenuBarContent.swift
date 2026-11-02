@@ -59,7 +59,7 @@ struct MenuBarContent: View {
                 } label: {
                     SessionRow(
                         name: entry.label, kind: entry.row.kind,
-                        badge: entry.row.badge, sharedWorkspace: false,
+                        badge: entry.row.badge,
                         runningTasks: entry.row.runningTasks)
                 }
                 .buttonStyle(.plain)

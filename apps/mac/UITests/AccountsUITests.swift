@@ -119,8 +119,7 @@ final class AccountsUITests: PercolatorUITestCase {
         _ = try await createAccount("Work")
         launchApp()
 
-        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
-        element("new-session-demo").click()
+        newSessionButton().click()
         let name = element("new-session-name")
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.click()
@@ -135,7 +134,7 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-billing").waitForExistence(timeout: 20))
         // The pick differs from the project's default, so the row names it.
         let showsWork = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS 'Work'"), object: element("session-row-billing"))
+            predicate: NSPredicate(format: "label CONTAINS 'Account: Work'"), object: element("session-row-billing"))
         XCTAssertEqual(XCTWaiter().wait(for: [showsWork], timeout: 10), .completed)
         // The daemon holds the pin.
         let (client, welcome) = try await daemon.connect()

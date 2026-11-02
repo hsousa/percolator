@@ -109,7 +109,7 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
             try await f.runner.respond(to: "nope", with: .allow)
         }
         try await f.runner.respond(to: "r1", with: .allow)
-        #expect(await updates.collect { $0.endsTurn } == [.resumed, .turnEnded(succeeded: true)])
+        #expect(await updates.collect { $0.endsTurn } == [.pendingRequest(nil), .resumed, .turnEnded(succeeded: true)])
         #expect(f.hub.conversation(Self.agent).toolResults["t1"]?.content == "a.txt")
         #expect(f.fake.stdinLines().last
             == #"{"response":{"request_id":"r1","response":{"behavior":"allow","updatedInput":{"command":"ls"}},"subtype":"success"},"type":"control_response"}"#)

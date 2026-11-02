@@ -188,8 +188,7 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         submit("hello")
         XCTAssertTrue(reply().waitForExistence(timeout: 20))
 
-        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
-        element("new-session-demo").click()
+        newSessionButton().click()
         let name = element("new-session-name")
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.click()

@@ -66,10 +66,10 @@ final class HostsUITests: PercolatorUITestCase {
     func testAddHostPairsAndShowsRemoteSessions() async throws {
         launchApp()
         XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
-        XCTAssertFalse(element("host-button").exists, "one host: no host button")
+        assertOnlyThisMacInHostPopover("one host: the footer lists only This Mac")
 
         try await addAndPairRemote()
-        XCTAssertTrue(element("host-button").waitForExistence(timeout: 10))
+        XCTAssertEqual(hostPopoverRows().keys.sorted(), [Self.hostName, "This Mac"].sorted())
         XCTAssertFalse(homeHeader().exists, "the window shows the remote host's projects only")
     }
 
@@ -122,7 +122,7 @@ final class HostsUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [declined], timeout: 10), .completed)
         element("add-host-cancel").click()
         XCTAssertTrue(element("add-host-name").waitForNonExistence(timeout: 10))
-        XCTAssertFalse(element("host-button").exists, "the refused host was removed again")
+        XCTAssertTrue(hostPopoverListsOnlyThisMac(), "the refused host was removed again")
 
         openSettings(tab: "Hosts", pane: "hosts-pane")
         XCTAssertTrue(element("hosts-empty").waitForExistence(timeout: 10))
@@ -132,7 +132,7 @@ final class HostsUITests: PercolatorUITestCase {
     func testSettingsAddHostWorksWithSingleHost() async throws {
         launchApp()
         XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
-        XCTAssertFalse(element("host-button").exists)
+        assertOnlyThisMacInHostPopover()
 
         openSettings(tab: "Hosts", pane: "hosts-pane")
         XCTAssertTrue(element("hosts-empty").waitForExistence(timeout: 10))

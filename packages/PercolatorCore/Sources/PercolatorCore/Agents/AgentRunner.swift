@@ -40,13 +40,35 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     case effective(AgentSettings)
     /// How many of the agent's tasks are running, sent when it changes (`TaskBook`).
     case runningTasks(Int)
+    /// What the agent waits on the person for (the first pending request and how many wait); nil when nothing does.
+    case pendingRequest(PendingRequestSummary?)
 
     /// Whether this reports status (usage, context, catalog, commands, plan, settings) rather than the turn's lifecycle.
     var isStatus: Bool {
         switch self {
         case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .plan, .effective: true
-        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks: false
+        case .turnStarted, .waitingForUser, .resumed, .turnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks, .pendingRequest: false
         }
+    }
+}
+
+extension PendingRequestSummary {
+    /// Longest `detail`, ellipsis included.
+    static let maxDetailLength = 120
+
+    /// The summary of `requests` (oldest first): the first one's tool and detail, and how many wait. Nil when none do.
+    static func make(from requests: [PermissionRequest]) -> PendingRequestSummary? {
+        guard let first = requests.first else { return nil }
+        var detail = first.description
+        if detail?.isEmpty != false {
+            detail = first.questions?.first?.question ?? first.input.objectValue?["command"]?.stringValue
+                ?? first.input.objectValue?.sorted { $0.key < $1.key }.compactMap { $0.value.stringValue }.first
+        }
+        if let text = detail, text.count > maxDetailLength { detail = String(text.prefix(maxDetailLength - 1)) + "…" }
+        return PendingRequestSummary(
+            requestID: first.id, kind: first.questions != nil ? .question : .approval, tool: first.toolName,
+            detail: detail?.isEmpty == false ? detail : nil, count: requests.count
+        )
     }
 }
 
@@ -80,15 +102,61 @@ final class DeliveryQueue: Sendable {
         enqueue(.barrier(continuation))
     }
 
+    /// The permission-state updates (`.pendingRequest`, `.waitingForUser`, `.resumed`) at the undelivered tail, back to the
+    /// first other item: the only ones coalescing may touch, so nothing is ever reordered across a turn boundary.
+    private static func isPermissionState(_ item: Item) -> Bool {
+        guard case let .update(update) = item else { return false }
+        switch update {
+        case .pendingRequest, .waitingForUser, .resumed: return true
+        default: return false
+        }
+    }
+
+    /// A `.resumed` cancels an undelivered `.waitingForUser` (summary updates between them stay): neither is delivered.
+    private static func cancelsUndeliveredWait(in items: inout [Item], head: Int, by update: AgentRunnerUpdate) -> Bool {
+        guard update == .resumed else { return false }
+        var index = items.count - 1
+        while index >= head, isPermissionState(items[index]) {
+            if case .update(.waitingForUser) = items[index] {
+                items.remove(at: index)
+                return true
+            }
+            if case .update(.resumed) = items[index] { return false }
+            index -= 1
+        }
+        return false
+    }
+
+    /// A newer `.pendingRequest` replaces an undelivered one in the same stretch of permission-state updates (it is
+    /// removed here and the newer one appended by the caller); a `.waitingForUser` already undelivered there, with no
+    /// `.resumed` after it, makes another redundant (returns true).
+    private static func coalescesPermissionState(in items: inout [Item], head: Int, with update: AgentRunnerUpdate) -> Bool {
+        var index = items.count - 1
+        while index >= head, isPermissionState(items[index]) {
+            switch (items[index], update) {
+            case (.update(.pendingRequest), .pendingRequest):
+                items.remove(at: index)
+                return false
+            case (.update(.waitingForUser), .waitingForUser):
+                return true
+            case (.update(.resumed), .waitingForUser):
+                return false
+            default:
+                index -= 1
+            }
+        }
+        return false
+    }
+
     private func enqueue(_ item: Item) {
         let (waiter, rejected) = state.withLock { state -> (CheckedContinuation<Item?, Never>?, Bool) in
             if state.finished { return (nil, true) }
             if case let .update(update) = item, state.head < state.items.count, case let .update(last) = state.items[state.items.count - 1] {
                 if last == update { return (nil, false) }
-                if last == .waitingForUser, update == .resumed {
-                    state.items.removeLast()
-                    return (nil, false)
-                }
+                if Self.cancelsUndeliveredWait(in: &state.items, head: state.head, by: update) { return (nil, false) }
+            }
+            if case let .update(update) = item, Self.coalescesPermissionState(in: &state.items, head: state.head, with: update) {
+                return (nil, false)
             }
             if let waiter = state.waiter {
                 state.waiter = nil
@@ -171,6 +239,8 @@ actor AgentRunner {
     /// The running (or last) process's codec; replaced with each spawn.
     private var connection: any ProviderConnection
     private var pending: [String: PermissionRequest] = [:]
+    /// `pending`'s ids in the order the requests arrived (a dictionary has none), for the summary's first request.
+    private var pendingOrder: [String] = []
     private var inTurn = false
     private var expectingExit = false
     /// Whether the stop being handled records its synthetic "stopped" result in the turn log.
@@ -468,13 +538,20 @@ actor AgentRunner {
             throw ProtocolError(code: .internalError, message: "Couldn't send the answer to \(name): \(error)")
         }
         pending[requestID] = nil
+        pendingOrder.removeAll { $0 == requestID }
         let outcome: PermissionResolution.Outcome = switch decision {
         case .allow: .allowed
         case .deny: .denied
         case .answer: .answered
         }
         hub.publish(.permissionResolved(PermissionResolution(requestID: requestID, outcome: outcome)), for: agentID)
+        publishPendingSummary()
         if pending.isEmpty { enqueue(.resumed) }
+    }
+
+    /// Tells the owner what the agent now waits on (nil: nothing), before the update that moves the turn's state.
+    private func publishPendingSummary() {
+        enqueue(.pendingRequest(PendingRequestSummary.make(from: pendingOrder.compactMap { pending[$0] })))
     }
 
     // MARK: Settings
@@ -844,9 +921,13 @@ actor AgentRunner {
                 record(result)
                 if result.isError, let text = result.text, connection.isAuthFailure(resultText: text) { enqueue(.authFailed) }
                 // The conversation drops pending requests at the end of a turn; so does the runner.
+                let hadPending = !pending.isEmpty
                 pending.removeAll()
+                pendingOrder.removeAll()
                 publishTasks(tasks.endTurn(at: now()))
                 interruptUnsent = false
+                // Without a turn to end, nothing else clears the owner's summary.
+                if hadPending, !inTurn { enqueue(.pendingRequest(nil)) }
                 guard inTurn else { return }
                 inTurn = false
                 enqueue(.turnEnded(succeeded: !result.isError))
@@ -861,12 +942,16 @@ actor AgentRunner {
             // Answers echo the provider's original input, not the capped copy clients saw.
             var original = request
             original.input = fullInput
+            if pending[request.id] == nil { pendingOrder.append(request.id) }
             pending[request.id] = original
+            publishPendingSummary()
             enqueue(.waitingForUser)
         case let .unsupportedControlRequest(id, subtype):
             try? source.write(connection.rejectUnsupported(requestID: id, message: "Percolator doesn't handle \(subtype) requests"))
         case .controlCancelled(let requestID):
             guard pending.removeValue(forKey: requestID) != nil else { return }
+            pendingOrder.removeAll { $0 == requestID }
+            publishPendingSummary()
             hub.publish(.permissionResolved(PermissionResolution(requestID: requestID, outcome: .cancelled)), for: agentID)
             if pending.isEmpty, inTurn { enqueue(.resumed) }
         case let .task(signal):
@@ -935,6 +1020,7 @@ actor AgentRunner {
         promptPublished = false
         let hadPending = !pending.isEmpty
         pending.removeAll()
+        pendingOrder.removeAll()
         if expectingExit {
             expectingExit = false
             let record = recordsStop
@@ -1021,6 +1107,7 @@ actor AgentRunner {
         self.process = nil
         reader = nil
         pending.removeAll()
+        pendingOrder.removeAll()
         detachControl()
         let id = UUID()
         retiringID = id

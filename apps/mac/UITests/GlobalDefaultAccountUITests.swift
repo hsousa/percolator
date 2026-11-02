@@ -43,7 +43,7 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
 
     /// Opens New Session for `demo`, names it and returns the sheet's account picker.
     private func openNewSession(named name: String) -> XCUIElement {
-        element("new-session-demo").click()
+        newSessionButton().click()
         let field = element("new-session-name")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.click()
@@ -57,7 +57,7 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         _ = try await createAccount("Work")
         launchApp()
-        XCTAssertTrue(element("new-session-demo").waitForExistence(timeout: 20))
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
 
         // Settings > Accounts: pick Work as the default for new sessions.
         openSettings(tab: "Accounts", pane: "accounts-pane")
@@ -76,7 +76,7 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         let billing = element("session-row-billing")
         XCTAssertTrue(billing.waitForExistence(timeout: 20))
         // On the default, so the row names no account: it holds for a second.
-        let namesWork = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'Work'"), object: billing)
+        let namesWork = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Account: Work'"), object: billing)
         namesWork.isInverted = true
         XCTAssertEqual(XCTWaiter().wait(for: [namesWork], timeout: 1), .completed)
 
@@ -87,7 +87,8 @@ final class GlobalDefaultAccountUITests: PercolatorUITestCase {
         element("new-session-create").click()
         let personal = element("session-row-personal")
         XCTAssertTrue(personal.waitForExistence(timeout: 20))
-        XCTAssertTrue(waitForValue(of: personal, toContain: "System"))
+        let namesSystem = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Account: System'"), object: personal)
+        XCTAssertEqual(XCTWaiter().wait(for: [namesSystem], timeout: 10), .completed, "the row's label is \(personal.label)")
 
         let (client, welcome) = try await daemon.connect()
         await client.close()

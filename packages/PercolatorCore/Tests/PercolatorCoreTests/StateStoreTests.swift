@@ -182,6 +182,85 @@ import PercolatorProtocol
         await #expect(throws: StateError.unknownSession(id)) { try await store.updateSession(id) { $0.status = .idle } }
     }
 
+    /// `Session.git` is derived: it goes out to clients but never reaches sessions.json.
+    @Test(.timeLimit(.minutes(1))) func setGitPublishesButDoesNotPersist() async throws {
+        let (temp, paths, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        let sessionsFile = paths.projectDirectory(project.id).appending(path: "sessions.json")
+        let before = try Data(contentsOf: sessionsFile)
+        let events = hub.subscribe()
+
+        let summary = GitSummary(branch: "main", additions: 3, deletions: 1, dirtyFiles: 2)
+        let published = try await store.setGit(session.id, summary)
+        #expect(published?.git == summary)
+        #expect(await store.session(session.id)?.git == summary)
+        #expect(try await store.setGit(session.id, summary) == nil) // unchanged: nothing published
+        #expect(try Data(contentsOf: sessionsFile) == before)
+
+        var iterator = events.makeAsyncIterator()
+        var expected = session
+        expected.git = summary
+        #expect(await iterator.next()?.event == .sessionUpserted(expected))
+        #expect(hub.lastSeq == 4) // project, order, insert, setGit
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.session(session.id)?.git == nil)
+    }
+
+    @Test func savingAnotherChangeDoesNotWriteGit() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let session = makeSession("a", project: project.id, at: 1)
+        try await store.insert(session)
+        let other = makeSession("b", project: project.id, at: 2)
+        try await store.insert(other)
+        try await store.setGit(session.id, GitSummary(branch: "main", additions: 1))
+        try await store.setGit(other.id, GitSummary(branch: "wt", deletions: 4))
+
+        let updated = try await store.updateSession(session.id) { $0.name = "renamed" }
+        #expect(updated.git?.additions == 1) // memory keeps it
+        let text = try String(contentsOf: paths.projectDirectory(project.id).appending(path: "sessions.json"), encoding: .utf8)
+        #expect(text.contains("renamed"))
+        #expect(!text.contains("\"git\""))
+        #expect(!text.contains("additions"))
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.sessions(in: project.id).allSatisfy { $0.git == nil })
+    }
+
+    /// A late `refresh` result must not bring `git` back onto a session archived or gone missing in between.
+    @Test(arguments: [SessionStatus.archived, .missing])
+    func settingGitOnANonLiveSessionChangesNothing(status: SessionStatus) async throws {
+        let (temp, _, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        var session = makeSession("a", project: project.id, at: 1)
+        session.status = status
+        try await store.insert(session)
+        let seq = hub.lastSeq
+
+        let published = try await store.setGit(session.id, GitSummary(branch: "main", additions: 3))
+        #expect(published == nil)
+        #expect(await store.session(session.id)?.git == nil)
+        #expect(hub.lastSeq == seq)
+    }
+
+    @Test func settingGitOfAnUnknownSessionThrows() async throws {
+        let (temp, _, _, store) = try makeStore()
+        defer { temp.remove() }
+        let id = SessionID(host: Self.host, local: "nope")
+        await #expect(throws: StateError.unknownSession(id)) { try await store.setGit(id, nil) }
+    }
+
     @Test func loadingAnEmptyRootIsFine() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

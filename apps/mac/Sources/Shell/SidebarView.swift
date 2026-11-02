@@ -4,35 +4,67 @@ import PercolatorUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A row in its own view: its account badge reads the session, so only this row follows that session's changes and
-/// the list (built from `sidebarSessions`) isn't re-run by them.
+/// A session row in its own view: its account and provider read the session, so only this row follows that session's
+/// changes and the list (built from `sidebarSessions`) isn't re-run by them. The row's id (`session-row-<name>`) is set
+/// by `SidebarSessionRowView` on its text block; never on this wrapper.
 private struct SidebarSessionRow: View {
     let row: SidebarModel.Row
     let store: DaemonStore
+    let selected: Bool
+    let respond: ((PermissionDecision) -> Void)?
     @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
 
     var body: some View {
-        SessionRow(
-            name: row.name, kind: row.kind, badge: row.badge,
-            sharedWorkspace: row.sharedWorkspace,
-            account: accountBadge(for: store.session(row.id)), runningTasks: row.runningTasks,
-            providerBadge: providerBadge(for: store.session(row.id), store: store, modeRaw: providerBadgeMode)
+        let session = store.session(row.id)
+        SidebarSessionRowView(
+            content: SidebarRowInputs.content(for: row, session: session, account: session.flatMap { sidebarAccount(for: $0, store: store) }),
+            providerBadge: providerBadge(for: session, store: store, modeRaw: providerBadgeMode),
+            selected: selected, rowID: "session-row-\(row.name)", respond: respond
         )
     }
+}
 
-    private func accountBadge(for session: Session?) -> SessionRow.AccountBadge? {
-        guard let session else { return nil }
-        let projectDefault = store.projects.first { $0.id == session.projectID }?.defaultAccountID
-        guard ProviderAccounts.showsBadge(
-            for: session, projectDefault: projectDefault, globalDefaults: store.defaultAccountIDs, in: store.accounts)
-        else { return nil }
-        return SessionRow.AccountBadge(
-            label: AccountDisplay.label(for: session.accountID, in: store.accounts),
-            needsAttention: AccountDisplay.status(
-                for: session.accountID, in: store.accounts, provider: ProviderAccounts.provider(of: session)) != .ok,
-            providerName: ProviderDisplay.name(for: store.providerInfo(for: ProviderDisplay.badgeProvider(
-                accountID: session.accountID, accounts: store.accounts, agents: session.agents)))
+/// The account `session` names in its row or (for a home) its project header: nil when it is the effective default.
+@MainActor
+private func sidebarAccount(for session: Session, store: DaemonStore) -> SidebarAccountBadge? {
+    SidebarRowInputs.account(
+        for: session, projectDefault: store.projects.first { $0.id == session.projectID }?.defaultAccountID,
+        globalDefaults: store.defaultAccountIDs, accounts: store.accounts
+    ) { ProviderDisplay.name(for: store.providerInfo(for: $0)) }
+}
+
+/// A project header in its own view: it owns the hover state (so a pointer entering or leaving re-runs only this view,
+/// not the List body) and reads the home session, its account and provider badge itself. The menu, popover and
+/// responder are the sidebar's.
+private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
+    let section: SidebarModel.ProjectSection
+    let store: DaemonStore
+    let selected: Bool
+    let onNewSession: () -> Void
+    let respond: (SidebarModel.Row) -> ((PermissionDecision) -> Void)?
+    let showsPopover: Binding<Bool>
+    @ViewBuilder let menu: () -> Menu
+    @ViewBuilder let popover: () -> PopoverContent
+    @State private var hover = SidebarHover()
+    @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
+
+    var body: some View {
+        let homeSession = section.home.flatMap { store.session($0.id) }
+        let project = store.projects.first { $0.id == section.id }
+        SidebarProjectHeaderView(
+            projectName: section.name, icon: .default, tint: project?.tint,
+            home: section.home.map {
+                SidebarRowInputs.content(for: $0, session: homeSession, account: homeSession.flatMap { sidebarAccount(for: $0, store: store) })
+            },
+            providerBadge: providerBadge(for: homeSession, store: store, modeRaw: providerBadgeMode),
+            selected: selected,
+            hovering: hover.isHovering(section.id),
+            onNewSession: onNewSession,
+            respond: section.home.flatMap(respond)
         )
+        .onHover { hovering in hover.set(section.id, hovering: hovering) }
+        .contextMenu { menu() }
+        .popover(isPresented: showsPopover) { popover() }
     }
 }
 
@@ -60,8 +92,14 @@ struct SidebarView: View {
     /// The grouping just chosen and not yet confirmed by the daemon's `projects.order` event, so the toggle shows the
     /// choice at once instead of snapping back until the event arrives.
     @State private var pendingGrouping: ProjectGrouping?
-    @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// No leading or trailing List inset on header and session rows: their views inset their own content
+    /// (`SidebarMetrics`), so the session title lines up with the project name measured from the row's edge.
+    private static let rowInsets = EdgeInsets(top: Spacing.xs, leading: 0, bottom: Spacing.xs, trailing: 0)
+    /// A project header's insets: symmetric, so the selection fill (the whole row, as the List's own highlight) has even
+    /// padding; the top one is also the gap between projects (with the row above's bottom inset).
+    private static let headerInsets = EdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0)
 
     var body: some View {
         content.safeAreaInset(edge: .bottom, spacing: 0) { HostButton(scene: scene) }
@@ -97,7 +135,9 @@ struct SidebarView: View {
         return List(selection: $scene.selectedSessionID) {
             // A collapsed group lists only its header; the sections of its other projects have nothing to show.
             ForEach(model.sections.filter { !$0.isCollapsed || $0.groupHeader != nil }) { section in
-                Section {
+                // Not a `Section`: a macOS sidebar List puts ~16pt between sections, twice the tile-to-name gap.
+                // The header's top inset spaces the projects instead (`headerInsets`).
+                Group {
                     if let folder = section.groupHeader, let parentPath = section.groupParentPath {
                         groupHeader(folder, parentPath: parentPath, isCollapsed: section.isCollapsed)
                             .selectionDisabled()
@@ -107,11 +147,15 @@ struct SidebarView: View {
                         headerRow(section)
                             .transition(.opacity)
                         ForEach(section.rows) { row in
-                            SidebarSessionRow(row: row, store: store)
-                                .accessibilityIdentifier("session-row-\(row.name)")
-                                .tag(row.id)
-                                .contextMenu { rowMenu(row, store: store) }
-                                .transition(.opacity)
+                            SidebarSessionRow(
+                                row: row, store: store, selected: scene.selectedSessionID == row.id,
+                                respond: respond(to: row, store: store)
+                            )
+                            .listRowInsets(Self.rowInsets)
+                            .listRowBackground(SidebarSelectionBackground(selected: scene.selectedSessionID == row.id))
+                            .tag(row.id)
+                            .contextMenu { rowMenu(row, store: store) }
+                            .transition(.opacity)
                         }
                     }
                 }
@@ -218,79 +262,69 @@ struct SidebarView: View {
         .accessibilityIdentifier("group-header-\(parentPath)")
     }
 
-    private func color(of project: Project?) -> Color { ProjectTint.color(hex: project?.tint) }
-
     /// The project header: the project's home (selectable, tagged with its session id) when it has one, else a plain
     /// header. One view chain either way, so its identity (popover, animations) survives a home appearing. The tag must be
     /// a plain `SessionID` (`headerTag`): the List ignores an `Optional<SessionID>` tag, so the home would never select.
     private func headerRow(_ section: SidebarModel.ProjectSection) -> some View {
         header(section)
+            .listRowInsets(Self.headerInsets)
+            .listRowBackground(SidebarSelectionBackground(selected: section.home.map { scene.selectedSessionID == $0.id } ?? false))
             .tag(section.headerTag)
             .selectionDisabled(section.home == nil)
     }
 
+    /// Full (the home has been used) or minimal (tile and name) by the home's `isAlive`; it sets
+    /// `project-header-<name>` and `new-session-<name>` itself.
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
+        SidebarProjectHeader(
+            section: section, store: host.store, selected: section.home.map { scene.selectedSessionID == $0.id } ?? false,
+            onNewSession: { scene.newSessionProject = section.id },
+            respond: { respond(to: $0, store: host.store) },
+            showsPopover: tintBinding(section.id),
+            menu: { headerMenu(section) },
+            popover: { headerPopover(section) }
+        )
+    }
+
+    @ViewBuilder
+    private func headerMenu(_ section: SidebarModel.ProjectSection) -> some View {
         let store = host.store
         let project = store.projects.first { $0.id == section.id }
-        return HStack(spacing: Spacing.m) {
-            HStack(spacing: Spacing.m) {
-                HStack(spacing: Spacing.m) {
-                    Circle().fill(color(of: project)).frame(width: 8, height: 8)
-                    Text(section.name)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("project-header-\(section.name)")
-                .accessibilityValue(project?.tint ?? "default")
-                Spacer()
+        if let home = section.home, let session = store.session(home.id) {
+            Button("Open Home") { openHome(of: section) }
+                .accessibilityIdentifier("project-home-\(section.name)")
+            Button("Project Settings…") { openSettings(of: session, store: store) }
+                .accessibilityIdentifier("project-settings-\(section.name)")
+            // The home's own account (it isn't a row, so its row menu's Account isn't offered).
+            if offersAccountMenu(for: session, store: store) {
+                SessionAccountMenu(session: session, scene: scene, host: host)
             }
-            .contentShape(Rectangle())
-            if let home = section.home {
-                SessionStatusAccessories(
-                    badge: home.badge, runningTasks: home.runningTasks,
-                    providerBadge: providerBadge(for: store.session(home.id), store: store, modeRaw: providerBadgeMode)
-                )
-            }
-            Button("New Session", systemImage: "plus") { scene.newSessionProject = section.id }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("New session in \(section.name)")
-                .accessibilityIdentifier("new-session-\(section.name)")
         }
-        .contextMenu {
-            if let home = section.home, let session = store.session(home.id) {
-                Button("Open Home") { openHome(of: section) }
-                    .accessibilityIdentifier("project-home-\(section.name)")
-                Button("Project Settings…") { openSettings(of: session, store: store) }
-                    .accessibilityIdentifier("project-settings-\(section.name)")
-                // The home's own account (it isn't a row, so its row menu's Account isn't offered).
-                if offersAccountMenu(for: session, store: store) {
-                    SessionAccountMenu(session: session, scene: scene, host: host)
-                }
-            }
-            Button("Tint…") { scene.tintProject = section.id }
-            if let project, AccountPickerModel.offersChoice(
-                accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: store.accounts),
-                projectDefault: project.defaultAccountID,
-                globalDefault: ProviderAccounts.globalDefault(for: ProviderAccounts.provider(of: project), in: store.defaultAccountIDs)) {
-                defaultAccountPicker(project, store: store)
-            }
-            if host.trust.needsReview(section.id), let status = host.trust.status(for: section.id) {
-                Button("Review Commands…") { scene.trustReview = SceneModel.TrustReview(status: status) }
-            }
-            if host.trust.isTrusted(section.id) {
-                Button("Revoke Trust", role: .destructive) {
-                    Task {
-                        do { try await host.trust.revoke(section.id) } catch {
-                            scene.errorMessage = UserMessage.text(for: error)
-                        }
+        Button("Tint…") { scene.tintProject = section.id }
+        if let project, AccountPickerModel.offersChoice(
+            accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: project), in: store.accounts),
+            projectDefault: project.defaultAccountID,
+            globalDefault: ProviderAccounts.globalDefault(for: ProviderAccounts.provider(of: project), in: store.defaultAccountIDs)) {
+            defaultAccountPicker(project, store: store)
+        }
+        if host.trust.needsReview(section.id), let status = host.trust.status(for: section.id) {
+            Button("Review Commands…") { scene.trustReview = SceneModel.TrustReview(status: status) }
+        }
+        if host.trust.isTrusted(section.id) {
+            Button("Revoke Trust", role: .destructive) {
+                Task {
+                    do { try await host.trust.revoke(section.id) } catch {
+                        scene.errorMessage = UserMessage.text(for: error)
                     }
                 }
             }
         }
-        .popover(isPresented: tintBinding(section.id)) {
-            if let project { TintPopover(project: project, scene: scene, host: host) }
+    }
+
+    @ViewBuilder
+    private func headerPopover(_ section: SidebarModel.ProjectSection) -> some View {
+        if let project = host.store.projects.first(where: { $0.id == section.id }) {
+            TintPopover(project: project, scene: scene, host: host)
         }
     }
 
@@ -322,7 +356,7 @@ struct SidebarView: View {
         .accessibilityIdentifier("project-default-account")
     }
 
-    /// The session's account, shown only when it isn't the project's default (or needs attention).
+    /// A session row's menu.
     @ViewBuilder
     private func rowMenu(_ row: SidebarModel.Row, store: DaemonStore) -> some View {
         if let session = store.session(row.id) {
@@ -368,6 +402,21 @@ struct SidebarView: View {
     private func offersAccountMenu(for session: Session, store: DaemonStore) -> Bool {
         ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts).contains { !Account.isSystem($0.id) }
             || session.accountID != nil
+    }
+
+    /// Allow / Deny for the row's pending approval: answered through the session (a request already gone counts as
+    /// done); a failure shows in the window's alert. Nil when nothing the row can answer waits. `.notLoaded` (the host
+    /// went reconnecting under the click) sends nothing and leaves the row as it is.
+    private func respond(to row: SidebarModel.Row, store: DaemonStore) -> ((PermissionDecision) -> Void)? {
+        guard let requestID = SidebarRowInputs.respondableRequest(row) else { return nil }
+        let session = row.id
+        return { decision in
+            Task {
+                do { try await store.respondToPending(session: session, requestID: requestID, decision: decision) } catch {
+                    scene.errorMessage = UserMessage.text(for: error)
+                }
+            }
+        }
     }
 
     /// Selects the home and opens its (project) Settings tab.

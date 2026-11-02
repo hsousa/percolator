@@ -1,0 +1,562 @@
+import Foundation
+import Synchronization
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+private func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return await condition()
+}
+
+/// Runs real git, recording each call (with its folder and start/end times) and how many ran at once. `failing` makes
+/// every call throw (a transient failure: not "not a git repository").
+private final class RecordingRunner: CommandRunning {
+    struct Record {
+        var arguments: [String]
+        var directory: String?
+        var start: ContinuousClock.Instant
+        var end: ContinuousClock.Instant?
+    }
+
+    struct Flake: Error {}
+
+    private struct State {
+        var calls: [[String]] = []
+        var records: [Record] = []
+        var inFlight = 0
+        var maxInFlight = 0
+        var failing = false
+    }
+
+    private let state = Mutex(State())
+    private let base = ProcessRunner()
+    private let delay: Duration
+
+    init(delay: Duration = .zero) {
+        self.delay = delay
+    }
+
+    var calls: [[String]] { state.withLock { $0.calls } }
+    var records: [Record] { state.withLock { $0.records } }
+    var statusCalls: Int { calls.filter { $0.contains("status") }.count }
+    var maxInFlight: Int { state.withLock { $0.maxInFlight } }
+    var inFlight: Int { state.withLock { $0.inFlight } }
+    var failing: Bool {
+        get { state.withLock { $0.failing } }
+        set { state.withLock { $0.failing = newValue } }
+    }
+
+    func run(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?
+    ) async throws -> CommandResult {
+        let (index, fail) = state.withLock { state in
+            state.calls.append(arguments)
+            state.records.append(Record(arguments: arguments, directory: currentDirectory?.standardizedFileURL.path, start: .now))
+            state.inFlight += 1
+            state.maxInFlight = max(state.maxInFlight, state.inFlight)
+            return (state.records.count - 1, state.failing)
+        }
+        defer {
+            state.withLock { state in
+                state.inFlight -= 1
+                state.records[index].end = .now
+            }
+        }
+        if delay > .zero { try await Task.sleep(for: delay) }
+        if fail { throw Flake() }
+        return try await base.run(executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout)
+    }
+}
+
+/// A watcher that never starts (FSEvents refused the folder).
+private struct FailingWatching: FileWatching {
+    struct Handle: FileWatchHandle {
+        var isWatching: Bool { false }
+        func stop() {}
+    }
+
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+        Handle()
+    }
+}
+
+/// Reports a change while the watch is being created, before the service's first refresh runs.
+private struct EagerWatching: FileWatching {
+    struct Handle: FileWatchHandle {
+        func stop() {}
+    }
+
+    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+        onChange()
+        return Handle()
+    }
+}
+
+/// Records `.sessionUpserted` events from the hub.
+private final class UpsertLog: Sendable {
+    private final class Box: Sendable {
+        let sessions = Mutex<[Session]>([])
+    }
+
+    private let box: Box
+    private let task: Task<Void, Never>
+
+    init(hub: EventHub, session id: SessionID) {
+        let events = hub.subscribe()
+        let box = Box()
+        self.box = box
+        task = Task {
+            for await event in events {
+                if case let .sessionUpserted(session) = event.event, session.id == id { box.sessions.withLock { $0.append(session) } }
+            }
+        }
+    }
+
+    var sessions: [Session] { box.sessions.withLock { $0 } }
+    func cancel() { task.cancel() }
+}
+
+private struct Rig {
+    let f: ManagerFixture
+    let watching: FakeWatching
+    let runner: RecordingRunner
+    let service: GitStatusService
+
+    static func make(
+        watching custom: (any FileWatching)? = nil, pollInterval: Duration = .seconds(30), delay: Duration = .zero,
+        maxConcurrent: Int = 2
+    ) async throws -> Rig {
+        let f = try await ManagerFixture.make()
+        let watching = FakeWatching()
+        let runner = RecordingRunner(delay: delay)
+        let service = GitStatusService(
+            store: f.store, hub: f.hub, git: Git(runner: runner), watching: custom ?? watching, debounce: .milliseconds(50),
+            pollInterval: pollInterval, maxConcurrent: maxConcurrent, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService())
+        )
+        return Rig(f: f, watching: watching, runner: runner, service: service)
+    }
+
+    func git(_ id: SessionID) async -> GitSummary? {
+        await f.store.session(id)?.git
+    }
+
+    func worktree(baseRef: String? = "main") async throws -> (Session, URL) {
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let session = try await f.manager.createSession(
+            SessionCreateParams(projectID: project.id, name: "wt", workspace: .newWorktree(branch: nil, baseRef: baseRef))
+        ).session
+        guard case let .worktree(path, _, _, _) = session.workspace else { throw CocoaError(.fileNoSuchFile) }
+        return (session, URL(fileURLWithPath: path, isDirectory: true))
+    }
+}
+
+@Suite struct GitStatusParseTests {
+    @Test func aCleanRepository() {
+        let status = "# branch.oid 1234567890abcdef\n# branch.head main\n"
+        #expect(GitStatusService.parse(status: status, additions: 0, deletions: 0, baseAheadBehind: nil)
+            == GitSummary(branch: "main", detached: false, additions: 0, deletions: 0, ahead: 0, behind: 0, dirtyFiles: 0))
+    }
+
+    @Test func aheadAndBehindComeFromTheUpstreamLine() {
+        let status = "# branch.oid abc\n# branch.head feature\n# branch.upstream origin/feature\n# branch.ab +3 -2\n1 .M N... 100644 100644 100644 a b README.md\n"
+        let summary = GitStatusService.parse(status: status, additions: 5, deletions: 1, baseAheadBehind: nil)
+        #expect(summary == GitSummary(branch: "feature", additions: 5, deletions: 1, ahead: 3, behind: 2, dirtyFiles: 1))
+    }
+
+    @Test func theBaseCountsWinOverTheUpstream() {
+        let status = "# branch.oid abc\n# branch.head feature\n# branch.ab +3 -2\n"
+        let summary = GitStatusService.parse(status: status, additions: 0, deletions: 0, baseAheadBehind: (ahead: 1, behind: 4))
+        #expect(summary.ahead == 1)
+        #expect(summary.behind == 4)
+    }
+
+    @Test func aDetachedHeadShowsItsShortHash() {
+        let status = "# branch.oid 0123456789abcdef0123\n# branch.head (detached)\n"
+        let summary = GitStatusService.parse(status: status, additions: 0, deletions: 0, baseAheadBehind: nil)
+        #expect(summary.detached)
+        #expect(summary.branch == "0123456")
+    }
+
+    @Test func untrackedFilesAloneMakeItDirty() {
+        let status = "# branch.oid abc\n# branch.head main\n? new.txt\n? other.txt\n"
+        #expect(GitStatusService.parse(status: status, additions: 2, deletions: 0, baseAheadBehind: nil).dirtyFiles == 2)
+    }
+}
+
+@Suite struct GitStatusServiceTests {
+    @Test(.timeLimit(.minutes(1)))
+    func aCleanRepoSessionGetsBranchMainAndCleanSummary() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id) != nil })
+        #expect(await rig.git(session.id) == GitSummary(branch: "main"))
+        await rig.service.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func editingAFilePublishesNewAdditionsAfterTheDebounce() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id) != nil })
+
+        try GitFixture.write("hello\nmore\nlines\n", to: "README.md", in: rig.f.repo)
+        rig.watching.fire()
+        #expect(await eventually { (await rig.git(session.id)?.additions ?? 0) > 0 })
+        let git = await rig.git(session.id)
+        #expect(git?.additions == 2)
+        #expect(git?.dirtyFiles == 1)
+        await rig.service.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func burstOfEventsRunsGitOncePerDebounce() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        _ = try await rig.f.rootSession()
+        await rig.service.start()
+        let live = await rig.f.store.snapshot.sessions.map(\.id)
+        #expect(await eventually {
+            var all = true
+            for id in live where await rig.git(id) == nil { all = false }
+            return all
+        })
+        try await Task.sleep(for: .milliseconds(200))
+        let before = rig.runner.statusCalls
+
+        for _ in 0..<10 { rig.watching.fire() }
+        try await Task.sleep(for: .milliseconds(600))
+        // One run per watched session, not one per event.
+        #expect(rig.runner.statusCalls - before == live.count)
+        await rig.service.stop()
+    }
+
+    /// Continuous churn (a build writing ignored files) must not run git back to back: a change during a run re-arms
+    /// the debounce, so a session's runs start at least `debounce` (50 ms) after its previous run ended.
+    @Test(.timeLimit(.minutes(1)))
+    func churnDuringARunWaitsADebounceBeforeTheNextRun() async throws {
+        let rig = try await Rig.make(delay: .milliseconds(30))
+        defer { rig.f.temp.remove() }
+        let (session, path) = try await rig.worktree(baseRef: "main")
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id) != nil })
+
+        let churn = Task {
+            for _ in 0..<100 {
+                rig.watching.fire()
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        await churn.value
+        try await Task.sleep(for: .milliseconds(300))
+        await rig.service.stop()
+
+        let directory = path.standardizedFileURL.path
+        // From the first run on (the watch's setup reads the git dirs in the same folder just before it).
+        let all = rig.runner.records.filter { $0.directory == directory }
+        let mine = Array(all.drop { !$0.arguments.contains("status") })
+        var gaps: [Duration] = []
+        for (index, record) in mine.enumerated() where index > 0 && record.arguments.contains("status") {
+            guard let previousEnd = mine[index - 1].end else { continue }
+            gaps.append(previousEnd.duration(to: record.start))
+        }
+        #expect(gaps.count >= 2, "the churn reran git: \(gaps.count)")
+        // 40 ms: the 50 ms debounce less timer slack.
+        #expect(gaps.allSatisfy { $0 >= .milliseconds(40) }, "\(gaps)")
+    }
+
+    /// A quiet repo still publishes one debounce after a single change, not later.
+    @Test(.timeLimit(.minutes(1)))
+    func aSingleChangePublishesPromptly() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id) != nil })
+        try await Task.sleep(for: .milliseconds(200))
+        try GitFixture.write("hello\nmore\n", to: "README.md", in: rig.f.repo)
+        rig.watching.fire()
+        #expect(await eventually(timeout: .seconds(2)) { (await rig.git(session.id)?.additions ?? 0) > 0 })
+        await rig.service.stop()
+    }
+
+    /// A failing or timed-out git run keeps the last summary: only a missing workspace or a non-repo clears it.
+    @Test(.timeLimit(.minutes(1)))
+    func aTransientFailureKeepsTheLastSummary() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        await rig.service.refresh(session.id)
+        let before = try #require(await rig.git(session.id))
+        rig.runner.failing = true
+        await rig.service.refresh(session.id)
+        #expect(await rig.git(session.id) == before)
+        rig.runner.failing = false
+        await rig.service.refresh(session.id)
+        #expect(await rig.git(session.id) == before)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func notAGitRepoLeavesGitNil() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let plain = rig.f.temp.url.appending(path: "plain", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        let project = try await rig.f.manager.addProject(path: plain.path)
+        let home = try #require(await rig.f.store.project(project.id)?.homeSessionID)
+        await rig.service.start()
+        await rig.service.refresh(home)
+        #expect(await rig.git(home) == nil)
+        #expect(rig.runner.statusCalls >= 1)
+        await rig.service.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func removedWorktreePathLeavesNilWithoutCrash() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let (session, path) = try await rig.worktree()
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id) != nil })
+
+        try FileManager.default.removeItem(at: path)
+        await rig.service.refresh(session.id)
+        #expect(await rig.git(session.id) == nil)
+        await rig.service.refresh(session.id) // still fine
+        #expect(await rig.git(session.id) == nil)
+        await rig.service.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [SessionStatus.archived, .missing])
+    func aSessionLeavingLiveStopsItsWatcherAndClearsGit(status: SessionStatus) async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id) != nil })
+        let stoppedBefore = rig.watching.stopped
+
+        if status == .archived {
+            _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        } else {
+            try await rig.f.store.updateSession(session.id) { $0.status = .missing }
+        }
+        #expect(await eventually { rig.watching.stopped == stoppedBefore + 1 })
+        #expect(await eventually { await rig.git(session.id) == nil })
+        // No watcher for it anymore: a change doesn't bring git back.
+        try GitFixture.write("x\n", to: "New.txt", in: rig.f.repo)
+        rig.watching.fire()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await rig.git(session.id) == nil)
+        await rig.service.stop()
+    }
+
+    /// The first refresh covers a change reported while the watch was created: no second run when the debounce expires.
+    @Test(.timeLimit(.minutes(1)))
+    func aChangeRightBeforeTheFirstRefreshRunsGitOnce() async throws {
+        let rig = try await Rig.make(watching: EagerWatching())
+        defer { rig.f.temp.remove() }
+        _ = try await rig.f.rootSession()
+        let live = await rig.f.store.snapshot.sessions.count
+        await rig.service.start()
+        #expect(await eventually { rig.runner.statusCalls >= live })
+        try await Task.sleep(for: .milliseconds(500)) // well past the 50 ms debounce
+        #expect(rig.runner.statusCalls == live)
+        await rig.service.stop()
+    }
+
+    /// Stopping cancels refreshes waiting on the gate and those running: no git process is left, the gate still works.
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingWhileRefreshesWaitOnTheGateLeavesNothingRunning() async throws {
+        let rig = try await Rig.make(delay: .milliseconds(100), maxConcurrent: 1)
+        defer { rig.f.temp.remove() }
+        for index in 0..<4 { _ = try await rig.f.rootSession(named: "s\(index)") }
+        await rig.service.start()
+        // Scans and first refreshes of the sessions contend for the one slot.
+        #expect(await eventually { rig.runner.calls.count >= 4 && rig.runner.inFlight == 1 })
+        await rig.service.stop()
+        #expect(await eventually { rig.runner.inFlight == 0 })
+        // Counted once stopped: a waiter the gate had already handed the slot to may still start its one call.
+        let calls = rig.runner.calls.count
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(rig.runner.calls.count == calls) // the cancelled waiters never ran
+        #expect(rig.runner.inFlight == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledGateWaiterGivesUpItsPlace() async throws {
+        let gate = GitGate(limit: 1)
+        try await gate.acquire()
+        let waiters = (0..<5).map { _ in Task { try await gate.acquire() } }
+        try await Task.sleep(for: .milliseconds(100))
+        for waiter in waiters { waiter.cancel() }
+        for waiter in waiters {
+            await #expect(throws: CancellationError.self) { try await waiter.value }
+        }
+        await gate.release()
+        try await gate.acquire() // the slot was not leaked to a cancelled waiter
+        await gate.release()
+        let cancelledFirst = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await gate.acquire()
+        }
+        await #expect(throws: CancellationError.self) { try await cancelledFirst.value }
+        try await gate.acquire()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSessionCreatedAfterStartIsWatched() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        await rig.service.start()
+        let session = try await rig.f.rootSession()
+        #expect(await eventually { await rig.git(session.id) != nil })
+        await rig.service.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func watcherFailureFallsBackToPolling() async throws {
+        let rig = try await Rig.make(watching: FailingWatching(), pollInterval: .milliseconds(30))
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id) != nil })
+
+        try GitFixture.write("polled\n", to: "New.txt", in: rig.f.repo) // no watcher event at all
+        #expect(await eventually { await rig.git(session.id)?.additions == 1 })
+        await rig.service.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func neverMoreThanTwoGitProcessesAtOnce() async throws {
+        let rig = try await Rig.make(delay: .milliseconds(20))
+        defer { rig.f.temp.remove() }
+        for index in 0..<5 { _ = try await rig.f.rootSession(named: "s\(index)") }
+        let ids = await rig.f.store.snapshot.sessions.map(\.id)
+        #expect(ids.count == 6)
+        await rig.service.start()
+        #expect(await eventually {
+            var all = true
+            for id in ids where await rig.git(id) == nil { all = false }
+            return all
+        })
+        #expect(rig.runner.maxInFlight == 2)
+        await rig.service.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unchangedSummaryDoesNotPublishAgain() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id) != nil })
+        // The first scan's run for every session (the home too) has landed.
+        let ids = await rig.f.store.snapshot.sessions.map(\.id)
+        #expect(await eventually { rig.runner.statusCalls >= ids.count })
+        try await Task.sleep(for: .milliseconds(300))
+
+        let settled = try #require(await rig.f.store.session(session.id))
+        let log = UpsertLog(hub: rig.f.hub, session: session.id)
+        let before = rig.runner.statusCalls
+        rig.watching.fire()
+        await rig.service.refresh(session.id)
+        #expect(await eventually { rig.runner.statusCalls >= before + 1 + ids.count })
+        try await Task.sleep(for: .milliseconds(300))
+        // Other upserts of the session (agent state) may land; none repeats the settled session or carries another summary.
+        #expect(log.sessions.allSatisfy { $0.git == settled.git })
+        #expect(!log.sessions.contains(settled))
+        log.cancel()
+        await rig.service.stop()
+    }
+
+    /// The row's +/− is the whole change against the base: a commit moves lines from uncommitted to committed, never
+    /// back to zero.
+    @Test(.timeLimit(.minutes(1)))
+    func committingDoesNotResetAdditions() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let (session, path) = try await rig.worktree(baseRef: "main")
+
+        try GitFixture.write("one\ntwo\n", to: "Feature.txt", in: path)
+        await rig.service.refresh(session.id)
+        #expect(await rig.git(session.id)?.additions == 2)
+
+        try await GitFixture.commitAll("feature", in: path)
+        await rig.service.refresh(session.id)
+        var git = try #require(await rig.git(session.id))
+        #expect(git.additions == 2)
+        #expect(git.ahead == 1)
+        #expect(git.behind == 0)
+        #expect(git.dirtyFiles == 0)
+
+        try GitFixture.write("three\n", to: "More.txt", in: path)
+        await rig.service.refresh(session.id)
+        git = try #require(await rig.git(session.id))
+        #expect(git.additions == 3)
+        #expect(git.ahead == 1)
+        #expect(git.dirtyFiles == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aWorktreeIsBehindWhenItsBaseMoves() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let (session, _) = try await rig.worktree(baseRef: "main")
+        try GitFixture.write("upstream\n", to: "Upstream.txt", in: rig.f.repo)
+        try await GitFixture.commitAll("upstream", in: rig.f.repo)
+        await rig.service.refresh(session.id)
+        let git = try #require(await rig.git(session.id))
+        #expect(git.behind == 1)
+        #expect(git.ahead == 0)
+        #expect(git.additions == 0)
+    }
+
+    /// A root session has no base: it counts HEAD to the working tree, so committing does clear it.
+    @Test(.timeLimit(.minutes(1)))
+    func rootSessionCountsWorkingCopyOnly() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        try GitFixture.write("a\nb\n", to: "Committed.txt", in: rig.f.repo)
+        try await GitFixture.commitAll("committed", in: rig.f.repo)
+        await rig.service.refresh(session.id)
+        #expect(await rig.git(session.id) == GitSummary(branch: "main"))
+
+        try GitFixture.write("c\n", to: "Loose.txt", in: rig.f.repo)
+        await rig.service.refresh(session.id)
+        let git = try #require(await rig.git(session.id))
+        #expect(git.additions == 1)
+        #expect(git.dirtyFiles == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func totalEqualsDiffComputerSummary() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let (session, path) = try await rig.worktree(baseRef: "main")
+        try GitFixture.write("one\ntwo\nthree\n", to: "A.txt", in: path)
+        try GitFixture.write("bye\n", to: "README.md", in: path)
+        try await GitFixture.commitAll("work", in: path)
+        try GitFixture.write("one\n", to: "A.txt", in: path)
+        try GitFixture.write("x\ny\n", to: "dir/B.txt", in: path)
+        await rig.service.refresh(session.id)
+
+        let computer = DiffComputer()
+        let base = await computer.base(workspace: path, isWorktree: true, baseRef: "main")
+        let files = try await computer.summary(workspace: path, base: base).files
+        let git = try #require(await rig.git(session.id))
+        #expect(git.additions == files.reduce(0) { $0 + $1.additions })
+        #expect(git.deletions == files.reduce(0) { $0 + $1.deletions })
+        #expect(git.additions > 0)
+        #expect(git.deletions > 0)
+    }
+}

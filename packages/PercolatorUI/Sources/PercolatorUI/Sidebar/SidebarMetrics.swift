@@ -1,0 +1,43 @@
+import SwiftUI
+
+/// The sidebar's sizes. The project header and the session rows use the same constants, so a session's title starts
+/// exactly where its project's name does (`sessionTextInset`): the hierarchy reads from the tile and the indent alone.
+public enum SidebarMetrics {
+    /// The project tile, in both header modes, so the project name never moves when the header changes mode.
+    public static let tile: CGFloat = 30
+    public static let tileCornerRadius: CGFloat = 8
+    /// The white ring round a selected image tile.
+    public static let tileRing: CGFloat = 1.5
+    public static let headerHorizontalPadding: CGFloat = Spacing.s
+    /// Where a session row's text starts: the header's padding, its tile and the gap before the project name.
+    public static let sessionTextInset: CGFloat = headerHorizontalPadding + tile + Spacing.m
+    /// The state glyph's square; the unread dot inside it.
+    public static let glyph: CGFloat = 14
+    public static let unreadDot: CGFloat = 9
+    public static let spinnerLineWidth: CGFloat = 2
+    /// Gap between a row's title line and its subtitle.
+    public static let lineSpacing: CGFloat = 2
+    /// Below this row width the approval buttons go under the tool name instead of beside it.
+    public static let approvalWrapWidth: CGFloat = 220
+    /// The selected row's fill (`SidebarSelectionBackground`): corner radius and side inset, as the native highlight.
+    public static let selectionCornerRadius: CGFloat = 10
+    public static let selectionInset: CGFloat = 8
+    /// A selected symbol tile's translucent-white fill.
+    public static let selectedTileOpacity: Double = 0.25
+}
+
+/// The parts of a sidebar row whose frames the layout tests read (anchors only: nothing is measured at run time).
+enum SidebarLayoutPart: Hashable, Sendable { case title, subtitle, tile, glyph, approvalTool, approvalButtons }
+
+struct SidebarLayoutAnchors: PreferenceKey {
+    static let defaultValue: [SidebarLayoutPart: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [SidebarLayoutPart: Anchor<CGRect>], nextValue: () -> [SidebarLayoutPart: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+extension View {
+    func sidebarAnchor(_ part: SidebarLayoutPart) -> some View {
+        anchorPreference(key: SidebarLayoutAnchors.self, value: .bounds) { [part: $0] }
+    }
+}

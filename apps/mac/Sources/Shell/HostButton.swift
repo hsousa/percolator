@@ -43,8 +43,9 @@ struct HostButtonModel {
         var id: HostRef { ref }
     }
 
-    /// The only place the rule lives: every call site asks this (today the button shows once there is a remote host).
-    static func showsHostButton(hostCount: Int) -> Bool { hostCount > 1 }
+    /// The only place the rule lives: every call site asks this. Always shown once there is a host (This Mac alone
+    /// included: its popover then lists This Mac, Add Host… and Manage Hosts…).
+    static func showsHostButton(hostCount: Int) -> Bool { hostCount >= 1 }
 
     let isVisible: Bool
     let title: String

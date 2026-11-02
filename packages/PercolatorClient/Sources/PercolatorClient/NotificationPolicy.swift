@@ -1,6 +1,17 @@
 import Foundation
 import PercolatorProtocol
 
+/// The tool approval a waiting notification can be answered from: the agent holding it and its request id.
+public struct ApprovalRef: Equatable, Hashable, Sendable {
+    public let agent: AgentID
+    public let request: String
+
+    public init(agent: AgentID, request: String) {
+        self.agent = agent
+        self.request = request
+    }
+}
+
 /// Something worth telling the person about a session: it needs them, finished, or stopped.
 public struct SessionNotification: Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case waiting, finished, stopped, limitReached, limitReset }
@@ -9,17 +20,24 @@ public struct SessionNotification: Equatable, Sendable {
     public let kind: Kind
     public let sessionName: String
     public let projectName: String
-    /// The exit message for `.stopped`.
+    /// The exit message for `.stopped`; for `.waiting` on an approval, the request's short detail.
     public let detail: String?
     /// When the limit resets, for `.limitReached` (nil when unknown).
     public let resetsAt: Date?
     /// Which limit was reached, for `.limitReached`.
     public let limitKind: AgentLimit.Kind?
+    /// For `.waiting` whose first pending request (`Session.firstPendingRequest`) is a tool approval: that approval
+    /// (nil for a question first, or any other wait).
+    public let approval: ApprovalRef?
+    /// The approval's tool (e.g. `Bash`), for `.waiting` with `approval`; its short detail is `detail`.
+    public let tool: String?
 
     public init(
         sessionID: SessionID, kind: Kind, sessionName: String, projectName: String, detail: String?, resetsAt: Date? = nil,
-        limitKind: AgentLimit.Kind? = nil
+        limitKind: AgentLimit.Kind? = nil, approval: ApprovalRef? = nil, tool: String? = nil
     ) {
+        self.approval = approval
+        self.tool = tool
         self.resetsAt = resetsAt
         self.limitKind = limitKind
         self.sessionID = sessionID
@@ -55,14 +73,25 @@ public enum NotificationPolicy {
         var result: [SessionNotification] = []
         for (id, session) in current where !viewing.contains(id) && session.status != .archived {
             guard let before = previous[id] else { continue }
-            func make(_ kind: SessionNotification.Kind, detail: String? = nil, resetsAt: Date? = nil, limitKind: AgentLimit.Kind? = nil) -> SessionNotification {
+            func make(
+                _ kind: SessionNotification.Kind, detail: String? = nil, resetsAt: Date? = nil, limitKind: AgentLimit.Kind? = nil,
+                approval: ApprovalRef? = nil, tool: String? = nil
+            ) -> SessionNotification {
                 SessionNotification(
                     sessionID: id, kind: kind, sessionName: homes[session.projectID] == id ? String(localized: "Home") : session.name, projectName: projectNames[session.projectID] ?? "",
-                    detail: detail, resetsAt: resetsAt, limitKind: limitKind
+                    detail: detail, resetsAt: resetsAt, limitKind: limitKind, approval: approval, tool: tool
                 )
             }
-            if session.status == .waiting, before.status != .waiting {
-                result.append(make(.waiting))
+            // The session's first pending request, as its sidebar row shows it; actionable only when it is an approval.
+            let pending = session.firstPendingRequest.flatMap { $0.request.kind == .approval ? ($0.agent, $0.request) : nil }
+            // A different approval while still waiting is news too: the earlier one's actions are gone.
+            let newApproval = session.status == .waiting && before.status == .waiting
+                && pending != nil && pending?.1.requestID != Self.approvalRequestID(in: before)
+            if session.status == .waiting, before.status != .waiting || newApproval {
+                // Actions only when the first pending request is an approval (a question is answered in the app).
+                result.append(make(
+                    .waiting, detail: pending?.1.detail, approval: pending.map { ApprovalRef(agent: $0.0, request: $0.1.requestID) },
+                    tool: pending?.1.tool))
             } else if let limit = session.activeLimit(at: now), before.activeLimit(at: now) == nil {
                 // Before `finished`: a turn that ends on a limit also sets `unread`, and the limit is the news.
                 result.append(make(.limitReached, resetsAt: limit.resetsAt, limitKind: limit.kind))
@@ -75,6 +104,13 @@ public enum NotificationPolicy {
             }
         }
         return result.sorted { ($0.sessionName, $0.sessionID.description) < ($1.sessionName, $1.sessionID.description) }
+    }
+
+    /// The request id of a waiting `session`'s first pending request (`Session.firstPendingRequest`) when that is a tool
+    /// approval; nil otherwise (not waiting, nothing pending, or a question first).
+    public static func approvalRequestID(in session: Session?) -> String? {
+        guard let session, session.status == .waiting, let first = session.firstPendingRequest, first.request.kind == .approval else { return nil }
+        return first.request.requestID
     }
 
     private static func isTurnActive(_ status: SessionStatus) -> Bool {

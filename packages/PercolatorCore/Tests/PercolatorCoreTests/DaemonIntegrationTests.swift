@@ -90,6 +90,35 @@ import PercolatorClient
         #expect(error.code == .notFound)
     }
 
+    /// With the service on, a client sees a session's derived `git` arrive as a pushed `sessionUpserted`.
+    @Test(.timeLimit(.minutes(1)))
+    func aSubscribedClientReceivesSessionGit() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment, gitStatus: true)
+        try await daemon.start()
+        defer { await daemon.stop() }
+        let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        var events = client.events.makeAsyncIterator()
+
+        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {
+            Issue.record("expected project"); return
+        }
+        let create = SessionCreateParams(projectID: project.id, name: "Fix Sync", workspace: .newWorktree(branch: nil, baseRef: nil))
+        guard case let .sessionCreated(created) = try await client.request(.sessionCreate(create)) else {
+            Issue.record("expected session"); return
+        }
+        var git: GitSummary?
+        while git == nil, let event = await events.next() {
+            if case let .sessionUpserted(session) = event.event, session.id == created.session.id { git = session.git }
+        }
+        #expect(git?.branch == "fix-sync")
+        #expect(git?.dirtyFiles == 0)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func stateSurvivesDaemonRestart() async throws {
         let temp = try TempDir()

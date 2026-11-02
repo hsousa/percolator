@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
@@ -18,6 +19,8 @@ struct NotificationContent: Equatable, Sendable {
     let sessionID: SessionID
     let title: String
     let body: String
+    /// The tool approval the notification's Allow / Deny answer; nil: no actions.
+    var approval: ApprovalRef?
 
     /// One delivered notification per session per host: a later one replaces the earlier. Host-qualified, so equal
     /// session ids on two hosts never replace (or remove) each other's; never a pairing's form (`pairing-<id>`).
@@ -40,7 +43,24 @@ struct NotificationContent: Equatable, Sendable {
 
     /// What a click hands back (`NotificationClick`).
     var userInfo: [String: String] {
-        [NotificationClick.hostKey: host.rawValue, NotificationClick.sessionKey: sessionID.description]
+        var info = [NotificationClick.hostKey: host.rawValue, NotificationClick.sessionKey: sessionID.description]
+        if let approval {
+            info[NotificationAction.agentKey] = approval.agent.description
+            info[NotificationAction.requestKey] = approval.request
+        }
+        return info
+    }
+
+    /// The system category carrying Allow / Deny; set only with an `approval`.
+    var categoryIdentifier: String? { approval == nil ? nil : NotificationAction.approvalCategory }
+
+    /// "Approval needed: Bash · touch x" (the detail clipped), or just the tool.
+    static func approvalBody(tool: String, detail: String?) -> String {
+        guard let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty else {
+            return String(localized: "Approval needed: \(tool)")
+        }
+        let short = detail.count > 120 ? String(detail.prefix(120)) + "…" : detail
+        return String(localized: "Approval needed: \(tool) · \(short)")
     }
 
     /// "Weekly limit reached. Resets at Wed 3:00 PM.": the reset time as the banner gives it (the weekday when it
@@ -65,14 +85,18 @@ struct NotificationContent: Equatable, Sendable {
         if let hostName { title = "\(hostName) · \(title)" }
         let body: String
         switch notification.kind {
-        case .waiting: body = String(localized: "Waiting for you.")
+        case .waiting:
+            body = notification.approval != nil
+                ? approvalBody(tool: notification.tool ?? String(localized: "a tool"), detail: notification.detail)
+                : String(localized: "Waiting for you.")
         case .finished: body = String(localized: "Finished.")
         case .stopped: body = notification.detail ?? String(localized: "Stopped.")
         case .limitReached: body = limitBody(kind: notification.limitKind, resetsAt: notification.resetsAt)
         case .limitReset: body = String(localized: "Limit reset. You can continue.")
         }
         return NotificationContent(
-            host: host, hostName: hostName, sessionID: notification.sessionID, title: title, body: body
+            host: host, hostName: hostName, sessionID: notification.sessionID, title: title, body: body,
+            approval: notification.approval
         )
     }
 }
@@ -98,6 +122,64 @@ enum NotificationClick: Equatable, Sendable {
         guard let raw = userInfo[Self.sessionKey] as? String, let session = SessionID(string: raw) else { return nil }
         let host = (userInfo[Self.hostKey] as? String).flatMap(HostRef.init(rawValue:)) ?? .local
         self = .session(HostSession(host: host, session: session))
+    }
+}
+
+/// Something that answers a pending request (`DaemonStore`); a seam for tests.
+@MainActor
+protocol ApprovalAnswering {
+    func respondToPending(session: SessionID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse
+    /// The id of the session's current pending request (`Session.firstPendingRequest`, any kind), nil when none.
+    func currentRequestID(session: SessionID) -> String?
+    /// Waits up to `timeout` for the store to have a snapshot; true once it has.
+    func waitUntilLoaded(timeout: Duration) async -> Bool
+}
+
+extension DaemonStore: ApprovalAnswering {
+    func waitUntilLoaded(timeout: Duration) async -> Bool { await waitUntilConnected(timeout: timeout) }
+}
+
+/// Answers an approval from a notification's Allow / Deny on the right host's store, then removes the delivered
+/// notification unless a newer request is pending now. An unknown host does nothing; a failed answer is logged and
+/// keeps the notification (the session still waits). A store with no snapshot yet (the app launched in the background
+/// for the action, or the host is reconnecting) is waited for up to `loadTimeout`, then asked once more; still not
+/// loaded → the notification stays. A request already answered elsewhere is `.stale` (`respondToPending`): done.
+@MainActor
+struct ApprovalResponder {
+    let resolve: @MainActor (HostRef) -> (any ApprovalAnswering)?
+    let center: any NotificationPosting
+    let loadTimeout: Duration
+    private static let log = Logger(subsystem: "com.butitworks.percolator", category: "notifications")
+
+    init(
+        resolve: @escaping @MainActor (HostRef) -> (any ApprovalAnswering)?, center: any NotificationPosting,
+        loadTimeout: Duration = .seconds(5)
+    ) {
+        self.resolve = resolve
+        self.center = center
+        self.loadTimeout = loadTimeout
+    }
+
+    func respond(host: HostRef, session: SessionID, request: String, allow: Bool) async {
+        guard let answerer = resolve(host) else { return }
+        let decision: PermissionDecision = allow ? .allow : .deny(message: nil)
+        do {
+            var result = try await answerer.respondToPending(session: session, requestID: request, decision: decision)
+            if result == .notLoaded, await answerer.waitUntilLoaded(timeout: loadTimeout) {
+                result = try await answerer.respondToPending(session: session, requestID: request, decision: decision)
+            }
+            guard result != .notLoaded else {
+                Self.log.error("approval answer not sent: the host's state did not load in time")
+                return
+            }
+        } catch {
+            Self.log.error("approval answer failed: \(error)")
+            return
+        }
+        // A stale tap (a newer request replaced this one) must not delete the newer request's notification.
+        let current = answerer.currentRequestID(session: session)
+        guard current == nil || current == request else { return }
+        await center.removeDelivered(host: host, session: session)
     }
 }
 
@@ -249,13 +331,29 @@ final class NotificationController {
         let now = Date()
         let news = NotificationPolicy.notifications(
             from: previous, at: previousAt, to: current, projects: projects(), viewing: shown, now: now)
+        let old = previous
         previous = current
         previousAt = now
+        await removeStale(from: old, to: current, posting: news)
         let name = news.isEmpty ? nil : hostName()
         for notification in news {
             await center.post(NotificationContent.make(from: notification, host: host, hostName: name))
         }
         await read(shown, in: current)
+    }
+
+    /// Removes the delivered Allow / Deny notification of a session whose approval was answered elsewhere, left
+    /// `.waiting`, or was replaced by another request (that one's own notification, posted in this sync, replaces it).
+    private func removeStale(
+        from old: [SessionID: Session]?, to current: [SessionID: Session], posting news: [SessionNotification]
+    ) async {
+        guard let old else { return }
+        let reposted = Set(news.compactMap { $0.approval == nil ? nil : $0.sessionID })
+        for (id, before) in old.sorted(by: { $0.key.description < $1.key.description }) {
+            guard let was = NotificationPolicy.approvalRequestID(in: before), !reposted.contains(id),
+                  NotificationPolicy.approvalRequestID(in: current[id]) != was else { continue }
+            await center.removeDelivered(host: host, session: id)
+        }
     }
 
     /// A window started (or stopped) showing a session, or the app became active.

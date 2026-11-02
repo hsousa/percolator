@@ -117,7 +117,10 @@ final class AppModel {
         if options.connectsToDaemon, !options.isUITesting {
             let center = UserNotificationCenter(
                 onOpen: { [weak self] host, id in self?.showSession(host: host, session: id) },
-                onOpenPairing: { [weak self] id in self?.showPairingPrompt(id) }
+                onOpenPairing: { [weak self] id in self?.showPairingPrompt(id) },
+                onRespond: { [weak self] host, session, _, request, allow in
+                    await self?.answerApproval(host: host, session: session, request: request, allow: allow)
+                }
             )
             systemNotifications = center
             local.notifications.useCenter(center)
@@ -248,6 +251,14 @@ final class AppModel {
     /// `<home>/windows.json`; a hosted unit-test run gets a fresh temporary path, like `registryFile`.
     static func windowsFile(options: LaunchOptions, home: URL = PercolatorHome.root()) -> URL {
         registryFile(options: options, home: home).deletingLastPathComponent().appending(path: "windows.json")
+    }
+
+    /// A notification's Allow / Deny: answered on that host's store (an unknown host is a no-op).
+    func answerApproval(host: HostRef, session: SessionID, request: String, allow: Bool) async {
+        let responder = ApprovalResponder(
+            resolve: { [weak self] ref in self?.scope(for: ref)?.store },
+            center: systemNotifications ?? NullNotificationCenter())
+        await responder.respond(host: host, session: session, request: request, allow: allow)
     }
 
     /// The scope of `ref`'s host: This Mac for nil or `.local`, nil for a host that isn't known (any more). A pure

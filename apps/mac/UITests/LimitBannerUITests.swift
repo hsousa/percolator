@@ -39,8 +39,8 @@ final class LimitBannerUITests: PercolatorUITestCase {
         // The session has a conversation now, so its account is locked: nothing to switch.
         XCTAssertFalse(element("limit-switch-account").exists)
 
-        // The sidebar row says so too (its children's labels are the row's AXValue, as for Unread).
-        let limited = NSPredicate(format: "value CONTAINS %@", "Limit reached")
+        // The sidebar row says so too (its combined label carries the state, as for Unread).
+        let limited = NSPredicate(format: "label CONTAINS %@", "Limit reached")
         let row = XCTNSPredicateExpectation(predicate: limited, object: element("session-row-limited"))
         XCTAssertEqual(XCTWaiter().wait(for: [row], timeout: 20), .completed)
     }

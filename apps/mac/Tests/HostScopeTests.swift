@@ -108,6 +108,12 @@ import Testing
         #expect(model.scope(for: .remote("nope")) == nil)
     }
 
+    @Test func answeringAnApprovalForAVanishedHostIsANoOp() async {
+        let model = AppModel(options: F.options(), hosts: F.hosts())
+        await model.answerApproval(host: .remote("gone"), session: SessionID(host: HostID(rawValue: "g"), local: "s"), request: "r1", allow: true)
+        #expect(model.scope(for: .remote("gone")) == nil)
+    }
+
     @Test func aWindowShowsItsKnownHostElseThisMac() async throws {
         let hosts = F.hosts()
         let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))

@@ -3,6 +3,7 @@ import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 import Synchronization
+import UserNotifications
 import Testing
 @testable import Percolator_Dev
 
@@ -248,5 +249,279 @@ final class FakeCenter: NotificationPosting, Sendable {
         rig.hostName = "Attic"
         await rig.controller.sync(Self.session(status: .waiting))
         #expect(rig.center.posted.first?.title == "Attic · demo · main")
+    }
+
+    // MARK: Approvals (#195)
+
+    static let agentID = AgentID(host: host, local: "a")
+
+    static func waitingSession(_ pending: PendingRequestSummary?) -> [SessionID: Session] {
+        var sessions = session(status: .waiting)
+        var agent = Agent(id: agentID, conversationID: nil, previousConversationIDs: [])
+        agent.pendingRequest = pending
+        sessions[id]?.agents = [agent]
+        return sessions
+    }
+
+    @Test func aWaitOnAnApprovalPostsWithTheRequestTheCategoryAndTheToolInTheBody() async throws {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.sync(Self.waitingSession(PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: "touch x")))
+        let posted = try #require(rig.center.posted.first)
+        #expect(posted.approval == ApprovalRef(agent: Self.agentID, request: "r1"))
+        #expect(posted.categoryIdentifier == "approval")
+        #expect(posted.body.contains("Bash"))
+        #expect(posted.body.contains("touch x"))
+        #expect(posted.userInfo["agent"] == "h:a")
+        #expect(posted.userInfo["request"] == "r1")
+        #expect(posted.userInfo["session"] == "h:s")
+    }
+
+    @Test func aWaitOnAQuestionPostsWithoutActions() async throws {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.sync(Self.waitingSession(PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")))
+        let posted = try #require(rig.center.posted.first)
+        #expect(posted.approval == nil)
+        #expect(posted.categoryIdentifier == nil)
+        #expect(posted.userInfo["agent"] == nil)
+        #expect(posted.userInfo["request"] == nil)
+    }
+
+    @Test func anApprovalWithoutDetailNamesJustTheTool() {
+        let note = SessionNotification(
+            sessionID: Self.id, kind: .waiting, sessionName: "main", projectName: "demo", detail: nil,
+            approval: ApprovalRef(agent: Self.agentID, request: "r1"), tool: "Edit")
+        let content = NotificationContent.make(from: note, host: .local, hostName: nil)
+        #expect(content.body.contains("Edit"))
+        #expect(content.approval != nil)
+    }
+
+    private static func info(_ extra: [String: String] = [:]) -> [AnyHashable: Any] {
+        var info: [String: String] = ["host": "remote:h-studio", "session": "h:s", "agent": "h:a", "request": "r1"]
+        for (key, value) in extra { info[key] = value }
+        return info
+    }
+
+    @Test func actionsMapToRespondAndTapToOpen() {
+        let respond = { (allow: Bool) in
+            NotificationAction.respond(host: Self.studio, session: Self.id, agent: Self.agentID, request: "r1", allow: allow)
+        }
+        #expect(NotificationAction(userInfo: Self.info(), actionIdentifier: "approval.allow") == respond(true))
+        #expect(NotificationAction(userInfo: Self.info(), actionIdentifier: "approval.deny") == respond(false))
+        #expect(
+            NotificationAction(userInfo: Self.info(), actionIdentifier: UNNotificationDefaultActionIdentifier)
+                == .open(.session(HostSession(host: Self.studio, session: Self.id))))
+    }
+
+    @Test func dismissUnknownAndIncompleteActionsMapToNothing() {
+        #expect(NotificationAction(userInfo: Self.info(), actionIdentifier: UNNotificationDismissActionIdentifier) == nil)
+        #expect(NotificationAction(userInfo: Self.info(), actionIdentifier: "approval.maybe") == nil)
+        #expect(NotificationAction(userInfo: ["host": "local", "session": "h:s", "agent": "h:a"], actionIdentifier: "approval.allow") == nil)
+        #expect(NotificationAction(userInfo: ["host": "local", "session": "h:s", "request": "r1"], actionIdentifier: "approval.allow") == nil)
+        #expect(NotificationAction(userInfo: ["agent": "h:a", "request": "r1"], actionIdentifier: "approval.deny") == nil)
+        #expect(NotificationAction(userInfo: Self.info(["agent": "garbled"]), actionIdentifier: "approval.deny") == nil)
+        #expect(NotificationAction(userInfo: [:], actionIdentifier: UNNotificationDefaultActionIdentifier) == nil)
+    }
+
+    @MainActor final class FakeAnswerer: ApprovalAnswering {
+        var answers: [(SessionID, String, PermissionDecision)] = []
+        var failure: (any Error)?
+        /// The session's current pending request, as the store would report it; answering the current one clears it.
+        var current: String?
+        /// Models `DaemonStore`: sends (records) only while `requestID` is the current one.
+        var modelsPending = false
+        /// Not loaded (no snapshot yet): answers `.notLoaded` and sends nothing.
+        var loaded = true
+        /// Whether `waitUntilLoaded` sees the store load within its timeout (it then becomes loaded).
+        var loadsWhileWaiting = false
+        var waits: [Duration] = []
+        func respondToPending(session: SessionID, requestID: String, decision: PermissionDecision) async throws -> PendingResponse {
+            guard loaded else { return .notLoaded }
+            if modelsPending {
+                guard current == requestID else { return .stale }
+                answers.append((session, requestID, decision))
+                if let failure { throw failure }
+                current = nil
+                return .sent
+            }
+            answers.append((session, requestID, decision))
+            if let failure { throw failure }
+            return .sent
+        }
+        func currentRequestID(session: SessionID) -> String? { current }
+        func waitUntilLoaded(timeout: Duration) async -> Bool {
+            waits.append(timeout)
+            if loadsWhileWaiting { loaded = true }
+            return loaded
+        }
+    }
+
+    @Test func aStoreThatNeverLoadsKeepsTheNotification() async {
+        let center = FakeCenter()
+        let answerer = FakeAnswerer()
+        answerer.modelsPending = true
+        answerer.current = "A"
+        answerer.loaded = false
+        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center, loadTimeout: .seconds(3))
+        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
+        #expect(answerer.waits == [.seconds(3)])
+        #expect(answerer.answers.isEmpty)
+        #expect(center.removed.isEmpty)
+    }
+
+    @Test func aStoreThatLoadsWithinTheTimeoutIsAnsweredOnTheRetry() async {
+        let center = FakeCenter()
+        let answerer = FakeAnswerer()
+        answerer.modelsPending = true
+        answerer.current = "A"
+        answerer.loaded = false
+        answerer.loadsWhileWaiting = true
+        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
+        await responder.respond(host: .local, session: Self.id, request: "A", allow: false)
+        #expect(answerer.waits.count == 1)
+        #expect(answerer.answers.count == 1)
+        #expect(answerer.answers.first?.2 == .deny(message: nil))
+        #expect(center.removed == [Self.sessionKey])
+    }
+
+    @Test func aStaleAnswerWithNothingPendingRemovesTheNotification() async {
+        let center = FakeCenter()
+        let answerer = FakeAnswerer()
+        answerer.modelsPending = true
+        answerer.current = nil
+        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
+        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
+        #expect(answerer.answers.isEmpty)
+        #expect(answerer.waits.isEmpty)
+        #expect(center.removed == [Self.sessionKey])
+    }
+
+    @Test func respondingAnswersOnTheRightHostAndRemovesTheDeliveredNotification() async {
+        let center = FakeCenter()
+        let local = FakeAnswerer()
+        let studio = FakeAnswerer()
+        let responder = ApprovalResponder(resolve: { $0 == .local ? local : (($0 == Self.studio) ? studio : nil) }, center: center)
+        await responder.respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+        #expect(local.answers.isEmpty)
+        #expect(studio.answers.count == 1)
+        #expect(studio.answers.first?.0 == Self.id)
+        #expect(studio.answers.first?.1 == "r1")
+        #expect(studio.answers.first?.2 == .allow)
+        #expect(center.removed == [HostSession(host: Self.studio, session: Self.id)])
+        await responder.respond(host: .local, session: Self.id, request: "r2", allow: false)
+        #expect(local.answers.first?.2 == .deny(message: nil))
+    }
+
+    @Test func respondingForAnUnknownHostDoesNothing() async {
+        let center = FakeCenter()
+        let responder = ApprovalResponder(resolve: { _ in nil }, center: center)
+        await responder.respond(host: Self.studio, session: Self.id, request: "r1", allow: true)
+        #expect(center.removed.isEmpty)
+    }
+
+    @Test func aFailedAnswerIsSwallowedAndKeepsTheNotification() async {
+        struct Boom: Error {}
+        let center = FakeCenter()
+        let answerer = FakeAnswerer()
+        answerer.failure = Boom()
+        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
+        await responder.respond(host: .local, session: Self.id, request: "r1", allow: true)
+        #expect(answerer.answers.count == 1)
+        #expect(center.removed.isEmpty)
+    }
+
+    // MARK: Stale approval notifications
+
+    static func approval(_ id: String) -> [SessionID: Session] {
+        waitingSession(PendingRequestSummary(requestID: id, kind: .approval, tool: "Bash"))
+    }
+
+    private static let sessionKey = HostSession(host: .local, session: id)
+
+    @Test func anApprovalAnsweredElsewhereRemovesItsDeliveredNotificationOnce() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.sync(Self.approval("r1"))
+        #expect(rig.center.removed.isEmpty)
+        await rig.controller.sync(Self.session(status: .idle))
+        await rig.controller.sync(Self.session(status: .idle))
+        #expect(rig.center.removed == [Self.sessionKey])
+    }
+
+    @Test func aWaitingSessionWhoseApprovalWasAnsweredRemovesItToo() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.sync(Self.approval("r1"))
+        await rig.controller.sync(Self.waitingSession(nil))
+        #expect(rig.center.removed == [Self.sessionKey])
+    }
+
+    @Test func aReplacingApprovalPostsTheNewOneAndLeavesNoRemovalAfterIt() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.sync(Self.approval("A"))
+        await rig.controller.sync(Self.approval("B"))
+        #expect(rig.center.posted.map { $0.approval?.request } == ["A", "B"])
+        #expect(rig.center.removed.isEmpty)
+    }
+
+    @Test func anUnchangedWaitRemovesNothing() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.sync(Self.approval("r1"))
+        await rig.controller.sync(Self.approval("r1"))
+        #expect(rig.center.removed.isEmpty)
+    }
+
+    @Test func aQuestionWaitNeverRemovesAnything() async {
+        let rig = Rig()
+        let question = Self.waitingSession(PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion"))
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.sync(question)
+        await rig.controller.sync(Self.session(status: .idle))
+        #expect(rig.center.removed.isEmpty)
+    }
+
+    @Test func theNullCenterIsUnaffectedByStaleRemoval() async {
+        let controller = NotificationController(
+            host: .local, hostName: { nil }, projects: { [Self.project] }, viewing: { [] }, markSeen: { _ in })
+        await controller.sync(Self.session(status: .running))
+        await controller.sync(Self.approval("r1"))
+        await controller.sync(Self.session(status: .idle))
+    }
+
+    @Test func aStaleTapWithANewerRequestPendingLeavesTheNewNotification() async {
+        let center = FakeCenter()
+        let answerer = FakeAnswerer()
+        answerer.modelsPending = true
+        answerer.current = "B"
+        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
+        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
+        #expect(answerer.answers.isEmpty)
+        #expect(center.removed.isEmpty)
+    }
+
+    @Test func aMatchingOrGoneRequestRemovesTheNotification() async {
+        let center = FakeCenter()
+        let answerer = FakeAnswerer()
+        answerer.modelsPending = true
+        answerer.current = "A"
+        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
+        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
+        #expect(answerer.answers.count == 1)
+        #expect(center.removed == [Self.sessionKey])
+    }
+
+    @Test func respondingTwiceForTheSameDeliverySendsOnce() async {
+        let center = FakeCenter()
+        let answerer = FakeAnswerer()
+        answerer.modelsPending = true
+        answerer.current = "A"
+        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center)
+        await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
+        await responder.respond(host: .local, session: Self.id, request: "A", allow: false)
+        #expect(answerer.answers.count == 1)
+        #expect(answerer.answers.first?.2 == .allow)
     }
 }

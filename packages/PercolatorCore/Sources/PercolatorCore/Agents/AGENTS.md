@@ -42,3 +42,6 @@ Codex specifics: `Providers/Codex/AGENTS.md`. Session-level flows (hand-off, que
 
 ## Trust
 - `claude -p` honours a workspace's committed `.claude/settings.json` (hooks included) without trust dialog, like running `claude` there by hand; adding a project trusts what it commits under `.claude/`. Not filtered (`--setting-sources` would also drop project permission rules). Per-project trust gates the repo's `.percolator.json` commands: daemon ignores until person approves their hash (`project.trust` shows, `project.setTrust` approves, `Project.trustedConfigHash` stores); any change stops honouring. Config paths (`claude.settings`) absolute or `~`.
+
+## Turn start and pending request (#237 #195)
+- `Agent.turnStartedAt` set on `.turnStarted` (kept through waiting), `Agent.pendingRequest` from `AgentRunnerUpdate.pendingRequest` (`PendingRequestSummary.make`: oldest pending request in arrival order via `pendingOrder`, `count` = all pending, detail ≤120 chars). Both cleared on turn end, exit, restart reconcile, `/clear`. Runner emits the summary before `.waitingForUser`/`.resumed`; `DeliveryQueue` keeps one undelivered summary per stretch of permission-state updates and never coalesces across other items.

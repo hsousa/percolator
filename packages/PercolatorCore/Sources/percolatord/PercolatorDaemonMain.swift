@@ -22,7 +22,7 @@ struct PercolatorDaemonMain {
                 terminalShell: TerminalShellOverride.url(), catalogProbe: CatalogProbeSwitch.isEnabled(),
                 autoName: AutoNameSwitch.isEnabled(),
                 protocolVersion: ProtocolVersionOverride.protocolVersion(), testProviders: TestProviderSwitch.ids(),
-                systemAccountStatus: SystemStatusSwitch.isEnabled()
+                systemAccountStatus: SystemStatusSwitch.isEnabled(), gitStatus: GitStatusSwitch.isEnabled()
             )
         } catch {
             fail(error)

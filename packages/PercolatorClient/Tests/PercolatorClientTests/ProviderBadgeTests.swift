@@ -82,7 +82,6 @@ import Testing
         #expect(ProviderBadge.provider(for: session, project: Self.project(nil), mode: .different) == ProviderID("mystery"))
         let label = ProviderBadge.Label(provider: ProviderID("mystery"), name: ProviderDisplay.name(for: .unknown(ProviderID("mystery"))))
         #expect(label.name == "mystery")
-        #expect(label.accessibilityID == "session-provider-mystery")
     }
 
     @Test func theLabelCarriesTheProvidersIcon() {

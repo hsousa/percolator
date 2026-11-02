@@ -41,6 +41,8 @@ extension SessionManager {
                 session.agents[index].conversationID = nil
                 session.agents[index].context = nil
                 session.agents[index].turn = nil
+                session.agents[index].turnStartedAt = nil
+                session.agents[index].pendingRequest = nil
                 session.agents[index].lastExit = nil
                 if session.status != .missing, session.status != .archived { session.status = AgentSupervisor.status(of: session.agents) }
             }

@@ -254,9 +254,28 @@ public actor StateStore {
     private func save(_ session: Session) throws {
         guard projectsByID[session.projectID] != nil else { throw StateError.unknownProject(session.projectID) }
         let siblings = sessionsByID.values.filter { $0.projectID == session.projectID && $0.id != session.id }
-        let sessions = (siblings + [session]).sorted { $0.createdAt < $1.createdAt }
+        // `git` is derived (GitStatusService recomputes it): never written to disk.
+        let sessions = (siblings + [session]).sorted { $0.createdAt < $1.createdAt }.map { stored in
+            var stored = stored
+            stored.git = nil
+            return stored
+        }
         try write(SessionsFile(version: Self.schemaVersion, sessions: sessions), to: sessionsFile(session.projectID))
         sessionsByID[session.id] = session
+    }
+
+    /// Sets the session's derived git summary in memory and publishes the session when it changed (returning it; nil
+    /// when unchanged). Never writes a file. A value for an archived or missing session is ignored (nil, no publish), so
+    /// a computation that finished after the archive can't bring `git` back.
+    @discardableResult
+    public func setGit(_ id: SessionID, _ git: GitSummary?) throws -> Session? {
+        guard var session = sessionsByID[id] else { throw StateError.unknownSession(id) }
+        if git != nil, session.status == .archived || session.status == .missing { return nil }
+        guard session.git != git else { return nil }
+        session.git = git
+        sessionsByID[id] = session
+        hub.publish(.sessionUpserted(session))
+        return session
     }
 
     /// The project already registered at `path`, or the one `make` builds, saved and published.

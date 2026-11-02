@@ -110,7 +110,10 @@ import PercolatorProtocol
         let edits: [(inout Session) -> Void] = [
             { $0.name = "renamed" },
             { $0.unread = true },
-            { $0.status = .stopped }
+            { $0.status = .stopped },
+            { $0.agents[0].pendingRequest = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash") },
+            { $0.agents[0].turnStartedAt = Date(timeIntervalSince1970: 7) },
+            { $0.git = GitSummary(branch: "main", additions: 3) }
         ]
         for edit in edits {
             let rows = track { readSidebar(store) }

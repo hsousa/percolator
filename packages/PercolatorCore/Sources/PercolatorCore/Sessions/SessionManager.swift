@@ -887,6 +887,8 @@ public actor SessionManager {
                     let interrupted = !inTurn.isEmpty ? inTurn : session.agents.indices.filter { session.agents[$0].conversationID != nil }
                     for index in interrupted {
                         session.agents[index].turn = nil
+                        session.agents[index].turnStartedAt = nil
+                        session.agents[index].pendingRequest = nil
                         session.agents[index].lastExit = AgentExit(
                             reason: .daemonRestart, message: "percolatord stopped during this turn", at: timestamp
                         )

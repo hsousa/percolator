@@ -50,6 +50,82 @@ import PercolatorProtocol
         #expect(notify([Self.session(status: .waiting)], [Self.session(status: .waiting)]).isEmpty)
     }
 
+    private static func waiting(_ pendings: [PendingRequestSummary?]) -> Session {
+        var session = Self.session(status: .waiting)
+        session.agents = pendings.enumerated().map { index, pending in
+            var agent = Agent(id: AgentID(host: host, local: "w-\(index)"), conversationID: nil, previousConversationIDs: [])
+            agent.pendingRequest = pending
+            return agent
+        }
+        return session
+    }
+
+    @Test func aWaitOnAnApprovalCarriesTheRequestAndNamesTheTool() {
+        let pending = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: "touch x")
+        let result = notify([Self.session(status: .running)], [Self.waiting([pending])])
+        #expect(result.count == 1)
+        #expect(result[0].kind == .waiting)
+        #expect(result[0].approval == ApprovalRef(agent: AgentID(host: Self.host, local: "w-0"), request: "r1"))
+        #expect(result[0].tool == "Bash")
+        #expect(result[0].detail == "touch x")
+    }
+
+    @Test func aWaitOnAQuestionCarriesNoApproval() {
+        let pending = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion", detail: "Which?")
+        let result = notify([Self.session(status: .running)], [Self.waiting([pending])])
+        #expect(result.count == 1)
+        #expect(result[0].approval == nil)
+        #expect(result[0].tool == nil)
+        #expect(result[0].detail == nil)
+    }
+
+    @Test func aWaitWithNothingPendingCarriesNoApproval() {
+        let result = notify([Self.session(status: .running)], [Self.waiting([nil])])
+        #expect(result.count == 1)
+        #expect(result[0].approval == nil)
+    }
+
+    /// The notification follows the session's first pending request (what its sidebar row shows): a question first
+    /// means no actions, even with an approval behind it.
+    @Test func aQuestionFirstMeansNoApprovalEvenWithOneBehindIt() {
+        let question = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")
+        let approval = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Edit", detail: "a.swift")
+        let session = Self.waiting([question, approval])
+        let result = notify([Self.session(status: .running)], [session])
+        #expect(result.count == 1)
+        #expect(result[0].approval == nil)
+        #expect(result[0].tool == nil)
+        #expect(NotificationPolicy.approvalRequestID(in: session) == nil)
+        let row = SidebarModel(projects: [Self.project], sessions: [session]).sections[0].rows[0]
+        #expect(row.glyph == .waitingQuestion)
+        #expect(row.pending?.requestID == "q1")
+    }
+
+    @Test func anApprovalFirstIsTheOneTheNotificationAndTheRowAgreeOn() {
+        let first = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Edit", detail: "a.swift")
+        let question = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")
+        let session = Self.waiting([first, question])
+        let result = notify([Self.session(status: .running)], [session])
+        #expect(result[0].approval == ApprovalRef(agent: AgentID(host: Self.host, local: "w-0"), request: "r1"))
+        #expect(result[0].tool == "Edit")
+        let row = SidebarModel(projects: [Self.project], sessions: [session]).sections[0].rows[0]
+        #expect(row.glyph == .waitingApproval)
+        #expect(row.pending?.requestID == "r1")
+        #expect(row.pendingAgentID == AgentID(host: Self.host, local: "w-0"))
+    }
+
+    @Test func aDifferentApprovalWhileStillWaitingNotifiesAgain() {
+        let first = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash")
+        let second = PendingRequestSummary(requestID: "r2", kind: .approval, tool: "Edit")
+        let result = notify([Self.waiting([first])], [Self.waiting([second])])
+        #expect(result.count == 1)
+        #expect(result[0].approval?.request == "r2")
+        #expect(notify([Self.waiting([first])], [Self.waiting([first])]).isEmpty)
+        // A wait that turns into a question posts nothing new.
+        let question = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")
+        #expect(notify([Self.waiting([first])], [Self.waiting([question])]).isEmpty)
+    }
+
     @Test func theProjectsHomeIsNamedHome() {
         let home = Self.session(name: "demo", status: .running)
         var project = Self.project

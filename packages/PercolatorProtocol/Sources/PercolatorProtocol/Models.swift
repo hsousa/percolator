@@ -225,6 +225,50 @@ public enum AgentTurnState: String, Codable, Hashable, Sendable {
     case running, waiting
 }
 
+/// What a client needs to show that an agent is blocked on the person. Added in 40.
+public struct PendingRequestSummary: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Hashable, Sendable {
+        case approval, question
+
+        /// Tolerant: a kind from a newer peer decodes as `question`.
+        public init(from decoder: any Decoder) throws {
+            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .question
+        }
+    }
+    public var requestID: String
+    public var kind: Kind
+    public var tool: String
+    public var detail: String?
+    public var count: Int
+    public init(requestID: String, kind: Kind, tool: String, detail: String? = nil, count: Int = 1) {
+        self.requestID = requestID
+        self.kind = kind
+        self.tool = tool
+        self.detail = detail
+        self.count = count
+    }
+}
+
+/// A session workspace's git state for the sidebar. Added in 40.
+public struct GitSummary: Codable, Hashable, Sendable {
+    public var branch: String?
+    public var detached: Bool
+    public var additions: Int
+    public var deletions: Int
+    public var ahead: Int
+    public var behind: Int
+    public var dirtyFiles: Int
+    public init(branch: String?, detached: Bool = false, additions: Int = 0, deletions: Int = 0, ahead: Int = 0, behind: Int = 0, dirtyFiles: Int = 0) {
+        self.branch = branch
+        self.detached = detached
+        self.additions = additions
+        self.deletions = deletions
+        self.ahead = ahead
+        self.behind = behind
+        self.dirtyFiles = dirtyFiles
+    }
+}
+
 public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var id: AgentID
     /// The provider conversation currently backing this agent (nil until the first prompt).
@@ -249,6 +293,10 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public var runningTasks: Int?
     /// The agent CLI that runs this agent, fixed at creation; nil means `claude` (state and peers before 39). Added in 39.
     public var provider: ProviderID?
+    /// When the turn in flight began; nil between turns. Added in 40.
+    public var turnStartedAt: Date?
+    /// The oldest request the agent is blocked on; nil when none. Added in 40.
+    public var pendingRequest: PendingRequestSummary?
 
     /// `provider`, with nil read as Claude.
     public var resolvedProvider: ProviderID { provider ?? .claude }
@@ -261,7 +309,7 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         id: AgentID, conversationID: String?, previousConversationIDs: [String], lastExit: AgentExit? = nil, mode: AgentMode = .rendered,
         turn: AgentTurnState? = nil, limit: AgentLimit? = nil,
         settings: AgentSettings? = nil, effective: AgentSettings? = nil, context: ContextUsage? = nil, runningTasks: Int? = nil,
-        provider: ProviderID? = nil
+        provider: ProviderID? = nil, turnStartedAt: Date? = nil, pendingRequest: PendingRequestSummary? = nil
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -275,10 +323,13 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         self.context = context
         self.runningTasks = runningTasks
         self.provider = provider
+        self.turnStartedAt = turnStartedAt
+        self.pendingRequest = pendingRequest
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, conversationID, previousConversationIDs, lastExit, mode, turn, limit, settings, effective, context, runningTasks, provider
+        case turnStartedAt, pendingRequest
         /// Read only: the names before #220, still found in older state files and from older peers.
         case legacyConversationID = "claudeSessionID", legacyPreviousConversationIDs = "previousClaudeSessionIDs"
     }
@@ -301,6 +352,8 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         effective = (try? container.decodeIfPresent(AgentSettings.self, forKey: .effective)) ?? nil
         context = (try? container.decodeIfPresent(ContextUsage.self, forKey: .context)) ?? nil
         runningTasks = (try? container.decodeIfPresent(Int.self, forKey: .runningTasks)) ?? nil
+        turnStartedAt = (try? container.decodeIfPresent(Date.self, forKey: .turnStartedAt)) ?? nil
+        pendingRequest = (try? container.decodeIfPresent(PendingRequestSummary.self, forKey: .pendingRequest)) ?? nil
         // Missing or null is Claude; any other non-string is an unknown provider (never Claude, never a failed file).
         if (try? container.decodeNil(forKey: .provider)) ?? true {
             provider = nil
@@ -324,6 +377,8 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(context, forKey: .context)
         try container.encodeIfPresent(runningTasks, forKey: .runningTasks)
         try container.encodeIfPresent(provider, forKey: .provider)
+        try container.encodeIfPresent(turnStartedAt, forKey: .turnStartedAt)
+        try container.encodeIfPresent(pendingRequest, forKey: .pendingRequest)
     }
 }
 
@@ -345,6 +400,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var accountID: AccountID?
     /// True while the daemon's one-shot may still rename the session; added in 37.
     public var namePending: Bool?
+    /// The workspace's git state; nil until the daemon has read it. Added in 40.
+    public var git: GitSummary?
 
     public init(
         id: SessionID,
@@ -359,7 +416,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         layout: SessionLayout? = nil,
         unread: Bool = false,
         accountID: AccountID? = nil,
-        namePending: Bool? = nil
+        namePending: Bool? = nil,
+        git: GitSummary? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -374,10 +432,11 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.unread = unread
         self.accountID = accountID
         self.namePending = namePending
+        self.git = git
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending
+        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, git
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -396,6 +455,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         unread = try container.decodeIfPresent(Bool.self, forKey: .unread) ?? false
         accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
         namePending = try container.decodeIfPresent(Bool.self, forKey: .namePending)
+        git = (try? container.decodeIfPresent(GitSummary.self, forKey: .git)) ?? nil
     }
 }
 

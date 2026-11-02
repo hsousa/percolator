@@ -33,6 +33,24 @@ struct DiffComputer: Sendable {
         try await git.run(Self.readOnly + arguments, in: workspace)
     }
 
+    /// The git directory and common directory when they live outside the workspace (a linked worktree): its HEAD, index
+    /// and the shared refs are there, not under the workspace's `.git` file. The worktree's own directory keeps HEAD, index
+    /// and refs; the common directory (when it is another one) is `shared`: the main checkout and every other worktree
+    /// write its HEAD and index, so only its refs count.
+    func externalGitDirs(of workspace: URL) async -> (own: [URL], shared: [URL]) {
+        let root = workspace.canonicalized.path
+        func resolve(_ flag: String) async -> URL? {
+            guard let output = try? await read(["rev-parse", flag], in: workspace) else { return nil }
+            let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            let url = (text.hasPrefix("/") ? URL(fileURLWithPath: text) : workspace.appending(path: text)).canonicalized
+            return url.path.hasPrefix(root + "/") ? nil : url
+        }
+        let own = await resolve("--absolute-git-dir")
+        let common = await resolve("--git-common-dir")
+        return (own.map { [$0] } ?? [], common.flatMap { $0 == own ? nil : [$0] } ?? [])
+    }
+
     // MARK: Base
 
     /// A worktree session compares against the merge-base of `HEAD` and `baseRef` (so its committed work shows as well as

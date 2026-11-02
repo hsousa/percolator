@@ -19,6 +19,18 @@ let package = Package(
         .target(
             name: "PercolatorCore",
             dependencies: [.product(name: "PercolatorProtocol", package: "PercolatorProtocol")],
+            // Agent notes (AGENTS.md + its CLAUDE.md stub) next to the code they describe; not sources or resources.
+            // Add a directory here when it gets its own AGENTS.md.
+            exclude: [
+                "Accounts/AGENTS.md", "Accounts/CLAUDE.md",
+                "Agents/AGENTS.md", "Agents/CLAUDE.md",
+                "Agents/Providers/Codex/AGENTS.md", "Agents/Providers/Codex/CLAUDE.md",
+                "Git/AGENTS.md", "Git/CLAUDE.md",
+                "MenuBar/AGENTS.md", "MenuBar/CLAUDE.md",
+                "Remote/AGENTS.md", "Remote/CLAUDE.md",
+                "Sessions/AGENTS.md", "Sessions/CLAUDE.md",
+                "Terminals/AGENTS.md", "Terminals/CLAUDE.md",
+            ],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
         .executableTarget(name: "percolatord", dependencies: ["PercolatorCore"], plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),

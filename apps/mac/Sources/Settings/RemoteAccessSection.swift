@@ -28,6 +28,7 @@ struct RemoteAccessSection: View {
                 .disabled(flow.inFlight || app.store.remoteStatus == nil)
                 .accessibilityIdentifier("remote-toggle")
             statusBlock(model)
+            if let notice = fullDiskAccessNotice { fullDiskAccessView(notice) }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.l, verticalSpacing: Spacing.m) {
                 GridRow {
                     Text("Reach").gridColumnAlignment(.trailing)
@@ -106,6 +107,7 @@ struct RemoteAccessSection: View {
         }
         .padding(Spacing.l)
         .task { await flow.loadInterfaces(store: app.store) }
+        .task { await app.store.checkFullDiskAccess() }
         .onAppear { portText = model.portText }
         .onChange(of: model.portText) { _, new in
             // The status changed (a change from elsewhere, or ours): a complaint about the typed text is stale.
@@ -137,6 +139,37 @@ struct RemoteAccessSection: View {
             status: app.store.remoteStatus, interfaces: flow.interfaces, interfacesFailed: flow.interfacesFailed,
             interfacesLoaded: flow.interfacesLoaded
         )
+    }
+
+    private var fullDiskAccessNotice: FullDiskAccessNotice? {
+        let isConnected = if case .connected = app.store.connection { true } else { false }
+        return FullDiskAccessNotice.make(
+            fullDiskAccess: app.store.fullDiskAccess, isConnected: isConnected, hostName: "this Mac",
+            appName: FullDiskAccessNotice.thisAppName
+        )
+    }
+
+    private func fullDiskAccessView(_ notice: FullDiskAccessNotice) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Label(notice.title, systemImage: "exclamationmark.triangle.fill")
+                .font(.callout)
+                .foregroundStyle(.statusWaiting)
+            Text(notice.steps)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Open Full Disk Access Settings") { NSWorkspace.shared.open(FullDiskAccessNotice.settingsURL) }
+                    .accessibilityIdentifier("remote-fda-open")
+                Button("Check Again") {
+                    let store = app.store
+                    Task { await store.checkFullDiskAccess() }
+                }
+                .accessibilityIdentifier("remote-fda-recheck")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("remote-fda")
     }
 
     private func statusBlock(_ model: RemoteAccessModel) -> some View {

@@ -72,12 +72,16 @@ public final class Daemon: Sendable {
     public let hostID: HostID
     /// Internal for tests (the gated real-Codex run drives sessions through it).
     let manager: SessionManager
+    /// Internal for tests (subscribing to published events).
+    let hub: EventHub
     /// Internal for tests (conversation subscribers).
     let agents: AgentSupervisor
     /// Internal for tests (a hand-off's TUI is typed into).
     let terminals: TerminalSupervisor
     private let accountService: AccountService
     private let systemAccountStatus: Bool
+    /// Seeded at `start`; nil: this daemon doesn't report Full Disk Access.
+    private let fullDiskAccess: FullDiskAccessProbe?
     /// The background `initialize` probes (startup, and after a sign-in).
     private let probers: DaemonProbers
     /// Names prompt-first sessions in the background (killed at shutdown); nil with `autoName` off.
@@ -129,12 +133,13 @@ public final class Daemon: Sendable {
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
         protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false,
-        gitStatus: Bool = false
+        gitStatus: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
             catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion,
-            testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus
+            testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus,
+            fullDiskAccess: fullDiskAccess
         )
     }
 
@@ -152,7 +157,8 @@ public final class Daemon: Sendable {
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [],
-        systemAccountStatus: Bool = false, gitStatus: Bool = false, linkPreviews linkPreviewsOverride: LinkPreviewService? = nil
+        systemAccountStatus: Bool = false, gitStatus: Bool = false, linkPreviews linkPreviewsOverride: LinkPreviewService? = nil,
+        fullDiskAccess: FullDiskAccessProbe? = nil
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -253,7 +259,8 @@ public final class Daemon: Sendable {
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, accounts: accountService,
-            remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews
+            remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
+            fullDiskAccess: fullDiskAccess
         )
         self.shutdownRequests = shutdownRequests
         self.instanceLock = instanceLock
@@ -263,10 +270,12 @@ public final class Daemon: Sendable {
         self.paths = paths
         self.hostID = hostID
         self.manager = manager
+        self.hub = hub
         self.agents = agents
         self.terminals = terminals
         self.accountService = accountService
         self.systemAccountStatus = systemAccountStatus
+        self.fullDiskAccess = fullDiskAccess
         self.probers = probers
         self.namer = namer
         self.diffs = diffs
@@ -456,6 +465,7 @@ public final class Daemon: Sendable {
             // Before the first Welcome: which agent CLIs this host has and can run, from the environment known now (never
             // waiting on the login shell; a capture that changes it publishes once it lands).
             await agents.refreshProviders(publish: false)
+            if let fullDiskAccess { await manager.store.restoreFullDiskAccess(fullDiskAccess.check()) }
             // The System accounts are listed from the first Welcome (no sign-in state yet); their state is read in the
             // background, since `claude auth status` can take a while.
             await accountService.refreshSystemAccounts(readStatus: false, silently: true)

@@ -44,12 +44,14 @@ public struct Snapshot: Codable, Hashable, Sendable {
     /// Each provider's host slash commands (the startup probe's, without any project's own); a provider is missing
     /// until known. Added in 35; per provider since 39.
     public var slashCommands: [ProviderID: [String]]
+    /// Whether the daemon has Full Disk Access (`HostAccess.fullDiskAccess`); nil from a daemon that predates it. Added in 44 (#243).
+    public var fullDiskAccess: Bool?
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
         providers: [ProviderInfo] = [], modelCatalogs: [ProviderID: [ModelInfo]] = [:], projectGrouping: ProjectGrouping? = nil,
         defaultAccountID: AccountID? = nil, defaultAccountIDs: [ProviderID: AccountID] = [:],
-        slashCommands: [ProviderID: [String]] = [:]
+        slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -61,10 +63,11 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.defaultAccountID = defaultAccountID
         self.defaultAccountIDs = defaultAccountIDs
         self.slashCommands = slashCommands
+        self.fullDiskAccess = fullDiskAccess
     }
 
     private enum CodingKeys: String, CodingKey {
-        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, defaultAccountIDs, slashCommands
+        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, defaultAccountIDs, slashCommands, fullDiskAccess
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -80,6 +83,17 @@ public struct Snapshot: Codable, Hashable, Sendable {
         defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
         defaultAccountIDs = try container.decodeIfPresent([ProviderID: AccountID].self, forKey: .defaultAccountIDs) ?? [:]
         slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands) ?? [:]
+        fullDiskAccess = try container.decodeIfPresent(Bool.self, forKey: .fullDiskAccess)
+    }
+}
+
+/// Whether the daemon can read what only Full Disk Access grants. Added in 44 (#243).
+public struct HostAccess: Codable, Hashable, Sendable {
+    /// Whether the daemon can read what only Full Disk Access grants (`TCC.db`). Added in 44.
+    public var fullDiskAccess: Bool
+
+    public init(fullDiskAccess: Bool) {
+        self.fullDiskAccess = fullDiskAccess
     }
 }
 

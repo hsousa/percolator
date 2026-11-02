@@ -48,6 +48,9 @@ public final class DaemonStore {
     public private(set) var usage: [AccountID: AccountUsage] = [:]
     /// The providers this host knows, available or not (Welcome, then the `providers` event, which replaces the list) (#220).
     public private(set) var providers: [ProviderInfo] = []
+    /// Whether this host's daemon has Full Disk Access: from Welcome, `host.access` and `checkFullDiskAccess()`'s answer;
+    /// nil from a daemon that doesn't report it (older), and until connected.
+    public private(set) var fullDiskAccess: Bool?
     /// The models each provider offers on this host; a provider is missing until known. Each `modelCatalog` event
     /// replaces only its provider's list (#220).
     public private(set) var modelCatalogs: [ProviderID: [ModelInfo]] = [:]
@@ -449,6 +452,7 @@ public final class DaemonStore {
         if defaultAccountIDs[.claude] == nil, let legacy = welcome.snapshot.defaultAccountID { defaultAccountIDs[.claude] = legacy }
         usage = welcome.snapshot.usage
         providers = welcome.snapshot.providers
+        fullDiskAccess = welcome.snapshot.fullDiskAccess
         modelCatalogs = welcome.snapshot.modelCatalogs
         slashCommandsByProvider = welcome.snapshot.slashCommands
         accountLogins = [:]
@@ -501,6 +505,7 @@ public final class DaemonStore {
             guard result.id == invitation?.id else { break }
             invitation = nil
             invitationResult = result
+        case .hostAccessUpdated(let access): fullDiskAccess = access.fullDiskAccess
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.
@@ -655,6 +660,17 @@ public final class DaemonStore {
     public func markSeen(_ id: SessionID) async throws -> Session {
         guard case .session(let session) = try await send(.sessionMarkSeen(SessionTarget(sessionID: id))) else { throw ClientError.unexpectedResponse }
         return session
+    }
+
+    /// Asks the daemon to re-probe (`host.checkAccess`); the answer replaces `fullDiskAccess`. A failure (disconnected,
+    /// refused, older daemon) leaves it as it was and is only logged.
+    public func checkFullDiskAccess() async {
+        do {
+            guard case .hostAccess(let access) = try await send(.hostCheckAccess) else { throw ClientError.unexpectedResponse }
+            fullDiskAccess = access.fullDiskAccess
+        } catch {
+            Self.logger.debug("Full Disk Access check failed: \(error)")
+        }
     }
 
     // MARK: Remote

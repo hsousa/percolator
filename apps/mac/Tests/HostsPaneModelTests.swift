@@ -13,6 +13,23 @@ struct ChangedKeyConnector: DaemonConnecting {
     }
 }
 
+/// A remote that connects and whose welcome says the daemon has no Full Disk Access.
+struct NoAccessConnector: DaemonConnecting {
+    final class Link: DaemonLink, Sendable {
+        let welcome = Welcome(
+            protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: HostID(rawValue: "studio"),
+            snapshot: Snapshot(projects: [], sessions: [], fullDiskAccess: false), seq: 0
+        )
+        let events: AsyncStream<SequencedEvent>
+        private let continuation: AsyncStream<SequencedEvent>.Continuation
+        init() { (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self) }
+        func request(_ request: Request) async throws -> Response { .accepted }
+        func close() async { continuation.finish() }
+    }
+
+    func connect() async throws -> any DaemonLink { Link() }
+}
+
 // MARK: - Formatting
 
 @MainActor @Suite struct HostsPaneModelTests {
@@ -93,6 +110,47 @@ struct ChangedKeyConnector: DaemonConnecting {
         #expect(row.conflictWarning == "Another host reports the same host id; sessions may be confusing")
         let fine = HostsPaneModel.row(ref: .remote("h-1"), name: "Studio", url: "wss://s", state: .none, keyChanged: false)
         #expect(fine.conflictWarning == nil)
+    }
+
+    @Test func aConnectedRemoteWithoutFullDiskAccessWarns() {
+        let row = HostsPaneModel.row(ref: .remote("h-1"), name: "Studio", url: "wss://s", state: .none, keyChanged: false, fullDiskAccess: false)
+        #expect(row.fullDiskAccessWarning?.contains("Studio") == true)
+        #expect(row.fullDiskAccessWarning?.hasPrefix("No Full Disk Access") == true)
+        #expect(row.fullDiskAccessWarning?.contains(FullDiskAccessNotice.thisAppName) == true)
+        #expect(row.fullDiskAccessWarning?.contains("+") == true)
+    }
+
+    @Test func fullDiskAccessGrantedOrUnknownOrOfflineShowsNoWarning() {
+        for access: Bool? in [true, nil] {
+            let row = HostsPaneModel.row(ref: .remote("h-1"), name: "Studio", url: "wss://s", state: .none, keyChanged: false, fullDiskAccess: access)
+            #expect(row.fullDiskAccessWarning == nil)
+        }
+        let offline = HostsPaneModel.row(ref: .remote("h-1"), name: "Studio", url: "wss://s", state: .offline(attempt: 3, name: "Studio"), keyChanged: false, fullDiskAccess: false)
+        #expect(offline.fullDiskAccessWarning == nil)
+    }
+
+    @Test func aHostIDConflictIsStillConnectedForFullDiskAccess() {
+        let row = HostsPaneModel.row(ref: .remote("h-1"), name: "Studio", url: "wss://s", state: .hostIDConflict(name: "Studio"), keyChanged: false, fullDiskAccess: false)
+        #expect(row.fullDiskAccessWarning != nil)
+        #expect(row.conflictWarning != nil)
+    }
+
+    @Test func aConnectedRemoteReportingNoFullDiskAccessGetsTheWarningRow() async throws {
+        let registry = HostRegistry(file: F.directory().appending(path: "hosts.json"), secrets: InMemorySecretStore())
+        let hosts = HostsStore(local: F.NeverConnects(), registry: registry, backoff: Backoff(initial: .seconds(60), maximum: .seconds(60))) { _, _ in
+            NoAccessConnector()
+        }
+        let studio = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        #expect(await F.eventually { studio.store.fullDiskAccess == false })
+        let model = HostsPaneModel(hosts: hosts, selection: nil)
+        #expect(model.rows.first?.fullDiskAccessWarning?.contains("Studio") == true)
+        await hosts.stopAll()
+    }
+
+    @Test func rowsBuiltFromHostsStartWithoutAWarning() throws {
+        let hosts = F.hosts()
+        try hosts.addHost(name: "Studio", url: F.url("studio"))
+        #expect(HostsPaneModel(hosts: hosts, selection: nil).rows.allSatisfy { $0.fullDiskAccessWarning == nil })
     }
 
     struct ProblemCase: Sendable, CustomTestStringConvertible {

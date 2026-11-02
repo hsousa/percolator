@@ -17,11 +17,6 @@ struct AddProjectSheet: View {
     /// The places row picked last, so arrow keys can move from a folder's place row to its project-folder row.
     @State private var pickedPlace: PlaceTag?
 
-    /// System Settings > Privacy & Security > Full Disk Access.
-    private static let privacySettingsURL = URL(
-        string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles"
-    )!
-
     init(host: HostScope, onChoose: @escaping (Project) -> Void) {
         self.host = host
         self.onChoose = onChoose
@@ -224,7 +219,7 @@ struct AddProjectSheet: View {
                         .accessibilityIdentifier("add-project-retry")
                     // The privacy pane can only be opened on the Mac showing the sheet.
                     if host.ref == .local, (error as? ProtocolError)?.code == .permissionDenied {
-                        Button("Open Privacy Settings") { NSWorkspace.shared.open(Self.privacySettingsURL) }
+                        Button("Open Privacy Settings") { NSWorkspace.shared.open(FullDiskAccessNotice.settingsURL) }
                             .accessibilityIdentifier("add-project-privacy-settings")
                     }
                 }

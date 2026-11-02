@@ -38,12 +38,14 @@ public struct RequestHandler: RequestHandling {
     let gate: VersionGate
     let shutdown: ShutdownRequests?
     let linkPreviews: LinkPreviewService?
+    /// Nil: this daemon doesn't report Full Disk Access (tests).
+    let fullDiskAccess: FullDiskAccessProbe?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
         diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, remote: RemoteService? = nil,
         hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
-        linkPreviews: LinkPreviewService? = nil
+        linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil
     ) {
         self.manager = manager
         self.store = store
@@ -56,6 +58,7 @@ public struct RequestHandler: RequestHandling {
         self.gate = gate
         self.shutdown = shutdown
         self.linkPreviews = linkPreviews
+        self.fullDiskAccess = fullDiskAccess
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -91,6 +94,8 @@ public struct RequestHandler: RequestHandling {
                 // Before the snapshot and its watermark: a change publishes now, so the welcome already reflects it. From
                 // the environment known now: a hello never waits on a login-shell capture (one that is due runs behind it).
                 await agents.refreshProviders()
+                // Re-probed on every hello: a grant made since shows without a restart (TCC checks each open).
+                if let fullDiskAccess { await store.setFullDiskAccess(fullDiskAccess.check()) }
                 let state = await store.welcomeState()
                 return .welcome(Welcome(
                     protocolVersion: gate.protocolVersion,
@@ -190,6 +195,8 @@ public struct RequestHandler: RequestHandling {
                 return .project(try await manager.setProjectAgentDefaults(params))
             case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus, .remoteConfigure, .remoteInterfaces, .invitationCreate, .invitationCancel:
                 return await handleRemote(request)
+            case .hostCheckAccess:
+                return await checkFullDiskAccess()
             case .daemonShutdown(let params):
                 return await requestShutdown(params)
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,
@@ -225,6 +232,16 @@ public struct RequestHandler: RequestHandling {
         if let remote, let response = await remote.handle(request) { return response }
         if case .remoteStatus = request { return .remoteStatus(RemoteStatus(enabled: false, listening: [], connections: 0, invitationOnly: false)) }
         return .failure(ProtocolError(code: .invalidRequest, message: "remote access is not available"))
+    }
+
+    /// `host.checkAccess`: probes again and stores the answer (`host.access` on change).
+    private func checkFullDiskAccess() async -> Response {
+        guard let fullDiskAccess else {
+            return .failure(ProtocolError(code: .invalidRequest, message: "This daemon doesn't report Full Disk Access"))
+        }
+        let value = fullDiskAccess.check()
+        await store.setFullDiskAccess(value)
+        return .hostAccess(HostAccess(fullDiskAccess: value))
     }
 
     /// `daemon.shutdown`. DaemonServer refuses it on a remote connection before it gets here.

@@ -16,6 +16,8 @@ struct HostsPaneModel {
         /// The host presented another key than the pinned one: only then can it be re-trusted.
         let showsRetrust: Bool
         let conflictWarning: String?
+        /// Set while the host is connected and its daemon reports no Full Disk Access.
+        let fullDiskAccessWarning: String?
         var id: HostRef { ref }
         /// Names are unique (Add Host and Edit refuse a duplicate), so they key the rows.
         var accessibilityID: String { "hosts-row-\(name)" }
@@ -59,17 +61,27 @@ struct HostsPaneModel {
         let rows = hosts.remotes.map { connection in
             Self.row(
                 ref: connection.ref, name: connection.name, url: connection.remote?.url.absoluteString ?? "",
-                state: HostStateModel(connection), keyChanged: connection.changedHostKey != nil
+                state: HostStateModel(connection), keyChanged: connection.changedHostKey != nil,
+                fullDiskAccess: connection.store.fullDiskAccess
             )
         }
         self.init(rows: rows, loadProblem: hosts.registry.loadProblem, selection: selection)
     }
 
-    static func row(ref: HostRef, name: String, url: String, state: HostStateModel, keyChanged: Bool) -> Row {
+    static func row(
+        ref: HostRef, name: String, url: String, state: HostStateModel, keyChanged: Bool, fullDiskAccess: Bool? = nil
+    ) -> Row {
         let conflict: String? = if case .hostIDConflict = state { conflictWarning } else { nil }
+        let isConnected = switch state {
+        case .none, .hostIDConflict: true
+        default: false
+        }
+        let access = FullDiskAccessNotice.make(
+            fullDiskAccess: fullDiskAccess, isConnected: isConnected, hostName: name, appName: FullDiskAccessNotice.thisAppName
+        )
         return Row(
             ref: ref, name: name, url: url, status: status(for: state), showsRetrust: keyChanged,
-            conflictWarning: conflict
+            conflictWarning: conflict, fullDiskAccessWarning: access?.rowWarning
         )
     }
 
@@ -216,6 +228,16 @@ struct HostsPane: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("hosts-pane")
         .onChange(of: app.hostToEdit, initial: true) { takeEditRequest() }
+        .task {
+            let stores = app.hosts.remotes.map(\.store).filter {
+                if case .connected = $0.connection { true } else { false }
+            }
+            await withTaskGroup(of: Void.self) { group in
+                for store in stores {
+                    group.addTask { await store.checkFullDiskAccess() }
+                }
+            }
+        }
         .sheet(isPresented: $showsAddHost) { AddHostSheet(scene: nil) }
         .sheet(item: $editing) { target in
             HostEditSheet(model: target.model)
@@ -302,6 +324,11 @@ private struct HostsPaneRow: View {
             }
             Text(verbatim: row.url).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             if let warning = row.conflictWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.statusWaiting)
+            }
+            if let warning = row.fullDiskAccessWarning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.statusWaiting)

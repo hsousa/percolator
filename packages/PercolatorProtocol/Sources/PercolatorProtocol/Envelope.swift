@@ -77,6 +77,8 @@ public enum Request: Sendable, Equatable {
     case invitationCancel(id: String)
     /// `daemon.shutdown`: stop (or restart) the daemon; local connections only; answered `.accepted`. Added in 36.
     case daemonShutdown(DaemonShutdownParams)
+    /// `host.checkAccess`: re-probe whether the daemon has Full Disk Access; answered `.hostAccess`. Added in 44 (#243).
+    case hostCheckAccess
     case sub(Topic)
     case unsub(Topic)
 
@@ -146,6 +148,7 @@ public enum Request: Sendable, Equatable {
         case .invitationCreate: "invitation.create"
         case .invitationCancel: "invitation.cancel"
         case .daemonShutdown: "daemon.shutdown"
+        case .hostCheckAccess: "host.checkAccess"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -211,7 +214,7 @@ public enum Request: Sendable, Equatable {
         case .daemonShutdown(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
-        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate: break
+        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess: break
         }
     }
 
@@ -281,6 +284,7 @@ public enum Request: Sendable, Equatable {
         case "invitation.create": .invitationCreate
         case "invitation.cancel": .invitationCancel(id: try container.decode(String.self, forKey: key))
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
+        case "host.checkAccess": .hostCheckAccess
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
@@ -330,6 +334,8 @@ public enum Response: Sendable, Equatable {
     case remoteInterfaces([RemoteInterface])
     /// `invitation.create`'s answer: the open invitation.
     case invitation(Invitation)
+    /// `host.checkAccess`'s answer: the host's Full Disk Access state now. Added in 44 (#243).
+    case hostAccess(HostAccess)
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -420,6 +426,9 @@ public enum Response: Sendable, Equatable {
         case .invitation(let value):
             try container.encode("invitation", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .hostAccess(let value):
+            try container.encode("hostAccess", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -456,6 +465,7 @@ public enum Response: Sendable, Equatable {
         case "remoteStatus": .remoteStatus(try container.decode(RemoteStatus.self, forKey: key))
         case "remoteInterfaces": .remoteInterfaces(try container.decode([RemoteInterface].self, forKey: key))
         case "invitation": .invitation(try container.decode(Invitation.self, forKey: key))
+        case "hostAccess": .hostAccess(try container.decode(HostAccess.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }
     }
@@ -495,6 +505,8 @@ public enum Event: Sendable, Equatable {
     case invitationResult(InvitationResult)
     /// A requested shutdown is about to run (`daemon.shutdown`). Carries no state; local connections only. Added in 36.
     case daemonStopping(DaemonStopping)
+    /// The host's Full Disk Access state, pushed when it changes (the daemon re-probes on `host.checkAccess` and on every hello). Carries no state. Added in 44 (#243).
+    case hostAccessUpdated(HostAccess)
 
     public var name: String {
         switch self {
@@ -515,6 +527,7 @@ public enum Event: Sendable, Equatable {
         case .remoteStatusUpdated: "remote.status"
         case .invitationResult: "invitation.result"
         case .daemonStopping: "daemon.stopping"
+        case .hostAccessUpdated: "host.access"
         }
     }
 
@@ -537,6 +550,7 @@ public enum Event: Sendable, Equatable {
         case .remoteStatusUpdated(let status): try container.encode(status, forKey: key)
         case .invitationResult(let result): try container.encode(result, forKey: key)
         case .daemonStopping(let notice): try container.encode(notice, forKey: key)
+        case .hostAccessUpdated(let access): try container.encode(access, forKey: key)
         }
     }
 
@@ -559,6 +573,7 @@ public enum Event: Sendable, Equatable {
         case "remote.status": .remoteStatusUpdated(try container.decode(RemoteStatus.self, forKey: key))
         case "invitation.result": .invitationResult(try container.decode(InvitationResult.self, forKey: key))
         case "daemon.stopping": .daemonStopping(try container.decode(DaemonStopping.self, forKey: key))
+        case "host.access": .hostAccessUpdated(try container.decode(HostAccess.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

@@ -63,6 +63,9 @@ final class TestDaemon: @unchecked Sendable {
     /// Extra provider ids the daemon registers (`PERCOLATOR_TEST_PROVIDERS`, DEBUG daemons only): each is Claude under
     /// another id (`TestAliasProvider`, "Codex"-shaped capabilities), launched through the same stub `claude`.
     let extraProviders: [String]
+    /// The file the daemon probes for Full Disk Access instead of TCC.db (DEBUG `PERCOLATOR_FULL_DISK_ACCESS_PROBE`):
+    /// readable = granted. Default granted, so this Mac's real TCC state never reaches a UI test.
+    let fullDiskAccessProbe: URL
     private let binary: URL
     private let shell: URL
     private let log: URL
@@ -81,7 +84,7 @@ final class TestDaemon: @unchecked Sendable {
     init(
         remotePort: UInt16? = nil, remoteOffPort: UInt16? = nil, hostID: String? = nil, protocolVersion: Int? = nil,
         autoName: Bool = false, extraProviders: [String] = [], systemStatus: Bool = false,
-        gitStatus: Bool = false
+        gitStatus: Bool = false, fullDiskAccess: Bool = true
     ) throws {
         guard let path = ProcessInfo.processInfo.environment["PERCOLATORD_BINARY"],
               FileManager.default.isExecutableFile(atPath: path) else { throw HarnessError.missingDaemonBinary }
@@ -94,6 +97,16 @@ final class TestDaemon: @unchecked Sendable {
         binary = URL(fileURLWithPath: path)
         home = URL(fileURLWithPath: "/tmp/pct-\(UUID().uuidString.prefix(6).lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        fullDiskAccessProbe = home.appending(path: "fda-probe")
+        do {
+            FileManager.default.createFile(atPath: fullDiskAccessProbe.path, contents: Data())
+            try FileManager.default.setAttributes(
+                [.posixPermissions: fullDiskAccess ? 0o644 : 0o000], ofItemAtPath: fullDiskAccessProbe.path
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: home)
+            throw error
+        }
         shell = home.appending(path: "fake-shell")
         log = home.appending(path: "daemon.log")
         FileManager.default.createFile(atPath: log.path, contents: nil)
@@ -118,6 +131,13 @@ final class TestDaemon: @unchecked Sendable {
         if let hostID {
             try #"{"id":"\#(hostID)"}"#.write(to: home.appending(path: "host.json"), atomically: true, encoding: .utf8)
         }
+    }
+
+    /// Grants or revokes Full Disk Access as the daemon sees it; read again on the next hello or `host.checkAccess`.
+    func setFullDiskAccess(_ granted: Bool) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: granted ? 0o644 : 0o000], ofItemAtPath: fullDiskAccessProbe.path
+        )
     }
 
     /// The host-tool config every harness `config.json` carries (after its `claude` entry), so no UI test runs the host's
@@ -173,6 +193,8 @@ final class TestDaemon: @unchecked Sendable {
             "PERCOLATOR_SYSTEM_STATUS": systemStatus ? "1" : "0",
             // Nor the per-session git summary (watchers + git), unless the suite shows it (`gitStatus`).
             "PERCOLATOR_GIT_STATUS": gitStatus ? "1" : "0",
+            // Full Disk Access reads this file's permissions, never the real TCC database.
+            "PERCOLATOR_FULL_DISK_ACCESS_PROBE": fullDiskAccessProbe.path,
             // The throwaway home too: the first terminal's login-shell capture then reads no dotfiles of the real user.
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",

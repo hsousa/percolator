@@ -64,6 +64,8 @@ public actor StateStore {
     public private(set) var slashCommands: [ProviderID: [String]] = [:]
     /// The agent providers this host knows and whether each can run (`setProviders`; computed by the daemon, never persisted).
     public private(set) var providers: [ProviderInfo] = []
+    /// Whether the daemon has Full Disk Access (`FullDiskAccessProbe`); nil when this daemon doesn't probe (tests).
+    public private(set) var fullDiskAccess: Bool?
     /// The `DeviceStore` revision last published (`setDevices`).
     private var devicesRevision = 0
     /// Whether projects are grouped by parent folder (`project-grouping.json`); `projects` and snapshots follow it.
@@ -242,7 +244,8 @@ public actor StateStore {
         Snapshot(
             projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts,
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, projectGrouping: projectGrouping,
-            defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands
+            defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
+            fullDiskAccess: fullDiskAccess
         )
     }
 
@@ -417,6 +420,18 @@ public actor StateStore {
     /// Seeds the provider list at startup, before any client connects, without an event (as `restoreHostCache` does).
     func restoreProviders(_ infos: [ProviderInfo]) {
         providers = infos
+    }
+
+    /// Seeds Full Disk Access at startup without an event.
+    func restoreFullDiskAccess(_ value: Bool) {
+        fullDiskAccess = value
+    }
+
+    /// Records Full Disk Access and publishes `host.access`, only when it changed.
+    func setFullDiskAccess(_ value: Bool) {
+        guard value != fullDiskAccess else { return }
+        fullDiskAccess = value
+        hub.publish(.hostAccessUpdated(HostAccess(fullDiskAccess: value)))
     }
 
     /// Replaces the provider list and publishes it (`providers`), only when it changed.

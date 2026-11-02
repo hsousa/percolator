@@ -135,7 +135,7 @@ final class CodexAppServer: Sendable {
         case let (method?, id?):
             // A server request: nothing here handles one, so Codex is told at once rather than left waiting.
             try? process.write(CodexWire.error(id: id, code: CodexWire.methodNotFound, message: "Percolator doesn't handle \(method) here"))
-        case let ("thread/tokenUsage/updated"?, nil):
+        case ("thread/tokenUsage/updated"?, nil):
             if let used = message["params"]?["tokenUsage"]?["last"]?["totalTokens"]?.intValue { contextTokens.withLock { $0 = used } }
         case let (nil, id?):
             guard let requestID = id.stringValue else { return }

@@ -59,7 +59,7 @@ enum CodexWire {
     static let handledNotifications: Set<String> = [
         "turn/started", "turn/completed", "item/started", "item/completed", "item/agentMessage/delta",
         "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "thread/tokenUsage/updated", "account/rateLimits/updated", "error", "serverRequest/resolved",
-        accountLoginCompleted,
+        accountLoginCompleted, "warning", "guardianWarning", "configWarning", "deprecationNotice",
     ]
 
     /// Notifications that carry nothing a conversation shows (thread and account bookkeeping, the user's own hooks and MCP
@@ -67,7 +67,7 @@ enum CodexWire {
     /// text (`item/reasoning/textDelta`) isn't shown, its summary is.
     static let ignoredNotifications: Set<String> = [
         "thread/started", "thread/status/changed", "turn/diff/updated", "account/updated", "mcpServer/startupStatus/updated",
-        "hook/started", "hook/completed", "warning", "configWarning", "remoteControl/status/changed", "skills/changed",
+        "hook/started", "hook/completed", "remoteControl/status/changed", "skills/changed",
         "item/commandExecution/outputDelta", "thread/goal/cleared", "item/reasoning/textDelta",
     ]
 
@@ -148,8 +148,7 @@ enum CodexWire {
     private static func shortenStrings(_ value: JSONValue) -> JSONValue {
         switch value {
         case .string(let text):
-            guard text.count > maxPayloadStringLength else { return value }
-            return .string(String(text.prefix(maxPayloadStringLength)) + "\n… [truncated \(text.count - maxPayloadStringLength) characters]")
+            return .string(ProviderText.capped(text))
         case .array(let items):
             return .array(items.map(shortenStrings))
         case .object(let object):
@@ -157,6 +156,16 @@ enum CodexWire {
         default:
             return value
         }
+    }
+
+    /// A `warning` or `guardianWarning` (`message`), `configWarning` or `deprecationNotice` (`summary`, then `details` on the next line)
+    /// notification as a notice: warning level for the first two, info for a deprecation. Codex sends no id or time.
+    /// Nil when there is no non-blank text to show.
+    static func notice(method: String, params: JSONValue) -> AgentNotice? {
+        let parts = method == "warning" || method == "guardianWarning" ? [params["message"]] : [params["summary"], params["details"]]
+        let lines = parts.compactMap { $0?.stringValue }.filter { !$0.allSatisfy(\.isWhitespace) }
+        guard !lines.isEmpty else { return nil }
+        return AgentNotice(level: method == "deprecationNotice" ? .info : .warning, text: ProviderText.capped(lines.joined(separator: "\n")))
     }
 
     /// `text` cut to `ToolResult.maxContentLength`, and whether it was.

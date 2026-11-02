@@ -41,7 +41,8 @@ import Testing
             .turn(id: "u", result, limit: nil),
             .exit(id: "e", ProcessExit(status: 1, signaled: false, message: nil)),
             .agentExit(AgentExit(reason: .crashed, message: nil, at: .now)),
-            .notice(id: "n", .object([:]))
+            .notice(id: "n", .object([:])),
+            .agentNotice(id: "an", AgentNotice(level: .warning, text: "careful"))
         ]
         for row in rows { #expect(MessageTarget(row: row) == nil) }
     }

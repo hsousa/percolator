@@ -313,6 +313,10 @@ struct CodexConnection: ProviderConnection {
         case "serverRequest/resolved":
             guard let raw = params["requestId"], let key = CodexWire.key(forRawID: raw) else { return [] }
             return [.controlCancelled(requestID: key)]
+        case "warning", "guardianWarning", "configWarning", "deprecationNotice":
+            if let notice = CodexWire.notice(method: method, params: params) { return [.event(.notice(notice))] }
+            // Nothing to show: a warning stays quiet as before; a deprecation without a summary is shown raw.
+            return method == "deprecationNotice" ? [.event(.unrecognized(CodexWire.capped(json)))] : []
         default:
             return [.event(.unrecognized(CodexWire.capped(json)))]
         }

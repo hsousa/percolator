@@ -26,13 +26,23 @@ import Testing
             .row(.exit(id: "e", ProcessExit(status: 1, signaled: false, message: "boom\nline"))),
             .row(.exit(id: "e2", ProcessExit(status: 0, signaled: false, message: nil))),
             .row(.agentExit(AgentExit(reason: .crashed, message: nil, at: .now))),
-            .row(.notice(id: "n", .object(["a": .number(1)])))
+            .row(.notice(id: "n", .object(["a": .number(1)]))),
+            .row(.agentNotice(id: "an", AgentNotice(level: .info, text: ""))),
+            .row(.agentNotice(id: "an2", AgentNotice(level: .error, text: "boom")))
         ]
         for item in items {
             #expect(estimate(item) > 0)
             #expect(estimate(item, 0) > 0)
             #expect(estimate(item, -50) > 0)
         }
+    }
+
+    @Test func anAgentNoticeGrowsWithItsText() {
+        func notice(_ text: String) -> TranscriptItem { .row(.agentNotice(id: "n", AgentNotice(level: .warning, text: text))) }
+        let short = estimate(notice("Short"))
+        #expect(short > 0)
+        #expect(estimate(notice(String(repeating: "word ", count: 200))) > short)
+        #expect(estimate(notice("one\ntwo\nthree")) > short)
     }
 
     @Test func narrowerWidthIsTallerForText() {

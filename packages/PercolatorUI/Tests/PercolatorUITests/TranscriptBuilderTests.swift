@@ -150,6 +150,26 @@ import Testing
         #expect(rows[1] == .notice(id: "item-1", .string("?")))
     }
 
+    @Test func agentNoticesBecomeNoticeRowsBesideUnrecognizedOutput() {
+        let warning = AgentNotice(id: "n1", level: .warning, text: "Careful")
+        let conversation = Conversation(items: [
+            Self.user("u", "hi"), .notice(warning), .unrecognized(.string("?")), Self.assistant("m", [.text("ok")]), Self.done,
+        ], baseIndex: 3)
+        let rows = TranscriptBuilder.rows(from: conversation)
+        #expect(rows.map(\.id) == ["u", "item-4", "item-5", "m#0", "item-7"])
+        #expect(rows[1] == .agentNotice(id: "item-4", warning))
+        #expect(rows[2] == .notice(id: "item-5", .string("?")))
+    }
+
+    @Test func aTrailingNoticeKeepsTheReplyStreaming() {
+        let conversation = Conversation(items: [
+            Self.assistant("m", [.text("partial")]), .notice(AgentNotice(level: .info, text: "fyi")),
+        ])
+        let rows = TranscriptBuilder.rows(from: conversation, activity: AgentActivity(isTurnActive: true))
+        #expect(rows[0] == .text(id: "m#0", text: "partial", isStreaming: true))
+        #expect(rows[1].id == "item-1")
+    }
+
     @Test func itemIDsStayStableWhenOlderItemsArePrepended() {
         var conversation = Conversation(items: [Self.done], baseIndex: 2)
         #expect(TranscriptBuilder.rows(from: conversation).map(\.id) == ["item-2"])

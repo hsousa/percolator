@@ -227,6 +227,10 @@ import Testing
 
     /// The fields `CodexConnection` reads from each notification's params.
     static let notificationFields: [String: [[String]]] = [
+        "warning": [["message"]],
+        "guardianWarning": [["message"]],
+        "configWarning": [["summary"], ["details"]],
+        "deprecationNotice": [["summary"], ["details"]],
         "turn/started": [["threadId"], ["turn", "id"]],
         "turn/completed": [["turn", "id"], ["turn", "status"], ["turn", "error", "message"], ["turn", "error", "codexErrorInfo"], ["turn", "durationMs"]],
         "item/started": [["item"], ["item", "id"], ["item", "type"]],

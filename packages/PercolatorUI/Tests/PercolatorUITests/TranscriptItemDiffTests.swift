@@ -63,6 +63,18 @@ import Testing
         #expect(diff.inserted.isEmpty && diff.removed.isEmpty)
     }
 
+    @Test func anAgentNoticeReloadsWhenItsLevelOrTextChanges() {
+        func notice(_ level: AgentNoticeLevel, _ text: String) -> TranscriptItem {
+            .row(.agentNotice(id: "item-1", AgentNotice(id: "n", level: level, text: text)))
+        }
+        let base = notice(.warning, "careful")
+        #expect(base.contentVersion == notice(.warning, "careful").contentVersion)
+        #expect(base.contentVersion != notice(.error, "careful").contentVersion)
+        #expect(base.contentVersion != notice(.warning, "careful!").contentVersion)
+        #expect(base.contentVersion != TranscriptItem.row(.notice(id: "item-1", .string("careful"))).contentVersion)
+        #expect(TranscriptItemDiff.between([base, .bottom], [notice(.info, "careful"), .bottom]).reloaded == IndexSet(integer: 0))
+    }
+
     /// Reload indexes are in the new list, after inserts above them.
     @Test func reloadIndexesAreNewIndexesAfterAnInsert() {
         let old = [text("a"), text("b"), .bottom]

@@ -210,6 +210,15 @@ import Testing
         #expect(conversation.isWaiting)
     }
 
+    @Test func conversationHelpersIgnoreNotices() {
+        var conversation = Conversation()
+        conversation.apply(Self.user("u", "hi"))
+        conversation.apply(.notice(AgentNotice(id: "n", level: .warning, text: "Heads up")))
+        conversation.apply(.unrecognized(.string("?")))
+        #expect(conversation.lastRecognizedItem?.offset == 0)
+        #expect(conversation.lastPrompt == "hi")
+    }
+
     static func window(_ ids: [String], from base: Int, hasMore: Bool) -> ConversationSnapshot {
         let items = ids.map { ConversationItem.user(UserMessage(id: $0, text: $0, parentToolUseID: nil)) }
         return ConversationSnapshot(agentID: agent, conversation: Conversation(items: items, baseIndex: base), seq: 1, hasMore: hasMore)

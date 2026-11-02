@@ -58,11 +58,14 @@ extension Conversation {
         return nil
     }
 
-    /// The last item that isn't output this build can't read (`unrecognized`), so unknown events can't change what the
-    /// transcript appears to end with.
+    /// The last item that isn't output this build can't read (`unrecognized`) or a provider's informational line
+    /// (`notice`), so neither can change what the transcript appears to end with.
     public var lastRecognizedItem: (offset: Int, item: ConversationItem)? {
         for (offset, item) in items.enumerated().reversed() {
-            if case .unrecognized = item { continue }
+            switch item {
+            case .unrecognized, .notice: continue
+            default: break
+            }
             return (offset, item)
         }
         return nil

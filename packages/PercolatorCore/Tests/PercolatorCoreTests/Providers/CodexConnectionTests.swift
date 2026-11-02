@@ -586,6 +586,52 @@ enum CodexReplay {
         }
     }
 
+    @Test func warningsAndDeprecationsAreNotices() {
+        var connection = CodexConnection()
+        func decoded(_ line: String) -> [AgentEvent] { Replay.events(connection.decode(line: Replay.line(line))) }
+        #expect(decoded(#"{"method":"warning","params":{"message":"Disk nearly full","threadId":null}}"#)
+            == [.notice(AgentNotice(level: .warning, text: "Disk nearly full"))])
+        #expect(decoded(#"{"method":"configWarning","params":{"summary":"Codex could not find bubblewrap on PATH.","details":null}}"#)
+            == [.notice(AgentNotice(level: .warning, text: "Codex could not find bubblewrap on PATH."))])
+        #expect(decoded(#"{"method":"configWarning","params":{"summary":"Bad key","details":"line 3: unknown","path":"/c.toml"}}"#)
+            == [.notice(AgentNotice(level: .warning, text: "Bad key\nline 3: unknown"))])
+        #expect(decoded(#"{"method":"deprecationNotice","params":{"summary":"`foo` is deprecated","details":"Use `bar`."}}"#)
+            == [.notice(AgentNotice(level: .info, text: "`foo` is deprecated\nUse `bar`."))])
+    }
+
+    @Test func aGuardianWarningIsAWarningNotice() {
+        var connection = CodexConnection()
+        let events = Replay.events(connection.decode(line: Replay.line(
+            #"{"method":"guardianWarning","params":{"message":"Command blocked by guardian","threadId":"t"}}"#
+        )))
+        #expect(events == [.notice(AgentNotice(level: .warning, text: "Command blocked by guardian"))])
+    }
+
+    @Test func aGuardianWarningWithoutAMessageShowsNothing() {
+        var connection = CodexConnection()
+        #expect(connection.decode(line: Replay.line(#"{"method":"guardianWarning","params":{"threadId":"t"}}"#)).isEmpty)
+        #expect(connection.decode(line: Replay.line(#"{"method":"guardianWarning","params":{"message":"  ","threadId":"t"}}"#)).isEmpty)
+    }
+
+    @Test func aWarningWithNothingToShowKeepsItsOldBehavior() {
+        var connection = CodexConnection()
+        for method in ["warning", "configWarning"] {
+            #expect(connection.decode(line: Replay.line(#"{"method":"\#(method)","params":{}}"#)).isEmpty, "\(method)")
+            #expect(connection.decode(line: Replay.line(#"{"method":"\#(method)","params":{"message":" ","summary":""}}"#)).isEmpty, "\(method)")
+        }
+        let deprecation = Replay.events(connection.decode(line: Replay.line(#"{"method":"deprecationNotice","params":{"details":null}}"#)))
+        #expect(Self.unrecognized(deprecation).first?["method"] == .string("deprecationNotice"))
+    }
+
+    @Test func aHugeWarningIsCapped() {
+        var connection = CodexConnection()
+        let message = String(repeating: "w", count: CodexWire.maxPayloadStringLength * 3)
+        let events = Replay.events(connection.decode(line: Replay.line(#"{"method":"warning","params":{"message":"\#(message)"}}"#)))
+        guard case let .notice(notice)? = events.first else { Issue.record("expected a notice, got \(events)"); return }
+        #expect(notice.text.count < CodexWire.maxPayloadStringLength + 100)
+        #expect(notice.text.hasSuffix("[truncated \(message.count - CodexWire.maxPayloadStringLength) characters]"))
+    }
+
     @Test func anUnknownTurnStatusEndsTheTurnAsAnError() {
         var connection = CodexConnection()
         let events = Replay.events(connection.decode(line: Replay.line(

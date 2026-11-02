@@ -104,6 +104,7 @@ struct TranscriptRowView: View {
         case .agentExit(let exit): ExitRow(exit: exit, retry: retry)
         case .notice(_, let value):
             RawJSONTile(value: value, caption: "Unrecognized output")
+        case .agentNotice(_, let notice): AgentNoticeRow(notice: notice)
         case .queued(let prompt, let paused): QueuedPromptView(prompt: prompt, paused: paused, rowID: row.id)
         }
     }

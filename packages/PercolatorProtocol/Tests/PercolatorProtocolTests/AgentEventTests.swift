@@ -37,6 +37,8 @@ import Testing
         .turnCompleted(TurnResult(isError: false, subtype: "success", text: "done", durationMs: 900, costUSD: 0.01)),
         .processExited(ProcessExit(status: 9, signaled: true, message: "boom")),
         .unrecognized(.object(["type": .string("mystery")])),
+        .notice(AgentNotice(id: "n1", level: .warning, text: "Heads up", sentAt: Date(timeIntervalSince1970: 1_800_000_000))),
+        .notice(AgentNotice(level: .info, text: "FYI")),
     ]
 
     @Test(arguments: samples)

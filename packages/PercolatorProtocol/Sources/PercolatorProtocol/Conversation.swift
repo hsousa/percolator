@@ -97,6 +97,8 @@ public struct Conversation: Codable, Hashable, Sendable {
             pendingRequests.removeAll()
         case .unrecognized(let value):
             items.append(.unrecognized(value))
+        case .notice(let notice):
+            items.append(.notice(notice))
         case .truncated(let notice):
             // The daemon couldn't send this event; keep a visible marker where it would have gone. A resubscribe
             // (fresh snapshot) shows the real content.
@@ -226,6 +228,8 @@ public enum ConversationItem: Hashable, Sendable {
     case assistant(AssistantMessage)
     case turnResult(TurnResult)
     case processExit(ProcessExit)
+    /// An informational or warning line from the agent CLI (`AgentEvent.notice`). Added in 47.
+    case notice(AgentNotice)
     case unrecognized(JSONValue)
 }
 
@@ -243,6 +247,7 @@ extension ConversationItem: Codable {
             case "assistant": self = .assistant(try container.decode(AssistantMessage.self, forKey: .value))
             case "turnResult": self = .turnResult(try container.decode(TurnResult.self, forKey: .value))
             case "processExit": self = .processExit(try container.decode(ProcessExit.self, forKey: .value))
+            case "notice": self = .notice(try container.decode(AgentNotice.self, forKey: .value))
             case "unrecognized": self = .unrecognized(try container.decode(JSONValue.self, forKey: .value))
             default: throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown item \(type)")
             }
@@ -258,6 +263,7 @@ extension ConversationItem: Codable {
         case .assistant(let value): try container.encode("assistant", forKey: .type); try container.encode(value, forKey: .value)
         case .turnResult(let value): try container.encode("turnResult", forKey: .type); try container.encode(value, forKey: .value)
         case .processExit(let value): try container.encode("processExit", forKey: .type); try container.encode(value, forKey: .value)
+        case .notice(let value): try container.encode("notice", forKey: .type); try container.encode(value, forKey: .value)
         case .unrecognized(let value): try container.encode("unrecognized", forKey: .type); try container.encode(value, forKey: .value)
         }
     }

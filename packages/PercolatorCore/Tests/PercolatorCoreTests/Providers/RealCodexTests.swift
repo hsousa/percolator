@@ -292,6 +292,7 @@ private final class Run: Sendable {
                 }.joined(separator: ",") + "]"
             case .turnResult(let result): "result:\(result.subtype)"
             case .processExit: "processExit"
+            case .notice(let notice): "notice:\(notice.level.rawValue)"
             case .unrecognized: "unrecognized"
             }
         }

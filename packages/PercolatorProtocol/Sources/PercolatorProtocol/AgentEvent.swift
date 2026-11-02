@@ -47,6 +47,8 @@ public enum AgentEvent: Hashable, Sendable {
     case conversationCleared
     /// The agent's prompt queue changed: carries the whole queue, folded into `Conversation.queue`. Added in 33.
     case queueChanged(PromptQueue)
+    /// An informational, warning, or error line from the agent CLI; appended to the transcript as `ConversationItem.notice`. Added in 47.
+    case notice(AgentNotice)
 }
 
 /// A usage limit an agent's account has reached. Added in 23. The daemon clears it at `resetsAt`; one without a reset
@@ -361,6 +363,7 @@ extension AgentEvent {
         case .taskUpdated: "taskUpdated"
         case .conversationCleared: "conversationCleared"
         case .queueChanged: "queueChanged"
+        case .notice: "notice"
         }
     }
 }
@@ -413,6 +416,7 @@ extension AgentEvent: Codable {
         case "taskUpdated": .taskUpdated(try container.decode(AgentTask.self, forKey: .value))
         case "conversationCleared": .conversationCleared
         case "queueChanged": .queueChanged(try container.decode(PromptQueue.self, forKey: .value))
+        case "notice": .notice(try container.decode(AgentNotice.self, forKey: .value))
         case "unrecognized": .unrecognized(try container.decode(JSONValue.self, forKey: .value))
         default: throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown agent event \(type)")
         }
@@ -440,6 +444,7 @@ extension AgentEvent: Codable {
         case .taskUpdated(let value): try container.encode(value, forKey: .value)
         case .conversationCleared: break
         case .queueChanged(let value): try container.encode(value, forKey: .value)
+        case .notice(let value): try container.encode(value, forKey: .value)
         }
     }
 }

@@ -120,7 +120,7 @@ struct ClaudeAdapter {
         (try? fractionalTimestamp.parse(text)) ?? (try? wholeSecondTimestamp.parse(text))
     }
 
-    /// `sentAt` is the line's parsed `timestamp`; it is read only by the `user`, `assistant` and bare slash-command paths,
+    /// `sentAt` is the line's parsed `timestamp`; it is read only by the `user`, `assistant`, informational and bare slash-command paths,
     /// so other lines never pay for the parse.
     private mutating func decode(_ line: Data, json: JSONValue?, sentAt: @autoclosure () -> Date?) -> [ProviderOutput] {
         guard let json, let type = json["type"]?.stringValue else {
@@ -129,12 +129,19 @@ struct ClaudeAdapter {
         }
         if mode == .transcript {
             if type == "system" {
-                // An unavailable slash command has no `<command-name>` user line, only this bare `/name args` system line
-                // (live, the daemon echoes what was typed).
-                guard json["subtype"]?.stringValue == "local_command", json["isSidechain"]?.boolValue != true,
-                      let command = json["content"]?.stringValue.flatMap(Self.bareSlashCommand) else { return [] }
-                let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
-                return [.event(.userMessage(UserMessage(id: id, text: command, parentToolUseID: nil, sentAt: sentAt())))]
+                guard json["isSidechain"]?.boolValue != true else { return [] }
+                switch json["subtype"]?.stringValue {
+                case "informational":
+                    return Self.informationalNotice(json, sentAt: sentAt()).map { [.event(.notice($0))] } ?? []
+                case "local_command":
+                    // An unavailable slash command has no `<command-name>` user line, only this bare `/name args` system
+                    // line (live, the daemon echoes what was typed).
+                    guard let command = json["content"]?.stringValue.flatMap(Self.bareSlashCommand) else { return [] }
+                    let id = json["uuid"]?.stringValue ?? UUID().uuidString.lowercased()
+                    return [.event(.userMessage(UserMessage(id: id, text: command, parentToolUseID: nil, sentAt: sentAt())))]
+                default:
+                    return []
+                }
             }
             // Transcripts also hold subagent (sidechain) and injected (meta) lines that aren't part of the thread.
             guard type == "user" || type == "assistant", json["isSidechain"]?.boolValue != true, json["isMeta"]?.boolValue != true else {
@@ -148,6 +155,7 @@ struct ClaudeAdapter {
             let subtype = json["subtype"]?.stringValue ?? ""
             if subtype == "init" { return [.event(.sessionStarted(sessionInfo(json)))] }
             if let output = Self.taskOutput(subtype: subtype, json) { return [output] }
+            if subtype == "informational", let notice = Self.informationalNotice(json, sentAt: sentAt()) { return [.event(.notice(notice))] }
             return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(Self.capped(json)))]
         case "stream_event":
             return streamEvent(json["event"] ?? .null, parent: parent).map { .event($0) }
@@ -448,6 +456,17 @@ struct ClaudeAdapter {
         return []
     }
 
+    /// A `system`/`informational` line (e.g. "Unknown command: /celar. Did you mean /clear?") as a notice: `level` `warning`
+    /// → warning, `error` → error, `notice`/absent/other → info; `text` capped like a payload string. Nil when `content`
+    /// isn't non-blank text (nothing to show).
+    private static func informationalNotice(_ json: JSONValue, sentAt: Date?) -> AgentNotice? {
+        guard let content = json["content"]?.stringValue, !content.allSatisfy(\.isWhitespace) else { return nil }
+        return AgentNotice(
+            id: json["uuid"]?.stringValue, level: AgentNoticeLevel(provider: json["level"]?.stringValue),
+            text: ProviderText.capped(content), sentAt: sentAt
+        )
+    }
+
     /// Tool result content is a string or a list of blocks; only text is kept.
     static func text(of content: JSONValue) -> String {
         switch content {
@@ -485,8 +504,7 @@ struct ClaudeAdapter {
     private static func shortenStrings(_ value: JSONValue) -> JSONValue {
         switch value {
         case .string(let text):
-            guard text.count > maxPayloadStringLength else { return value }
-            return .string(String(text.prefix(maxPayloadStringLength)) + "\n… [truncated \(text.count - maxPayloadStringLength) characters]")
+            return .string(ProviderText.capped(text))
         case .array(let items):
             return .array(items.map(shortenStrings))
         case .object(let object):

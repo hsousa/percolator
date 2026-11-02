@@ -117,6 +117,7 @@ public enum TranscriptBuilder {
                 rows.append(.turn(id: "item-\(context.base + offset)", result, limit: limit))
             case .processExit(let exit): rows.append(.exit(id: "item-\(context.base + offset)", exit))
             case .unrecognized(let value): rows.append(.notice(id: "item-\(context.base + offset)", value))
+            case .notice(let notice): rows.append(.agentNotice(id: "item-\(context.base + offset)", notice))
             }
         }
         return rows

@@ -647,4 +647,91 @@ import PercolatorProtocol
         }
         #expect(blocks.startIndex == 1)
     }
+
+    // MARK: Informational notices
+
+    private func informational(_ extra: String, isSidechain: Bool = false) -> Data {
+        Data((#"{"parentUuid":"p0","isSidechain":\#(isSidechain),"type":"system","subtype":"informational","isMeta":false,"#
+            + #""timestamp":"2026-10-24T20:54:59.953Z","uuid":"df9e26fc""# + extra + "}").utf8)
+    }
+
+    private func notices(_ outputs: [ProviderOutput]) -> [AgentNotice] {
+        events(outputs).compactMap { if case let .notice(notice) = $0 { notice } else { nil } }
+    }
+
+    @Test func aStreamWarningLineIsANoticeWithItsIDLevelTextAndTime() throws {
+        var adapter = ClaudeAdapter()
+        let stamp = try #require(ClaudeAdapter.timestamp("2026-10-24T20:54:59.953Z"))
+        let outputs = adapter.decode(informational(#","content":"Unknown command: /celar. Did you mean /clear?","level":"warning""#))
+        #expect(outputs == [.event(.notice(AgentNotice(
+            id: "df9e26fc", level: .warning, text: "Unknown command: /celar. Did you mean /clear?", sentAt: stamp
+        )))])
+    }
+
+    @Test(arguments: [#","level":"notice""#, "", #","level":"shout""#, #","level":7"#])
+    func anInformationalLineWithoutAWarningOrErrorLevelIsInfo(_ level: String) {
+        var adapter = ClaudeAdapter()
+        let found = notices(adapter.decode(informational(#","content":"line one\nline two""# + level)))
+        #expect(found.map(\.level) == [.info])
+        #expect(found.map(\.text) == ["line one\nline two"])
+    }
+
+    @Test func anErrorLevelInformationalLineIsAnError() {
+        var adapter = ClaudeAdapter()
+        #expect(notices(adapter.decode(informational(#","content":"bad","level":"error""#))).map(\.level) == [.error])
+    }
+
+    @Test(arguments: ["", #","content":"""#, #","content":"  \n ""#, #","content":42"#, #","content":null"#])
+    func anInformationalLineWithNothingToShowStaysUnrecognized(_ content: String) {
+        var adapter = ClaudeAdapter()
+        let outputs = adapter.decode(informational(content + #","level":"warning""#))
+        #expect(outputs.count == 1)
+        guard case let .event(.unrecognized(value))? = outputs.first else { Issue.record("expected unrecognized, got \(outputs)"); return }
+        #expect(value["subtype"] == .string("informational"))
+    }
+
+    @Test func aTranscriptInformationalLineIsANoticeAndASidechainOneIsSkipped() throws {
+        var adapter = ClaudeAdapter(mode: .transcript)
+        let stamp = try #require(ClaudeAdapter.timestamp("2026-10-24T20:54:59.953Z"))
+        #expect(adapter.decode(informational(#","content":"Heads up","level":"warning""#))
+            == [.event(.notice(AgentNotice(id: "df9e26fc", level: .warning, text: "Heads up", sentAt: stamp)))])
+        #expect(adapter.decode(informational(#","content":"Heads up","level":"warning""#, isSidechain: true)).isEmpty)
+        // Nothing to show is skipped, as other bookkeeping lines are.
+        #expect(adapter.decode(informational(#","content":"""#)).isEmpty)
+        // A notice says nothing about the session, even with a mode on its line.
+        _ = adapter.decode(informational(#","content":"Mode","permissionMode":"plan""#))
+        #expect(adapter.transcriptSessionInfo == nil)
+    }
+
+    @Test func aRebuiltTranscriptKeepsTheNoticeBetweenItsMessages() {
+        let lines = [
+            #"{"type":"user","uuid":"u1","sessionId":"s","message":{"role":"user","content":"hi"}}"#,
+            #"{"type":"system","subtype":"informational","isSidechain":false,"uuid":"n1","level":"warning","content":"Unknown command: /celar"}"#,
+            #"{"type":"assistant","uuid":"a1","message":{"id":"msg_1","role":"assistant","model":"claude-x","content":[{"type":"text","text":"Hi"}]}}"#,
+        ]
+        let history = ClaudeTranscripts.history(from: Data(lines.joined(separator: "\n").utf8))
+        var conversation = Conversation()
+        for event in history.records.flatMap(\.events) { conversation.apply(event) }
+        let kinds = conversation.items.map { item -> String in
+            switch item {
+            case let .user(message): "user:\(message.text)"
+            case .assistant: "assistant"
+            case let .notice(notice): "notice:\(notice.level.rawValue):\(notice.text)"
+            default: "other"
+            }
+        }
+        #expect(kinds == ["user:hi", "notice:warning:Unknown command: /celar", "assistant"])
+    }
+
+    @Test(arguments: [ClaudeAdapter.Mode.stream, .transcript])
+    func anOversizedInformationalLineIsCapped(_ mode: ClaudeAdapter.Mode) {
+        var adapter = ClaudeAdapter(mode: mode)
+        let text = huge()
+        let found = notices(adapter.decode(informational(#","content":"\#(text)""#)))
+        #expect(found.count == 1)
+        let capped = found.first?.text ?? ""
+        #expect(capped.hasPrefix(String(text.prefix(ClaudeAdapter.maxPayloadStringLength))))
+        #expect(capped.count < ClaudeAdapter.maxPayloadStringLength + 100)
+        #expect(capped.hasSuffix("[truncated \(text.count - ClaudeAdapter.maxPayloadStringLength) characters]"))
+    }
 }

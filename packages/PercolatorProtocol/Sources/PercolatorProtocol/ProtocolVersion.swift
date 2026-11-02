@@ -43,6 +43,7 @@
 /// 44: Snapshot.fullDiskAccess, host.checkAccess request, hostAccess result, host.access event (#243)
 /// 45: project.remove + ProjectRemoveParams, the projectRemoved result (ProjectRemoval, KeptWorktree), the project.removed event (ProjectRemoved) (#242)
 /// 46: slots.subscribe/unsubscribe/prioritize/cancel, slotSnapshot result, slots envelope (#192)
+/// 47: agent event `notice`, conversation item `notice`, `AgentNotice` (#246)
 public enum ProtocolVersion {
-    public static let current = 46
+    public static let current = 47
 }

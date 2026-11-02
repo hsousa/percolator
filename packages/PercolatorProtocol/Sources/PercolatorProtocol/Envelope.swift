@@ -9,6 +9,8 @@ public enum Request: Sendable, Equatable {
     case projectSetTrust(SetTrustParams)
     case projectSetTint(SetTintParams)
     case projectRename(ProjectRenameParams)
+    /// `project.remove`: answered with `.projectRemoved`. Added in 42 (#242).
+    case projectRemove(ProjectRemoveParams)
     /// `projects.setGrouping`: set the host-wide project grouping; answered with `.projectGrouping`. Added in 26.
     case projectsSetGrouping(ProjectGrouping)
     case sessionCreate(SessionCreateParams)
@@ -91,6 +93,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetTrust: "project.setTrust"
         case .projectSetTint: "project.setTint"
         case .projectRename: "project.rename"
+        case .projectRemove: "project.remove"
         case .projectsSetGrouping: "projects.setGrouping"
         case .sessionCreate: "session.create"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
@@ -163,6 +166,7 @@ public enum Request: Sendable, Equatable {
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTint(let params): try container.encode(params, forKey: key)
         case .projectRename(let params): try container.encode(params, forKey: key)
+        case .projectRemove(let params): try container.encode(params, forKey: key)
         case .projectsSetGrouping(let grouping): try container.encode(grouping, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionPreviewWorkspace(let params): try container.encode(params, forKey: key)
@@ -227,6 +231,7 @@ public enum Request: Sendable, Equatable {
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "project.setTint": .projectSetTint(try container.decode(SetTintParams.self, forKey: key))
         case "project.rename": .projectRename(try container.decode(ProjectRenameParams.self, forKey: key))
+        case "project.remove": .projectRemove(try container.decode(ProjectRemoveParams.self, forKey: key))
         case "projects.setGrouping": .projectsSetGrouping(try container.decode(ProjectGrouping.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.previewWorkspace": .sessionPreviewWorkspace(try container.decode(SessionPreviewParams.self, forKey: key))
@@ -295,6 +300,8 @@ public enum Request: Sendable, Equatable {
 public enum Response: Sendable, Equatable {
     case welcome(Welcome)
     case project(Project)
+    /// `project.remove`'s answer. Added in 42.
+    case projectRemoved(ProjectRemoval)
     /// `projects.setGrouping`'s answer: the grouping now in force. Added in 26.
     case projectGrouping(ProjectGrouping)
     /// `account.setDefault`'s answer: the default account now in force. Added in 33.
@@ -345,6 +352,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .project(let value):
             try container.encode("project", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .projectRemoved(let value):
+            try container.encode("projectRemoved", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .projectGrouping(let value):
             try container.encode("projectGrouping", forKey: kindKey)
@@ -438,6 +448,7 @@ public enum Response: Sendable, Equatable {
         switch kind {
         case "welcome": .welcome(try container.decode(Welcome.self, forKey: key))
         case "project": .project(try container.decode(Project.self, forKey: key))
+        case "projectRemoved": .projectRemoved(try container.decode(ProjectRemoval.self, forKey: key))
         case "projectGrouping": .projectGrouping(try container.decode(ProjectGrouping.self, forKey: key))
         case "defaultAccount": .defaultAccount(try container.decode(DefaultAccount.self, forKey: key))
         case "projectTrust": .projectTrust(try container.decode(ProjectTrustStatus.self, forKey: key))
@@ -473,6 +484,8 @@ public enum Response: Sendable, Equatable {
 
 public enum Event: Sendable, Equatable {
     case projectUpserted(Project)
+    /// The project and its sessions are gone (`project.remove`); `projects.order` follows. Added in 42.
+    case projectRemoved(ProjectRemoved)
     /// The project order and the grouping behind it, sent whenever either changes. Added in 26.
     case projectsOrder(ProjectOrder)
     /// The host-wide default account (nil is the Default account), sent whenever it changes. Added in 33.
@@ -511,6 +524,7 @@ public enum Event: Sendable, Equatable {
     public var name: String {
         switch self {
         case .projectUpserted: "project.upserted"
+        case .projectRemoved: "project.removed"
         case .projectsOrder: "projects.order"
         case .accountsDefault: "accounts.default"
         case .sessionUpserted: "session.upserted"
@@ -534,6 +548,7 @@ public enum Event: Sendable, Equatable {
     func encodePayload<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, key: K) throws {
         switch self {
         case .projectUpserted(let project): try container.encode(project, forKey: key)
+        case .projectRemoved(let removed): try container.encode(removed, forKey: key)
         case .projectsOrder(let order): try container.encode(order, forKey: key)
         case .accountsDefault(let value): try container.encode(value, forKey: key)
         case .sessionUpserted(let session): try container.encode(session, forKey: key)
@@ -557,6 +572,7 @@ public enum Event: Sendable, Equatable {
     static func decode<K: CodingKey>(name: String, from container: KeyedDecodingContainer<K>, key: K) throws -> Event {
         switch name {
         case "project.upserted": .projectUpserted(try container.decode(Project.self, forKey: key))
+        case "project.removed": .projectRemoved(try container.decode(ProjectRemoved.self, forKey: key))
         case "projects.order": .projectsOrder(try container.decode(ProjectOrder.self, forKey: key))
         case "accounts.default": .accountsDefault(try container.decode(DefaultAccount.self, forKey: key))
         case "session.upserted": .sessionUpserted(try container.decode(Session.self, forKey: key))

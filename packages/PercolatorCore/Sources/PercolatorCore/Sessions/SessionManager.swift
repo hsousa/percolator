@@ -46,6 +46,18 @@ public actor SessionManager {
     var beforeWorktreeAdd: (@Sendable (URL) async -> Void)?
     /// One in-flight `ensureHome` per project, so concurrent callers share one result instead of making two homes.
     var homeTasks: [ProjectID: Task<Session, any Error>] = [:]
+    /// Test seam: runs inside an `ensureHome` run (its task already stored) before it resolves the home.
+    var beforeHomeResolve: (@Sendable (ProjectID) async -> Void)?
+    /// Projects being removed (`removeProject`): creates and homes there are refused `notFound`, as is a second removal.
+    var removingProjects: Set<ProjectID> = []
+    /// Creates in flight per project, from their project lookup to their end (`beginProjectCreate`): a removal waits them out.
+    var projectCreates: [ProjectID: Int] = [:]
+    var projectCreateWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
+    /// Runs with every session id of a removed project once the removal is committed (the Daemon ends their diff streams
+    /// and git watches).
+    var sessionsRemoved: (@Sendable ([SessionID]) async -> Void)?
+    /// Test seam: runs in `removeProject` with every guard held and the work stopped, right before the store commit.
+    var beforeProjectCommit: (@Sendable () async -> Void)?
 
     init(
         store: StateStore,
@@ -85,8 +97,14 @@ public actor SessionManager {
         let project = try await store.addProject(at: key) { [hostID] in
             Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit)
         }
+        // The stored project of this folder is being removed: handing it back would hand back a project about to vanish.
+        let beingRemoved = ProtocolError(code: .sessionBusy, message: "\(project.name) is being removed; add it again once it's gone")
+        guard !removingProjects.contains(project.id) else { throw beingRemoved }
         await ensureHomeKeepingProject(project.id)
-        return await store.project(project.id) ?? project
+        // A removal may have been marked, or even committed, while the home step (or the store hop) suspended: re-check
+        // both after the last suspension, so a removed or vanishing project is never handed back.
+        guard let current = await store.project(project.id), !removingProjects.contains(project.id) else { throw beingRemoved }
+        return current
     }
 
     /// Sets the host-wide project grouping; every client follows the `projects.order` event it publishes.
@@ -385,8 +403,6 @@ public actor SessionManager {
             // Owned with a nil baseRef is a worktree whose branch isn't ours (an existing branch's, or one the worktree
             // switched to): the worktree goes, the branch is the person's. With no branch (detached HEAD) only the
             // worktree goes.
-            let branch = storedBranch ?? ""
-            let ownsBranch = baseRef != nil && storedBranch != nil
             let repository = URL(fileURLWithPath: project.path, isDirectory: true)
             let worktree = URL(fileURLWithPath: path, isDirectory: true)
             // Another live session working in this worktree (it adopted it) would lose its workspace; not even `force` overrides that.
@@ -405,15 +421,17 @@ public actor SessionManager {
             try await mappingGitErrors {
                 // A branch deleted outside Percolator is already gone: nothing to check as merged, nothing to delete.
                 // A branch that isn't ours is neither checked nor deleted: its commits stay on it.
-                let branchExists = ownsBranch ? try await worktrees.branchExists(repository: repository, branch: branch) : false
+                let branch = try await ownedBranch(repository: repository, branch: storedBranch, baseRef: baseRef)
                 // Read-only refusals first, with the agents untouched: a refused archive must not kill anything,
                 // and a failure must not leave the worktree removed but the session un-archived.
                 if !params.force {
-                    if branchExists, try await worktrees.isBranchMerged(repository: repository, branch: branch) == false {
-                        throw ProtocolError(code: .workspaceDirty, message: "\(session.name)'s branch \(branch) has unmerged commits")
-                    }
-                    if FileManager.default.fileExists(atPath: path), try await worktrees.hasUncommittedChanges(worktree) {
+                    switch try await worktreeState(repository: repository, worktree: worktree, branch: branch) {
+                    case .unmerged:
+                        throw ProtocolError(code: .workspaceDirty, message: "\(session.name)'s branch \(storedBranch ?? "") has unmerged commits")
+                    case .dirty:
                         throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
+                    case .clean:
+                        break
                     }
                 }
                 // Nothing may keep editing the workspace while it is removed. Idle agents lose nothing here. The terminals'
@@ -421,19 +439,13 @@ public actor SessionManager {
                 await agents.stop(agentIDs)
                 await haltTerminals(of: session.id)
                 await afterStop?()
-                if FileManager.default.fileExists(atPath: path) {
-                    // An idle Claude's background shell may have written since the check above. If so the agents are
-                    // already stopped (acceptable: they resume on the next prompt) and the terminal shells are dead
-                    // (their running commands are lost, their scrollback and listing are kept), but nothing has been removed.
-                    if !params.force, try await worktrees.hasUncommittedChanges(worktree) {
-                        throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
-                    }
-                    try await worktrees.remove(repository: repository, path: worktree, force: params.force)
+                // An idle Claude's background shell may have written since the check above. If so the agents are
+                // already stopped (acceptable: they resume on the next prompt) and the terminal shells are dead
+                // (their running commands are lost, their scrollback and listing are kept), but nothing has been removed.
+                if !params.force, try await worktreeState(repository: repository, worktree: worktree, branch: nil) == .dirty {
+                    throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
                 }
-                try await worktrees.prune(repository: repository)
-                if branchExists {
-                    try await worktrees.deleteBranch(repository: repository, branch: branch, force: params.force)
-                }
+                try await deleteWorktree(repository: repository, worktree: worktree, branch: branch, force: params.force)
             }
         } else {
             await agents.stop(agentIDs)
@@ -521,7 +533,7 @@ public actor SessionManager {
 
     /// Kills the session's terminals (running or not). Reads the list now, under the operation guard: `open` takes the same
     /// guard, so nothing can be added between this read and the archive, and the caller's earlier copy may be stale.
-    private func stopTerminals(of id: SessionID) async {
+    func stopTerminals(of id: SessionID) async {
         guard let current = await store.session(id) else { return }
         await terminals.stop(current.terminals.map(\.id))
     }

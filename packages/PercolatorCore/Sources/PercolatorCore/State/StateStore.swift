@@ -84,6 +84,7 @@ public actor StateStore {
     public func load() throws -> [StateIssue] {
         let fileManager = FileManager.default
         var issues: [StateIssue] = []
+        sweepRemovedProjects()
         // Before the projects guard below: a home with a grouping file but no projects directory keeps its grouping.
         if fileManager.fileExists(atPath: paths.projectGroupingFile.path),
            case let .loaded(file) = read(paths.projectGroupingFile, as: ProjectGroupingFile.self, issues: &issues) {
@@ -306,6 +307,46 @@ public actor StateStore {
         hub.publish(.projectUpserted(updated))
         publishOrderIfChanged()
         return updated
+    }
+
+    /// Forgets the project and every session of it (archived ones too) and deletes `projects/<id>/` (project and sessions
+    /// files, terminal scrollback, turn, task and queue logs). The folder is first moved out of `projects/` (one rename:
+    /// the commit point; a failure leaves the project loaded, on disk and removable again), then deleted (best effort: a
+    /// leftover under `removed-projects/` is never loaded; `load` sweeps it). Publishes `project.removed`, then `projects.order`.
+    public func removeProject(_ id: ProjectID) throws {
+        guard projectsByID[id] != nil else { throw StateError.unknownProject(id) }
+        let fileManager = FileManager.default
+        let directory = paths.projectDirectory(id)
+        if fileManager.fileExists(atPath: directory.path) {
+            let trash = removedProjectsRoot
+            try fileManager.createDirectory(at: trash, withIntermediateDirectories: true)
+            let target = trash.appending(path: "\(id.local)-\(UUID().uuidString.prefix(8).lowercased())", directoryHint: .isDirectory)
+            try fileManager.moveItem(at: directory, to: target)
+            do {
+                try fileManager.removeItem(at: target)
+            } catch {
+                Self.logger.error("Couldn't delete \(target.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        projectsByID[id] = nil
+        sessionsByID = sessionsByID.filter { $0.value.projectID != id }
+        hub.publish(.projectRemoved(ProjectRemoved(projectID: id)))
+        publishOrderIfChanged()
+    }
+
+    /// Where `removeProject` moves a project's folder before deleting it.
+    private var removedProjectsRoot: URL { paths.root.appending(path: "removed-projects", directoryHint: .isDirectory) }
+
+    /// Deletes what a removal left under `removed-projects/` (a crash or failure between its move and its delete). Best
+    /// effort: a failure is logged and never stops the load.
+    private func sweepRemovedProjects() {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: removedProjectsRoot.path) else { return }
+        do {
+            try fileManager.removeItem(at: removedProjectsRoot)
+        } catch {
+            Self.logger.error("Couldn't delete \(self.removedProjectsRoot.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     public func insert(_ session: Session) throws {

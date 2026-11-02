@@ -41,6 +41,7 @@
 /// 42: host.browse + HostBrowseParams, the hostDirectory result (HostDirectory, HostEntry, ProjectFolder, HostRepository), ProtocolError.Code.permissionDenied (#208)
 /// 43: link.preview + LinkPreviewParams, the linkPreview result, LinkPreview/LinkPreviewKind/LinkPreviewState, previewUnavailable (#228)
 /// 44: Snapshot.fullDiskAccess, host.checkAccess request, hostAccess result, host.access event (#243)
+/// 45: project.remove + ProjectRemoveParams, the projectRemoved result (ProjectRemoval, KeptWorktree), the project.removed event (ProjectRemoved) (#242)
 public enum ProtocolVersion {
-    public static let current = 44
+    public static let current = 45
 }

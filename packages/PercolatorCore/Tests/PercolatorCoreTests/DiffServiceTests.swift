@@ -12,6 +12,21 @@ private func eventually(timeout: Duration = .seconds(5), _ condition: @Sendable 
     return await condition()
 }
 
+/// Opens once; every waiter (before or after) goes on.
+private actor DiffLatch {
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func open() {
+        opened = true
+        for waiter in waiters { waiter.resume() }
+        waiters = []
+    }
+}
+
 private struct Rig {
     let f: ManagerFixture
     let watching: FakeWatching
@@ -45,6 +60,44 @@ private struct Rig {
         #expect(await iterator.next() == nil)
         #expect(await rig.service.watchCount() == 0)
         #expect(rig.watching.stopped == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func forgettingASessionEndsItsStreamsAndStopsItsWatcher() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        let (_, events) = try await rig.service.subscribe(session.id)
+        #expect(await rig.service.watchCount() == 1)
+        await rig.service.forget([session.id])
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next() == nil)
+        #expect(await rig.service.watchCount() == 0)
+        #expect(rig.watching.stopped == 1)
+        // Unknown or already forgotten ids are ignored.
+        await rig.service.forget([session.id, SessionID(host: ManagerFixture.host, local: "nope")])
+        #expect(rig.watching.stopped == 1)
+    }
+
+    /// A subscribe that resolved the session before it was forgotten makes no watch afterwards (nothing would end it).
+    @Test(.timeLimit(.minutes(1)))
+    func aSubscribeInFlightWhenTheSessionIsForgottenMakesNoWatch() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        let arrived = DiffLatch(), release = DiffLatch()
+        await rig.service.setBeforeWatchForTesting {
+            await arrived.open()
+            await release.wait()
+        }
+        let service = rig.service
+        let subscribing = Task { try await service.subscribe(session.id) }
+        await arrived.wait()
+        await rig.service.forget([session.id])
+        await release.open()
+        await #expect(throws: ProtocolError.self) { try await subscribing.value }
+        #expect(await rig.service.watchCount() == 0)
+        #expect(rig.watching.started == 0)
     }
 
     @Test(.timeLimit(.minutes(1)))

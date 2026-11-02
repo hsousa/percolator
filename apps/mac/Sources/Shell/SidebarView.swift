@@ -320,6 +320,13 @@ struct SidebarView: View {
                 }
             }
         }
+        if let project {
+            Divider()
+            Button("Remove Project…", role: .destructive) {
+                scene.confirmingRemoveProject = RemoveProjectConfirmation(project: project, sessions: store.sessions)
+            }
+            .accessibilityIdentifier("project-remove-\(section.name)")
+        }
     }
 
     @ViewBuilder

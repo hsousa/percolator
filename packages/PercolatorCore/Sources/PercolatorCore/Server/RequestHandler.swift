@@ -181,6 +181,8 @@ public struct RequestHandler: RequestHandling {
                 return .accepted
             case .projectRename(let params):
                 return .project(try await manager.renameProject(params))
+            case .projectRemove(let params):
+                return .projectRemoved(try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force))
             case .projectSetTint(let params):
                 return .project(try await manager.setProjectTint(params))
             case .sessionSetAccount(let params):

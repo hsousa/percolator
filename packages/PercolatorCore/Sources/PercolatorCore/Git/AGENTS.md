@@ -11,3 +11,4 @@
 - Not `DiffService` (that stays on demand for `diff.subscribe` clients); the two share only `DiffComputer`.
 - Opt-in per daemon: `Daemon(gitStatus:)` defaults false (core test daemons run no service); the executable passes `GitStatusSwitch.isEnabled()` (Release always on; DEBUG off with `PERCOLATOR_GIT_STATUS=0`, which `TestDaemon` sets unless `gitStatus: true`). Integration coverage: `DaemonIntegrationTests` with `gitStatus: true`.
 - Shutdown: `stop()` cancels each watch's debounce/poll/initial-refresh tasks; `GitGate.acquire` throws `CancellationError` for a cancelled waiter and leaks no slot. `StateStore.setGit` ignores a non-nil value for an archived/missing session (a late refresh can't resurrect `git`).
+- Project removal: `forget(ids)` (via `SessionManager`'s sessions-removed hook, after the state is deleted) cancels those watches; a late upsert finds no project and starts none. `DiffService.forget` ends their streams.

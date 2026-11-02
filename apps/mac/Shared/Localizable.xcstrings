@@ -45,6 +45,28 @@
         }
       }
     },
+    "Kept %lld worktrees with changes" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kept %lld worktree with changes"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Kept %lld worktrees with changes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "This repo wants to run %lld commands. They are ignored until you approve them." : {
       "localizations" : {
         "en" : {

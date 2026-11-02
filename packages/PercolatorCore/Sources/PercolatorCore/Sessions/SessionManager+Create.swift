@@ -184,9 +184,11 @@ extension SessionManager {
     func createSession(
         _ params: SessionCreateParams, requiringAvailableProvider: Bool, asHome: Bool = false
     ) async throws -> SessionCreated {
-        guard let project = await store.project(params.projectID) else {
+        // Counted with no suspension after the lookup: a removal marked before this refuses it, one marked after waits for it.
+        guard let project = await store.project(params.projectID), beginProjectCreate(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
+        defer { endProjectCreate(params.projectID) }
         let config = await configs.config(for: project)
         guard let naming = Self.namingPlan(name: params.name, prompt: params.prompt, autoName: params.autoName, config: config) else {
             throw ProtocolError(code: .invalidRequest, message: "Session name and prompt are empty")

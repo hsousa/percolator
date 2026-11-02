@@ -359,6 +359,36 @@ private struct Rig {
         await rig.service.stop()
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func forgettingARemovedProjectsSessionsStopsTheirWatchesAndAReplayedUpsertStartsNone() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        let session = try await rig.f.rootSession()
+        let home = try #require(await rig.f.store.project(session.projectID)?.homeSessionID)
+        await rig.service.start()
+        // The home and the root session are both live; a summary means its watch has its handle.
+        #expect(await eventually {
+            let rootGit = await rig.git(session.id), homeGit = await rig.git(home)
+            return rootGit != nil && homeGit != nil
+        })
+        #expect(await rig.service.watchCount() == 2)
+        let stoppedBefore = rig.watching.stopped
+
+        _ = try await rig.f.manager.removeProject(session.projectID, removeWorktrees: false, force: false)
+        await rig.service.forget([session.id, home])
+        #expect(rig.watching.stopped == stoppedBefore + 2)
+        #expect(await rig.service.watchCount() == 0)
+        // An upsert of a gone session arriving late finds no project: no new watch. A project added after it is a barrier
+        // (events are handled in order): once its home is watched, the late upsert has been handled.
+        rig.f.hub.publish(.sessionUpserted(session))
+        let other = try await GitFixture.makeRepository(in: rig.f.temp.url, name: "other")
+        let added = try await rig.f.manager.addProject(path: other.path)
+        let addedHome = try #require(added.homeSessionID)
+        #expect(await eventually { await rig.git(addedHome) != nil })
+        #expect(await rig.service.watchCount() == 1)
+        await rig.service.stop()
+    }
+
     /// The first refresh covers a change reported while the watch was created: no second run when the debounce expires.
     @Test(.timeLimit(.minutes(1)))
     func aChangeRightBeforeTheFirstRefreshRunsGitOnce() async throws {

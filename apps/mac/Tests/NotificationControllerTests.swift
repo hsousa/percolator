@@ -114,6 +114,63 @@ final class FakeCenter: NotificationPosting, Sendable {
         #expect(rig.center.posted.count == 1)
     }
 
+    // MARK: Removed sessions (#242)
+
+    static let otherID = SessionID(host: host, local: "s2")
+
+    /// `session(...)` plus a second, still-present session.
+    static func twoSessions(status: SessionStatus = .idle, unread: Bool = false) -> [SessionID: Session] {
+        var sessions = session(status: status, unread: unread)
+        sessions[otherID] = Session(
+            id: otherID, projectID: ProjectID(host: host, local: "q"), name: "other", workspace: .root, status: .idle,
+            agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+        return sessions
+    }
+
+    @Test(arguments: [SessionStatus.waiting, .idle])
+    func aRemovedSessionsDeliveredNotificationsGoAndOthersStay(status: SessionStatus) async {
+        let rig = Rig()
+        await rig.controller.sync(Self.twoSessions(status: .running))
+        // A waiting (or finished) notification is delivered for `id`.
+        await rig.controller.sync(Self.twoSessions(status: status, unread: true))
+        #expect(rig.center.posted.map(\.sessionID) == [Self.id])
+        #expect(rig.center.removed.isEmpty)
+        // Its project is removed: the session leaves the store, the other one stays.
+        var remaining = Self.twoSessions(status: status, unread: true)
+        remaining[Self.id] = nil
+        await rig.controller.sync(remaining)
+        #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
+        await rig.controller.sync(remaining)
+        #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
+    }
+
+    @Test func aDisconnectPurgesNothingAndAReconnectPurgesOnlySessionsTheWelcomeLacks() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.twoSessions(status: .running))
+        await rig.controller.sync(Self.twoSessions(status: .waiting))
+        // A disconnect only resets the baseline (`observe` never syncs while not connected); a Welcome with the same
+        // sessions removes nothing.
+        rig.controller.resetBaseline()
+        #expect(rig.center.removed.isEmpty)
+        await rig.controller.sync(Self.twoSessions(status: .waiting))
+        #expect(rig.center.removed.isEmpty)
+        // The project went while disconnected: the next Welcome lacks its session.
+        rig.controller.resetBaseline()
+        var remaining = Self.twoSessions(status: .waiting)
+        remaining[Self.id] = nil
+        await rig.controller.sync(remaining)
+        #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
+    }
+
+    @Test func aVanishedSessionsApprovalIsRemovedOnce() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.sync(Self.waitingSession(PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash")))
+        await rig.controller.sync([:])
+        #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
+    }
+
     @Test func contentForEachKindIsLocalizedAndNamesTheSession() {
         let id = Self.id
         let waiting = NotificationContent.make(from: Self.notification(.waiting), host: .local, hostName: nil)

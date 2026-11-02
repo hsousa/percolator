@@ -229,6 +229,12 @@ public final class Daemon: Sendable {
         // Before any prompt: a turn's end starts the agent's next queued prompt.
         await manager.installQueueHooks()
         let loader = ConfigLoader(paths: paths)
+        let gitStatusService = GitStatusService(store: store, hub: hub, configs: ProjectConfigs(loader: loader, worktrees: WorktreeService()))
+        // A removed project's sessions: their diff streams end and their git watches stop (#242).
+        await manager.setSessionsRemovedHook { ids in
+            await diffs.forget(ids)
+            await gitStatusService.forget(ids)
+        }
         let accountsBinary: AccountService.BinaryResolver = {
             accountsProvider.resolveBinary(config: loader.load(repositoryRoot: nil).config, environment: await base())
         }
@@ -280,7 +286,7 @@ public final class Daemon: Sendable {
         self.namer = namer
         self.diffs = diffs
         self.gitStatusEnabled = gitStatus
-        self.gitStatus = GitStatusService(store: store, hub: hub, configs: ProjectConfigs(loader: loader, worktrees: WorktreeService()))
+        self.gitStatus = gitStatusService
         self.remote = remote
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, remote: remote,

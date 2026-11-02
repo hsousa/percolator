@@ -130,6 +130,7 @@ private struct ProjectSettingsSection: View {
         }
         AgentDefaultsSection(project: project, scene: scene, host: host)
         CommandsSection(project: project, scene: scene, host: host)
+        RemoveProjectSection(project: project, scene: scene, host: host)
     }
 
     /// Sends an edited, non-empty name; anything else (empty, untouched) shows the project's current name.
@@ -253,6 +254,24 @@ private struct CommandsSection: View {
             Text("Commands")
         } footer: {
             Text(verbatim: SettingsModel.trustFootnote(trust.status(for: project.id)?.state))
+        }
+    }
+}
+
+/// Last section: removes the project from Percolator (asks first, `RootView`'s dialog); the folder stays.
+private struct RemoveProjectSection: View {
+    let project: Project
+    let scene: SceneModel
+    let host: HostScope
+
+    var body: some View {
+        Section {
+            Button("Remove Project…", role: .destructive) {
+                scene.confirmingRemoveProject = RemoveProjectConfirmation(project: project, sessions: host.store.sessions)
+            }
+            .accessibilityIdentifier("settings-remove-project")
+        } footer: {
+            Text("The folder stays on disk.")
         }
     }
 }

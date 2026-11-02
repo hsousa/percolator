@@ -46,6 +46,10 @@ actor DiffService: DiffSubscribing {
     private let debounce: Duration
     private var watches: [SessionID: Watch] = [:]
     private var shuttingDown = false
+    /// Sessions `forget` ended (ids are never reused); checked after `subscribe`'s last await.
+    private var forgotten: Set<SessionID> = []
+    /// Test seam: runs in `subscribe` after its computations, right before it checks for and makes the watch.
+    private var beforeWatch: (@Sendable () async -> Void)?
 
     init(
         store: StateStore, configs: ProjectConfigs, computer: DiffComputer = DiffComputer(),
@@ -68,6 +72,9 @@ actor DiffService: DiffSubscribing {
             let (files, truncated) = try await typed { try await computer.summary(workspace: context.workspace, base: base) }
             // Another subscriber may have created the watch while this one computed.
             let (gitDirs, sharedGitDirs) = await computer.externalGitDirs(of: context.workspace)
+            if let hook = beforeWatch { await hook() }
+            // Forgotten (its project removed) during the awaits above: a watch made now would never be ended.
+            guard !forgotten.contains(sessionID) else { throw ProtocolError(code: .notFound, message: "No such session \(sessionID)") }
             if watches[sessionID] == nil, !shuttingDown {
                 let summary = DiffSummary(sessionID: sessionID, revision: 1, base: base.label, files: files, truncated: truncated)
                 let watch = Watch(workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef, latest: summary)
@@ -104,6 +111,15 @@ actor DiffService: DiffSubscribing {
         watch.handle?.stop()
         for continuation in watch.subscribers.values { continuation.finish() }
     }
+
+    /// Ends the watches and streams of sessions that are gone (a removed project's); unknown ids are ignored. Remembers
+    /// them, so a subscribe that resolved the session before it went never makes a watch afterwards.
+    func forget(_ ids: [SessionID]) {
+        forgotten.formUnion(ids)
+        for id in ids { end(id) }
+    }
+
+    func setBeforeWatchForTesting(_ hook: (@Sendable () async -> Void)?) { beforeWatch = hook }
 
     /// Number of sessions with a live watcher (for tests).
     func watchCount() -> Int { watches.count }

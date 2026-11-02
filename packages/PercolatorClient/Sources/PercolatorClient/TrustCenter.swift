@@ -25,6 +25,13 @@ public final class TrustCenter {
 
     public init(store: DaemonStore) {
         self.store = store
+        store.onProjectRemoved { [weak self] id in self?.forget(id) }
+    }
+
+    /// The project is gone: its status goes and an answer still in flight for it is dropped.
+    func forget(_ id: ProjectID) {
+        supersede(id)
+        if statuses[id] != nil { statuses[id] = nil }
     }
 
     public func status(for id: ProjectID) -> ProjectTrustStatus? { statuses[id] }

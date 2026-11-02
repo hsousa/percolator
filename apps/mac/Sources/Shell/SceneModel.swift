@@ -43,6 +43,12 @@ final class SceneModel {
         var id: SessionID { sessionID }
     }
 
+    /// Remove Project… was chosen (the project header menu or Settings): asks first (`RemoveProjectConfirmation`); a
+    /// `sessionBusy` answer asks again with fresh counts.
+    var confirmingRemoveProject: RemoveProjectConfirmation?
+    /// A removal that kept owned worktrees: the alert listing them.
+    var removeProjectKept: RemoveProjectKept?
+
     /// The project whose tint popover is open.
     var tintProject: ProjectID?
     /// The Add Host sheet is open in this window.
@@ -128,7 +134,7 @@ final class SceneModel {
     var hasOtherPresentation: Bool {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
             || closeConfirmation != nil || newSessionProject != nil || confirmingArchive != nil || dirtyArchive != nil
-            || confirmingAccountSwitch != nil
+            || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
     }
 
     /// Whether this window can present the pairing prompt (`showingPairing`: it has it now): it shows it already, or
@@ -189,9 +195,12 @@ final class SceneModel {
     }
 
     /// Drops the transient state that names the previous host's ids (its trust review, New Session and tint
-    /// projects, hand-off, return, close, archive and account-switch confirmations): never leave it up over another host.
+    /// projects, hand-off, return, close, archive, account-switch and remove-project confirmations, the kept-worktrees
+    /// alert): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
+        confirmingRemoveProject = nil
+        removeProjectKept = nil
         confirmingArchive = nil
         confirmingAccountSwitch = nil
         dirtyArchive = nil
@@ -338,6 +347,29 @@ final class SceneModel {
     func reconcile(with sessions: [Session]) {
         state = state.reconciled(with: sessions)
         pruneStartErrors(keeping: sessions)
+    }
+
+    /// The host's projects changed (a removal here or elsewhere, an add): transient state naming a project or session
+    /// that is gone is dropped, then the scene is reconciled with the sessions left (selection, tab selections, focus,
+    /// drafts, start errors). The kept-worktrees alert of a removal this window asked for stays.
+    func projectsChanged(_ projects: [Project], sessions: [Session]) {
+        let projectIDs = Set(projects.map(\.id))
+        let sessionIDs = Set(sessions.map(\.id))
+        let agentIDs = Set(sessions.flatMap(\.agents).map(\.id))
+        if let id = newSessionProject, !projectIDs.contains(id) { newSessionProject = nil }
+        if let id = tintProject, !projectIDs.contains(id) { tintProject = nil }
+        if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
+        if let pending = confirmingRemoveProject, !projectIDs.contains(pending.projectID) { confirmingRemoveProject = nil }
+        if let session = confirmingArchive, !sessionIDs.contains(session.id) { confirmingArchive = nil }
+        if let pending = dirtyArchive, !sessionIDs.contains(pending.id) { dirtyArchive = nil }
+        if let pending = confirmingAccountSwitch, !sessionIDs.contains(pending.sessionID) { confirmingAccountSwitch = nil }
+        if let pending = closeConfirmation, !sessionIDs.contains(pending.sessionID) { closeConfirmation = nil }
+        if let agent = handoffConfirmation, !agentIDs.contains(agent) { handoffConfirmation = nil }
+        if let agent = returnConfirmation, !agentIDs.contains(agent) { returnConfirmation = nil }
+        tasksModels = tasksModels.filter { agentIDs.contains($0.key) }
+        let terminalIDs = Set(sessions.flatMap(\.terminals).map(\.id))
+        dismissedRestoreNotices = dismissedRestoreNotices.filter { terminalIDs.contains($0.key) }
+        reconcile(with: sessions)
     }
 
     func selectedSession(in store: DaemonStore) -> Session? {

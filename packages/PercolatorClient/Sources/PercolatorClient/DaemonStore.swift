@@ -1,3 +1,5 @@
+// swiftlint:disable file_length - the mirror (projects, sessions, agents) is private to the store so it changes only from
+// Welcome, events or the answers listed in AGENTS.md; every writer stays beside it
 import Foundation
 import Observation
 import OSLog
@@ -82,6 +84,15 @@ public final class DaemonStore {
     public private(set) var devices: [Device] = [] {
         didSet { devicesRevision &+= 1 }
     }
+    /// Called for each removal the mirror applies (`project.removed`, or `removeProject`'s answer): `TrustCenter` drops
+    /// the project's status.
+    @ObservationIgnored private var projectRemovedHandlers: [@MainActor (ProjectID) -> Void] = []
+
+    /// Runs `handler` with the id of each project the mirror drops.
+    public func onProjectRemoved(_ handler: @escaping @MainActor (ProjectID) -> Void) {
+        projectRemovedHandlers.append(handler)
+    }
+
     /// Counts changes to `devices`: a `device.list` answer to a read that started before one (a pushed `devices` event,
     /// say, flipping a device's `connected`) is older and must not overwrite it.
     @ObservationIgnored private var devicesRevision = 0
@@ -476,6 +487,7 @@ public final class DaemonStore {
         lastSeq = sequenced.seq
         switch sequenced.event {
         case .projectUpserted(let project): upsert(project)
+        case .projectRemoved(let removed): dropProject(removed.projectID)
         case .projectsOrder(let order): reorder(order)
         case .accountsDefault(let value): defaultAccountIDs[value.provider ?? .claude] = value.accountID
         case .sessionUpserted(let session): setSession(session)
@@ -535,6 +547,19 @@ public final class DaemonStore {
         }
         result += projects.filter { !placed.contains($0.id) }
         projects = result
+    }
+
+    /// Drops the project, its sessions (through `setSessions`, so each session's readers wake) and, through the
+    /// handlers, its trust. Idempotent for the project and its handlers: an unknown or already dropped project runs
+    /// no handler. Its sessions are dropped even then: `removeProject`'s own answer can arrive before `session.upserted`
+    /// events the daemon sequenced ahead of `project.removed`, re-adding sessions of the dropped project; the later
+    /// `project.removed` then finds the project gone and clears those orphans.
+    private func dropProject(_ id: ProjectID) {
+        let knew = projects.contains { $0.id == id }
+        if knew { projects.removeAll { $0.id == id } }
+        setSessions(sessionStore.filter { $0.value.projectID != id })
+        guard knew else { return }
+        for handler in projectRemovedHandlers { handler(id) }
     }
 
     // MARK: Intents
@@ -838,6 +863,17 @@ public final class DaemonStore {
         guard case .project(let project) = try await send(.projectRename(ProjectRenameParams(projectID: id, name: name))) else { throw ClientError.unexpectedResponse }
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
         return project
+    }
+
+    /// Removes the project (`project.remove`): its work stops (`force`; else live work is refused `sessionBusy`), its
+    /// state goes, `removeWorktrees` deletes the clean owned worktrees. The answer is applied at once (the
+    /// `project.removed` event then changes nothing); a refusal throws and leaves the mirror alone.
+    @discardableResult
+    public func removeProject(_ id: ProjectID, removeWorktrees: Bool, force: Bool) async throws -> ProjectRemoval {
+        let params = ProjectRemoveParams(projectID: id, removeWorktrees: removeWorktrees, force: force)
+        guard case .projectRemoved(let removal) = try await send(.projectRemove(params)) else { throw ClientError.unexpectedResponse }
+        dropProject(removal.projectID)
+        return removal
     }
 
     /// Asks the daemon to group the projects by parent folder or not; the mirror changes only when its `projects.order` event arrives.

@@ -10,15 +10,21 @@ extension SessionManager {
     /// session named after the project. Idempotent; concurrent calls share one run.
     @discardableResult
     public func ensureHome(_ projectID: ProjectID) async throws -> Session {
+        guard !removingProjects.contains(projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(projectID)")
+        }
         // Check, then store the task, before any await: the actor can interleave a second call at the first suspension.
         if let running = homeTasks[projectID] { return try await running.value }
         let task = Task { [self] in
             defer { homeTasks[projectID] = nil }
+            if let hook = beforeHomeResolve { await hook(projectID) }
             return try await resolveHome(projectID)
         }
         homeTasks[projectID] = task
         return try await task.value
     }
+
+    func setBeforeHomeResolveForTesting(_ hook: (@Sendable (ProjectID) async -> Void)?) { beforeHomeResolve = hook }
 
     /// Gives every project a home session (backfill after an upgrade or a lost session). Failures are logged, never thrown.
     public func ensureHomes() async {

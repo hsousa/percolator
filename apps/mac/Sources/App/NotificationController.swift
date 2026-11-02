@@ -268,6 +268,9 @@ final class NotificationController {
     private var previous: [SessionID: Session]?
     /// When `previous` was taken (this Mac's clock), so a limit reset is only news if that limit was in force then.
     private var previousAt: Date?
+    /// The sessions of the last connected snapshot. Unlike `previous` a disconnect keeps it (`sync` runs only while
+    /// connected, and the store keeps its sessions meanwhile), so a session the next Welcome lacks was removed while away.
+    private var known: Set<SessionID>?
     private var task: Task<Void, Never>?
 
     init(
@@ -334,7 +337,10 @@ final class NotificationController {
         let old = previous
         previous = current
         previousAt = now
-        await removeStale(from: old, to: current, posting: news)
+        let vanished = known.map { $0.subtracting(current.keys) } ?? []
+        known = Set(current.keys)
+        await removeVanished(vanished)
+        await removeStale(from: old, to: current, posting: news, skipping: vanished)
         let name = news.isEmpty ? nil : hostName()
         for notification in news {
             await center.post(NotificationContent.make(from: notification, host: host, hostName: name))
@@ -342,14 +348,24 @@ final class NotificationController {
         await read(shown, in: current)
     }
 
+    /// Removes every delivered notification (finished, waiting, approval, limit) of a session that is gone (its project
+    /// was removed): clicking one would open a pane for nothing.
+    private func removeVanished(_ vanished: Set<SessionID>) async {
+        for id in vanished.sorted(by: { $0.description < $1.description }) {
+            await center.removeDelivered(host: host, session: id)
+        }
+    }
+
     /// Removes the delivered Allow / Deny notification of a session whose approval was answered elsewhere, left
     /// `.waiting`, or was replaced by another request (that one's own notification, posted in this sync, replaces it).
+    /// Sessions in `vanished` were cleared already.
     private func removeStale(
-        from old: [SessionID: Session]?, to current: [SessionID: Session], posting news: [SessionNotification]
+        from old: [SessionID: Session]?, to current: [SessionID: Session], posting news: [SessionNotification],
+        skipping vanished: Set<SessionID>
     ) async {
         guard let old else { return }
         let reposted = Set(news.compactMap { $0.approval == nil ? nil : $0.sessionID })
-        for (id, before) in old.sorted(by: { $0.key.description < $1.key.description }) {
+        for (id, before) in old.sorted(by: { $0.key.description < $1.key.description }) where !vanished.contains(id) {
             guard let was = NotificationPolicy.approvalRequestID(in: before), !reposted.contains(id),
                   NotificationPolicy.approvalRequestID(in: current[id]) != was else { continue }
             await center.removeDelivered(host: host, session: id)

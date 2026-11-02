@@ -129,6 +129,29 @@ struct RootView: View {
         } message: { pending in
             Text("Switch to \(pending.accountName)? This ends the current conversation; it can't continue on another account. The next prompt starts a new one.")
         }
+        // Remove Project… (header menu, Settings): acts on the window's host. Forces only the work the dialog names. Each
+        // button clears the request before starting it (the dialog can't be answered twice); Cancel sends nothing.
+        .confirmationDialog(
+            Text(scene.confirmingRemoveProject?.title ?? ""), isPresented: removeProjectBinding, titleVisibility: .visible,
+            presenting: scene.confirmingRemoveProject
+        ) { confirmation in
+            Button("Remove", role: .destructive) { removeProject(confirmation, removeWorktrees: false) }
+                .accessibilityIdentifier("remove-project-confirm")
+            if confirmation.hasOwnedWorktrees {
+                Button("Remove and Delete Worktrees", role: .destructive) { removeProject(confirmation, removeWorktrees: true) }
+                    .accessibilityIdentifier("remove-project-confirm-worktrees")
+            }
+            Button("Cancel", role: .cancel) { scene.confirmingRemoveProject = nil }
+                .accessibilityIdentifier("remove-project-cancel")
+        } message: { confirmation in
+            Text(confirmation.message)
+        }
+        .alert(Text(scene.removeProjectKept?.title ?? ""), isPresented: removeProjectKeptBinding, presenting: scene.removeProjectKept) { _ in
+            Button("OK") { scene.removeProjectKept = nil }
+                .accessibilityIdentifier("remove-project-kept")
+        } message: { kept in
+            Text(kept.message)
+        }
         .alert("Return to the rendered view?", isPresented: returnBinding) {
             Button("Return") {
                 guard let agent = scene.returnConfirmation else { return }
@@ -152,6 +175,14 @@ struct RootView: View {
     private func archive(_ session: Session, removeWorktree: Bool, force: Bool) {
         let actions = WorkspaceActions(store: host.store, scene: scene)
         Task { await actions.archive(session, removeWorktree: removeWorktree, force: force) }
+    }
+
+    /// Clears the request first (synchronously, before the request starts): the dialog closes at once and can't be
+    /// answered twice. No guard on the request still being set: the dismissal may clear it before the action runs.
+    private func removeProject(_ confirmation: RemoveProjectConfirmation, removeWorktrees: Bool) {
+        scene.confirmingRemoveProject = nil
+        let actions = WorkspaceActions(store: host.store, scene: scene)
+        Task { await actions.removeProject(confirmation, removeWorktrees: removeWorktrees) }
     }
 
     /// A sheet dismissing itself clears its own request; the pairing prompt closes only when the request goes or is
@@ -188,6 +219,14 @@ struct RootView: View {
 
     private var accountSwitchBinding: Binding<Bool> {
         Binding(get: { scene.confirmingAccountSwitch != nil }, set: { if !$0 { scene.confirmingAccountSwitch = nil } })
+    }
+
+    private var removeProjectBinding: Binding<Bool> {
+        Binding(get: { scene.confirmingRemoveProject != nil }, set: { if !$0 { scene.confirmingRemoveProject = nil } })
+    }
+
+    private var removeProjectKeptBinding: Binding<Bool> {
+        Binding(get: { scene.removeProjectKept != nil }, set: { if !$0 { scene.removeProjectKept = nil } })
     }
 
     private var returnBinding: Binding<Bool> {
@@ -252,6 +291,11 @@ private struct SceneSideEffects: View {
                     scene.reconcile(with: host.store.sessions)
                     Task { await host.trust.refreshAll() }
                 }
+            }
+            // A project removed here or by another window/client: drop what this window still holds for it, reconcile.
+            .onChange(of: StoreMembership(host.store)) { _, membership in
+                guard membership.isConnected else { return }
+                scene.projectsChanged(host.store.projects, sessions: host.store.sessions)
             }
             .onChange(of: scene.selectedSessionID) { _, id in
                 // The connection change covers the first read; here only the newly selected session's project.
@@ -324,6 +368,24 @@ struct ShownStore: Equatable {
     @MainActor init(_ store: DaemonStore) {
         self.store = ObjectIdentifier(store)
         connection = store.connection
+    }
+}
+
+/// Which projects and sessions the shown store has (ids only, order ignored): changes when one is added or removed,
+/// never on a session's status, name or layout, so `SceneModel.projectsChanged` runs only for membership changes.
+struct StoreMembership: Equatable {
+    let projects: Set<ProjectID>
+    let sessions: Set<SessionID>
+    let isConnected: Bool
+
+    init(projects: [Project], sessions: [Session], connection: DaemonStore.Connection) {
+        self.projects = Set(projects.map(\.id))
+        self.sessions = Set(sessions.map(\.id))
+        if case .connected = connection { isConnected = true } else { isConnected = false }
+    }
+
+    @MainActor init(_ store: DaemonStore) {
+        self.init(projects: store.projects, sessions: store.sessions, connection: store.connection)
     }
 }
 

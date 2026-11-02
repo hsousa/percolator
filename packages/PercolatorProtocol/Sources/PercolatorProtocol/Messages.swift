@@ -550,6 +550,58 @@ public struct ProjectRenameParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `project.remove` (#242, protocol 45): stops the project's work and forgets it (state, archived history); the project
+/// folder is never touched. `removeWorktrees` also deletes the worktrees Percolator made that are clean and (when it made
+/// the branch) merged; the others are kept and reported. Without `force`, live work (a running terminal, a working or
+/// waiting agent) refuses it with `sessionBusy`.
+public struct ProjectRemoveParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var removeWorktrees: Bool
+    public var force: Bool
+
+    public init(projectID: ProjectID, removeWorktrees: Bool, force: Bool) {
+        self.projectID = projectID
+        self.removeWorktrees = removeWorktrees
+        self.force = force
+    }
+}
+
+/// An owned worktree `project.remove` left on disk, and why.
+public struct KeptWorktree: Codable, Hashable, Sendable {
+    public enum Reason: String, Codable, Hashable, Sendable {
+        /// Uncommitted changes (also: git failed while removing it).
+        case dirty
+        /// Its branch (Percolator's) has commits not merged into the base.
+        case unmerged
+    }
+
+    public var path: String
+    public var reason: Reason
+
+    public init(path: String, reason: Reason) {
+        self.path = path
+        self.reason = reason
+    }
+}
+
+/// `project.remove`'s answer: the project is gone; `keptWorktrees` are the owned worktrees left on disk.
+public struct ProjectRemoval: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var keptWorktrees: [KeptWorktree]
+
+    public init(projectID: ProjectID, keptWorktrees: [KeptWorktree]) {
+        self.projectID = projectID
+        self.keptWorktrees = keptWorktrees
+    }
+}
+
+/// The `project.removed` event: the project and its sessions are gone (a `projects.order` follows). Added in 42.
+public struct ProjectRemoved: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+
+    public init(projectID: ProjectID) { self.projectID = projectID }
+}
+
 /// `project.setTint`: `tint` is `#RRGGBB`, or nil to go back to the default (Percolator crimson).
 public struct SetTintParams: Codable, Hashable, Sendable {
     public var projectID: ProjectID

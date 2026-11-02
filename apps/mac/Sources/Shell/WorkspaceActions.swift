@@ -137,6 +137,35 @@ struct WorkspaceActions {
         }
     }
 
+    /// Removes the project (after `scene.confirmingRemoveProject` asked), forcing only the work the dialog named. Work
+    /// that started after it opened (`sessionBusy`) asks again with fresh counts, or a sentence saying work started when
+    /// the mirror shows none yet, and that dialog always forces (`afterBusy`); kept worktrees show in
+    /// `scene.removeProjectKept`; other refusals in the window's alert.
+    func removeProject(_ confirmation: RemoveProjectConfirmation, removeWorktrees: Bool) async {
+        // Already gone (a second submit, or another client removed it): nothing to send, just drop what named it.
+        guard store.projects.contains(where: { $0.id == confirmation.projectID }) else {
+            scene.projectsChanged(store.projects, sessions: store.sessions)
+            return
+        }
+        do {
+            let removal = try await store.removeProject(
+                confirmation.projectID, removeWorktrees: removeWorktrees, force: confirmation.force
+            )
+            scene.projectsChanged(store.projects, sessions: store.sessions)
+            if !removal.keptWorktrees.isEmpty {
+                scene.removeProjectKept = RemoveProjectKept(projectName: confirmation.projectName, worktrees: removal.keptWorktrees)
+            }
+        } catch let error as ProtocolError where error.code == .sessionBusy {
+            guard let project = store.projects.first(where: { $0.id == confirmation.projectID }) else {
+                scene.projectsChanged(store.projects, sessions: store.sessions)
+                return
+            }
+            scene.confirmingRemoveProject = RemoveProjectConfirmation(project: project, sessions: store.sessions, afterBusy: true)
+        } catch {
+            scene.errorMessage = UserMessage.text(for: error)
+        }
+    }
+
     func close(_ surface: Surface, in session: Session) async {
         do {
             if case .terminal(let id) = surface {

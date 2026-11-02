@@ -83,6 +83,19 @@ actor GitStatusService {
         watches.removeAll()
     }
 
+    /// Stops the watches of sessions that are gone (a removed project's): their debounce, poll and refresh tasks end.
+    /// A later upsert of one finds no project (`upserted` looks it up) and starts nothing.
+    func forget(_ ids: [SessionID]) {
+        for id in ids {
+            watches.removeValue(forKey: id)?.cancel()
+            started[id] = nil
+            applied[id] = nil
+        }
+    }
+
+    /// Number of sessions watched (for tests).
+    func watchCount() -> Int { watches.count }
+
     /// Scans, then follows `.sessionUpserted`. A subscription the hub ended (overflow) is replaced and rescanned.
     private func follow(_ first: AsyncStream<SequencedEvent>) async {
         var events = first

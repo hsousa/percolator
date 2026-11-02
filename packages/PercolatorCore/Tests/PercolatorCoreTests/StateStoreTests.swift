@@ -269,6 +269,26 @@ import PercolatorProtocol
         #expect(await store.projects.isEmpty)
     }
 
+    /// A removal that crashed between moving a project's folder aside and deleting it leaves it under `removed-projects/`:
+    /// the next load deletes it and loads the rest.
+    @Test func loadSweepsWhatARemovalLeftBehind() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url)
+        try paths.createDirectories()
+        let project = Project(id: ProjectID(host: Self.host, local: "p1"), name: "snout", path: "/x/snout", isGitRepository: true)
+        let store = StateStore(paths: paths, hub: EventHub())
+        try await store.addProject(at: project.path) { project }
+        let leftover = paths.root.appending(path: "removed-projects/p0-abcdef12", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: leftover.appending(path: "project.json"))
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        #expect(await reloaded.projects == [project])
+        #expect(!FileManager.default.fileExists(atPath: paths.root.appending(path: "removed-projects").path))
+    }
+
     func makeStore() throws -> (TempDir, PercolatorPaths, EventHub, StateStore) {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url)

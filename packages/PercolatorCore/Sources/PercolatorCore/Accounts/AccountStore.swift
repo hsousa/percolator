@@ -109,12 +109,21 @@ actor AccountStore {
         }
     }
 
-    func list() -> [Account] { accounts }
+    func list() -> [Account] { Self.listed(accounts) }
+
+    /// Every listing's order: by label, ignoring case (`alpha` before `Zed`), ties by id. `accounts.json` keeps the
+    /// order accounts were added in; `StateStore` lists the System accounts before these.
+    static func listed(_ accounts: [Account]) -> [Account] {
+        accounts.sorted {
+            let order = $0.label.localizedCaseInsensitiveCompare($1.label)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
 
     /// The list and default with their revision, read in one actor turn: publish through this (`StateStore.setAccounts`)
     /// so a list read before a later change can't overwrite the newer one when it arrives late.
     func listing() -> Listing {
-        Listing(accounts: accounts, defaultAccountIDs: defaultAccountIDs, revision: revision)
+        Listing(accounts: Self.listed(accounts), defaultAccountIDs: defaultAccountIDs, revision: revision)
     }
 
     struct Listing: Sendable {

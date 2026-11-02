@@ -143,6 +143,15 @@ import Testing
 
     /// The System rows come first and survive a registered-accounts update; a stale listing (an older revision) is still
     /// dropped without touching them.
+    @Test func systemStaysFirstWhenRegisteredAccountsSortBeforeIt() async throws {
+        let temp = try TempDir(); defer { temp.remove() }
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        await f.store.setSystemAccounts([account("default", "System")])
+        await f.store.setAccounts([account("a", "alpha"), account("b", "Beta")], defaultAccountIDs: [:], revision: 1)
+        #expect(await f.store.accounts.map(\.label) == ["System", "alpha", "Beta"])
+    }
+
     @Test func systemAccountsAreMergedAheadOfTheRegisteredOnesAndASaleListingIsDropped() async throws {
         let temp = try TempDir(); defer { temp.remove() }
         let f = try await ManagerFixture.make()

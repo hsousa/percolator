@@ -315,6 +315,46 @@ struct AccountFixture {
     }
 }
 
+@Suite struct AccountListOrderTests {
+    @Test func listSortsByLabelIgnoringCase() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        let s = f.store(); try await s.load()
+        _ = try await s.create(label: "Zed")
+        _ = try await s.create(label: "alpha")
+        _ = try await s.create(label: "Beta")
+        #expect(await s.list().map(\.label) == ["alpha", "Beta", "Zed"])
+        #expect(await s.listing().accounts.map(\.label) == ["alpha", "Beta", "Zed"])
+    }
+
+    @Test func renameReordersTheList() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        let s = f.store(); try await s.load()
+        let alpha = try await s.create(label: "alpha")
+        _ = try await s.create(label: "Beta")
+        _ = try await s.rename(alpha.id, label: "Zulu")
+        #expect(await s.list().map(\.label) == ["Beta", "Zulu"])
+    }
+
+    @Test func removeKeepsTheOrderOfTheRest() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        let s = f.store(); try await s.load()
+        _ = try await s.create(label: "Zed")
+        let beta = try await s.create(label: "Beta")
+        _ = try await s.create(label: "alpha")
+        try await s.remove(beta.id)
+        #expect(await s.list().map(\.label) == ["alpha", "Zed"])
+    }
+
+    @Test func restartListsInTheSameOrder() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        let s = f.store(); try await s.load()
+        _ = try await s.create(label: "Zed")
+        _ = try await s.create(label: "alpha")
+        let reloaded = f.store(); try await reloaded.load()
+        #expect(await reloaded.list().map(\.label) == ["alpha", "Zed"])
+    }
+}
+
 private func chmodAll(_ url: URL, _ mode: Int) {
     try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.appending(path: "claude").path)
 }

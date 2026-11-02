@@ -69,18 +69,19 @@ import Testing
         #expect(Self.model(AgentLimit(kind: .session), accountName: "Work").accountName == "Work")
     }
 
-    @Test func switchChoicesAreTheOtherAccountsWhileUnlocked() {
+    @Test func switchChoicesAreTheOtherAccounts() {
         let accounts = [
             AccountComponentsTests.account("work", label: "Work"), AccountComponentsTests.account("home", label: "Home"),
         ]
-        #expect(LimitBannerModel.switchChoices(accounts: accounts, current: "work", isLocked: false).map(\.accountID) == [nil, "home"])
-        #expect(LimitBannerModel.switchChoices(accounts: accounts, current: nil, isLocked: false).map(\.accountID) == ["work", "home"])
-        #expect(LimitBannerModel.switchChoices(accounts: accounts, current: Account.defaultID, isLocked: false).map(\.accountID) == ["work", "home"])
-        // Locked (Claude has a conversation), or nothing else to switch to.
-        #expect(LimitBannerModel.switchChoices(accounts: accounts, current: "work", isLocked: true).isEmpty)
-        #expect(LimitBannerModel.switchChoices(accounts: [], current: nil, isLocked: false).isEmpty)
-        // A removed pin isn't a choice either.
-        #expect(LimitBannerModel.switchChoices(accounts: [], current: "gone", isLocked: false).map(\.accountID) == [nil])
+        #expect(LimitBannerModel.switchChoices(accounts: accounts, current: "work").map(\.accountID) == [nil, "home"])
+        #expect(LimitBannerModel.switchChoices(accounts: accounts, current: nil).map(\.accountID) == ["work", "home"])
+        #expect(LimitBannerModel.switchChoices(accounts: accounts, current: Account.defaultID).map(\.accountID) == ["work", "home"])
+        // Nothing else to switch to.
+        #expect(LimitBannerModel.switchChoices(accounts: [], current: nil).isEmpty)
+        // A removed pin (unavailable) isn't a choice either; every available account is (started or not: the host
+        // confirms a started session's switch).
+        #expect(LimitBannerModel.switchChoices(accounts: [], current: "gone").map(\.accountID) == [nil])
+        #expect(LimitBannerModel.switchChoices(accounts: accounts, current: "gone").map(\.accountID) == [nil, "work", "home"])
     }
 
     @Test func theBannerHidesWhileATurnRuns() {
@@ -91,7 +92,7 @@ import Testing
     }
 
     @Test func switchAccountNeedsAHandlerAndAChoice() {
-        let choices = LimitBannerModel.switchChoices(accounts: [AccountComponentsTests.account("work", label: "Work")], current: nil, isLocked: false)
+        let choices = LimitBannerModel.switchChoices(accounts: [AccountComponentsTests.account("work", label: "Work")], current: nil)
         #expect(LimitBannerModel.canSwitchAccount(hasHandler: true, choices: choices))
         #expect(!LimitBannerModel.canSwitchAccount(hasHandler: false, choices: choices))
         #expect(!LimitBannerModel.canSwitchAccount(hasHandler: true, choices: []))

@@ -96,6 +96,30 @@ import Testing
         }
     }
 
+    private static func keys(_ data: Data) throws -> [String]? {
+        (try JSONSerialization.jsonObject(with: data) as? [String: Any])?.keys.sorted()
+    }
+
+    @Test func setAccountWithoutRestartDecodesAsNil() throws {
+        let old = try PercolatorJSON.decoder().decode(SetAccountParams.self, from: Data(#"{"accountID":"work","sessionID":"studio:s1"}"#.utf8))
+        #expect(old.restart == nil)
+        #expect(old.accountID == "work")
+    }
+
+    @Test func setAccountRestartRoundTrips() throws {
+        let restart = SetAccountParams(sessionID: Self.session, accountID: "work", restart: true)
+        let data = try PercolatorJSON.encoder().encode(restart)
+        #expect(try Self.keys(data) == ["accountID", "restart", "sessionID"])
+        #expect(try PercolatorJSON.decoder().decode(SetAccountParams.self, from: data) == restart)
+        let envelope = Envelope.request(id: 5, .sessionSetAccount(restart))
+        #expect(try Self.roundTrip(envelope) == envelope)
+    }
+
+    @Test func setAccountOmitsANilRestart() throws {
+        let plain = try PercolatorJSON.encoder().encode(SetAccountParams(sessionID: Self.session, accountID: "work"))
+        #expect(try Self.keys(plain) == ["accountID", "sessionID"])
+    }
+
     @Test func accountResultsAndEventRoundTrip() throws {
         let envelopes: [Envelope] = [
             .response(id: 1, .accounts([Self.account])),

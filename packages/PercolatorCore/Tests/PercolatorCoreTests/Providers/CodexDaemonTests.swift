@@ -159,9 +159,10 @@ import Testing
         #expect(Self.results(conversation).map(\.subtype) == ["success"])
         #expect(!conversation.items.contains { if case .unrecognized = $0 { true } else { false } })
 
-        // The thread started, so the pin is locked.
+        // The thread started, so the pin is locked (its own pin is a no-op, another account is refused).
+        let other = try await f.base.accounts.create(label: "Codex work", provider: .codex)
         let error = await #expect(throws: ProtocolError.self) {
-            try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: Account.defaultID))
+            try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: other.id))
         }
         #expect(error?.code == .accountLocked)
         await f.agents.stop([session.agents[0].id])
@@ -895,6 +896,45 @@ import Testing
         #expect(f.turnTexts() == ["again"])
         #expect(Self.results(await f.conversation(session)).map(\.isError) == [true, false])
         await f.agents.stop([session.agents[0].id])
+    }
+
+    /// A restart account switch (#140) on a Codex session with a thread: the thread is retired, and the next prompt starts a
+    /// new one (never resumes the old login's) under the new account's `CODEX_HOME`.
+    @Test(.timeLimit(.minutes(1)))
+    func aRestartAccountSwitchStartsANewThreadUnderTheNewCodexHome() async throws {
+        let f = try await Fixture.make()
+        defer { f.base.temp.remove() }
+        let work = try await f.base.accounts.create(label: "Codex work", provider: .codex)
+        let home = try await f.base.accounts.create(label: "Codex home", provider: .codex)
+        let session = try await f.codexSession(accountID: work.id)
+        let agentID = session.agents[0].id
+        try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("resume", launch: 0), answer: Self.signedIn))
+        try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("turn"), answer: Self.signedIn))
+        var events = f.base.hub.subscribe().makeAsyncIterator()
+
+        try await f.prompt(session, "remember 42")
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        let old = try #require(await f.agent(session)?.conversationID)
+        #expect(old != Self.turnThread)
+
+        let switched = try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: home.id, restart: true))
+        #expect(switched.accountID == home.id)
+        #expect(switched.agents[0].conversationID == nil)
+        #expect(switched.agents[0].previousConversationIDs == [old])
+        #expect(await f.eventually { await !f.agents.isProcessRunning(agentID) })
+
+        try await f.prompt(session, "what was it?")
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        let workHome = await f.base.accounts.credentialDirectory(work.id)
+        let homeHome = await f.base.accounts.credentialDirectory(home.id)
+        #expect(f.codex.launchCodexHomes() == [workHome.path, homeHome.path])
+        #expect(f.codex.sentMethods().filter { $0 == "thread/start" }.count == 2)
+        #expect(!f.codex.sentMethods().contains("thread/resume"))
+        #expect(f.turnStarts().last?["threadId"] == .string(Self.turnThread))
+        let agent = try #require(await f.agent(session))
+        #expect(agent.conversationID == Self.turnThread)
+        #expect(agent.previousConversationIDs == [old])
+        await f.agents.stop([agentID])
     }
 
     @Test(.timeLimit(.minutes(1)))

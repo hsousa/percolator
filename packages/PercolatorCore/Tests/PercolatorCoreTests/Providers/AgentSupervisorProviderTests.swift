@@ -261,8 +261,9 @@ private struct OverlayProvider: AgentProvider {
         // Not resuming an id the daemon made up.
         let argv = try #require(f.fake.launches().first)
         #expect(!argv.contains("--resume"), "\(argv)")
+        let work = try await f.accounts.create(label: "Work")
         let error = await #expect(throws: ProtocolError.self) {
-            try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: Account.defaultID))
+            try await f.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: work.id))
         }
         #expect(error?.code == .accountLocked)
     }

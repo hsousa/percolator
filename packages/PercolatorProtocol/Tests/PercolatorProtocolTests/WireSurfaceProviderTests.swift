@@ -27,6 +27,16 @@ extension WireSurfaceTests {
             "modelCatalog": ["models", "provider"],
             "slashCommands": ["names", "provider"],
         ],
+        41: [
+            "ProviderInfo": [
+                "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "icon", "id", "liveSettings", "loginNeedsCode",
+                "permissionModes", "slashCommands", "terminalHandoff", "unavailableReason", "usageURL", "usageWindows", "version",
+            ],
+            "ModeInfo": ["dangerous", "label", "value"],
+            "UsageWindow": ["durationMinutes", "resetsAt", "utilization"],
+            "modelCatalog": ["models", "provider"],
+            "slashCommands": ["names", "provider"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProviderFields() throws {

@@ -36,7 +36,7 @@ Codex specifics: `Providers/Codex/AGENTS.md`. Session-level flows (hand-off, que
 - Changes publish `AgentEvent.queueChanged` → `Conversation.queue` (snapshots carry it). Dispatch/pause rules: `../Sessions/AGENTS.md`.
 
 ## Clear (`agent.clear`)
-- `SessionManager.clearAgent` under session operation guard. Refused: archived/missing session (`invalidRequest`), terminal-mode agent (`inTerminal`), busy agent or pending approval (`turnActive`, never interrupts). Agent with no `conversationID` returned unchanged.
+- `SessionManager.clearAgent` under session operation guard; refusals (`checkClearable`) and store reset (`resetConversations`) shared with restart switch (`setSessionAccount` `restart`, all started agents, also drops their limits; `../Accounts/AGENTS.md`). Refused: archived/missing session (`invalidRequest`), terminal-mode agent (`inTerminal`), busy agent or pending approval (`turnActive`, never interrupts). Agent with no `conversationID` returned unchanged.
 - Else: runner stops (`recordStop: false`; running background task ends `stopped`); one `updateSession` moves id to `previousConversationIDs`, clears `conversationID`, `context`, `turn`, `lastExit` (unlocks account pin; `limit`, its timer, `Session.unread` kept: limit belongs to account); `AgentSupervisor.finishClear` bumps agent's clear epoch, drops `pendingWindows`, `TurnLog` entry, `TaskBook`(+`TaskLog` file), publishes `AgentEvent.conversationCleared` (`Conversation.apply` resets), discards the conversation. Next prompt mints new id; old transcript stays on disk.
 - Clear epoch stops a conversation load that read the old agent (subscribe, history) from seeding the old transcript (`loadConversation` reloads; `seedStatus` skips write once `conversationID` changed).
 

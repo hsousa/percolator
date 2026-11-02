@@ -146,7 +146,7 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertEqual(welcome.snapshot.sessions.first { $0.name == "billing" }?.accountID, "work")
     }
 
-    func testTheAccountMenuLocksOnceTheSessionHasAConversation() async throws {
+    func testTheAccountMenuAsksBeforeSwitchingAStartedSession() async throws {
         try installRecordedFakeClaude()
         // A worktree session: the account menu is a row's, and the home is the project header, not a row.
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "billing"])
@@ -179,9 +179,22 @@ final class AccountsUITests: PercolatorUITestCase {
         let menu = app.menuItems["Account"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         menu.click()
-        let choice = app.menuItems["Work"]
+        // The choices stay enabled on a started session; another one asks before ending the conversation.
+        let choice = app.menuItems["System"]
         XCTAssertTrue(choice.waitForExistence(timeout: 10))
-        XCTAssertFalse(choice.isEnabled)
+        XCTAssertTrue(choice.isEnabled)
+        choice.click()
+        let confirm = element("account-switch-confirm")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.click()
+
+        let sessionID = seed.sessions[1].id
+        let switched = try await daemon.poll("the restart switch to System", timeout: .seconds(20)) { () -> Session? in
+            guard let session = try await daemon.sessions().first(where: { $0.id == sessionID }),
+                  session.accountID == nil, session.agents.allSatisfy({ $0.conversationID == nil }) else { return nil }
+            return session
+        }
+        XCTAssertNil(switched.accountID)
     }
 }
 

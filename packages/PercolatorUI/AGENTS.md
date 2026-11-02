@@ -43,7 +43,7 @@ Design tokens + components iOS will reuse: `Agent/` (`TranscriptBuilder`, `ToolS
 
 ## Tasks UI / limits UI
 - Tasks tab `Surface.tasks(AgentID)`: ids `tasks-list`, `tasks-empty`, `task-row-<id>`, `task-stop-<id>`, `tasks-clear`, `task-detail`, `task-back`, `task-output`; sidebar capsule `session-running-tasks` (`RunningTasksCapsule`, label only). `TasksUITests` (`installTasksFakeClaude`; relaunch test checks daemon-owned layout, not window restore). App-side opening: `apps/mac/AGENTS.md`.
-- `LimitBanner` above Composer: `limit-banner`, `limit-usage`, `limit-switch-account`, `limit-switch-account-<id>` (switch only while session has no conversation). Sidebar `limited` badge via `StatusPresentation`/`AgentActivity.limit`. `LimitBannerUITests` (scripted `claude`).
+- `LimitBanner` above Composer: `limit-banner`, `limit-usage`, `limit-switch-account`, `limit-switch-account-<id>` (switch on a started session goes through host confirmation). Sidebar `limited` badge via `StatusPresentation`/`AgentActivity.limit`. `LimitBannerUITests` (scripted `claude`).
 
 ## Sidebar (`Sidebar/`, #237)
 - `SidebarSessionRowView`/`SidebarProjectHeaderView` take `SidebarRowContent` (or `SidebarModel.Row`), never the store. Header full (home `isAlive`) vs minimal (tile + name), one view chain. Title x = project name x = `SidebarMetrics.sessionTextInset` (header padding + 30pt tile + `Spacing.m`); row content inset by `leadingInset`, selection spans the row (host zeroes List leading inset). `SidebarRowsLayoutTests` measure via internal `SidebarLayoutAnchors` (anchor preferences, no runtime measuring).

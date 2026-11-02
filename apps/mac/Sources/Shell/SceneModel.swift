@@ -31,6 +31,18 @@ final class SceneModel {
         var id: SessionID { session.id }
     }
 
+    /// A started session's account was chosen (sidebar Account menu or the limit banner): asks first, since switching
+    /// ends the conversation (`SessionAccountMenu.confirmSwitch`).
+    var confirmingAccountSwitch: AccountSwitch?
+
+    struct AccountSwitch: Identifiable, Hashable {
+        let sessionID: SessionID
+        /// The target pin (nil = System).
+        let accountID: AccountID?
+        let accountName: String
+        var id: SessionID { sessionID }
+    }
+
     /// The project whose tint popover is open.
     var tintProject: ProjectID?
     /// The Add Host sheet is open in this window.
@@ -116,6 +128,7 @@ final class SceneModel {
     var hasOtherPresentation: Bool {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
             || closeConfirmation != nil || newSessionProject != nil || confirmingArchive != nil || dirtyArchive != nil
+            || confirmingAccountSwitch != nil
     }
 
     /// Whether this window can present the pairing prompt (`showingPairing`: it has it now): it shows it already, or
@@ -168,10 +181,11 @@ final class SceneModel {
     }
 
     /// Drops the transient state that names the previous host's ids (its trust review, New Session and tint
-    /// projects, hand-off, return, close and archive confirmations): never leave it up over another host.
+    /// projects, hand-off, return, close, archive and account-switch confirmations): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
         confirmingArchive = nil
+        confirmingAccountSwitch = nil
         dirtyArchive = nil
         trustReview = nil
         newSessionProject = nil

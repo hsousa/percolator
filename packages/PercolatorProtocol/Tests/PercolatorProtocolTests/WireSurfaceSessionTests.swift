@@ -1,0 +1,179 @@
+import Foundation
+import Testing
+@testable import PercolatorProtocol
+
+/// `AccountUsage`'s pins (moved out of `WireSurfaceTests`' body for its size limit).
+extension WireSurfaceTests {
+    /// `AccountUsage`'s JSON keys (the `usage` event and Welcome); pinned from version 25, which added it.
+    static let accountUsageFieldSurfaces: [Int: [String]] = [
+        25: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        26: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        27: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        28: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        29: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        30: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        31: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        32: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        33: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        34: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        35: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        36: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        37: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        38: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        39: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        40: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        41: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedAccountUsageFields() throws {
+        let usage = AccountUsage(
+            fiveHour: UsageWindow(utilization: 0.1), sevenDay: UsageWindow(utilization: 0.2), updatedAt: Date(timeIntervalSince1970: 0), plan: "Claude Pro"
+        )
+        let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(usage)) as? [String: Any]
+        #expect(Self.accountUsageFieldSurfaces[ProtocolVersion.current] == json?.keys.sorted())
+    }
+}
+
+/// `Agent`'s pins (moved out of `WireSurfaceTests`' body for its size limit).
+extension WireSurfaceTests {
+    /// `Agent`'s encoded keys with every field set; pinned from version 31.
+    static let agentFields: [Int: [String]] = [
+        31: ["claudeSessionID", "context", "effective", "id", "lastExit", "limit", "mode", "previousClaudeSessionIDs", "runningTasks", "settings", "turn"],
+        32: ["claudeSessionID", "context", "effective", "id", "lastExit", "limit", "mode", "previousClaudeSessionIDs", "runningTasks", "settings", "turn"],
+        33: ["claudeSessionID", "context", "effective", "id", "lastExit", "limit", "mode", "previousClaudeSessionIDs", "runningTasks", "settings", "turn"],
+        34: ["claudeSessionID", "context", "effective", "id", "lastExit", "limit", "mode", "previousClaudeSessionIDs", "runningTasks", "settings", "turn"],
+        35: ["claudeSessionID", "context", "effective", "id", "lastExit", "limit", "mode", "previousClaudeSessionIDs", "runningTasks", "settings", "turn"],
+        36: ["claudeSessionID", "context", "effective", "id", "lastExit", "limit", "mode", "previousClaudeSessionIDs", "runningTasks", "settings", "turn"],
+        37: ["claudeSessionID", "context", "effective", "id", "lastExit", "limit", "mode", "previousClaudeSessionIDs", "runningTasks", "settings", "turn"],
+        38: ["claudeSessionID", "context", "effective", "id", "lastExit", "limit", "mode", "previousClaudeSessionIDs", "runningTasks", "settings", "turn"],
+        39: ["context", "conversationID", "effective", "id", "lastExit", "limit", "mode", "previousConversationIDs", "provider", "runningTasks", "settings", "turn"],
+        40: [
+            "context", "conversationID", "effective", "id", "lastExit", "limit", "mode", "pendingRequest", "previousConversationIDs", "provider",
+            "runningTasks", "settings", "turn", "turnStartedAt",
+        ],
+        41: [
+            "context", "conversationID", "effective", "id", "lastExit", "limit", "mode", "pendingRequest", "previousConversationIDs", "provider",
+            "runningTasks", "settings", "turn", "turnStartedAt",
+        ],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedAgentFields() throws {
+        let agent = Agent(
+            id: AgentID(host: HostID(rawValue: "h"), local: "a"), conversationID: "c", previousConversationIDs: ["p"],
+            lastExit: AgentExit(reason: .crashed, message: "m", at: Date(timeIntervalSince1970: 0)), mode: .terminal, turn: .running,
+            limit: AgentLimit(kind: .session), settings: AgentSettings(model: "m"), effective: AgentSettings(model: "m"),
+            context: ContextUsage(usedTokens: 1), runningTasks: 1, provider: .claude,
+            turnStartedAt: Date(timeIntervalSince1970: 0), pendingRequest: PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash")
+        )
+        let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(agent)) as? [String: Any]
+        #expect(Self.agentFields[ProtocolVersion.current] == json?.keys.sorted())
+    }
+}
+
+/// The prompt-first session pins (#209).
+extension WireSurfaceTests {
+    /// The prompt-first session (#209) messages' encoded keys with every field set, and `WorkspaceRequest.existingBranch`'s
+    /// encoding; pinned from version 37, which added them (`SetAccountParams` from 41, which added `restart`).
+    static let promptFirstFieldSurfaces: [Int: [String: [String]]] = [
+        37: [
+            "Session": [
+                "accountID", "agents", "createdAt", "id", "lastActivityAt", "layout", "name", "namePending", "projectID", "status",
+                "terminals", "unread", "workspace",
+            ],
+            "SessionCreateParams": ["accountID", "autoName", "name", "projectID", "prompt", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+        ],
+        38: [
+            "Session": [
+                "accountID", "agents", "createdAt", "id", "lastActivityAt", "layout", "name", "namePending", "projectID", "status",
+                "terminals", "unread", "workspace",
+            ],
+            "SessionCreateParams": ["accountID", "autoName", "name", "projectID", "prompt", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+        ],
+        39: [
+            "Session": [
+                "accountID", "agents", "createdAt", "id", "lastActivityAt", "layout", "name", "namePending", "projectID", "status",
+                "terminals", "unread", "workspace",
+            ],
+            "SessionCreateParams": ["accountID", "autoName", "name", "projectID", "prompt", "provider", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+        ],
+        40: [
+            "Session": [
+                "accountID", "agents", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "projectID", "status",
+                "terminals", "unread", "workspace",
+            ],
+            "SessionCreateParams": ["accountID", "autoName", "name", "projectID", "prompt", "provider", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+        ],
+        41: [
+            "Session": [
+                "accountID", "agents", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "projectID", "status",
+                "terminals", "unread", "workspace",
+            ],
+            "SessionCreateParams": ["accountID", "autoName", "name", "projectID", "prompt", "provider", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+            // `restart` added (#140); pinned from here.
+            "SetAccountParams": ["accountID", "restart", "sessionID"],
+        ],
+    ]
+
+    static let existingBranchEncodings: [Int: String] = [
+        37: #"{"existingBranch":{"name":"x"}}"#,
+        38: #"{"existingBranch":{"name":"x"}}"#,
+        39: #"{"existingBranch":{"name":"x"}}"#,
+        40: #"{"existingBranch":{"name":"x"}}"#,
+        41: #"{"existingBranch":{"name":"x"}}"#,
+    ]
+
+    @Test func currentVersionMatchesItsPinnedPromptFirstFields() throws {
+        func keys(_ value: some Encodable) throws -> [String] {
+            (try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any])?.keys.sorted() ?? []
+        }
+        let host = HostID(rawValue: "h")
+        let project = ProjectID(host: host, local: "p")
+        let date = Date(timeIntervalSince1970: 0)
+        var session = Session(
+            id: SessionID(host: host, local: "s"), projectID: project, name: "n", workspace: .root, status: .idle, agents: [],
+            createdAt: date, lastActivityAt: date, unread: true, accountID: AccountID("acc"), namePending: true,
+            git: GitSummary(branch: "main")
+        )
+        session.layout = session.effectiveLayout
+        let current = try [
+            "Session": keys(session),
+            "SessionCreateParams": keys(SessionCreateParams(
+                projectID: project, name: "n", workspace: .root, accountID: AccountID("acc"), prompt: "p", autoName: true, provider: .claude
+            )),
+            "SessionPreviewParams": keys(SessionPreviewParams(projectID: project, name: "n", workspace: .root, prompt: "p")),
+            "WorkspacePreview": keys(WorkspacePreview(kind: .worktree, branch: "b", directoryName: "d", name: "n", autoNamed: true)),
+            "SessionRenameParams": keys(SessionRenameParams(sessionID: session.id, name: "n", branch: "b")),
+            "ProjectBranches": keys(ProjectBranches(branches: [], defaultBase: "HEAD")),
+            "BranchInfo": keys(BranchInfo(name: "b", checkedOutIn: "/x")),
+            "SetAccountParams": keys(SetAccountParams(sessionID: session.id, accountID: AccountID("acc"), restart: true)),
+        ]
+        #expect(Self.promptFirstFieldSurfaces[ProtocolVersion.current] == current)
+        let encoded = try PercolatorJSON.encoder().encode(WorkspaceRequest.existingBranch(name: "x"))
+        #expect(Self.existingBranchEncodings[ProtocolVersion.current] == String(decoding: encoded, as: UTF8.self))
+    }
+}

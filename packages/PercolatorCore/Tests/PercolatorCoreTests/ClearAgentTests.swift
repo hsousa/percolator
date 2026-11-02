@@ -25,32 +25,6 @@ private actor Once {
         RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
     }
 
-    /// Runs one finished text turn, so the agent has a Claude conversation; returns its Claude session id.
-    private static func answeredTurn(_ f: ManagerFixture, _ session: Session, steps: [String]? = nil) async throws -> String {
-        let agent = session.agents[0].id
-        try f.fake.enqueue(steps ?? FakeLine.textTurn(reply: "Hi"))
-        var events = f.hub.subscribe().makeAsyncIterator()
-        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "hello"))
-        _ = await events.statuses(of: session.id, from: .idle, until: .idle)
-        return try #require(await f.store.session(session.id)?.agents[0].conversationID)
-    }
-
-    /// A turn that runs one background command to completion: leaves a turn result in the `TurnLog` and a task in the `TaskLog`.
-    private static let taskTurn = [
-        "#await", FakeLine.initialize(),
-        FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
-        FakeLine.taskUpdated(id: "b1", status: "completed", endMs: 1_792_000_005_000),
-        FakeLine.text("Hi"), FakeLine.result("Hi"),
-    ]
-
-    private func logs(_ f: ManagerFixture, _ session: Session) -> (turns: TurnLog, tasks: TaskLog) {
-        let directory = f.paths.projectDirectory(session.projectID)
-        return (
-            TurnLog(directory: directory.appending(path: "turns", directoryHint: .isDirectory)),
-            TaskLog(directory: directory.appending(path: "tasks", directoryHint: .isDirectory))
-        )
-    }
-
     // MARK: What clearing does
 
     @Test(.timeLimit(.minutes(1)))
@@ -59,8 +33,8 @@ private actor Once {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        let oldID = try await Self.answeredTurn(f, session, steps: Self.taskTurn)
-        let (turns, tasks) = logs(f, session)
+        let oldID = try await f.answeredTurn(session, steps: ManagerFixture.taskTurn)
+        let (turns, tasks) = f.logs(session)
         #expect(await TerminalProbe.eventually { turns.read(agent).count == 1 && tasks.read(agent).count == 1 })
         // State a clear must wipe (context, last exit, status) and state it must keep (the agent's own picks, `unread`).
         let picks = AgentSettings(model: "opus")
@@ -101,7 +75,7 @@ private actor Once {
         let session = try await f.rootSession()
         let agent = session.agents[0].id
         // The turn ends with its background command still running.
-        _ = try await Self.answeredTurn(f, session, steps: [
+        _ = try await f.answeredTurn(session, steps: [
             "#await", FakeLine.initialize(),
             FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
             FakeLine.text("Hi"), FakeLine.result("Hi"),
@@ -122,7 +96,7 @@ private actor Once {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        _ = try await Self.answeredTurn(f, session)
+        _ = try await f.answeredTurn(session)
         let limit = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(3600))
         await f.agents.recordForTesting(.limitReached(limit), agent: agent, session: session.id)
         #expect(await f.agents.limitTimerCount == 1)
@@ -142,10 +116,10 @@ private actor Once {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        let oldID = try await Self.answeredTurn(f, session)
+        let oldID = try await f.answeredTurn(session)
         _ = try await f.manager.clearAgent(AgentTarget(agentID: agent))
 
-        let newID = try await Self.answeredTurn(f, session)
+        let newID = try await f.answeredTurn(session)
         #expect(newID != oldID)
         let launches = f.fake.launches()
         #expect(launches.count == 2)
@@ -164,7 +138,7 @@ private actor Once {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        _ = try await Self.answeredTurn(f, session)
+        _ = try await f.answeredTurn(session)
         let (snapshot, events) = try await f.agents.subscribe(agent)
         #expect(!snapshot.conversation.items.isEmpty)
         var iterator = events.makeAsyncIterator()
@@ -218,8 +192,8 @@ private actor Once {
         let session = try await f.rootSession()
         let agent = session.agents[0].id
         // The same turn as the first test: it leaves a turn result and a task on disk, so the empty logs below mean something.
-        let oldID = try await Self.answeredTurn(f, session, steps: Self.taskTurn)
-        let (turns, tasks) = logs(f, session)
+        let oldID = try await f.answeredTurn(session, steps: ManagerFixture.taskTurn)
+        let (turns, tasks) = f.logs(session)
         #expect(await TerminalProbe.eventually { turns.read(agent).count == 1 && tasks.read(agent).count == 1 })
         _ = try await f.manager.clearAgent(AgentTarget(agentID: agent))
 
@@ -240,8 +214,8 @@ private actor Once {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        _ = try await Self.answeredTurn(f, session, steps: Self.taskTurn)
-        let (_, tasks) = logs(f, session)
+        _ = try await f.answeredTurn(session, steps: ManagerFixture.taskTurn)
+        let (_, tasks) = f.logs(session)
         #expect(await TerminalProbe.eventually { tasks.read(agent).count == 1 })
         await f.agents.stop([agent])
         // The first sweep may only restart the idle clock; the book goes with the conversation.
@@ -362,7 +336,7 @@ private actor Once {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         let agent = session.agents[0].id
-        _ = try await Self.answeredTurn(f, session)
+        _ = try await f.answeredTurn(session)
         let caught = Caught()
         let manager = f.manager
         // The exit the clear's own stop causes is recorded inside the clear's operation guard: a prompt now must be refused.
@@ -388,7 +362,7 @@ private actor Once {
         let session = try await f.rootSession()
         let agent = session.agents[0].id
         // The turn ends with a command still running in the background; the process idles, so the agent is not busy.
-        _ = try await Self.answeredTurn(f, session, steps: [
+        _ = try await f.answeredTurn(session, steps: [
             "#await", FakeLine.initialize(),
             FakeLine.taskStarted(id: "b1", toolUseID: "toolu_1", title: "Sleep"),
             FakeLine.backgroundBash(toolUseID: "toolu_1", taskID: "b1", outputFile: "/tmp/x/tasks/b1.output"),

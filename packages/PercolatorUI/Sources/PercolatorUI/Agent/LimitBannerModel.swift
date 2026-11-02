@@ -84,10 +84,9 @@ public struct LimitBannerModel: Equatable, Sendable {
         return AccountDisplay.label(for: id, in: accounts)
     }
 
-    /// The accounts the session could switch to: every listed one but its current one (Default included), none once
-    /// the account is locked (Claude has a conversation; the daemon would refuse with `accountLocked`).
-    public static func switchChoices(accounts: [Account], current: AccountID?, isLocked: Bool) -> [AccountPickerEntry] {
-        guard !isLocked else { return [] }
+    /// The accounts the session could switch to: every listed one but its current one (Default included). A started
+    /// session is included: switching it asks first (the host's confirmation) and restarts its conversation.
+    public static func switchChoices(accounts: [Account], current: AccountID?) -> [AccountPickerEntry] {
         let currentTag = AccountPickerModel.tag(for: current)
         return AccountPickerModel.entries(accounts: accounts, selection: current)
             .filter { !$0.isUnavailable && $0.accountID != currentTag }

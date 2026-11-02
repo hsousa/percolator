@@ -133,12 +133,10 @@ import Testing
         #expect(AccountPickerModel.tag(for: "work") == "work")
     }
 
-    @MainActor @Test func aLockedPickerIsDisabledWithTheLockGlyph() {
+    @MainActor @Test func aLockedPickerStaysEnabledAndShowsTheLockGlyph() {
         let locked = AccountPicker(accounts: [], selection: .constant(nil), isLocked: true)
-        #expect(locked.isDisabled)
         #expect(locked.showsLockGlyph)
         let open = AccountPicker(accounts: [], selection: .constant("work"))
-        #expect(!open.isDisabled)
         #expect(!open.showsLockGlyph)
     }
 

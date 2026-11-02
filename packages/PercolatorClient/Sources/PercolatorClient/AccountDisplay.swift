@@ -47,7 +47,8 @@ public enum AccountDisplay {
         return id
     }
 
-    /// Once Claude has a conversation the session's account can't change (it would lose the transcript).
+    /// Once an agent has a conversation, changing the session's account needs `restart`, which clears the conversation;
+    /// the app confirms first.
     public static func isLocked(_ session: Session) -> Bool {
         session.agents.contains { $0.conversationID != nil }
     }

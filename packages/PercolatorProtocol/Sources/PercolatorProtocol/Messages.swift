@@ -629,14 +629,17 @@ public struct AccountLoginResult: Codable, Hashable, Sendable {
     }
 }
 
-/// `session.setAccount`: nil goes back to the default account.
+/// `session.setAccount`: nil goes back to the default account. `restart` (protocol 41) allows switching a session that
+/// already has a conversation: every agent's conversation is cleared first (as `agent.clear`), then the pin changes.
 public struct SetAccountParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var accountID: AccountID?
+    public var restart: Bool?
 
-    public init(sessionID: SessionID, accountID: AccountID?) {
+    public init(sessionID: SessionID, accountID: AccountID?, restart: Bool? = nil) {
         self.sessionID = sessionID
         self.accountID = accountID
+        self.restart = restart
     }
 }
 

@@ -50,6 +50,7 @@ import PercolatorProtocol
         try await store.removeAccount("work", force: true)
         try await store.refreshAccount("work")
         try await store.setSessionAccount(session.id, accountID: "work")
+        try await store.setSessionAccount(session.id, accountID: nil, restart: true)
         try await store.setProjectDefaultAccount(project.id, accountID: nil)
         try await store.setProjectDefault(project.id, provider: "codex", accountID: "default:codex")
         #expect(store.projects.first?.defaultProvider == "codex")
@@ -61,6 +62,7 @@ import PercolatorProtocol
             .accountRemove(AccountRemoveParams(accountID: "work", force: true)),
             .accountRefresh(AccountTarget(accountID: "work")),
             .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: "work")),
+            .sessionSetAccount(SetAccountParams(sessionID: session.id, accountID: nil, restart: true)),
             .projectSetDefaultAccount(SetProjectAccountParams(projectID: project.id, accountID: nil)),
             .projectSetDefault(SetProjectDefaultParams(projectID: project.id, provider: "codex", accountID: "default:codex")),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil, accountID: "work")),

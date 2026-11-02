@@ -82,8 +82,8 @@ public enum AccountPickerModel {
     }
 }
 
-/// Chooses the Claude account (nil = Default). Disabled with a lock glyph when `isLocked` (the session already
-/// started). The caller sets the accessibility identifier.
+/// Chooses the Claude account (nil = Default). Shows a lock glyph as a hint when `isLocked` (the session already
+/// started; changing it asks first in the host and restarts the conversation). Never disabled. The caller sets the accessibility identifier.
 public struct AccountPicker: View {
     private let accounts: [Account]
     @Binding private var selection: AccountID?
@@ -95,8 +95,7 @@ public struct AccountPicker: View {
         self.isLocked = isLocked
     }
 
-    /// A locked picker can't be changed and shows the lock glyph.
-    var isDisabled: Bool { isLocked }
+    /// A locked picker stays enabled and shows the lock glyph.
     var showsLockGlyph: Bool { isLocked }
 
     public var body: some View {
@@ -109,11 +108,10 @@ public struct AccountPicker: View {
             } label: {
                 Text("Account", bundle: #bundle)
             }
-            .disabled(isDisabled)
             if showsLockGlyph {
                 Image(systemName: "lock.fill")
                     .foregroundStyle(.secondary)
-                    .help(Text("The account is fixed once the session has started", bundle: #bundle))
+                    .help(Text("Changing the account starts a new conversation", bundle: #bundle))
                     .accessibilityLabel(Text("Locked", bundle: #bundle))
             }
         }

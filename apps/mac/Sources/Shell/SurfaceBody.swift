@@ -75,11 +75,10 @@ private struct AgentTab: View {
                     draft: scene.state.draft(for: agentID),
                     onDraftChange: { [scene] in scene.setDraft($0, for: agentID) },
                     limitAccountName: LimitBannerModel.accountName(for: activity.limit, in: host.store.accounts),
-                    // Switching is offered only while the daemon would allow it (no agent has a Claude conversation).
                     accountChoices: LimitBannerModel.switchChoices(
                         accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: host.store.accounts),
-                        current: session.accountID,
-                        isLocked: AccountDisplay.isLocked(session)),
+                        current: session.accountID),
+                    // Same path as the sidebar's Account menu: a started session asks before the switch ends its conversation.
                     onSwitchAccount: { [scene, store = host.store, sessionID = session.id] id in
                         SessionAccountMenu.setAccount(id, for: sessionID, store: store, scene: scene)
                     },

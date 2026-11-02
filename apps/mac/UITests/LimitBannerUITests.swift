@@ -1,3 +1,4 @@
+import PercolatorProtocol
 import XCTest
 
 final class LimitBannerUITests: PercolatorUITestCase {
@@ -19,11 +20,8 @@ final class LimitBannerUITests: PercolatorUITestCase {
         try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
-    func testAHitLimitShowsTheBannerAndLocksTheAccount() async throws {
-        try installLimitFakeClaude()
-        // A worktree session: the row's badge is read below (the home is the project header, not a row).
-        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "limited"])
-        launchApp()
+    /// Selects `limited`, sends one prompt and waits for the limit banner: the session then has a conversation.
+    private func hitTheLimit() {
         XCTAssertTrue(element("session-row-limited").waitForExistence(timeout: 20))
         element("session-row-limited").click()
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
@@ -32,16 +30,90 @@ final class LimitBannerUITests: PercolatorUITestCase {
         field.click()
         field.typeText("hello")
         element("composer-send").click()
-
         XCTAssertTrue(element("limit-banner").waitForExistence(timeout: 20))
+    }
+
+    /// The limited session as the daemon has it now.
+    private func limitedSession(_ id: SessionID) async throws -> Session? {
+        try await daemon.sessions().first { $0.id == id }
+    }
+
+    /// Opens the banner's Switch account and picks `account`, which asks first on this started session.
+    private func chooseFromTheBanner(_ account: AccountID) {
+        let menu = element("limit-switch-account")
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.click()
+        let choice = element("limit-switch-account-\(account)")
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        choice.click()
+    }
+
+    func testAHitLimitShowsTheBannerAndTheRowBadgeWithNoOtherAccountToOffer() async throws {
+        try installLimitFakeClaude()
+        // A worktree session: the row's badge is read below (the home is the project header, not a row).
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "limited"])
+        launchApp()
+        hitTheLimit()
         XCTAssertTrue(app.staticTexts["Session limit reached"].waitForExistence(timeout: 5))
         XCTAssertTrue(element("limit-usage").exists)
-        // The session has a conversation now, so its account is locked: nothing to switch.
+        // No other account to switch to (System is the session's own).
         XCTAssertFalse(element("limit-switch-account").exists)
 
         // The sidebar row says so too (its combined label carries the state, as for Unread).
         let limited = NSPredicate(format: "label CONTAINS %@", "Limit reached")
         let row = XCTNSPredicateExpectation(predicate: limited, object: element("session-row-limited"))
         XCTAssertEqual(XCTWaiter().wait(for: [row], timeout: 20), .completed)
+    }
+
+    func testSwitchingAStartedSessionAsksAndStartsANewConversation() async throws {
+        try installLimitFakeClaude()
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "limited"])
+        let account = try await daemon.createAccount("Work")
+        let sessionID = seed.sessions[1].id
+        launchApp()
+        hitTheLimit()
+        _ = try await daemon.poll("the conversation", timeout: .seconds(20)) { () -> Session? in
+            guard let session = try await limitedSession(sessionID), session.agents.contains(where: { $0.conversationID != nil }) else { return nil }
+            return session
+        }
+
+        chooseFromTheBanner(account)
+        let confirm = element("account-switch-confirm")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.click()
+
+        let switched = try await daemon.poll("the restart switch", timeout: .seconds(20)) { () -> Session? in
+            guard let session = try await limitedSession(sessionID), session.accountID == account,
+                  session.agents.allSatisfy({ $0.conversationID == nil }) else { return nil }
+            return session
+        }
+        XCTAssertEqual(switched.accountID, account)
+        // The limit was the old account's: the banner goes with it.
+        waitUntilGone("limit-banner", timeout: 20)
+    }
+
+    func testCancellingTheSwitchKeepsTheAccountAndTheConversation() async throws {
+        try installLimitFakeClaude()
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "limited"])
+        let account = try await daemon.createAccount("Work")
+        let sessionID = seed.sessions[1].id
+        launchApp()
+        hitTheLimit()
+        let started = try await daemon.poll("the conversation", timeout: .seconds(20)) { () -> Session? in
+            guard let session = try await limitedSession(sessionID), session.agents.contains(where: { $0.conversationID != nil }) else { return nil }
+            return session
+        }
+
+        chooseFromTheBanner(account)
+        let cancel = element("account-switch-cancel")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.click()
+        waitUntilGone("account-switch-cancel")
+
+        let found = try await limitedSession(sessionID)
+        let after = try XCTUnwrap(found)
+        XCTAssertNil(after.accountID)
+        XCTAssertEqual(after.agents.map(\.conversationID), started.agents.map(\.conversationID))
+        XCTAssertTrue(element("limit-banner").exists)
     }
 }

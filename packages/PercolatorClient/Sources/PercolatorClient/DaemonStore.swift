@@ -886,9 +886,11 @@ public final class DaemonStore {
         accountLogins[id] = nil
     }
 
-    /// Pins the session to an account (nil: back to the default). Refused with `accountLocked` once Claude has a conversation.
-    public func setSessionAccount(_ sessionID: SessionID, accountID: AccountID?) async throws {
-        guard case .session(let session) = try await send(.sessionSetAccount(SetAccountParams(sessionID: sessionID, accountID: accountID))) else { throw ClientError.unexpectedResponse }
+    /// Pins the session to an account (nil: back to the default). Refused with `accountLocked` once Claude has a conversation,
+    /// unless `restart`: the daemon then clears every started agent's conversation and re-pins (callers confirm first).
+    public func setSessionAccount(_ sessionID: SessionID, accountID: AccountID?, restart: Bool = false) async throws {
+        let params = SetAccountParams(sessionID: sessionID, accountID: accountID, restart: restart ? true : nil)
+        guard case .session(let session) = try await send(.sessionSetAccount(params)) else { throw ClientError.unexpectedResponse }
         if sessionStore[session.id] != nil { setSession(session) }
     }
 

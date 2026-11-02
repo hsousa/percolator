@@ -116,6 +116,19 @@ struct RootView: View {
         } message: { pending in
             Text("Archiving \(pending.session.name) would discard them.")
         }
+        // Another account for a started session (sidebar Account menu, limit banner): acts on the window's host.
+        // A fixed title: `confirmingAccountSwitch` is nil before the dismissal finishes; the account is in the message.
+        .alert("Switch Account?", isPresented: accountSwitchBinding, presenting: scene.confirmingAccountSwitch) { pending in
+            Button("Switch and Start New", role: .destructive) {
+                scene.confirmingAccountSwitch = nil
+                SessionAccountMenu.confirmSwitch(pending, store: host.store, scene: scene)
+            }
+            .accessibilityIdentifier("account-switch-confirm")
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("account-switch-cancel")
+        } message: { pending in
+            Text("Switch to \(pending.accountName)? This ends the current conversation; it can't continue on another account. The next prompt starts a new one.")
+        }
         .alert("Return to the rendered view?", isPresented: returnBinding) {
             Button("Return") {
                 guard let agent = scene.returnConfirmation else { return }
@@ -171,6 +184,10 @@ struct RootView: View {
 
     private var closeBinding: Binding<Bool> {
         Binding(get: { scene.closeConfirmation != nil }, set: { if !$0 { scene.closeConfirmation = nil } })
+    }
+
+    private var accountSwitchBinding: Binding<Bool> {
+        Binding(get: { scene.confirmingAccountSwitch != nil }, set: { if !$0 { scene.confirmingAccountSwitch = nil } })
     }
 
     private var returnBinding: Binding<Bool> {

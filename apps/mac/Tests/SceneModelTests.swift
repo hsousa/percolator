@@ -260,6 +260,14 @@ import Testing
         #expect(model.hasOtherPresentation)
     }
 
+    @Test func anAccountSwitchConfirmationIsWindowModal() {
+        let model = SceneModel()
+        model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: Self.session.id, accountID: nil, accountName: "System")
+        #expect(model.hasOtherPresentation)
+        model.confirmingAccountSwitch = nil
+        #expect(!model.hasOtherPresentation)
+    }
+
     @Test func quickSwitchChangesOnlyWhenTheItemsDo() {
         let model = SceneModel()
         let item = SidebarModel.QuickSwitchItem(id: Self.session.id, name: "main")
@@ -589,6 +597,7 @@ import Testing
         model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: session)
         model.confirmingArchive = session
         model.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: false)
+        model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: session.id, accountID: "work", accountName: "Work")
         return model
     }
 
@@ -596,7 +605,7 @@ import Testing
         [
             model.trustReview != nil, model.newSessionProject != nil, model.tintProject != nil,
             model.handoffConfirmation != nil, model.returnConfirmation != nil, model.closeConfirmation != nil,
-            model.confirmingArchive != nil, model.dirtyArchive != nil,
+            model.confirmingArchive != nil, model.dirtyArchive != nil, model.confirmingAccountSwitch != nil,
         ]
     }
 

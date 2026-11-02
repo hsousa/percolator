@@ -123,9 +123,15 @@ extension SessionManager {
         return await withHome(stored)
     }
 
-    /// Re-pins the session. Only until its first prompt: once any agent has a Claude conversation, that conversation
-    /// belongs to the account's login, so the pin is locked. Takes the session's operation guard, so it can't slip in
-    /// between a first prompt reading the pin and recording its conversation.
+    /// Re-pins the session. Locked once a conversation exists unless `restart`: that conversation belongs to the account's
+    /// login, so without `restart` a session with any agent's Claude conversation is `accountLocked`. With `restart` every
+    /// started agent is cleared as `clearAgent` clears one (its refusals checked for all of them before anything stops or is
+    /// written, so a refusal changes nothing) and the pin set, in one write under one guard hold; clearing in a missing
+    /// workspace is refused (`invalidRequest`; with no conversation it is a plain set). The pin a started session already has
+    /// is a no-op, `restart` or not (never `accountLocked`); with `restart` so is a never-prompted one's. If saving fails after the processes stopped, the agents stay stopped with their old ids and the session keeps
+    /// its old pin: the next prompt relaunches under it. Takes the session's operation guard, so it can't slip in between a
+    /// first prompt reading the pin and recording its conversation. Any re-pin drops every agent's limit and its reset timer
+    /// (a limit is the old account's).
     public func setSessionAccount(_ params: SetAccountParams) async throws -> Session {
         guard await store.session(params.sessionID) != nil else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
@@ -140,19 +146,37 @@ extension SessionManager {
         guard current.status != .archived else {
             throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
         }
-        guard !current.agents.contains(where: { $0.conversationID != nil }) else {
+        let restart = params.restart == true
+        let started = current.agents.filter { $0.conversationID != nil }
+        // Compared in stored form: the System account is stored as no pin. Re-choosing a started session's own pin is a
+        // no-op with or without `restart` (not `accountLocked`); on a never-prompted one a plain set still re-writes it,
+        // dropping its limits.
+        if account == current.accountID, restart || !started.isEmpty { return current }
+        guard started.isEmpty || restart else {
             throw ProtocolError(code: .accountLocked, message: "\(current.name) already has a conversation; its account can't change.")
         }
+        if !started.isEmpty {
+            // As `clearAgent`: nothing is cleared in a missing workspace (with no conversation it is a plain set).
+            guard current.status != .missing else {
+                throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
+            }
+            try await checkClearable(started, of: current)
+        }
+        // The processes go first: nothing may append to an old conversation once the store says it is gone.
+        for agent in started { await agents.stopForClear(agent.id) }
+        let cleared = Set(started.map(\.id))
         let updated: Session
         do {
             // A limit is the old account's: the new pin starts with none (and no reset timer, below).
             updated = try await store.updateSession(current.id) { session in
+                if !cleared.isEmpty { Self.resetConversations(of: cleared, in: &session) }
                 session.accountID = account
                 for index in session.agents.indices { session.agents[index].limit = nil }
             }
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the session's account: \(error.localizedDescription)")
         }
+        for agent in started { await agents.finishClear(agent.id, in: updated) }
         await agents.dropLimitTimers(of: updated.agents.map(\.id), in: updated.id)
         return updated
     }

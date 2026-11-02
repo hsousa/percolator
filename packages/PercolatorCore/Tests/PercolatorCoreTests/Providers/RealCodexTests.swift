@@ -444,12 +444,9 @@ private final class Run: Sendable {
         check(agent?.effective?.permissionMode == "auto", "the default mode is auto")
         check(agent?.context != nil, "a context usage was reported")
         state.withLock { $0.thread = thread }
-        do {
-            _ = try await daemon.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: Account.defaultID))
-            check(false, "the account pin is locked after the turn")
-        } catch let error as ProtocolError {
-            check(error.code == .accountLocked, "the account pin is locked after the turn (\(error.code))")
-        }
+        // Re-choosing the session's own (System) pin after the turn is a no-op: the thread stays (#140).
+        let repinned = try await daemon.manager.setSessionAccount(SetAccountParams(sessionID: session.id, accountID: Account.defaultID))
+        check(repinned.agents[0].conversationID == thread, "re-choosing the session's own account keeps the thread")
         check(!outcome.items.contains { if case .unrecognized = $0 { true } else { false } }, "no unrecognized rows")
     }
 

@@ -38,7 +38,7 @@ public struct AgentSurfaceView: View {
 
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
     /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
-    /// (`LimitBannerModel.switchChoices`; empty hides Switch account, as does a nil `onSwitchAccount`), and
+    /// (`LimitBannerModel.switchChoices`; a started session's switch asks first in the host; empty hides Switch account, as does a nil `onSwitchAccount`), and
     /// `onOpenURL` opens Get more usage's page (the app decides whether it really opens). `onOpenTasks` opens the Tasks
     /// tab, with a task selected when given a key (nil hides the tasks chip and "Open in Tasks").
     /// The status bar under the composer shows `statusBar` (nil hides it, as does terminal mode) and sends its picks to

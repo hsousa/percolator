@@ -179,7 +179,7 @@ import Testing
             "#request \(CodexWire.accountLoginCancel)", "#mkhome sessions",
             CodexRecorded.answer(CodexWire.accountLoginCancel, .object(["status": .string("canceled")])), "#hang",
         ])
-        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         try await service.remove(work.id, force: true)
         #expect(await TerminalProbe.eventually { r.codex.launchHasExited(0) })
         #expect(!FileManager.default.fileExists(atPath: directory.path), "recreated after removal")
@@ -311,7 +311,7 @@ import Testing
         // The refresh after the sign-in.
         try r.codex.enqueue(try Self.accountRead(Self.signedInAnswer))
         var events = r.f.hub.subscribe().makeAsyncIterator()
-        _ = try await service.login(work.id, isNewAccount: true, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: true, connection: nil, loopback: true)
         try r.codex.touch("done")
         #expect(await events.eventsThroughLoginResult().last == .accountLoginResult(AccountLoginResult(accountID: work.id, ok: true)))
         #expect(await TerminalProbe.eventually { signedIn.withLock { $0.count } == 1 })

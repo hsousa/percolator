@@ -292,14 +292,16 @@ actor AccountService {
     /// account for this sign-in) the account is removed if the sign-in fails, is cancelled or `connection` ends first,
     /// but only while it has never signed in and no session uses it. Success refreshes the account, then publishes
     /// `account.loginResult(ok: true)`; a failure publishes the CLI's message. Cancelling, replacing, removing the
-    /// account and shutdown publish nothing.
-    func login(_ id: AccountID, isNewAccount: Bool, connection: UUID?) async throws -> String {
+    /// account and shutdown publish nothing. `loopback`: the requester runs on this Mac (a local connection or none), so
+    /// the runner may hand out a link that finishes through the CLI's own loopback listener. Required (no default), so
+    /// no caller hands a remote requester a loopback link by leaving it out.
+    func login(_ id: AccountID, isNewAccount: Bool, connection: UUID?, loopback: Bool) async throws -> String {
         try refuseSystem(id)
         let runner = try await loginRunner(for: id)
         let removable = await mayRemoveAfterLogin(id, isNewAccount: isNewAccount)
         do {
             return try await runner.start(
-                account: id, owner: removable ? connection : nil,
+                account: id, owner: removable ? connection : nil, loopback: loopback,
                 onNeedsCode: { [weak self] in
                     await self?.notify(.accountLoginNeedsCode(AccountTarget(accountID: id)))
                 },

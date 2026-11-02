@@ -144,16 +144,21 @@ extension PercolatorUITestCase {
         try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.codexOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
-    /// A fake `claude` for browser sign-in, shaped like the real CLI without a terminal: `auth login` prints the link on
-    /// one line and the paste prompt at once (no newline), then finishes (exit 0) when the test touches `login-callback`
-    /// in the daemon's home (`finishBrowserLogin`) or when `good-code` is pasted; any other code prints `Invalid code.`
-    /// and asks again. `auth status` reports `ui@example.com`.
-    func installLoginFakeClaude() throws {
+    /// A fake `claude` for browser sign-in, shaped like the real CLI without a terminal: `auth login` first hands its
+    /// loopback link to `$BROWSER` (the daemon's capture, so the app's local sign-in gets that link at once and is never
+    /// asked for a code) unless `callsBrowser` is false (the daemon then falls back to the printed link after its 3 s
+    /// grace and the paste flow), prints the link on one line and the paste prompt at once (no newline), then finishes
+    /// (exit 0) when the test touches `login-callback` in the daemon's home (`finishBrowserLogin`) or when `good-code` is
+    /// pasted; any other code prints `Invalid code.` and asks again. `auth status` reports `ui@example.com`.
+    func installLoginFakeClaude(callsBrowser: Bool = true) throws {
         let callback = daemon.home.appending(path: "login-callback")
         let script = daemon.home.appending(path: "fake-claude-login")
+        let loopbackLink = "https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback&state=ui-test"
+        let browser = callsBrowser ? #"[[ -n ${BROWSER-} ]] && "$BROWSER" "\#(loopbackLink)""# : ":"
         try """
         #!/bin/zsh -f
         if [[ $1 == auth && $2 == login ]]; then
+          \(browser)
           print -r -- "Opening browser to sign in…"
           print -r -- "If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&state=ui-test"
           print -rn -- "Paste code here if prompted > "

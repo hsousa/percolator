@@ -165,9 +165,10 @@ actor CodexAccountLogin: AccountLoginRunning {
     /// Starts `account`'s ChatGPT sign-in and returns Codex's `authUrl`. `invalidRequest` for a System account,
     /// `accountUnavailable` for an unknown or non-Codex account, `launchFailed` when codex is missing (naming
     /// `codex.binaryPath`), its app-server can't start or initialize, exits before the link, refuses (Codex's message),
-    /// answers something unreadable or nothing within `requestTimeout`.
+    /// answers something unreadable or nothing within `requestTimeout`. `loopback` is ignored: Codex hands out one link
+    /// (its app-server's own redirect).
     func start(
-        account: AccountID, owner: UUID?,
+        account: AccountID, owner: UUID?, loopback: Bool,
         onNeedsCode: @escaping @Sendable () async -> Void, onEnd: @escaping @Sendable (AccountLoginEnd) async -> Void
     ) async throws -> String {
         guard !Account.isSystem(account) else {

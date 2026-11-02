@@ -3,8 +3,8 @@ import PercolatorProtocol
 
 /// What `claude auth login` has printed so far (its stdout and stderr tails, terminal escapes stripped), read for the
 /// sign-in link, the paste prompt and the lines an error message quotes. Without a terminal the real CLI prints the link
-/// on one line and then, at once and without a newline, `Paste code here if prompted > `: the browser shows a code the
-/// person pastes (the manual-code flow); a loopback finish is never assumed.
+/// (the manual link, whose redirect shows a code) on one line and then, at once and without a newline, `Paste code here
+/// if prompted > `. The loopback link goes to `BROWSER` instead (`LoginBrowserCapture`), never to the output.
 struct LoginOutput: Equatable, Sendable {
     /// stdout, then stderr.
     let text: String
@@ -64,9 +64,12 @@ struct LoginOutput: Equatable, Sendable {
 }
 
 /// Signs an account in through the browser (#113): runs `claude auth login --claudeai` under the account's variables
-/// (`AccountEnvironment.overlay`) through `ManagedProcess`, in `directory` (the home directory), and hands the sign-in link
-/// it prints back to the client. The CLI then waits for the code the browser shows (`submitCode`; it may also finish
-/// on its own through a loopback callback, which nothing relies on) and exits.
+/// (`AccountEnvironment.overlay`) through `ManagedProcess`, in `directory` (the home directory), with `BROWSER` set to a
+/// `LoginBrowserCapture`, and hands a link back to the client (#161). A local requester (`loopback`) gets the link the CLI
+/// handed to `BROWSER`, whose redirect is the CLI's own loopback listener: the browser finishes the sign-in and the CLI
+/// exits, no code pasted, `onNeedsCode` never runs. A remote requester, or a local one whose CLI hasn't called `BROWSER`
+/// within `loopbackGrace` of printing its manual link, gets that printed link: the browser shows a code the person
+/// pastes (`submitCode`).
 ///
 /// At most one login runs per account: a new `start` replaces the running one once its own process has started (a start
 /// that can't launch leaves the running login alone), and replaces a start still resolving the account and binary at
@@ -96,6 +99,22 @@ actor AccountLoginService: AccountLoginRunning {
     /// How long a stopped login has between SIGTERM and SIGKILL.
     static let killGrace: Duration = .seconds(2)
     static let pollInterval: Duration = .milliseconds(100)
+    /// How long a loopback login waits, once the printed link is out, for the CLI to hand its loopback link to
+    /// `BROWSER` before it falls back to the printed one.
+    static let loopbackGrace: Duration = .seconds(3)
+
+    /// Whether `link` is one the CLI hands to `BROWSER` for its loopback finish: an https page whose `redirect_uri` is
+    /// plain http to `localhost` or `127.0.0.1` (the CLI's own listener; host case-insensitive) with no userinfo.
+    /// Anything else (`[::1]` included: the CLI never sends it) is never handed out from the capture; the login then
+    /// falls back to the printed link after `loopbackGrace`.
+    static func isLoopbackLink(_ link: String) -> Bool {
+        guard let page = URLComponents(string: link), page.scheme?.lowercased() == "https",
+              let redirect = page.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
+              let target = URLComponents(string: redirect), target.scheme?.lowercased() == "http",
+              target.user == nil, target.password == nil, let host = target.host?.lowercased()
+        else { return false }
+        return host == "localhost" || host == "127.0.0.1"
+    }
 
     private struct Login: Sendable {
         let token: UUID
@@ -106,7 +125,13 @@ actor AccountLoginService: AccountLoginRunning {
         let onEnd: @Sendable (End) async -> Void
         /// Keeps stdout's line stream drained; the output itself is read from the tails.
         let drain: Task<Void, Never>
+        /// The login's `BROWSER`; removed with the login (`stop`).
+        let capture: LoginBrowserCapture
+        /// Whether the requester may get the loopback link (a local connection).
+        let loopback: Bool
         var hasURL = false
+        /// The loopback link was handed out: the CLI's paste prompt doesn't apply, so `onNeedsCode` never runs.
+        var handedOutLoopback = false
         var askedForCode = false
         /// How many prompts the output held when a code was last submitted: one more asks for the code again (the code
         /// was wrong). nil once that re-prompt was reported, or before any submit.
@@ -123,6 +148,8 @@ actor AccountLoginService: AccountLoginRunning {
     private let lifetime: Duration
     private let killGrace: Duration
     private let pollInterval: Duration
+    private let loopbackGrace: Duration
+    private let scratchDirectory: URL
     private var logins: [AccountID: Login] = [:]
     /// A `start` still resolving its account, binary and environment (nothing launched yet).
     private struct Pending: Sendable {
@@ -142,6 +169,7 @@ actor AccountLoginService: AccountLoginRunning {
         directory: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), registry: ProcessGroupRegistry = .shared,
         urlTimeout: Duration = AccountLoginService.urlTimeout, lifetime: Duration = AccountLoginService.lifetime,
         killGrace: Duration = AccountLoginService.killGrace, pollInterval: Duration = AccountLoginService.pollInterval,
+        loopbackGrace: Duration = AccountLoginService.loopbackGrace, scratchDirectory: URL,
         overlay: @escaping OverlayResolver = { try await AccountEnvironment.overlay(for: $0, store: $1) }
     ) {
         self.store = store
@@ -154,6 +182,8 @@ actor AccountLoginService: AccountLoginRunning {
         self.lifetime = lifetime
         self.killGrace = killGrace
         self.pollInterval = pollInterval
+        self.loopbackGrace = loopbackGrace
+        self.scratchDirectory = scratchDirectory
     }
 
     /// The login's environment: the shell's without Claude's nesting markers, with the account's variables on top.
@@ -171,11 +201,13 @@ actor AccountLoginService: AccountLoginRunning {
     /// Whether a login for `account` runs or a start for it is still resolving.
     func isActive(_ account: AccountID) -> Bool { logins[account] != nil || pending[account] != nil }
 
-    /// Starts `account`'s sign-in and returns the link the CLI printed. Replaces a login already running for the account.
-    /// `invalidRequest` for Default, `accountUnavailable` for an unknown account, `launchFailed` when claude is missing,
-    /// can't start, exits before the link or prints none within `urlTimeout` (the message quotes its last lines).
+    /// Starts `account`'s sign-in and returns its link: the loopback one when `loopback` and the CLI hands it to `BROWSER`
+    /// in time, else the one it printed. Replaces a login already running for the account. `invalidRequest` for
+    /// Default, `accountUnavailable` for an unknown account, `launchFailed` when claude is missing, the `BROWSER`
+    /// capture can't be made, claude can't start, exits before a link or prints none within `urlTimeout` (the message
+    /// quotes its last lines).
     func start(
-        account: AccountID, owner: UUID?,
+        account: AccountID, owner: UUID?, loopback: Bool,
         onNeedsCode: @escaping @Sendable () async -> Void, onEnd: @escaping @Sendable (End) async -> Void
     ) async throws -> String {
         guard account != Account.defaultID else {
@@ -202,9 +234,17 @@ actor AccountLoginService: AccountLoginRunning {
         guard let executable else {
             throw ProtocolError(code: .launchFailed, message: "Can't find claude; set claude.binaryPath in ~/.percolator/config.json")
         }
+        // Every login, local or not, gets the capture as `BROWSER`, so the CLI never opens a tab itself.
+        let capture: LoginBrowserCapture
+        do {
+            capture = try LoginBrowserCapture.make(in: scratchDirectory)
+        } catch {
+            throw ProtocolError(code: .launchFailed, message: "Couldn't prepare the sign-in: \(error.localizedDescription)")
+        }
+        var environment = Self.environment(base: base, overlay: overlay)
+        environment.merge(capture.environment) { _, new in new }
         let configuration = ProcessConfiguration(
-            executable: executable, arguments: Self.arguments,
-            environment: Self.environment(base: base, overlay: overlay), currentDirectory: directory
+            executable: executable, arguments: Self.arguments, environment: environment, currentDirectory: directory
         )
         // Nothing suspends from here until the new login is registered, so concurrent starts for one account replace
         // each other in order and exactly one is left.
@@ -212,13 +252,14 @@ actor AccountLoginService: AccountLoginRunning {
         do {
             process = try ManagedProcess.launch(configuration, registry: registry, keepsStdoutTail: true)
         } catch {
+            capture.remove()
             // A start that can't launch replaces nothing: a login already running for the account carries on.
             throw ProtocolError(code: .launchFailed, message: "Couldn't start \(executable.lastPathComponent): \(error)")
         }
         let previous = take(account, because: .replaced)
         logins[account] = Login(
             token: token, process: process, owner: owner, onNeedsCode: onNeedsCode, onEnd: onEnd,
-            drain: Task.detached { for await _ in process.output {} }
+            drain: Task.detached { for await _ in process.output {} }, capture: capture, loopback: loopback
         )
         if let previous { await finish(previous, .replaced) }
         return try await awaitURL(account: account, token: token)
@@ -293,6 +334,7 @@ actor AccountLoginService: AccountLoginRunning {
     /// was abandoned by its connection, so it ends as `.connectionLost` (`.shutdown` once shutdown has begun).
     private func awaitURL(account: AccountID, token: UUID) async throws -> String {
         let deadline = ContinuousClock.now + urlTimeout
+        var graceEnds: ContinuousClock.Instant?
         while true {
             guard let login = logins[account], login.token == token else {
                 throw Interrupted(end: interruptions.removeValue(forKey: token) ?? .cancelled)
@@ -302,10 +344,11 @@ actor AccountLoginService: AccountLoginRunning {
             if exited { _ = await login.process.waitForExit() }
             guard logins[account]?.token == token else { continue }
             let output = LoginOutput(stdout: login.process.stdoutText, stderr: login.process.stderrText, ended: exited)
-            if let url = output.url {
+            if let link = link(of: login, printed: output.url, exited: exited, graceEnds: &graceEnds) {
                 logins[account]?.hasURL = true
+                logins[account]?.handedOutLoopback = link.loopback
                 Task { await self.watch(account: account, token: token) }
-                return url
+                return link.url
             }
             if exited {
                 logins[account] = nil
@@ -319,7 +362,8 @@ actor AccountLoginService: AccountLoginRunning {
                 await stop(login)
                 throw Interrupted(end: shuttingDown ? .shutdown : .connectionLost)
             }
-            if ContinuousClock.now >= deadline {
+            // Once the printed link is out the grace bounds the wait, not `urlTimeout`.
+            if output.url == nil, ContinuousClock.now >= deadline {
                 logins[account] = nil
                 await stop(login)
                 let detail = output.tail.isEmpty ? "" : "\n" + output.tail
@@ -327,6 +371,22 @@ actor AccountLoginService: AccountLoginRunning {
             }
             try? await Task.sleep(for: pollInterval)
         }
+    }
+
+    /// The link to hand out now, if any. Not `loopback`: the printed link as soon as it is out. `loopback`: the link the
+    /// CLI handed to `BROWSER` as soon as it is a loopback link, unless the CLI exited (its listener is gone); else, once
+    /// the printed link is out, that one after `loopbackGrace` (started by the first poll that sees it; at once if the
+    /// CLI exited).
+    private func link(
+        of login: Login, printed: String?, exited: Bool, graceEnds: inout ContinuousClock.Instant?
+    ) -> (url: String, loopback: Bool)? {
+        guard login.loopback else { return printed.map { ($0, false) } }
+        if !exited, let recorded = login.capture.recordedLink(), Self.isLoopbackLink(recorded) { return (recorded, true) }
+        guard let printed else { return nil }
+        let now = ContinuousClock.now
+        let ends = graceEnds ?? now + loopbackGrace
+        graceEnds = ends
+        return exited || now >= ends ? (printed, false) : nil
     }
 
     /// After the link: reports the paste prompt once (and again when it comes back after a submitted code), then how
@@ -345,15 +405,18 @@ actor AccountLoginService: AccountLoginRunning {
                 return
             }
             let output = LoginOutput(stdout: login.process.stdoutText, stderr: login.process.stderrText)
-            if !login.askedForCode, output.asksForCode {
-                logins[account]?.askedForCode = true
-                await login.onNeedsCode()
-                continue
-            }
-            if let prompts = login.promptsAtSubmit, output.promptCount > prompts {
-                logins[account]?.promptsAtSubmit = nil
-                await login.onNeedsCode()
-                continue
+            // A loopback login finishes through the CLI's listener: its paste prompt is never reported.
+            if !login.handedOutLoopback {
+                if !login.askedForCode, output.asksForCode {
+                    logins[account]?.askedForCode = true
+                    await login.onNeedsCode()
+                    continue
+                }
+                if let prompts = login.promptsAtSubmit, output.promptCount > prompts {
+                    logins[account]?.promptsAtSubmit = nil
+                    await login.onNeedsCode()
+                    continue
+                }
             }
             if ContinuousClock.now >= deadline {
                 logins[account] = nil
@@ -404,5 +467,75 @@ actor AccountLoginService: AccountLoginRunning {
     private static func stop(_ login: Login, grace: Duration) async {
         login.drain.cancel()
         await login.process.terminate(grace: grace)
+        // The process group is gone, so nothing writes the link file any more.
+        login.capture.remove()
+    }
+}
+
+/// One login's `BROWSER` (#161): a private dir (0700, `percolator-login-<uuid>` under the scratch directory, the daemon's
+/// `PercolatorPaths.loginScratchRoot`) holding an executable sh script that atomically writes its first argument (the
+/// link the CLI would open) to `url` beside it, whose path it reads from `PERCOLATOR_LOGIN_URL_FILE`. The CLI calls
+/// `$BROWSER <link>` with its loopback link; nothing opens a tab. Removed when the login ends (`AccountLoginService.stop`,
+/// or a launch that fails); what a crashed daemon left goes at the next start (`prepareScratch`). The real CLI runs a
+/// `BROWSER` path holding spaces as one word, so a home with spaces is fine.
+struct LoginBrowserCapture: Sendable {
+    static let browserVariable = "BROWSER"
+    static let fileVariable = "PERCOLATOR_LOGIN_URL_FILE"
+    static let prefix = "percolator-login-"
+
+    /// Creates `parent` (0700, forced on every call) and removes every `percolator-login-*` entry in it: no login runs
+    /// yet, so each is a crashed daemon's leftover. Anything else there is left alone. The daemon calls it once at
+    /// startup, before any login service exists; each daemon home has its own `parent`, so Debug and Release never sweep
+    /// each other's.
+    static func prepareScratch(_ parent: URL) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
+        for name in try manager.contentsOfDirectory(atPath: parent.path) where name.hasPrefix(prefix) {
+            try? manager.removeItem(at: parent.appending(path: name))
+        }
+    }
+    static let scriptText = #"""
+    #!/bin/sh
+    printf '%s\n' "$1" > "$PERCOLATOR_LOGIN_URL_FILE.tmp" && mv -f "$PERCOLATOR_LOGIN_URL_FILE.tmp" "$PERCOLATOR_LOGIN_URL_FILE"
+    """#
+
+    let directory: URL
+    var script: URL { directory.appending(path: "browser") }
+    var file: URL { directory.appending(path: "url") }
+
+    /// The variables the login runs with.
+    var environment: [String: String] { [Self.browserVariable: script.path, Self.fileVariable: file.path] }
+
+    /// Creates the dir and script under `parent` (created 0700 if missing). Throws, leaving nothing behind, when either
+    /// can't be made.
+    static func make(in parent: URL) throws -> LoginBrowserCapture {
+        let manager = FileManager.default
+        try manager.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let capture = LoginBrowserCapture(
+            directory: parent.appending(path: "\(prefix)\(UUID().uuidString.lowercased())", directoryHint: .isDirectory)
+        )
+        try manager.createDirectory(at: capture.directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        do {
+            // Whatever the umask left, the dir is the daemon's alone.
+            try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: capture.directory.path)
+            try Data(scriptText.utf8).write(to: capture.script, options: .withoutOverwriting)
+            try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: capture.script.path)
+        } catch {
+            capture.remove()
+            throw error
+        }
+        return capture
+    }
+
+    /// The last link the CLI handed to `BROWSER`, or nil before it called it.
+    func recordedLink() -> String? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        let link = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return link.isEmpty ? nil : link
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: directory)
     }
 }

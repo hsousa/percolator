@@ -66,7 +66,7 @@ extension ManagerFixture {
         try r.codex.enqueue(try CodexLoginScript.started() + ["#waitfile done", CodexLoginScript.completed(success: true), "#hang"])
         var events = r.f.hub.subscribe().makeAsyncIterator()
 
-        #expect(try await r.service.login(work.id, isNewAccount: true, connection: UUID()) == CodexLoginScript.url)
+        #expect(try await r.service.login(work.id, isNewAccount: true, connection: UUID(), loopback: true) == CodexLoginScript.url)
         try r.codex.touch("done")
         let seen = await events.eventsThroughLoginResult()
         #expect(seen.last == .accountLoginResult(AccountLoginResult(accountID: work.id, ok: true)))
@@ -87,7 +87,7 @@ extension ManagerFixture {
             "#waitfile done", CodexLoginScript.completed(success: false, error: "Token exchange failed"), "#hang",
         ])
         var events = r.f.hub.subscribe().makeAsyncIterator()
-        _ = try await r.service.login(work.id, isNewAccount: true, connection: nil)
+        _ = try await r.service.login(work.id, isNewAccount: true, connection: nil, loopback: true)
         try r.codex.touch("done")
         #expect(await events.eventsThroughLoginResult() == [
             .accountsUpdated([]), .accountLoginResult(AccountLoginResult(accountID: work.id, ok: false, error: "Token exchange failed")),
@@ -102,7 +102,7 @@ extension ManagerFixture {
         let work = try await r.service.create(label: "Work", provider: .codex)
         try r.codex.enqueue(try CodexLoginScript.started() + ["#waitfile done", CodexLoginScript.completed(success: false, error: "nope"), "#hang"])
         var events = r.f.hub.subscribe().makeAsyncIterator()
-        _ = try await r.service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await r.service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         try r.codex.touch("done")
         #expect(await events.eventsThroughLoginResult() == [.accountLoginResult(AccountLoginResult(accountID: work.id, ok: false, error: "nope"))])
         #expect(await r.f.accounts.account(work.id) == work)
@@ -117,10 +117,10 @@ extension ManagerFixture {
         var events = r.f.hub.subscribe().makeAsyncIterator()
 
         try r.codex.enqueue(try CodexLoginScript.started(loginID: "work") + CodexLoginScript.cancelAnswered)
-        _ = try await r.service.login(work.id, isNewAccount: true, connection: nil)
+        _ = try await r.service.login(work.id, isNewAccount: true, connection: nil, loopback: true)
         await r.service.cancelLogin(work.id)
         try r.codex.enqueue(try CodexLoginScript.started(loginID: "home") + CodexLoginScript.cancelAnswered)
-        _ = try await r.service.login(home.id, isNewAccount: false, connection: nil)
+        _ = try await r.service.login(home.id, isNewAccount: false, connection: nil, loopback: true)
         await r.service.cancelLogin(home.id)
         // A second cancel finds nothing.
         await r.service.cancelLogin(home.id)
@@ -142,9 +142,9 @@ extension ManagerFixture {
         let home = try await r.service.create(label: "Home", provider: .codex)
         let connection = UUID()
         try r.codex.enqueue(try CodexLoginScript.started(loginID: "work") + CodexLoginScript.cancelAnswered)
-        _ = try await r.service.login(work.id, isNewAccount: true, connection: connection)
+        _ = try await r.service.login(work.id, isNewAccount: true, connection: connection, loopback: true)
         try r.codex.enqueue(try CodexLoginScript.started(loginID: "home") + CodexLoginScript.cancelAnswered)
-        _ = try await r.service.login(home.id, isNewAccount: false, connection: connection)
+        _ = try await r.service.login(home.id, isNewAccount: false, connection: connection, loopback: true)
 
         await r.service.connectionEnded(connection)
         #expect(await r.f.accounts.account(work.id) == nil)
@@ -161,7 +161,7 @@ extension ManagerFixture {
         let work = try await r.service.create(label: "Work", provider: .codex)
         try r.codex.enqueue(try CodexLoginScript.started() + CodexLoginScript.cancelAnswered)
         var events = r.f.hub.subscribe().makeAsyncIterator()
-        _ = try await r.service.login(work.id, isNewAccount: true, connection: nil)
+        _ = try await r.service.login(work.id, isNewAccount: true, connection: nil, loopback: true)
         #expect(await events.eventsThroughLoginResult() == [
             .accountsUpdated([]),
             .accountLoginResult(AccountLoginResult(accountID: work.id, ok: false, error: "The sign-in wasn't finished in time; try again.")),
@@ -176,7 +176,7 @@ extension ManagerFixture {
         let work = try await r.service.create(label: "Work", provider: .codex)
         try r.codex.enqueue(try CodexRecorded.preamble() + ["#request \(CodexWire.accountLoginStart)", "#exit 1"])
         var events = r.f.hub.subscribe().makeAsyncIterator()
-        await expectAccountError(.launchFailed) { try await r.service.login(work.id, isNewAccount: true, connection: nil) }
+        await expectAccountError(.launchFailed) { try await r.service.login(work.id, isNewAccount: true, connection: nil, loopback: true) }
         await markEnd(r.f)
         #expect(await events.events(until: Self.sentinel) == [.accountsUpdated([])])
     }
@@ -187,7 +187,7 @@ extension ManagerFixture {
         defer { r.f.temp.remove() }
         let work = try await r.service.create(label: "Work", provider: .codex)
         try r.codex.enqueue(try CodexLoginScript.started() + CodexLoginScript.cancelAnswered)
-        _ = try await r.service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await r.service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         var events = r.f.hub.subscribe().makeAsyncIterator()
 
         try await r.service.remove(work.id, force: false)
@@ -203,7 +203,7 @@ extension ManagerFixture {
         defer { r.f.temp.remove() }
         let work = try await r.service.create(label: "Work", provider: .codex)
         try r.codex.enqueue(try CodexLoginScript.neverAnswered())
-        let login = Task { try await r.service.login(work.id, isNewAccount: true, connection: nil) }
+        let login = Task { try await r.service.login(work.id, isNewAccount: true, connection: nil, loopback: true) }
         #expect(try await r.codex.waitForStdinLine(containing: CodexWire.accountLoginStart) != nil)
         try await r.service.remove(work.id, force: false)
         do {
@@ -221,7 +221,7 @@ extension ManagerFixture {
         defer { r.f.temp.remove() }
         let work = try await r.service.create(label: "Work", provider: .codex)
         try r.codex.enqueue(["#waitfile never"] + (try CodexLoginScript.started()) + CodexLoginScript.cancelAnswered)
-        let login = Task { try await r.service.login(work.id, isNewAccount: true, connection: nil) }
+        let login = Task { try await r.service.login(work.id, isNewAccount: true, connection: nil, loopback: true) }
         #expect(await TerminalProbe.eventually { r.codex.launchPIDs().count == 1 })
         try await r.service.remove(work.id, force: false)
         #expect(r.codex.launchHasExited(0))
@@ -240,7 +240,7 @@ extension ManagerFixture {
         defer { r.f.temp.remove() }
         let work = try await r.service.create(label: "Work", provider: .codex)
         try r.codex.enqueue(["#waitfile never"] + (try CodexLoginScript.started()) + CodexLoginScript.cancelAnswered)
-        let login = Task { try await r.service.login(work.id, isNewAccount: true, connection: nil) }
+        let login = Task { try await r.service.login(work.id, isNewAccount: true, connection: nil, loopback: true) }
         #expect(await TerminalProbe.eventually { r.codex.launchPIDs().count == 1 })
         await r.service.beginShutdown()
         await r.service.shutdown()
@@ -262,7 +262,7 @@ extension ManagerFixture {
         let work = try await r.service.create(label: "Work", provider: .codex)
         await expectAccountError(.invalidRequest) { try await r.service.submitLoginCode(work.id, code: "abc") }
         try r.codex.enqueue(try CodexLoginScript.started() + CodexLoginScript.cancelAnswered)
-        _ = try await r.service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await r.service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         await expectAccountError(.invalidRequest) { try await r.service.submitLoginCode(work.id, code: "abc") }
         // Nothing reached Claude's fake.
         #expect(r.f.fake.launches().isEmpty)
@@ -274,7 +274,7 @@ extension ManagerFixture {
         let r = try await rig()
         defer { r.f.temp.remove() }
         let other = try await r.service.create(label: "Other", provider: ProviderID(rawValue: "gemini"))
-        await expectAccountError(.invalidRequest) { try await r.service.login(other.id, isNewAccount: true, connection: nil) }
+        await expectAccountError(.invalidRequest) { try await r.service.login(other.id, isNewAccount: true, connection: nil, loopback: true) }
         await expectAccountError(.invalidRequest) { try await r.service.submitLoginCode(other.id, code: "abc") }
         #expect(r.f.fake.launches().isEmpty)
         #expect(r.codex.launches().isEmpty)
@@ -290,9 +290,9 @@ extension ManagerFixture {
         let claudeAccount = try await r.service.create(label: "Home")
         let connection = UUID()
         try r.codex.enqueue(try CodexLoginScript.started() + CodexLoginScript.cancelAnswered)
-        _ = try await r.service.login(codexAccount.id, isNewAccount: true, connection: connection)
+        _ = try await r.service.login(codexAccount.id, isNewAccount: true, connection: connection, loopback: true)
         try r.f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
-        _ = try await r.service.login(claudeAccount.id, isNewAccount: true, connection: connection)
+        _ = try await r.service.login(claudeAccount.id, isNewAccount: true, connection: connection, loopback: true)
         var events = r.f.hub.subscribe().makeAsyncIterator()
 
         await r.service.beginShutdown()

@@ -36,7 +36,7 @@ import Testing
     func theCodexAliasUsesAClaudeLayoutAndSignsIn() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let alias = TestAliasProvider("codex")
+        let alias = TestAliasProvider("codex", loginScratch: LoginFixture.scratch(in: f.temp))
         let work = try await f.accounts.create(label: "Cx", provider: .codex)
         let overlay = try await alias.accountOverlay(for: work.id, store: f.accounts)
         let directory = await f.accounts.credentialDirectory(work.id)
@@ -59,7 +59,7 @@ import Testing
         )
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
         var events = f.hub.subscribe().makeAsyncIterator()
-        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         try f.fake.touch("done")
         #expect(await events.eventsThroughLoginResult().last == .accountLoginResult(AccountLoginResult(accountID: work.id, ok: true)))
         #expect(f.fake.launchEnvironments().first?[AccountEnvironment.configVariable] == config.path)
@@ -67,7 +67,7 @@ import Testing
 
     @Test func theAliasInfoIsCodexShaped() async throws {
         let config = ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data("{}".utf8)))
-        let info = await TestAliasProvider("codex").info(config: config, environment: [:])
+        let info = await TestAliasProvider("codex", loginScratch: FileManager.default.temporaryDirectory).info(config: config, environment: [:])
         #expect(info.displayName == "Codex")
         #expect(info.available)
         #expect(info.permissionModes.map(\.value) == ["read-only", "auto", "full-access"])

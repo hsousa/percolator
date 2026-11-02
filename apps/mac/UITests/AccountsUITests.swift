@@ -51,6 +51,9 @@ final class AccountsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("account-login-waiting").waitForExistence(timeout: 20))
         XCTAssertTrue(element("account-login-open").exists)
         XCTAssertTrue(element("account-login-copy").exists)
+        // The fake handed its loopback link to `BROWSER`: this Mac's sign-in finishes through the CLI's listener, and the
+        // sheet never asks for a code (the fake still prints the paste prompt).
+        XCTAssertFalse(element("account-login-code").waitForExistence(timeout: 3), "a loopback sign-in asks for a code")
 
         try finishBrowserLogin()
         XCTAssertTrue(waitUntilGone(element("account-login-waiting"), timeout: 20))
@@ -58,7 +61,8 @@ final class AccountsUITests: PercolatorUITestCase {
     }
 
     func testPastingTheCodeFinishesTheSignInAndAWrongCodeAsksAgain() async throws {
-        try installLoginFakeClaude()
+        // A CLI that never calls `BROWSER`: the daemon falls back to the printed link and the paste flow.
+        try installLoginFakeClaude(callsBrowser: false)
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))

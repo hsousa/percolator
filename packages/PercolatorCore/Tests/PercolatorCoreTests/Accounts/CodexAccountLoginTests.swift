@@ -91,7 +91,7 @@ enum CodexLoginScript {
 
 extension CodexAccountLogin {
     func start(_ account: AccountID, owner: UUID? = nil, reports: LoginReports) async throws -> String {
-        try await start(account: account, owner: owner, onNeedsCode: reports.onNeedsCode, onEnd: reports.onEnd)
+        try await start(account: account, owner: owner, loopback: true, onNeedsCode: reports.onNeedsCode, onEnd: reports.onEnd)
     }
 }
 

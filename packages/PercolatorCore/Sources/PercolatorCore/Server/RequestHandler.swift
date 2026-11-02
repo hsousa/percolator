@@ -7,12 +7,21 @@ public protocol RequestHandling: Sendable {
     /// `request` as sent on the connection `connection` names (`DaemonServer` gives each connection an id). Only
     /// requests whose effect is tied to their connection use it (`account.login` of a new account).
     func handle(_ request: Request, connection: UUID) async -> Response
+    /// `request` from `connection`, which `isRemote` says came over remote access (paired device) rather than the local
+    /// socket. `DaemonServer` calls this one; only `account.login` uses the locality (a remote requester can't reach this
+    /// Mac's loopback). Defaults to `handle(_:connection:)`, which drops `isRemote`: fine for handlers that never serve
+    /// `account.login`, but a handler wrapping another must implement this and forward `isRemote`, or a remote
+    /// requester reaches the inner handler as local.
+    func handle(_ request: Request, connection: UUID, isRemote: Bool) async -> Response
     /// The connection ended; every request it sent has returned.
     func connectionEnded(_ connection: UUID) async
 }
 
 extension RequestHandling {
     public func handle(_ request: Request, connection: UUID) async -> Response { await handle(request) }
+    public func handle(_ request: Request, connection: UUID, isRemote: Bool) async -> Response {
+        await handle(request, connection: connection)
+    }
     public func connectionEnded(_ connection: UUID) async {}
 }
 
@@ -47,18 +56,22 @@ public struct RequestHandler: RequestHandling {
     }
 
     public func handle(_ request: Request) async -> Response {
-        await route(request, connection: nil)
+        await route(request, connection: nil, isRemote: false)
     }
 
     public func handle(_ request: Request, connection: UUID) async -> Response {
-        await route(request, connection: connection)
+        await route(request, connection: connection, isRemote: false)
+    }
+
+    public func handle(_ request: Request, connection: UUID, isRemote: Bool) async -> Response {
+        await route(request, connection: connection, isRemote: isRemote)
     }
 
     public func connectionEnded(_ connection: UUID) async {
         await accounts?.connectionEnded(connection)
     }
 
-    private func route(_ request: Request, connection: UUID?) async -> Response {
+    private func route(_ request: Request, connection: UUID?, isRemote: Bool) async -> Response {
         do {
             switch request {
             case .hello(let hello):
@@ -188,7 +201,7 @@ public struct RequestHandler: RequestHandling {
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,
                 .accountSetDefault:
                 guard let accounts else { return .failure(ProtocolError(code: .invalidRequest, message: "Accounts aren't available")) }
-                return try await handle(request, accounts: accounts, connection: connection)
+                return try await handle(request, accounts: accounts, connection: connection, isRemote: isRemote)
             }
         } catch let error as ProtocolError {
             return .failure(error)
@@ -197,7 +210,7 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    private func handle(_ request: Request, accounts: AccountService, connection: UUID?) async throws -> Response {
+    private func handle(_ request: Request, accounts: AccountService, connection: UUID?, isRemote: Bool) async throws -> Response {
         switch request {
         case .accountList:
             return .accounts(await accounts.list())
@@ -211,7 +224,7 @@ public struct RequestHandler: RequestHandling {
         case .accountRefresh(let target):
             return .account(try await accounts.refresh(target.accountID))
         case .accountLogin(let params):
-            return .accountLoginURL(try await accounts.login(params.accountID, isNewAccount: params.isNewAccount, connection: connection))
+            return .accountLoginURL(try await accounts.login(params.accountID, isNewAccount: params.isNewAccount, connection: connection, loopback: !isRemote))
         case .accountLoginSubmitCode(let params):
             try await accounts.submitLoginCode(params.accountID, code: params.code)
             return .accepted

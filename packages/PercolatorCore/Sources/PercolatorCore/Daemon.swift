@@ -184,7 +184,11 @@ public final class Daemon: Sendable {
         let shell = ShellEnvironment()
         let inherited = environment ?? { await shell.environment() }
         let accountsRoot = paths.accountsRoot
-        let providers = testProviders.isEmpty ? AgentProviders.default : AgentProviders([ClaudeProvider()] + testProviders.map { TestAliasProvider($0) })
+        let loginScratch = paths.loginScratchRoot
+        // Before any login service exists: capture dirs a crashed daemon left go. A failure here only fails sign-ins
+        // (`launchFailed` when a capture can't be made), never startup.
+        try? LoginBrowserCapture.prepareScratch(loginScratch)
+        let providers = testProviders.isEmpty ? AgentProviders.default : AgentProviders([ClaudeProvider()] + testProviders.map { TestAliasProvider($0, loginScratch: loginScratch) })
         let accountsProvider = AgentProviders.accountsProvider
         // A daemon started from an account's terminal must not run default-account agents and terminals under that account
         // (any provider's: Claude's config directories, Codex's `CODEX_HOME`).
@@ -251,7 +255,7 @@ public final class Daemon: Sendable {
         let providerLaunches = Self.providerLaunches(providers: providers, except: accountsProvider.id, loader: loader, base: base)
         let accountService = AccountService(
             store: accounts, state: store, sessions: manager,
-            logins: AccountLoginService(store: accounts, binary: accountsBinary, environment: base, registry: registry),
+            logins: AccountLoginService(store: accounts, binary: accountsBinary, environment: base, registry: registry, scratchDirectory: loginScratch),
             providerLogins: Self.providerLogins(launches: providerLaunches, accounts: accounts, registry: registry),
             identitySources: Self.identitySources(launches: providerLaunches),
             binary: accountsBinary, environment: base, hostCache: hostCache,

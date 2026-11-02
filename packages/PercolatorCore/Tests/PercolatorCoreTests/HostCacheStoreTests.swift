@@ -939,7 +939,9 @@ actor LateHostCache: HostCaching {
         await cache.load()
         let service = AccountService(
             store: f.accounts, state: f.store, sessions: f.manager,
-            logins: AccountLoginService(store: f.accounts, binary: { nil }, environment: { [:] }, registry: f.registry),
+            logins: AccountLoginService(
+                store: f.accounts, binary: { nil }, environment: { [:] }, registry: f.registry, scratchDirectory: LoginFixture.scratch(in: f.temp)
+            ),
             binary: { nil }, hostCache: cache
         )
         let account = try await service.create(label: "Work")

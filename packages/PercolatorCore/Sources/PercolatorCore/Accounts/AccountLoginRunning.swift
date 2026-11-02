@@ -35,9 +35,10 @@ typealias AccountLoginLaunch = @Sendable () async -> (binary: URL?, environment:
 /// and the lifetime always reap the process.
 protocol AccountLoginRunning: Actor {
     /// Starts `account`'s sign-in and returns the link to open. `onNeedsCode` runs when the provider asks for a code
-    /// pasted from the browser (only providers with a manual-code flow call it).
+    /// pasted from the browser (only providers with a manual-code flow call it). `loopback`: the requester runs on this
+    /// Mac (a local connection), so a link whose redirect is the CLI's own loopback listener works for it.
     func start(
-        account: AccountID, owner: UUID?,
+        account: AccountID, owner: UUID?, loopback: Bool,
         onNeedsCode: @escaping @Sendable () async -> Void, onEnd: @escaping @Sendable (AccountLoginEnd) async -> Void
     ) async throws -> String
     /// Hands the pasted code to the running login; `invalidRequest` when there is nothing to hand it to.

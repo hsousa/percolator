@@ -7,7 +7,7 @@ import PercolatorProtocol
 ///
 /// Scenario steps are printed verbatim (one NDJSON line each), except for directives:
 /// `#await` reads one stdin line, past (but logging) any `initialize`/`get_settings` request it meets, so a scenario that doesn't answer the runner's startup requests still awaits the prompt; `#control JSON` reads one stdin line (a control request), logs it and answers it with a success `control_response` of the same `request_id` whose payload is JSON; `#control-error MESSAGE` answers with an error one (MESSAGE needs no JSON escaping); `#control-silent` reads one line and answers nothing; `#hang` reads stdin until it closes, then exits 0;
-/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#closestdin` closes its stdin (writes to it then fail). Each launch's working directory is logged (`launchDirectories()`), and so is its pid (`launchPIDs()`). `@SESSION@` in a printed line becomes the session ID the fake was
+/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#closestdin` closes its stdin (writes to it then fail); `#browser URL` runs `$BROWSER URL` (the CLI opening the sign-in page; nothing when BROWSER is unset). Each launch's working directory is logged (`launchDirectories()`), and so is its pid (`launchPIDs()`). `@SESSION@` in a printed line becomes the session ID the fake was
 /// launched with (`--session-id` or `--resume`). After the last step the fake idles, logging stdin, until stdin closes.
 ///
 /// On a terminal (stdin is a tty) it is the TUI of a hand-off: it prints each argument as `TUI:<arg>`, then `READY`, and answers
@@ -26,6 +26,7 @@ struct FakeClaude {
     { print -r -- '--- launch'; for name in CLAUDE_CONFIG_DIR CLAUDE_SECURESTORAGE_CONFIG_DIR; do [[ -n ${(P)name-} ]] && print -r -- "$name=${(P)name}"; done } >> "$dir/env.log"
     print -r -- "$PWD" >> "$dir/cwd.log"
     print -r -- $$ >> "$dir/pid.log"
+    print -r -- "${BROWSER-}" >> "$dir/browser.log"
     if [[ -t 0 ]]; then
       stty -echo
       for arg in "$@"; do print -r -- "TUI:$arg"; done
@@ -74,6 +75,7 @@ struct FakeClaude {
         '#trapterm') trap 'print -r -- term >> "$dir/term.log"; exit 0' TERM ;;
         '#ignoreterm') trap '' TERM ;;
         '#stderr '*) print -r -u2 -- "${step#'#stderr '}" ;;
+        '#browser '*) [[ -n ${BROWSER-} ]] && "$BROWSER" "${step#'#browser '}" ;;
         '#exit '*) exit ${step#'#exit '} ;;
         *) print -r -- "${step//@SESSION@/$session}" ;;
       esac
@@ -120,6 +122,12 @@ struct FakeClaude {
     func launchDirectories() -> [String] {
         guard let log = try? String(contentsOf: directory.appending(path: "cwd.log"), encoding: .utf8) else { return [] }
         return log.split(separator: "\n").map(String.init)
+    }
+
+    /// `BROWSER` of each launch so far ("" when unset).
+    func launchBrowsers() -> [String] {
+        guard let log = try? String(contentsOf: directory.appending(path: "browser.log"), encoding: .utf8) else { return [] }
+        return log.split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init)
     }
 
     /// The pid of each launch so far (empty: the fake never started).
@@ -219,6 +227,8 @@ enum FakeLine {
 
     /// The sign-in link `claude auth login` prints.
     static let loginURL = "https://claude.ai/oauth/authorize?code=true&client_id=fake&state=s1"
+    /// The link `claude auth login` hands to `$BROWSER`: same state, its redirect is the CLI's own loopback listener.
+    static let loginLoopbackURL = "https://claude.ai/oauth/authorize?code=true&client_id=fake&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=s1"
     /// What `claude auth login --claudeai` prints before it waits for the browser.
     static let loginOpening = ["Opening your browser to sign in...", "If the browser didn't open, visit: \(loginURL)"]
 

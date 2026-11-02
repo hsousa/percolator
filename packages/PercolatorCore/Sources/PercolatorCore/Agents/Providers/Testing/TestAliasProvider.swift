@@ -28,9 +28,12 @@ public enum TestProviderSwitch {
 struct TestAliasProvider: AgentProvider {
     let id: ProviderID
     private let claude = ClaudeProvider()
+    /// Where its sign-ins keep their `BROWSER` capture dirs (the daemon's `PercolatorPaths.loginScratchRoot`).
+    private let loginScratch: URL
 
-    init(_ id: ProviderID) {
+    init(_ id: ProviderID, loginScratch: URL) {
         self.id = id
+        self.loginScratch = loginScratch
     }
 
     func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {
@@ -134,7 +137,7 @@ struct TestAliasProvider: AgentProvider {
     ) -> (any AccountLoginRunning)? {
         AccountLoginService(
             store: store, binary: { await launch().binary }, environment: { await launch().environment }, registry: registry,
-            overlay: { try await Self.overlay(for: $0, store: $1) }
+            scratchDirectory: loginScratch, overlay: { try await Self.overlay(for: $0, store: $1) }
         )
     }
 

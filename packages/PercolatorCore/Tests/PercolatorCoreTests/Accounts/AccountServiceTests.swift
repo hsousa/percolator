@@ -8,14 +8,15 @@ extension ManagerFixture {
     /// `binary` replaces the fake as the resolver.
     func loginService(
         urlTimeout: Duration = .seconds(10), lifetime: Duration = AccountLoginService.lifetime,
-        binary: AccountLoginService.BinaryResolver? = nil
+        binary: AccountLoginService.BinaryResolver? = nil, loopbackGrace: Duration = LoginFixture.loopbackGrace
     ) -> AccountLoginService {
         let executable = fake.executable
         let resolver: AccountLoginService.BinaryResolver = binary ?? { executable }
         let environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path]) { _, new in new }
         return AccountLoginService(
             store: accounts, binary: resolver, environment: { environment }, directory: temp.url, registry: registry,
-            urlTimeout: urlTimeout, lifetime: lifetime, killGrace: .milliseconds(500), pollInterval: .milliseconds(20)
+            urlTimeout: urlTimeout, lifetime: lifetime, killGrace: .milliseconds(500), pollInterval: .milliseconds(20),
+            loopbackGrace: loopbackGrace, scratchDirectory: LoginFixture.scratch(in: temp)
         )
     }
 

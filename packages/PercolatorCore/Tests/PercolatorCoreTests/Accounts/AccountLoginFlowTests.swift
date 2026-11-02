@@ -74,7 +74,7 @@ final class GatedRunner: CommandRunning {
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
         var events = f.hub.subscribe().makeAsyncIterator()
 
-        #expect(try await service.login(work.id, isNewAccount: true, connection: nil) == FakeLine.loginURL)
+        #expect(try await service.login(work.id, isNewAccount: true, connection: nil, loopback: true) == FakeLine.loginURL)
         try f.fake.touch("done")
         let seen = await events.eventsThroughLoginResult()
         let refreshed = try #require(await f.accounts.account(work.id))
@@ -91,14 +91,14 @@ final class GatedRunner: CommandRunning {
         let work = try await service.create(label: "Work")
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
         var events = f.hub.subscribe().makeAsyncIterator()
-        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         try f.fake.touch("done")
         _ = await events.eventsThroughLoginResult()
         #expect(await TerminalProbe.eventually { probed.withLock { $0 } == ["\(work.id) claude"] })
 
         let home = try await service.create(label: "Home")
         try f.fake.enqueue(FakeLine.loginOpening + ["#exit 1"])
-        _ = try? await service.login(home.id, isNewAccount: false, connection: nil)
+        _ = try? await service.login(home.id, isNewAccount: false, connection: nil, loopback: true)
         _ = await events.eventsThroughLoginResult()
         #expect(probed.withLock { $0 } == ["\(work.id) claude"])
     }
@@ -111,7 +111,7 @@ final class GatedRunner: CommandRunning {
         let work = try await service.create(label: "Work")
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
         var events = f.hub.subscribe().makeAsyncIterator()
-        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         try f.fake.touch("done")
         #expect(await events.eventsThroughLoginResult() == [.accountLoginResult(AccountLoginResult(accountID: work.id, ok: true))])
         #expect(await f.accounts.account(work.id) == work)
@@ -126,7 +126,7 @@ final class GatedRunner: CommandRunning {
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#stderr Error: the code was invalid", "#exit 1"])
         var events = f.hub.subscribe().makeAsyncIterator()
 
-        _ = try await service.login(work.id, isNewAccount: true, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: true, connection: nil, loopback: true)
         try f.fake.touch("done")
         let error = "Opening your browser to sign in...\nError: the code was invalid"
         #expect(await events.eventsThroughLoginResult() == [
@@ -143,7 +143,7 @@ final class GatedRunner: CommandRunning {
         let work = try await service.create(label: "Work")
         try f.fake.enqueue([FakeLine.loginURL, "#waitfile done", "#exit 1"])
         var events = f.hub.subscribe().makeAsyncIterator()
-        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         try f.fake.touch("done")
         #expect(await events.eventsThroughLoginResult() == [
             .accountLoginResult(AccountLoginResult(accountID: work.id, ok: false, error: "Login failed (exit status 1).")),
@@ -166,7 +166,7 @@ final class GatedRunner: CommandRunning {
         for id in [signedIn.id, pinned.id] {
             try f.fake.enqueue([FakeLine.loginURL, "#waitfile \(id)", "#exit 1"])
             var events = f.hub.subscribe().makeAsyncIterator()
-            _ = try await service.login(id, isNewAccount: true, connection: nil)
+            _ = try await service.login(id, isNewAccount: true, connection: nil, loopback: true)
             try f.fake.touch(id)
             _ = await events.eventsThroughLoginResult()
             #expect(await f.accounts.account(id) != nil)
@@ -183,10 +183,10 @@ final class GatedRunner: CommandRunning {
         var events = f.hub.subscribe().makeAsyncIterator()
 
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
-        _ = try await service.login(work.id, isNewAccount: true, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: true, connection: nil, loopback: true)
         await service.cancelLogin(work.id)
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
-        _ = try await service.login(home.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(home.id, isNewAccount: false, connection: nil, loopback: true)
         await service.cancelLogin(home.id)
         await markEnd(f)
 
@@ -206,9 +206,9 @@ final class GatedRunner: CommandRunning {
         let home = try await service.create(label: "Home")
         let connection = UUID()
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
-        _ = try await service.login(work.id, isNewAccount: true, connection: connection)
+        _ = try await service.login(work.id, isNewAccount: true, connection: connection, loopback: true)
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
-        _ = try await service.login(home.id, isNewAccount: false, connection: connection)
+        _ = try await service.login(home.id, isNewAccount: false, connection: connection, loopback: true)
 
         await service.connectionEnded(connection)
         #expect(await f.accounts.account(work.id) == nil)
@@ -226,7 +226,7 @@ final class GatedRunner: CommandRunning {
         let work = try await service.create(label: "Work")
         try f.fake.enqueue(FakeLine.loginOpening + ["#partial Paste code here if prompted > ", "#await", "#exit 0"])
         var events = f.hub.subscribe().makeAsyncIterator()
-        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
 
         #expect(await events.next()?.event == .accountLoginNeedsCode(AccountTarget(accountID: work.id)))
         try await service.submitLoginCode(work.id, code: "abc")
@@ -242,7 +242,7 @@ final class GatedRunner: CommandRunning {
         let work = try await service.create(label: "Work")
         try f.fake.enqueue(["#stderr Error: unknown option '--claudeai'", "#exit 2"])
         var events = f.hub.subscribe().makeAsyncIterator()
-        await expectAccountError(.launchFailed) { try await service.login(work.id, isNewAccount: true, connection: nil) }
+        await expectAccountError(.launchFailed) { try await service.login(work.id, isNewAccount: true, connection: nil, loopback: true) }
         await markEnd(f)
         #expect(await events.events(until: Self.sentinel) == [.accountsUpdated([])])
     }
@@ -255,7 +255,7 @@ final class GatedRunner: CommandRunning {
         let service = f.accountService(logins: logins)
         let work = try await service.create(label: "Work")
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
-        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         var events = f.hub.subscribe().makeAsyncIterator()
 
         try await service.remove(work.id, force: false)
@@ -269,8 +269,8 @@ final class GatedRunner: CommandRunning {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let service = f.accountService()
-        await expectAccountError(.invalidRequest) { try await service.login(Account.defaultID, isNewAccount: false, connection: nil) }
-        await expectAccountError(.accountUnavailable) { try await service.login("ghost", isNewAccount: true, connection: nil) }
+        await expectAccountError(.invalidRequest) { try await service.login(Account.defaultID, isNewAccount: false, connection: nil, loopback: true) }
+        await expectAccountError(.accountUnavailable) { try await service.login("ghost", isNewAccount: true, connection: nil, loopback: true) }
         await expectAccountError(.invalidRequest) { try await service.submitLoginCode("ghost", code: "abc") }
     }
 
@@ -282,7 +282,7 @@ final class GatedRunner: CommandRunning {
         let work = try await service.create(label: "Work")
         let connection = UUID()
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
-        _ = try await service.login(work.id, isNewAccount: true, connection: connection)
+        _ = try await service.login(work.id, isNewAccount: true, connection: connection, loopback: true)
         var events = f.hub.subscribe().makeAsyncIterator()
 
         await service.beginShutdown()
@@ -327,7 +327,7 @@ final class GatedRunner: CommandRunning {
         try f.fake.enqueue(["#waitfile never"])
         var events = f.hub.subscribe().makeAsyncIterator()
 
-        let login = Task { try await service.login(work.id, isNewAccount: true, connection: nil) }
+        let login = Task { try await service.login(work.id, isNewAccount: true, connection: nil, loopback: true) }
         #expect(await TerminalProbe.eventually { f.registry.live.count == 1 })
         await service.cancelLogin(work.id)
         await expectInterruption(login, .cancelled)
@@ -347,7 +347,7 @@ final class GatedRunner: CommandRunning {
         let connection = UUID()
         var events = f.hub.subscribe().makeAsyncIterator()
 
-        let login = Task { try await service.login(work.id, isNewAccount: true, connection: connection) }
+        let login = Task { try await service.login(work.id, isNewAccount: true, connection: connection, loopback: true) }
         #expect(await TerminalProbe.eventually { gate.entered == 1 })
         await service.connectionEnded(connection)
         gate.open()
@@ -366,9 +366,9 @@ final class GatedRunner: CommandRunning {
         let service = heldService(f, gate: gate)
         let work = try await service.create(label: "Work")
 
-        let first = Task { try await service.login(work.id, isNewAccount: true, connection: nil) }
+        let first = Task { try await service.login(work.id, isNewAccount: true, connection: nil, loopback: true) }
         #expect(await TerminalProbe.eventually { gate.entered == 1 })
-        let second = Task { try await service.login(work.id, isNewAccount: false, connection: nil) }
+        let second = Task { try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true) }
         #expect(await TerminalProbe.eventually { gate.entered == 2 })
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
         gate.open()
@@ -387,7 +387,7 @@ final class GatedRunner: CommandRunning {
         let service = f.accountService()
         let work = try await service.create(label: "Work")
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 1"])
-        _ = try await service.login(work.id, isNewAccount: true, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: true, connection: nil, loopback: true)
         let project = try await f.manager.addProject(path: f.repo.path)
         _ = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "s", workspace: .root, accountID: work.id)).session
         var events = f.hub.subscribe().makeAsyncIterator()
@@ -412,10 +412,10 @@ final class GatedRunner: CommandRunning {
         let service = f.accountService(logins: logins)
         let work = try await service.create(label: "Work")
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
-        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
 
         binary.withLock { $0 = broken }
-        await expectAccountError(.launchFailed) { try await service.login(work.id, isNewAccount: true, connection: nil) }
+        await expectAccountError(.launchFailed) { try await service.login(work.id, isNewAccount: true, connection: nil, loopback: true) }
         #expect(await f.accounts.account(work.id) == work)
         #expect(await logins.isRunning(work.id))
         await service.cancelLogin(work.id)
@@ -431,7 +431,7 @@ final class GatedRunner: CommandRunning {
         let service = f.accountService(runner: runner)
         let work = try await service.create(label: "Work")
         try f.fake.enqueue(FakeLine.loginOpening + ["#waitfile done", "#exit 0"])
-        _ = try await service.login(work.id, isNewAccount: false, connection: nil)
+        _ = try await service.login(work.id, isNewAccount: false, connection: nil, loopback: true)
         var events = f.hub.subscribe().makeAsyncIterator()
 
         try f.fake.touch("done")

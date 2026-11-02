@@ -10,6 +10,16 @@ struct LoginFixture {
     let fake: FakeClaude
     let registry: ProcessGroupRegistry
 
+    /// How long a test login waits for the loopback link once the printed one is out: long enough for the fake to run
+    /// `$BROWSER` right after it, short enough that the many tests whose CLI never calls it don't drag.
+    static let loopbackGrace: Duration = .milliseconds(300)
+
+    /// Where a test daemon's logins keep their `BROWSER` capture dirs (empty once every login ended).
+    static func scratch(in temp: TempDir) -> URL { temp.url.appending(path: "login-scratch", directoryHint: .isDirectory) }
+
+    /// The capture dirs left in the scratch directory.
+    var scratchEntries: [String] { (try? FileManager.default.contentsOfDirectory(atPath: Self.scratch(in: temp).path)) ?? [] }
+
     static func make() async throws -> LoginFixture {
         let temp = try TempDir()
         let claudeHome = temp.url.appending(path: "claude-home", directoryHint: .isDirectory)
@@ -27,14 +37,16 @@ struct LoginFixture {
     /// `binary` replaces the fake as the resolver.
     func service(
         missingBinary: Bool = false, binary: AccountLoginService.BinaryResolver? = nil, urlTimeout: Duration = .seconds(10),
-        lifetime: Duration = AccountLoginService.lifetime
+        lifetime: Duration = AccountLoginService.lifetime, loopbackGrace: Duration = LoginFixture.loopbackGrace,
+        pollInterval: Duration = .milliseconds(20)
     ) -> AccountLoginService {
         let executable: URL? = missingBinary ? nil : fake.executable
         let resolver: AccountLoginService.BinaryResolver = binary ?? { executable }
         let environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path, "CLAUDECODE": "1"]) { _, new in new }
         return AccountLoginService(
             store: accounts, binary: resolver, environment: { environment }, directory: temp.url, registry: registry,
-            urlTimeout: urlTimeout, lifetime: lifetime, killGrace: .milliseconds(500), pollInterval: .milliseconds(20)
+            urlTimeout: urlTimeout, lifetime: lifetime, killGrace: .milliseconds(500), pollInterval: pollInterval,
+            loopbackGrace: loopbackGrace, scratchDirectory: LoginFixture.scratch(in: temp)
         )
     }
 }
@@ -61,8 +73,8 @@ final class LoginReports: Sendable {
 }
 
 extension AccountLoginService {
-    func start(_ account: AccountID, owner: UUID? = nil, reports: LoginReports) async throws -> String {
-        try await start(account: account, owner: owner, onNeedsCode: reports.onNeedsCode, onEnd: reports.onEnd)
+    func start(_ account: AccountID, owner: UUID? = nil, loopback: Bool = true, reports: LoginReports) async throws -> String {
+        try await start(account: account, owner: owner, loopback: loopback, onNeedsCode: reports.onNeedsCode, onEnd: reports.onEnd)
     }
 }
 

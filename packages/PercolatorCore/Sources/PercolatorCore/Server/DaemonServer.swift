@@ -826,7 +826,7 @@ public final class DaemonServer: @unchecked Sendable {
                     }
                     inFlight += 1
                     group.addTask {
-                        var response = await handler.handle(request, connection: connectionID)
+                        var response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote)
                         if kind.isRemote { response = Self.forRemote(response) }
                         _ = try? await send(response, id: id, on: connection)
                     }

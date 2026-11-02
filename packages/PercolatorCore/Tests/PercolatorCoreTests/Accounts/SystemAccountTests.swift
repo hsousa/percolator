@@ -91,7 +91,7 @@ import Testing
         for id in ["default", "default:codex"] {
             await expectAccountError(.invalidRequest) { try await service.rename(id, label: "x") }
             await expectAccountError(.invalidRequest) { try await service.remove(id, force: true) }
-            await expectAccountError(.invalidRequest) { try await service.login(id, isNewAccount: false, connection: nil) }
+            await expectAccountError(.invalidRequest) { try await service.login(id, isNewAccount: false, connection: nil, loopback: true) }
             await expectAccountError(.invalidRequest) { try await service.submitLoginCode(id, code: "c") }
         }
     }

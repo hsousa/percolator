@@ -2,6 +2,8 @@
 # Tests for the lane choice in `scripts/test.sh --ui` (VM when there is one, local otherwise) with stub tart, xcodegen
 # and xcodebuild. Run: scripts/tests/test-ui-routing.sh
 set -uo pipefail
+# XCSLOT_DISABLE=1 (set in run): this test checks routing, not queueing, and its PATH has no swift for the shim to
+# build xcslot with. Queueing is covered by test-vm.sh and test-xcslot-shim.sh.
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 script="$here/../test.sh"
@@ -27,7 +29,7 @@ chmod +x "$work/tart" "$work/bin/"*
 
 run() { # run [env assignments...]; sets $status, leaves the stub calls in $work/log and the output in $work/out
   : > "$work/log"
-  env -u CI PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" TART="$work/tart" PERCOLATOR_VM_HOME="$work/home" \
+  env -u CI PATH="$work/bin:/usr/bin:/bin" STUB_LOG="$work/log" TART="$work/tart" XCSLOT_DISABLE=1 \
     PERCOLATOR_VM_RESULTS="$work/results" PERCOLATOR_VM_POLL=0.1 PERCOLATOR_VM_BOOT_TIMEOUT=5 "$@" \
     "$script" --ui -only-testing:PercolatorMacUITests/HarnessTests > "$work/out" 2>&1
   status=$?
@@ -52,7 +54,7 @@ ran_local && ! ran_vm; check "auto: no tart falls back to the local lane" $?
 run env CI=1
 ran_local && ! ran_vm; check "auto: CI runs locally even with a VM" $?
 
-run env PERCOLATOR_UI=local
+run env PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1
 ran_local && ! ran_vm; check "local: forces the local lane" $?
 ! grep -q 'take over the screen' "$work/out"; check "an explicit local choice doesn't nag" $?
 
@@ -66,7 +68,7 @@ check "vm: without an image fails with 6, not a local run" $((status == 6 ? 0 : 
 run env PERCOLATOR_UI_IN_VM=1
 ran_local && ! grep -q '^tart' "$work/log"; check "inside the VM the run is local and never routes again" $?
 
-run env STUB_NO_IMAGE=1 PERCOLATOR_UI=local
+run env STUB_NO_IMAGE=1 PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1
 grep -q '^xcodebuild test.*-only-testing:PercolatorMacUITests/HarnessTests' "$work/log"; check "arguments reach xcodebuild on the local lane" $?
 
 echo

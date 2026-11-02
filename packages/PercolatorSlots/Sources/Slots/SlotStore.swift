@@ -1,0 +1,173 @@
+import Darwin
+import Foundation
+
+/// The machine-wide queue on disk (spec §1 Store):
+/// `<root>/config.json`, `<root>/sims.json`, `<root>/pools/<pool>/{.lock, seq, priority, tickets/<seq>-<pid>.json}`.
+/// Every queue mutation, stale sweep and admission decision runs under the pool's `.lock` flock.
+public struct SlotStore: Sendable {
+    public let root: URL
+    public let liveness: Liveness
+
+    public init(root: URL, liveness: Liveness = .flock) {
+        self.root = root
+        self.liveness = liveness
+    }
+
+    /// `$XCSLOT_HOME/v1`, else `~/Library/Application Support/xcslot/v1`.
+    public static func defaultRoot(environment: [String: String]) -> URL {
+        if let home = environment["XCSLOT_HOME"], !home.isEmpty {
+            return URL(fileURLWithPath: home, isDirectory: true).appending(path: "v1", directoryHint: .isDirectory)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: "Library/Application Support/xcslot/v1", directoryHint: .isDirectory)
+    }
+
+    public var sims: SimRegistry { SimRegistry(root: root) }
+
+    /// Env (`XCSLOT_BUDGET` for `xcode`, `XCSLOT_VM_BUDGET` for `vm`) > `config.json` > default; never below 1.
+    public func budget(pool: String, environment: [String: String]) -> Int {
+        PoolConfig.budget(
+            pool: pool, environment: environment, configFile: root.appending(path: "config.json"),
+            performanceCores: PoolConfig.performanceCores
+        )
+    }
+
+    /// Adds a waiting ticket for this process, locked for the returned `HeldTicket`'s life. `weight` below 1 counts as 1.
+    public func enqueue(pool: String, weight: Int, identity: WorkspaceIdentity, label: String, command: [String]) throws -> HeldTicket {
+        try PoolConfig.validate(pool)
+        let tickets = ticketsDir(pool)
+        try StoreFiles.createDirectory(tickets)
+        return try FileLock.withLock(at: lockPath(pool)) {
+            try StoreFiles.sweepTemps(in: poolDir(pool))
+            let seq = try nextSeq(pool)
+            try StoreFiles.writeAtomically(Data("\(seq)\n".utf8), to: poolDir(pool).appending(path: "seq"))
+            let pid = getpid()
+            let ticket = Ticket(
+                seq: seq, pid: pid, pool: pool, weight: weight, project: identity.project, worktree: identity.worktree,
+                label: label, command: Ticket.commandLine(command), enqueuedAt: Date()
+            )
+            let url = tickets.appending(path: Self.ticketName(seq: seq, pid: pid))
+            let (data, onDisk) = try StoreCoding.encodeRoundTrip(ticket)
+            let fd = try StoreFiles.writeLocked(data, to: url)
+            return HeldTicket(store: self, url: url, fd: fd, ticket: onDisk)
+        }
+    }
+
+    /// Every pool directory with a valid name, ordered by `PoolRank`; stale tickets are deleted on the way. Budgets use
+    /// this process's environment; an expired priority is reported as nil.
+    public func snapshot() throws -> StoreSnapshot {
+        let environment = ProcessInfo.processInfo.environment
+        var pools: [StoreSnapshot.Pool] = []
+        for name in try poolNames() {
+            let (live, priority) = try FileLock.withLock(at: lockPath(name)) { (try scan(name), readPriority(name)) }
+            let now = Date()
+            let active = priority.flatMap { $0.isActive(now: now) ? $0 : nil }
+            pools.append(StoreSnapshot.Pool(
+                name: name, budget: budget(pool: name, environment: environment), running: Admission.holders(live),
+                waiting: Admission.order(live.filter { $0.admittedAt == nil }, priority: active, now: now), priority: active
+            ))
+        }
+        return StoreSnapshot(pools: pools)
+    }
+
+    /// Writes `priority` in every existing pool and in `xcode` (created if missing); `exclude` = nested worktrees left out.
+    public func setPriority(worktree: String, until: Date, exclude: [String] = []) throws {
+        let data = try StoreCoding.encoder().encode(Priority(worktree: worktree, until: until, exclude: exclude))
+        for pool in Set(try poolNames() + [PoolConfig.xcodePool]) {
+            try StoreFiles.createDirectory(poolDir(pool))
+            try FileLock.withLock(at: lockPath(pool)) { try StoreFiles.writeAtomically(data, to: priorityURL(pool)) }
+        }
+    }
+
+    public func clearPriority() throws {
+        for pool in try poolNames() {
+            try FileLock.withLock(at: lockPath(pool)) {
+                if Darwin.unlink(priorityURL(pool).path) != 0, errno != ENOENT { throw SlotError.system("unlink priority", errno) }
+            }
+        }
+    }
+
+    // MARK: - Layout
+
+    var poolsDir: URL { root.appending(path: "pools", directoryHint: .isDirectory) }
+    func poolDir(_ pool: String) -> URL { poolsDir.appending(path: pool, directoryHint: .isDirectory) }
+    func ticketsDir(_ pool: String) -> URL { poolDir(pool).appending(path: "tickets", directoryHint: .isDirectory) }
+    func lockPath(_ pool: String) -> String { poolDir(pool).appending(path: ".lock").path }
+    func priorityURL(_ pool: String) -> URL { poolDir(pool).appending(path: "priority") }
+
+    static func ticketName(seq: UInt64, pid: Int32) -> String { "\(seq)-\(pid).json" }
+
+    /// `(seq, pid)` from `<seq>-<pid>.json`, nil for any other name.
+    static func parseTicketName(_ name: String) -> (seq: UInt64, pid: Int32)? {
+        guard name.hasSuffix(".json") else { return nil }
+        let parts = name.dropLast(5).split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (0x30...0x39).contains($0) } }),
+              let seq = UInt64(parts[0]), let pid = Int32(parts[1]) else { return nil }
+        return (seq, pid)
+    }
+
+    /// Valid pool directory names, ordered by `PoolRank`.
+    func poolNames() throws -> [String] {
+        try StoreFiles.list(poolsDir).filter { name in
+            var isDirectory: ObjCBool = false
+            return PoolConfig.isValidPoolName(name)
+                && FileManager.default.fileExists(atPath: poolDir(name).path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
+        .sorted { PoolRank.rank($0) < PoolRank.rank($1) }
+    }
+
+    // MARK: - Under the pool lock
+
+    /// `max(seq file, highest ticket seq) + 1`, so a lost or corrupt `seq` file never reuses a live seq. Throws
+    /// `seqExhausted` at `UInt64.max` rather than reuse one, and when the tickets dir can't be listed.
+    func nextSeq(_ pool: String) throws -> UInt64 {
+        let stored = StoreFiles.read(poolDir(pool).appending(path: "seq"), limit: 64)
+            .flatMap { UInt64(String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+        let highest = try StoreFiles.list(ticketsDir(pool)).compactMap { Self.parseTicketName($0)?.seq }.max() ?? 0
+        let current = max(stored, highest)
+        guard current < .max else { throw SlotError.seqExhausted(pool) }
+        return current + 1
+    }
+
+    /// Live tickets of `pool`; deletes stale ones and unlocked temp leftovers (in `tickets/` and the pool dir).
+    /// Unparsable but live → running weight 1 labelled `unknown`; unparsable and dead → deleted. The directory decides
+    /// `pool`, the file name `seq`/`pid`. An unlistable directory or a failed lock probe throws.
+    func scan(_ pool: String) throws -> [Ticket] {
+        try StoreFiles.sweepTemps(in: poolDir(pool))
+        let dir = ticketsDir(pool)
+        var live: [Ticket] = []
+        for name in try StoreFiles.list(dir) {
+            let path = dir.appending(path: name).path
+            if name.hasPrefix(StoreFiles.tempPrefix) {
+                // A writer holds its temp file locked until the rename; an unlocked one is a crashed writer's leftover.
+                if try !Liveness.flock.isLive(path: path, pid: 0) { _ = Darwin.unlink(path) }
+                continue
+            }
+            guard let (seq, pid) = Self.parseTicketName(name) else { continue }
+            let decoded = StoreFiles.read(URL(fileURLWithPath: path), limit: StoreFiles.maxTicketBytes)
+                .flatMap { try? StoreCoding.decoder().decode(Ticket.self, from: $0) }
+            guard try liveness.isLive(path: path, pid: pid) else {
+                _ = Darwin.unlink(path)
+                continue
+            }
+            if var ticket = decoded {
+                ticket.seq = seq
+                ticket.pid = pid
+                ticket.pool = pool
+                live.append(ticket)
+            } else {
+                let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? Date()
+                live.append(Ticket(
+                    seq: seq, pid: pid, pool: pool, weight: 1, project: "", worktree: "", label: "unknown", command: "",
+                    enqueuedAt: modified, admittedAt: modified
+                ))
+            }
+        }
+        return live
+    }
+
+    func readPriority(_ pool: String) -> Priority? {
+        StoreFiles.read(priorityURL(pool), limit: StoreFiles.maxConfigBytes)
+            .flatMap { try? StoreCoding.decoder().decode(Priority.self, from: $0) }
+    }
+}

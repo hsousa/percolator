@@ -28,6 +28,10 @@ final class HostScope {
     let linkPreviews: LinkPreviewCache
     /// The transcript's link previewer for this host: one instance per scope (the transcript compares it by identity).
     let linkPreviewer: LinkPreviewer
+    /// The host's machine-wide build/test queue (#192), followed from `start()` while the host is connected (it
+    /// resubscribes after a reconnect on its own).
+    let slots: SlotQueue
+    @ObservationIgnored private var connectionWatch: Task<Void, Never>?
 
     var ref: HostRef { connection.ref }
 
@@ -65,6 +69,33 @@ final class HostScope {
                 NSWorkspace.shared.open(url)
             }
         )
+        slots = SlotQueue(source: { store.client })
+    }
+
+    /// Follows the host: its sessions for notifications and its build/test queue. Once the app has started.
+    func start() {
+        notifications.observe(store)
+        slots.start()
+        notifications.observe(slots: slots)
+        guard connectionWatch == nil else { return }
+        // A daemon that is back is followed at once, not after the queue's back-off. Weak: a scope dropped without
+        // `stop()` must not be kept alive (its queue still following) by this loop.
+        let connections = Observations { [weak store = self.store] in store?.connection }
+        connectionWatch = Task { [weak slots = self.slots] in
+            for await connection in connections {
+                guard let slots, connection != nil else { return }
+                if case .connected? = connection { slots.retryNow() }
+            }
+        }
+    }
+
+    /// Stops following (the host was removed, or its store replaced).
+    func stop() {
+        notifications.stop()
+        connectionWatch?.cancel()
+        connectionWatch = nil
+        let slots = slots
+        Task { await slots.stop() }
     }
 
     /// Whether this scope still follows its connection's current store (false once the host's URL changed).

@@ -81,6 +81,14 @@ public enum Request: Sendable, Equatable {
     case daemonShutdown(DaemonShutdownParams)
     /// `host.checkAccess`: re-probe whether the daemon has Full Disk Access; answered `.hostAccess`. Added in 44 (#243).
     case hostCheckAccess
+    /// `slots.subscribe`: follow the machine-wide build/test queue; answered with `.slotSnapshot`, then `slots` envelopes. Added in 46 (#192).
+    case slotsSubscribe
+    /// `slots.unsubscribe`: stop following the queue. Added in 46 (#192).
+    case slotsUnsubscribe
+    /// `slots.prioritize`: run the session's waiting jobs next; answered `.accepted`. Added in 46 (#192).
+    case slotsPrioritize(SlotPrioritizeParams)
+    /// `slots.cancel`: signal a queued or running job's `xcslot`; answered `.accepted`. Added in 46 (#192).
+    case slotsCancel(SlotCancelParams)
     case sub(Topic)
     case unsub(Topic)
 
@@ -152,6 +160,10 @@ public enum Request: Sendable, Equatable {
         case .invitationCancel: "invitation.cancel"
         case .daemonShutdown: "daemon.shutdown"
         case .hostCheckAccess: "host.checkAccess"
+        case .slotsSubscribe: "slots.subscribe"
+        case .slotsUnsubscribe: "slots.unsubscribe"
+        case .slotsPrioritize: "slots.prioritize"
+        case .slotsCancel: "slots.cancel"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -216,9 +228,11 @@ public enum Request: Sendable, Equatable {
         case .projectSetAgentDefaults(let params): try container.encode(params, forKey: key)
         case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id), .invitationCancel(let id): try container.encode(id, forKey: key)
         case .daemonShutdown(let params): try container.encode(params, forKey: key)
+        case .slotsPrioritize(let params): try container.encode(params, forKey: key)
+        case .slotsCancel(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
-        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess: break
+        case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .slotsSubscribe, .slotsUnsubscribe: break
         }
     }
 
@@ -290,6 +304,10 @@ public enum Request: Sendable, Equatable {
         case "invitation.cancel": .invitationCancel(id: try container.decode(String.self, forKey: key))
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "host.checkAccess": .hostCheckAccess
+        case "slots.subscribe": .slotsSubscribe
+        case "slots.unsubscribe": .slotsUnsubscribe
+        case "slots.prioritize": .slotsPrioritize(try container.decode(SlotPrioritizeParams.self, forKey: key))
+        case "slots.cancel": .slotsCancel(try container.decode(SlotCancelParams.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
@@ -343,6 +361,8 @@ public enum Response: Sendable, Equatable {
     case invitation(Invitation)
     /// `host.checkAccess`'s answer: the host's Full Disk Access state now. Added in 44 (#243).
     case hostAccess(HostAccess)
+    /// `slots.subscribe`'s answer: the queue now. Added in 46 (#192).
+    case slotSnapshot(SlotSnapshot)
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -439,6 +459,9 @@ public enum Response: Sendable, Equatable {
         case .hostAccess(let value):
             try container.encode("hostAccess", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
+        case .slotSnapshot(let value):
+            try container.encode("slotSnapshot", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -477,6 +500,7 @@ public enum Response: Sendable, Equatable {
         case "remoteInterfaces": .remoteInterfaces(try container.decode([RemoteInterface].self, forKey: key))
         case "invitation": .invitation(try container.decode(Invitation.self, forKey: key))
         case "hostAccess": .hostAccess(try container.decode(HostAccess.self, forKey: key))
+        case "slotSnapshot": .slotSnapshot(try container.decode(SlotSnapshot.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }
     }
@@ -616,6 +640,8 @@ public enum Envelope: Sendable, Equatable {
     case terminalNotice(TerminalNotice)
     /// A session's diff summary, pushed to connections subscribed with `diff.subscribe` whenever its content changes.
     case diff(DiffSummary)
+    /// The machine-wide build/test queue, pushed to connections subscribed with `slots.subscribe` whenever it changes. Added in 46 (#192).
+    case slots(SlotSnapshot)
 }
 
 extension Envelope: Codable {
@@ -662,6 +688,8 @@ extension Envelope: Codable {
             ))
         case "diff":
             self = .diff(try container.decode(DiffSummary.self, forKey: .payload))
+        case "slots":
+            self = .slots(try container.decode(SlotSnapshot.self, forKey: .payload))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown envelope type \(type)")
         }
@@ -704,6 +732,9 @@ extension Envelope: Codable {
         case let .diff(summary):
             try container.encode("diff", forKey: .type)
             try container.encode(summary, forKey: .payload)
+        case let .slots(snapshot):
+            try container.encode("slots", forKey: .type)
+            try container.encode(snapshot, forKey: .payload)
         }
     }
 }

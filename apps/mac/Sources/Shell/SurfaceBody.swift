@@ -95,6 +95,8 @@ private struct AgentTab: View {
                         }
                     },
                     statusBar: statusBarInput,
+                    // Read by the status bar itself: a machine-wide queue push must not re-run this tab.
+                    slot: { [slots = host.slots, sessionID = session.id] in slots.status(for: sessionID) },
                     onPick: { [scene, store = host.store, agentID] settings in
                         await StatusBarPicks.apply(settings, agentID: agentID, store: store, scene: scene)
                     },

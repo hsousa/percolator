@@ -16,7 +16,8 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorUI/` transcript, message actions, composer/slash, status bar, capability-driven UI, motion
   - `packages/PercolatorClient/` DaemonStore, Hosts
   - `packages/PercolatorProtocol/` wire, Noise
-  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`), `Git/` (live `Session.git`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`, `Files/`, `LinkPreviews/`
+  - `packages/PercolatorSlots/` `xcslot` build/test slot queue store, admission
+  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`), `Git/` (live `Session.git`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`, `Files/`, `LinkPreviews/`, `Slots/`
 
 ## Build & Test
 
@@ -30,6 +31,8 @@ scripts/test.sh --mac             # unit tests hosted by Debug app (Debug only)
 scripts/test.sh --ui              # UI tests, see policy below
 ```
 
+Queue: `scripts/test.sh` (per package; `--mac` weight 1, local `--ui` weight 2), `scripts/build.sh`, `scripts/test-vm.sh` run through `scripts/xcslot` (shim: `xcslot` on PATH, else builds `packages/PercolatorSlots`; fails open = runs unqueued) = machine-wide slots shared by all worktrees; `scripts/xcslot status` shows the queue. A queued command may wait: give the Bash call a long timeout or run it in background and wait once; never poll. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. `XCSLOT_DISABLE=1` bypasses. `scripts/install-xcslot.sh` installs to `~/.local/bin`. Details: `packages/PercolatorSlots/AGENTS.md`.
+
 Debug state `~/.percolator-dev`, Release `~/.percolator` (`PercolatorHome` in PercolatorProtocol); `PERCOLATOR_HOME` overrides. Debug/Release never share state. Pipe app/ui scripts through `xcsift -f toon -E`.
 
 Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. tests and the Mac app target. One config root `.swiftlint.yml`, symlinked at each package root and `apps/mac`; tests use `packages/swiftlint-tests.yml` (symlink `Tests/.swiftlint.yml` in each package and `apps/mac/{Tests,UITests}`, those two in `project.yml` `excludes`). Mac test targets run no lint plugin: from `apps/mac` run `<plugin swiftlint> lint Sources Tests UITests`. Fix a finding or disable the rule (config/inline) with a reason. `swift build` shows only plugin errors; warnings: `scripts/build.sh` or `.build/artifacts/swiftlintplugins/.../swiftlint lint Sources Tests` from a package root.
@@ -37,7 +40,8 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 ## Layout (one-way deps)
 
 - `packages/PercolatorProtocol`: wire models, envelopes, frame codec, transport, Noise. No deps.
-- `packages/PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol only.
+- `packages/PercolatorSlots`: library `Slots` (machine-wide slot queue store, admission) + `xcslot` CLI. Leaf, no deps. Only Core may depend on it; Protocol, Client, UI, app never.
+- `packages/PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, Slots.
 - `packages/PercolatorClient`: connection, `DaemonStore`, `TrustCenter`, `AgentSession`(+`TasksModel`, shared per agent via `AgentSessionRegistry`). Deps: Protocol only.
 - `packages/PercolatorUI`: tokens + components iOS will reuse (`Agent/`, `Highlighting/`). Deps: Client. Third-party (MarkdownView, swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) allowed here only.
 - `apps/mac`: app (`Sources`), menu bar helper (`MenuBar`, target `PercolatorMenuBar`), shared (`Shared`). Deps: Protocol, Client, UI; never Core. `LayeringGuardTests` (Protocol tests) enforces for packages, app sources, `project.yml`.
@@ -50,7 +54,7 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 - Only the daemon touches git, processes, PTYs, filesystem.
 - IDs host-qualified (`QualifiedID<Tag>`, wire `"host:local"`).
 - Persisted/wire models: new fields optional (or `decodeIfPresent` + default). Bump `StateStore.schemaVersion` only for changes older daemons can't read.
-- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` (now 45) on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
+- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` (now 46) on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
 - Layout ownership: daemon owns each session's layout, changes only via `layout.apply` (no whole-layout writes). Tab selection, window frames, sidebar state per client (`ClientSceneState`).
 - Diff (`Diff/`: `DiffService`, `DiffComputer`, `FileWatcher` = one FSEvents watcher per followed session): `DiffService` only code running `git diff` for clients; summaries to connections that sent `diff.subscribe` (pushed `diff` envelope, newest-only); hunks per file (`diff.file`). Read-only: no stage/discard/commit.
 - Unread: `Session.unread` daemon-owned (set when turn ends; cleared when next starts or `session.markSeen`). Notifications are the Mac app's (`NotificationPolicy` decides, `NotificationController` posts); session shown by a window never notified.
@@ -70,7 +74,7 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 ## UI-test run policy
 
 `scripts/test.sh --ui` picks its lane; always call it, never `xcodebuild` directly. `PERCOLATOR_UI=vm|local|auto` overrides (`local` refused without `PERCOLATOR_ALLOW_LOCAL=1`); agents never set either.
-- VM lane (when `tart` + `percolator-golden` image exist and `CI` unset; `scripts/test-vm.sh`, `docs/ui-tests-vm.md`): throwaway Tart macOS VM clone; never touches screen/host apps/`~/.percolator-dev`; works while host locked; any worktree/background subagent/agent loop may use it concurrently; max 2 VMs at once (Apple license), extra runs queue.
+- VM lane (when `tart` + `percolator-golden` image exist and `CI` unset; `scripts/test-vm.sh`, `docs/ui-tests-vm.md`): throwaway Tart macOS VM clone; never touches screen/host apps/`~/.percolator-dev`; works while host locked; any worktree/background subagent/agent loop may use it concurrently; max 2 VMs at once (Apple license) = xcslot pool `vm` (`XCSLOT_VM_BUDGET`), extra runs queue (exit 75 = none in time).
 - Local lane (fallback: CI, other Mac, no image): uses this Mac's screen, prints a notice. Run only for UI-flow change (sheet, route, tab, menu command, accessibility id, launch-arg behavior) or UI bug fix; announce first ("UI tests will take over the screen for ~N min"); never from background subagent or agent loop; one at a time across worktrees (Debug state shared); Percolator Dev not running.
 - On a Mac with the VM lane an agent never starts the local lane or the hitch measurement on its own: finish VM verify, say "hitch run needed", wait. Hitch run: once per branch right before merge, only for transcript table/row height/scrolling changes.
 - Both lanes: scope with `-only-testing:PercolatorMacUITests/<Suite>`; run once per issue at verify (not after each edit), then re-run only failing suite (max 3 retries, then ask); write UI test while implementing, run at verify; whole lane only before merging an epic or after changing harness (`PercolatorUITestCase`, launch flags); wait inside one foreground Bash call with a timeout, never poll a log per turn; check `Executed N tests` (wrong `-only-testing` name or file missing from project (`xcodegen generate`) silently runs 0; VM lane exits 3 on green run with zero tests). A failed assertion ends the runner (async tests, `continueAfterFailure = false`); xcodebuild relaunches it for the rest ("Restarting after unexpected exit…") and the final `Executed N` (and xcsift totals) count only the last launch: count `Test Case … passed|failed` lines or the xcresult (`.build/vm-results/<run>/`).

@@ -71,6 +71,11 @@ final class TestDaemon: @unchecked Sendable {
     private let log: URL
     private var process: Process?
     private var logHandle: FileHandle?
+    /// The `xcslot` store the daemon watches (`XCSLOT_HOME`; tickets under `<slotHome>/v1`). Liveness is "pid alive"
+    /// there (`PERCOLATOR_SLOTS_PID_LIVENESS=1`, DEBUG daemons only): `enqueueSlot` writes tickets without holding locks.
+    var slotHome: URL { home.appending(path: "xcslot", directoryHint: .isDirectory) }
+    /// The `/bin/sleep` owners `enqueueSlot` spawned; killed by `stop()`.
+    private var slotOwners: [Process] = []
 
     /// `hostID` is written to `<home>/host.json` before the first start: two harness daemons on one Mac would otherwise
     /// derive the same `HostID` from the machine name (the app flags that as a host-id conflict).
@@ -198,6 +203,10 @@ final class TestDaemon: @unchecked Sendable {
             // The throwaway home too: the first terminal's login-shell capture then reads no dotfiles of the real user.
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
+            // A throwaway build/test queue, never the Mac's real one; tickets written by the test count as live while
+            // their pid is (`enqueueSlot`).
+            "XCSLOT_HOME": slotHome.path,
+            "PERCOLATOR_SLOTS_PID_LIVENESS": "1",
         ]
         if !extraProviders.isEmpty { process.environment?["PERCOLATOR_TEST_PROVIDERS"] = extraProviders.joined(separator: ",") }
         if let protocolVersion { process.environment?["PERCOLATOR_PROTOCOL_VERSION_OVERRIDE"] = String(protocolVersion) }
@@ -259,6 +268,11 @@ final class TestDaemon: @unchecked Sendable {
     /// Stops the daemon cleanly and removes the throwaway home. A daemon that ignores SIGTERM for 10 s is killed: a
     /// teardown that waits forever would hang the whole run.
     func stop() {
+        for owner in slotOwners where owner.isRunning {
+            owner.terminate()
+            Self.waitForExit(owner, timeout: 5)
+        }
+        slotOwners = []
         if let process, process.isRunning {
             process.terminate()
             if !Self.waitForExit(process, timeout: 10) {
@@ -491,6 +505,63 @@ final class TestDaemon: @unchecked Sendable {
         guard Self.waitForExit(process, timeout: timeout) else { return false }
         self.process = nil
         return true
+    }
+
+    /// A job `enqueueSlot` put in the queue.
+    struct SlotTicket {
+        /// The daemon's job id, `<pool>:<seq>`.
+        let id: String
+        let pid: Int32
+        let process: Process
+    }
+
+    /// Puts a job in the daemon's build/test queue the way `xcslot` would: spawns a `/bin/sleep 600` owner and writes
+    /// its v1 ticket (`pools/<pool>/tickets/<seq>-<pid>.json`, the next `seq`), already admitted (running) when
+    /// `admitted`. The worktree is canonicalized (`realpath`) like the daemon's session roots. The ticket is
+    /// written as JSON by hand: the UI test target can't import the Slots package (format: `Ticket.swift`).
+    func enqueueSlot(
+        pool: String = "xcode", weight: Int = 1, worktree: String, project: String = "demo", label: String,
+        admitted: Bool
+    ) throws -> SlotTicket {
+        let owner = Process()
+        owner.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        owner.arguments = ["600"]
+        try owner.run()
+        slotOwners.append(owner)
+        let pid = owner.processIdentifier
+
+        let poolDir = slotHome.appending(path: "v1/pools/\(pool)", directoryHint: .isDirectory)
+        let tickets = poolDir.appending(path: "tickets", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tickets, withIntermediateDirectories: true)
+        let seqFile = poolDir.appending(path: "seq")
+        let last = (try? String(contentsOf: seqFile, encoding: .utf8))
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+        let seq = last + 1
+        try "\(seq)\n".write(to: seqFile, atomically: true, encoding: .utf8)
+
+        let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let now = Date()
+        var ticket: [String: Any] = [
+            "formatVersion": 1, "seq": seq, "pid": Int(pid), "pool": pool, "weight": weight, "project": project,
+            "worktree": Self.canonical(worktree), "label": label, "command": "xcodebuild \(label)",
+            "enqueuedAt": now.addingTimeInterval(-60).formatted(stamp),
+        ]
+        if admitted { ticket["admittedAt"] = now.formatted(stamp) }
+        let data = try JSONSerialization.data(withJSONObject: ticket, options: [.sortedKeys])
+        try data.write(to: tickets.appending(path: "\(seq)-\(pid).json"), options: .atomic)
+        return SlotTicket(id: "\(pool):\(seq)", pid: pid, process: owner)
+    }
+
+    /// `pools/<pool>/priority` as the daemon wrote it (`slots.prioritize`), nil before.
+    func slotPriority(pool: String = "xcode") -> String? {
+        try? String(contentsOf: slotHome.appending(path: "v1/pools/\(pool)/priority"), encoding: .utf8)
+    }
+
+    /// `path` with symlinks resolved (`/tmp` → `/private/tmp`), else as given.
+    static func canonical(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     /// Adds a local branch `name` at the repo's HEAD (not checked out anywhere), for the branch pickers and renames.

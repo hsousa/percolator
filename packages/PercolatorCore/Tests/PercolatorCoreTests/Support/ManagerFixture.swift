@@ -38,7 +38,8 @@ struct ManagerFixture {
         hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default,
         accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
-        knownEnvironment: AgentSupervisor.KnownEnvironmentProvider? = nil
+        knownEnvironment: AgentSupervisor.KnownEnvironmentProvider? = nil,
+        cleaner: (any WorktreeArtifactCleaning)? = nil
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -83,7 +84,7 @@ struct ManagerFixture {
         )
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            terminals: terminals, accounts: accounts, paths: paths, hostID: host, now: { now }
+            terminals: terminals, accounts: accounts, paths: paths, hostID: host, cleaner: cleaner, now: { now }
         )
         await manager.installQueueHooks()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")

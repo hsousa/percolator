@@ -56,7 +56,10 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
   for argument in "$@"; do
     [[ "$argument" == -only-testing:* || "$argument" == -only-testing ]] && scope=()
   done
-  exec xcodebuild test \
+  weight=1
+  [[ "$mode" == "--ui" ]] && weight=2
+  # In the VM guest nothing queues (the host run holds the slots): test-vm.sh sets XCSLOT_DISABLE=1.
+  exec "$root/scripts/xcslot" run --weight "$weight" --label "test $mode" -- xcodebuild test \
     -project "$root/apps/mac/Percolator.xcodeproj" \
     -scheme Percolator \
     -destination 'platform=macOS' \
@@ -64,7 +67,7 @@ if [[ $# -gt 0 && ( "$1" == "--mac" || "$1" == "--ui" ) ]]; then
     ${scope[@]+"${scope[@]}"} \
     "$@"
 fi
-packages=(PercolatorProtocol PercolatorCore PercolatorClient PercolatorUI)
+packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI)
 if [[ $# -gt 0 && "$1" != -* ]]; then
   packages=("$1")
   shift
@@ -74,6 +77,14 @@ for package in "${packages[@]}"; do
   dir="$root/packages/$package"
   [[ -d "$dir" ]] || continue
   echo "== $package"
-  swift test --package-path "$dir" "$@" || status=1
+  # One slot per package, so other jobs can interleave between packages.
+  rc=0
+  "$root/scripts/xcslot" run --weight 1 --label "test $package" -- swift test --package-path "$dir" "$@" || rc=$?
+  if [[ $rc -eq 75 ]]; then
+    echo "test.sh: queue full (xcslot exit 75), stopping" >&2
+    exit 75
+  elif [[ $rc -ne 0 ]]; then
+    status=1
+  fi
 done
 exit $status

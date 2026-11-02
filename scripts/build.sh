@@ -16,7 +16,7 @@ for arg in "$@"; do
   if [[ "$arg" == "--release" ]]; then configuration=Release; else args+=("$arg"); fi
 done
 (cd "$root/apps/mac" && xcodegen generate --spec project.yml --quiet)
-exec xcodebuild build \
+exec "$root/scripts/xcslot" run --weight 1 --label "build" -- xcodebuild build \
   -project "$root/apps/mac/Percolator.xcodeproj" \
   -scheme Percolator \
   -configuration "$configuration" \

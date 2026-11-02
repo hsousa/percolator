@@ -1,0 +1,107 @@
+import Foundation
+
+/// One queued or running job: `pools/<pool>/tickets/<seq>-<pid>.json`. Decoding is tolerant (an older or newer `xcslot`
+/// may have written it): only `seq`, `pid` and `pool` are required; every other key falls back to a default when it is
+/// missing or has the wrong type, and unknown keys are ignored.
+public struct Ticket: Codable, Sendable, Equatable {
+    public static let currentFormatVersion = 1
+    public static let maxCommandLength = 200
+
+    public var formatVersion: Int
+    public var seq: UInt64
+    public var pid: Int32
+    public var pool: String
+    /// Always ≥ 1 (decoding clamps).
+    public var weight: Int
+    public var project: String
+    public var worktree: String
+    public var label: String
+    /// argv joined by spaces, at most `maxCommandLength` characters.
+    public var command: String
+    public var enqueuedAt: Date
+    public var admittedAt: Date?
+
+    public init(
+        formatVersion: Int = Ticket.currentFormatVersion, seq: UInt64, pid: Int32, pool: String, weight: Int,
+        project: String, worktree: String, label: String, command: String, enqueuedAt: Date, admittedAt: Date? = nil
+    ) {
+        self.formatVersion = formatVersion
+        self.seq = seq
+        self.pid = pid
+        self.pool = pool
+        self.weight = max(1, weight)
+        self.project = project
+        self.worktree = worktree
+        self.label = label
+        self.command = String(command.prefix(Self.maxCommandLength))
+        self.enqueuedAt = enqueuedAt
+        self.admittedAt = admittedAt
+    }
+
+    /// `argv` joined by spaces and truncated to `maxCommandLength`.
+    public static func commandLine(_ argv: [String]) -> String {
+        String(argv.joined(separator: " ").prefix(maxCommandLength))
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case formatVersion, seq, pid, pool, weight, project, worktree, label, command, enqueuedAt, admittedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try c.decode(UInt64.self, forKey: .seq)
+        pid = try c.decode(Int32.self, forKey: .pid)
+        pool = try c.decode(String.self, forKey: .pool)
+        formatVersion = (try? c.decodeIfPresent(Int.self, forKey: .formatVersion)) ?? Self.currentFormatVersion
+        weight = max(1, (try? c.decodeIfPresent(Int.self, forKey: .weight)) ?? 1)
+        project = (try? c.decodeIfPresent(String.self, forKey: .project)) ?? ""
+        worktree = (try? c.decodeIfPresent(String.self, forKey: .worktree)) ?? ""
+        label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
+        command = String(((try? c.decodeIfPresent(String.self, forKey: .command)) ?? "").prefix(Self.maxCommandLength))
+        enqueuedAt = (try? c.decodeIfPresent(Date.self, forKey: .enqueuedAt)) ?? Date(timeIntervalSince1970: 0)
+        admittedAt = (try? c.decodeIfPresent(Date.self, forKey: .admittedAt)) ?? nil
+    }
+
+    /// Whether this ticket's worktree is `root` or inside it (path-component prefix: `/a/wt` contains `/a/wt/x`, not `/a/wt2`).
+    public func isInside(_ root: String) -> Bool { Self.path(worktree, isInside: root) }
+
+    static func path(_ path: String, isInside root: String) -> Bool {
+        var root = root
+        while root.count > 1, root.hasSuffix("/") { root.removeLast() }
+        guard !root.isEmpty, !path.isEmpty else { return false }
+        if path == root { return true }
+        return path.hasPrefix(root == "/" ? root : root + "/")
+    }
+}
+
+/// Coders shared by every store file: ISO 8601 dates with fractional seconds (plain ISO 8601 also accepted), sorted keys.
+enum StoreCoding {
+    static func encoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+        }
+        return encoder
+    }
+
+    /// The encoded ticket and the ticket as readers will decode it (dates keep millisecond precision on disk), so a
+    /// holder's in-memory copy equals what other processes see.
+    static func encodeRoundTrip(_ ticket: Ticket) throws -> (Data, Ticket) {
+        let data = try encoder().encode(ticket)
+        return (data, try decoder().decode(Ticket.self, from: data))
+    }
+
+    static func decoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let text = try container.decode(String.self)
+            if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text) { return date }
+            if let date = try? Date.ISO8601FormatStyle().parse(text) { return date }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "not an ISO 8601 date: \(text.prefix(64))")
+        }
+        return decoder
+    }
+}

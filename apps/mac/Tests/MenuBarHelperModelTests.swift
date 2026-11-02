@@ -317,6 +317,56 @@ final class ShutdownConnector: DaemonConnecting, Sendable {
         #expect(recorder.failures.isEmpty)
     }
 
+    @Test func theQueueLineCountsRunningAndWaitingJobsAndIsOmittedWhenIdle() {
+        func job(_ seq: Int, _ state: SlotJobState) -> SlotJob {
+            SlotJob(id: "xcode:\(seq)", pool: "xcode", weight: 1, state: state, project: "p", worktree: "/w", label: "build",
+                    command: "xcodebuild", enqueuedAt: Date(timeIntervalSince1970: 0))
+        }
+        let jobs = [job(1, .running), job(2, .running), job(3, .waiting), job(4, .waiting), job(5, .waiting)]
+        #expect(MenuBarHelperModel.queueLine(for: SlotSnapshot(revision: 1, pools: [], jobs: jobs)) == "2 running · 3 waiting")
+        #expect(MenuBarHelperModel.queueLine(for: .empty) == nil)
+        let model = model(ShutdownConnector(link: ShutdownLink()), recorder: Recorder(), sleep: ManualSleep())
+        #expect(model.queueLine == nil)
+    }
+
+    private func slotJob(session: SessionID?) -> SlotJob {
+        SlotJob(id: "xcode:2", pool: "xcode", weight: 1, state: .waiting, position: 1, project: "p", worktree: "/w",
+                sessionID: session, label: "build", command: "xcodebuild", enqueuedAt: Date(timeIntervalSince1970: 0))
+    }
+
+    private func model(slots source: FakeSlotSource, recorder: Recorder) -> MenuBarHelperModel {
+        MenuBarHelperModel(
+            store: DaemonStore(connector: ShutdownConnector(link: ShutdownLink())),
+            effects: MenuBarHelperModel.Effects(
+                confirm: { _ in true }, showFailure: { recorder.failures.append($0) }, terminate: { _ in },
+                parentPID: { 501 }, sleep: ManualSleep().sleeper
+            ),
+            slots: SlotQueue(source: { source })
+        )
+    }
+
+    @Test func runNextPrioritizesTheJobsSessionAndShowsARefusal() async {
+        let source = FakeSlotSource()
+        let recorder = Recorder()
+        let model = model(slots: source, recorder: recorder)
+        let session = SessionID(host: HostID(rawValue: "mac"), local: "s")
+        await model.runNext(slotJob(session: session))
+        #expect(source.prioritized == [session])
+        #expect(recorder.failures.isEmpty)
+
+        source.fail(with: ProtocolError(code: .notFound, message: "That session is gone."))
+        await model.runNext(slotJob(session: session))
+        #expect(recorder.failures.count == 1)
+    }
+
+    @Test func runNextOfAJobWithoutASessionSendsNothing() async {
+        let source = FakeSlotSource()
+        let recorder = Recorder()
+        await model(slots: source, recorder: recorder).runNext(slotJob(session: nil))
+        #expect(source.prioritized.isEmpty)
+        #expect(recorder.failures.isEmpty)
+    }
+
     @Test func theMismatchTextFallsBackWhenTheStoreHasNone() {
         #expect(MenuBarHelperModel.mismatchText(for: MismatchInfo(message: "protocol differs", details: nil)) == "protocol differs")
         #expect(MenuBarHelperModel.mismatchText(for: nil) == "The daemon runs a different version of Percolator.")

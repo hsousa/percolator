@@ -13,12 +13,16 @@ let package = Package(
     dependencies: [
         .package(path: "../PercolatorProtocol"),
         .package(path: "../PercolatorClient"),
+        .package(path: "../PercolatorSlots"),
         .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
     ],
     targets: [
         .target(
             name: "PercolatorCore",
-            dependencies: [.product(name: "PercolatorProtocol", package: "PercolatorProtocol")],
+            dependencies: [
+                .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
+                .product(name: "Slots", package: "PercolatorSlots"),
+            ],
             // Agent notes (AGENTS.md + its CLAUDE.md stub) next to the code they describe; not sources or resources.
             // Add a directory here when it gets its own AGENTS.md.
             exclude: [
@@ -31,6 +35,7 @@ let package = Package(
                 "MenuBar/AGENTS.md", "MenuBar/CLAUDE.md",
                 "Remote/AGENTS.md", "Remote/CLAUDE.md",
                 "Sessions/AGENTS.md", "Sessions/CLAUDE.md",
+                "Slots/AGENTS.md", "Slots/CLAUDE.md",
                 "Terminals/AGENTS.md", "Terminals/CLAUDE.md",
             ],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
@@ -43,6 +48,7 @@ let package = Package(
                 "PercolatorCore",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
+                .product(name: "Slots", package: "PercolatorSlots"),
             ],
             // Read straight from the source tree via #filePath (see ClaudeFixtures), not bundled.
             exclude: ["Fixtures"],

@@ -195,6 +195,48 @@ import Testing
         await hosts.stopAll()
     }
 
+    @Test func aStartedScopeFollowsItsQueueAndARemovedOrReplacedOneStops() async throws {
+        let hosts = F.hosts(local: F.Connects(host: "this-mac"))
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let model = AppModel(options: F.options(started: true), hosts: hosts)
+        let unstarted = try #require(model.scope(for: remote.ref))
+        #expect(!unstarted.slots.isFollowing)
+        #expect(!unstarted.notifications.isObservingSlots)
+
+        model.start()
+        #expect(model.local.slots.isFollowing)
+        #expect(model.local.notifications.isObservingSlots)
+        #expect(unstarted.slots.isFollowing)
+
+        try await hosts.updateHost(remote.remote!.id, url: F.url("studio-2"))
+        #expect(await F.eventually { model.scope(for: remote.ref) !== unstarted })
+        let replaced = try #require(model.scope(for: remote.ref))
+        #expect(replaced.slots.isFollowing)
+        #expect(replaced.notifications.isObservingSlots)
+        #expect(await F.eventually { !unstarted.slots.isFollowing })
+        #expect(!unstarted.notifications.isObservingSlots)
+
+        try await hosts.removeHost(remote.remote!.id)
+        #expect(await F.eventually { !replaced.slots.isFollowing && !replaced.notifications.isObservingSlots })
+        await hosts.stopAll()
+    }
+
+    @Test func aStartedScopeDroppedWithoutStopLetsGoOfItselfAndItsQueue() async throws {
+        let hosts = F.hosts(local: F.Connects(host: "this-mac"))
+        weak var weakScope: HostScope?
+        weak var weakSlots: SlotQueue?
+        do {
+            let scope = HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
+            scope.start()
+            #expect(scope.slots.isFollowing)
+            #expect(scope.notifications.isObservingSlots)
+            weakScope = scope
+            weakSlots = scope.slots
+        }
+        #expect(await F.eventually { weakScope == nil && weakSlots == nil })
+        await hosts.stopAll()
+    }
+
     @Test func aRenameKeepsTheScope() async throws {
         let hosts = F.hosts()
         let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))

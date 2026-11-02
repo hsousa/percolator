@@ -88,8 +88,8 @@ extension UserNotificationCenter: NotificationPosting {
         // Host-qualified: a newer notification for the same session on the same host replaces the delivered one. One
         // This Mac delivered under the pre-upgrade bare id is removed, so it is replaced too rather than shown twice.
         let identifier = content.identifier
-        let stale = NotificationContent.deliveredIdentifiers(host: content.host, session: content.sessionID)
-            .filter { $0 != identifier }
+        // A slot notice lives beside the turn notification: it replaces only an earlier slot notice.
+        let stale = content.staleIdentifiers
         if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale) }
         do {
             try await center.add(UNNotificationRequest(identifier: identifier, content: body, trigger: nil))
@@ -101,7 +101,7 @@ extension UserNotificationCenter: NotificationPosting {
 
     func removeDelivered(host: HostRef, session: SessionID) async {
         center.removeDeliveredNotifications(
-            withIdentifiers: NotificationContent.deliveredIdentifiers(host: host, session: session)
+            withIdentifiers: NotificationContent.readIdentifiers(host: host, session: session)
         )
     }
 

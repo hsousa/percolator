@@ -79,6 +79,7 @@ struct SessionWorkspaceView: View {
                 .help("Add a tab (⌘T for a terminal, ⌘D for the diff)")
                 .accessibilityIdentifier("toolbar-add")
             }
+            SlotQueueToolbarItem(slots: host.slots, scene: scene)
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
                 Button("Toggle Bottom Panel", systemImage: "rectangle.bottomhalf.inset.filled") {

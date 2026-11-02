@@ -1,0 +1,342 @@
+import Foundation
+
+// Pure decisions behind the `xcslot` CLI (spec §1 CLI): argument parsing, nesting, jobs hint, wait/stderr lines.
+
+/// Bad command line: `xcslot` prints the message and the usage, then exits 64.
+public struct UsageError: Error, Equatable, Sendable {
+    public var message: String
+    public init(_ message: String) { self.message = message }
+}
+
+public struct RunOptions: Sendable, Equatable {
+    public var pool = PoolConfig.xcodePool
+    public var weight = 1
+    /// Shown in wait lines and `status`; nil = the command's name.
+    public var label: String?
+    /// Always set by `CLIParse` (`--max-wait`, `--no-wait` = 0, else `XCSLOT_MAX_WAIT`, else 3600 s).
+    public var maxWait: Duration?
+    public var command: [String]
+    /// The unparsable `XCSLOT_MAX_WAIT` value the default replaced; nil when the variable was valid, unset, or not
+    /// consulted (`--max-wait` / `--no-wait` given).
+    public var ignoredMaxWait: String?
+
+    public init(
+        pool: String = PoolConfig.xcodePool, weight: Int = 1, label: String? = nil, maxWait: Duration? = nil, command: [String],
+        ignoredMaxWait: String? = nil
+    ) {
+        self.pool = pool
+        self.weight = weight
+        self.label = label
+        self.maxWait = maxWait
+        self.command = command
+        self.ignoredMaxWait = ignoredMaxWait
+    }
+}
+
+public enum CLICommand: Sendable, Equatable {
+    case run(RunOptions)
+    case status(json: Bool, pool: String?)
+    /// `--clear` → `worktree` empty, `clear` true. `duration` nil = the default (30 min).
+    case prioritize(worktree: String, duration: Duration?, clear: Bool)
+    case simRegister(udid: String, worktree: String?)
+    case simList(json: Bool)
+    case simPrune
+    case version
+}
+
+public enum CLIParse {
+    public static let version = "xcslot 1.0 (store v1)"
+    public static let defaultMaxWait = Duration.seconds(3600)
+    public static let defaultPriority = Duration.seconds(30 * 60)
+
+    public static let usage = """
+        usage: xcslot run [--pool P] [--weight N] [--label L] [--max-wait D] [--no-wait] -- cmd args…
+               xcslot status [--json] [--pool P]
+               xcslot prioritize <worktree> [--for D] | xcslot prioritize --clear
+               xcslot sim register <udid> [--worktree PATH] | sim list [--json] | sim prune
+               xcslot --version
+        D: seconds, or 90s, 30m, 2h.
+        """
+
+    public static func parse(_ args: [String], environment: [String: String]) throws(UsageError) -> CLICommand {
+        guard let verb = args.first else { throw UsageError("missing command") }
+        var rest = ArgumentCursor(Array(args.dropFirst()))
+        switch verb {
+        case "run": return .run(try parseRun(&rest, environment: environment))
+        case "status":
+            var json = false, pool: String?
+            while let arg = rest.next() {
+                switch arg {
+                case "--json": json = true
+                case "--pool": pool = try validPool(try rest.value(for: arg))
+                default: throw UsageError("status: unexpected argument '\(arg)'")
+                }
+            }
+            return .status(json: json, pool: pool)
+        case "prioritize": return try parsePrioritize(&rest)
+        case "sim": return try parseSim(&rest)
+        case "--version", "version":
+            try rest.expectEnd(verb)
+            return .version
+        default: throw UsageError("unknown command '\(verb)'")
+        }
+    }
+
+    /// Printed by the queued `run` path for `RunOptions.ignoredMaxWait`.
+    public static func invalidMaxWaitWarning(_ value: String) -> String { "xcslot: ignoring invalid XCSLOT_MAX_WAIT=\(value)" }
+
+    /// Bare seconds, or a number with `s`, `m` or `h`. Nil for anything else (negative, fractional, overflow).
+    public static func duration(_ text: String) -> Duration? {
+        var digits = Substring(text.trimmingCharacters(in: .whitespaces))
+        var unit = 1
+        switch digits.last {
+        case "s": unit = 1
+        case "m": unit = 60
+        case "h": unit = 3600
+        default: break
+        }
+        if digits.last.map({ "smh".contains($0) }) == true { digits = digits.dropLast() }
+        guard !digits.isEmpty, digits.utf8.allSatisfy({ (0x30...0x39).contains($0) }), let value = Int(digits) else { return nil }
+        let (seconds, overflow) = value.multipliedReportingOverflow(by: unit)
+        return overflow ? nil : .seconds(seconds)
+    }
+
+    static func parseRun(_ rest: inout ArgumentCursor, environment: [String: String]) throws(UsageError) -> RunOptions {
+        var options = RunOptions(command: [])
+        var maxWait: Duration?, noWait = false, sawSeparator = false
+        while let arg = rest.next() {
+            if arg == "--" {
+                sawSeparator = true
+                break
+            }
+            switch arg {
+            case "--pool": options.pool = try validPool(try rest.value(for: arg))
+            case "--weight":
+                let text = try rest.value(for: arg)
+                guard let weight = Int(text), weight >= 1 else { throw UsageError("--weight must be an integer ≥ 1, got '\(text)'") }
+                options.weight = weight
+            case "--label": options.label = try rest.value(for: arg)
+            case "--max-wait":
+                let text = try rest.value(for: arg)
+                guard let value = duration(text) else { throw UsageError("--max-wait: invalid duration '\(text)'") }
+                maxWait = value
+            case "--no-wait": noWait = true
+            default: throw UsageError("run: unexpected argument '\(arg)' (the command goes after --)")
+            }
+        }
+        guard sawSeparator else { throw UsageError("run: missing -- before the command") }
+        options.command = rest.remaining()
+        guard !options.command.isEmpty else { throw UsageError("run: missing command after --") }
+        if noWait {
+            options.maxWait = .zero
+        } else if let maxWait {
+            options.maxWait = maxWait
+        } else if let text = environment["XCSLOT_MAX_WAIT"] {
+            options.maxWait = duration(text) ?? defaultMaxWait
+            if duration(text) == nil { options.ignoredMaxWait = text }
+        } else {
+            options.maxWait = defaultMaxWait
+        }
+        return options
+    }
+
+    static func parsePrioritize(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        var worktree: String?, duration: Duration?, clear = false
+        while let arg = rest.next() {
+            switch arg {
+            case "--clear": clear = true
+            case "--for":
+                let text = try rest.value(for: arg)
+                guard let value = Self.duration(text) else { throw UsageError("--for: invalid duration '\(text)'") }
+                duration = value
+            default:
+                guard worktree == nil, !arg.hasPrefix("-") else { throw UsageError("prioritize: unexpected argument '\(arg)'") }
+                worktree = arg
+            }
+        }
+        if clear {
+            guard worktree == nil, duration == nil else { throw UsageError("prioritize --clear takes no other arguments") }
+            return .prioritize(worktree: "", duration: nil, clear: true)
+        }
+        guard let worktree, !worktree.isEmpty else { throw UsageError("prioritize: missing worktree") }
+        return .prioritize(worktree: worktree, duration: duration, clear: false)
+    }
+
+    static func parseSim(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        guard let sub = rest.next() else { throw UsageError("sim: missing register|list|prune") }
+        switch sub {
+        case "register":
+            guard let udid = rest.next(), !udid.hasPrefix("-") else { throw UsageError("sim register: missing udid") }
+            var worktree: String?
+            while let arg = rest.next() {
+                guard arg == "--worktree" else { throw UsageError("sim register: unexpected argument '\(arg)'") }
+                worktree = try rest.value(for: arg)
+            }
+            return .simRegister(udid: udid, worktree: worktree)
+        case "list":
+            var json = false
+            while let arg = rest.next() {
+                guard arg == "--json" else { throw UsageError("sim list: unexpected argument '\(arg)'") }
+                json = true
+            }
+            return .simList(json: json)
+        case "prune":
+            try rest.expectEnd("sim prune")
+            return .simPrune
+        default: throw UsageError("sim: unknown subcommand '\(sub)'")
+        }
+    }
+
+    static func validPool(_ pool: String) throws(UsageError) -> String {
+        guard PoolConfig.isValidPoolName(pool) else { throw UsageError("invalid pool '\(pool)' (allowed: [a-z0-9-], 1–64 chars)") }
+        return pool
+    }
+}
+
+struct ArgumentCursor {
+    private var args: [String]
+    private var index = 0
+
+    init(_ args: [String]) { self.args = args }
+
+    mutating func next() -> String? {
+        guard index < args.count else { return nil }
+        defer { index += 1 }
+        return args[index]
+    }
+
+    /// The value of option `name`; a missing one (or `--`) is a usage error.
+    mutating func value(for name: String) throws(UsageError) -> String {
+        guard let value = next(), value != "--" else { throw UsageError("\(name) needs a value") }
+        return value
+    }
+
+    mutating func remaining() -> [String] {
+        defer { index = args.count }
+        return Array(args[index...])
+    }
+
+    func expectEnd(_ context: String) throws(UsageError) {
+        guard index >= args.count else { throw UsageError("\(context): unexpected argument '\(args[index])'") }
+    }
+}
+
+public enum NestingDecision: Equatable, Sendable {
+    /// Already holding this pool (re-entrant script): run the command directly.
+    case passthrough
+    case acquire
+    /// Lock-order violation: print the message, exit 64.
+    case refuse(String)
+}
+
+/// Re-entrancy and lock order (spec §1 Admission, Nesting). Held pools = `XCSLOT_HELD` (colon-separated) plus the pool
+/// named by `XCSLOT_TICKET` (`<pool>:<seq>`).
+public enum Nesting {
+    public static func decide(pool: String, environment: [String: String]) -> NestingDecision {
+        var held = Set((environment["XCSLOT_HELD"] ?? "").split(separator: ":").map(String.init))
+        if let ticket = environment["XCSLOT_TICKET"], let ticketPool = ticket.split(separator: ":").first {
+            held.insert(String(ticketPool))
+        }
+        if held.contains(pool) { return .passthrough }
+        let higher = held.filter { PoolRank.rank($0) > PoolRank.rank(pool) }.sorted { PoolRank.rank($0) < PoolRank.rank($1) }
+        guard higher.isEmpty else {
+            return .refuse(
+                "xcslot: cannot acquire pool \(pool) while holding \(higher.joined(separator: ", ")) "
+                    + "(pools are acquired in the order vm, xcode, then others alphabetically)"
+            )
+        }
+        return .acquire
+    }
+}
+
+/// `XCSLOT_JOBS`: a suggested `xcodebuild -jobs` for a job using `weight` of `budget` slots.
+public enum JobsHint {
+    public static func jobs(cores: Int, weight: Int, budget: Int) -> Int {
+        max(1, cores * weight / max(1, budget))
+    }
+}
+
+/// The stderr lines of `xcslot run` (exact formats are in the spec).
+public enum WaitMessage {
+    /// `xcslot: waiting for xcode (4/4 used, 2nd in line): snout/snt-2 "test --ui" 6m [2], …`; empty when admitted.
+    public static func render(pool: String, result: AdmissionResult, now: Date) -> String {
+        guard case .waiting(let position, let used, let budget, let holders) = result else { return "" }
+        var line = "xcslot: waiting for \(pool) (\(used)/\(budget) used, \(ordinal(position)) in line)"
+        if !holders.isEmpty {
+            line += ": " + holders.map { describe($0, now: now) }.joined(separator: ", ")
+        }
+        return line
+    }
+
+    /// `project/worktree-basename "label" age [weight]`.
+    static func describe(_ ticket: Ticket, now: Date) -> String {
+        let since = ticket.admittedAt ?? ticket.enqueuedAt
+        return "\(place(ticket)) \"\(ticket.label)\" \(age(now.timeIntervalSince(since))) [\(ticket.weight)]"
+    }
+
+    /// `project/worktree-basename`, `?` when neither is known.
+    public static func place(_ ticket: Ticket) -> String {
+        let parts = [ticket.project, URL(fileURLWithPath: ticket.worktree).lastPathComponent].filter { !$0.isEmpty }
+        return ticket.worktree.isEmpty && ticket.project.isEmpty ? "?" : parts.joined(separator: "/")
+    }
+
+    public static func ordinal(_ n: Int) -> String {
+        if (11...13).contains(n % 100) { return "\(n)th" }
+        switch n % 10 {
+        case 1: return "\(n)st"
+        case 2: return "\(n)nd"
+        case 3: return "\(n)rd"
+        default: return "\(n)th"
+        }
+    }
+
+    /// Coarse age for wait lines and `status`: `<1m`, `6m`, `1h05m`.
+    public static func age(_ seconds: TimeInterval) -> String {
+        guard seconds >= 60 else { return "<1m" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes)m" }
+        return "\(minutes / 60)h" + twoDigits(minutes % 60) + "m"
+    }
+
+    /// Precise elapsed time: `12s`, `4m12s`, `1h02m05s`.
+    public static func elapsed(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        if total < 60 { return "\(total)s" }
+        if total < 3600 { return "\(total / 60)m" + twoDigits(total % 60) + "s" }
+        return "\(total / 3600)h" + twoDigits(total / 60 % 60) + "m" + twoDigits(total % 60) + "s"
+    }
+
+    public static func running(after seconds: TimeInterval) -> String { "xcslot: running after \(elapsed(seconds))" }
+
+    /// `xcslot: gave up after 60m waiting for xcode` (whole minutes when exact, else `elapsed`).
+    public static func gaveUp(pool: String, after limit: Duration) -> String {
+        let seconds = Int(limit.components.seconds)
+        let text = seconds >= 60 && seconds % 60 == 0 ? "\(seconds / 60)m" : elapsed(TimeInterval(seconds))
+        return "xcslot: gave up after \(text) waiting for \(pool)"
+    }
+
+    static func twoDigits(_ value: Int) -> String { value < 10 ? "0\(value)" : "\(value)" }
+}
+
+/// Change-driven wait lines: a line only when the holders (by `seq`), the position or the usage differ from the last
+/// printed one; age alone never reprints.
+public struct WaitReporter: Sendable {
+    struct Key: Equatable {
+        var holders: [UInt64]
+        var position: Int
+        var used: Int
+    }
+
+    public let pool: String
+    private var last: Key?
+
+    public init(pool: String) { self.pool = pool }
+
+    public mutating func line(for result: AdmissionResult, now: Date) -> String? {
+        guard case .waiting(let position, let used, _, let holders) = result else { return nil }
+        let key = Key(holders: holders.map(\.seq), position: position, used: used)
+        guard key != last else { return nil }
+        last = key
+        return WaitMessage.render(pool: pool, result: result, now: now)
+    }
+}

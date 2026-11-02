@@ -1,0 +1,44 @@
+import Foundation
+
+public enum AdmissionResult: Sendable, Equatable {
+    case admitted
+    /// `position` is 1-based (1 = head of the line); `holders` are the running tickets, oldest admission first.
+    case waiting(position: Int, used: Int, budget: Int, holders: [Ticket])
+}
+
+/// Weighted strict-FIFO admission (spec §1 Admission). Pure: the store calls it under the pool `.lock`.
+public enum Admission {
+    /// Tickets inside an unexpired priority worktree first, then by `seq`.
+    public static func order(_ waiting: [Ticket], priority: Priority?, now: Date) -> [Ticket] {
+        let active = priority.flatMap { $0.isActive(now: now) ? $0 : nil }
+        return waiting.sorted { a, b in
+            let aFirst = active?.matches(a) ?? false, bFirst = active?.matches(b) ?? false
+            if aFirst != bFirst { return aFirst }
+            return a.seq < b.seq
+        }
+    }
+
+    /// Running tickets, oldest admission first (`seq` breaks ties).
+    public static func holders(_ live: [Ticket]) -> [Ticket] {
+        live.filter { $0.admittedAt != nil }.sorted { a, b in
+            let aAt = a.admittedAt ?? .distantPast, bAt = b.admittedAt ?? .distantPast
+            return aAt != bAt ? aAt < bAt : a.seq < b.seq
+        }
+    }
+
+    /// `own` is admitted iff it heads the ordered waiting line and fits (`weight ≤ budget − used`), or nothing runs.
+    /// Strict head-of-line: a head that does not fit blocks everyone behind it. `budget` below 1 counts as 1.
+    public static func decide(own: Ticket, live: [Ticket], budget: Int, priority: Priority?, now: Date) -> AdmissionResult {
+        if own.admittedAt != nil { return .admitted }
+        let budget = max(1, budget)
+        let others = live.filter { !isSame($0, own) }
+        let running = holders(others)
+        let used = running.reduce(0) { $0 + $1.weight }
+        let line = order(others.filter { $0.admittedAt == nil } + [own], priority: priority, now: now)
+        let index = line.firstIndex { isSame($0, own) } ?? 0
+        if index == 0, own.weight <= budget - used || used == 0 { return .admitted }
+        return .waiting(position: index + 1, used: used, budget: budget, holders: running)
+    }
+
+    static func isSame(_ a: Ticket, _ b: Ticket) -> Bool { a.seq == b.seq && a.pid == b.pid && a.pool == b.pool }
+}

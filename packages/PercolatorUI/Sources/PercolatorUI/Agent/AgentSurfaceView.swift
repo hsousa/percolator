@@ -18,6 +18,7 @@ public struct AgentSurfaceView: View {
     let onOpenURL: (URL) -> Void
     let onOpenTasks: ((String?) -> Void)?
     let statusBar: StatusBarModel.Input?
+    let slot: (@MainActor () -> SlotStatus?)?
     let onPick: ((AgentSettings) async -> Void)?
     let onOpenTerminal: (() -> Void)?
     let onClear: (() async throws -> Void)?
@@ -44,6 +45,7 @@ public struct AgentSurfaceView: View {
     /// tab, with a task selected when given a key (nil hides the tasks chip and "Open in Tasks").
     /// The status bar under the composer shows `statusBar` (nil hides it, as does terminal mode) and sends its picks to
     /// `onPick`, which surfaces a refusal itself (the Mac app puts it in the window's alert).
+    /// `slot` (read by the status bar itself, so a queue push re-runs only it) replaces `statusBar.slot` when given.
     /// `onOpenTerminal` runs `/terminal` and the unknown-command notice's action; `onClear` runs `/clear` (a throw is shown
     /// inline in the composer); nil hides/sends those commands as prompts. `projectCommands` (the project's last known slash
     /// commands, united with the agent's own) and `hostCommands` (used while both are empty) feed the composer's known
@@ -59,7 +61,8 @@ public struct AgentSurfaceView: View {
         limitAccountName: String? = nil, accountChoices: [AccountPickerEntry] = [],
         onSwitchAccount: ((AccountID?) -> Void)? = nil, onOpenURL: @escaping (URL) -> Void = { _ in },
         onOpenTasks: ((String?) -> Void)? = nil,
-        statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
+        statusBar: StatusBarModel.Input? = nil, slot: (@MainActor () -> SlotStatus?)? = nil,
+        onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil,
@@ -74,6 +77,7 @@ public struct AgentSurfaceView: View {
         self.onSent = onSent
         self.onOpenTasks = onOpenTasks
         self.statusBar = statusBar
+        self.slot = slot
         self.onPick = onPick
         self.onOpenTerminal = onOpenTerminal
         self.onClear = onClear
@@ -159,7 +163,7 @@ public struct AgentSurfaceView: View {
             .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
             .contentColumn()
             if activity.mode != .terminal, let statusBar, let onPick {
-                StatusBar(input: statusBar, onPick: onPick)
+                StatusBar(input: statusBar, slot: slot, onPick: onPick)
                     .contentColumn()
             }
         }

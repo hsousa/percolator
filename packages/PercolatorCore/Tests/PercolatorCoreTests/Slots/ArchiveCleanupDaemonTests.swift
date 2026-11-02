@@ -1,0 +1,51 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import Slots
+import Testing
+@testable import PercolatorCore
+
+/// Production wiring: a real daemon whose injected environment names a temp `XCSLOT_HOME`, `HOME` and a fake `xcrun`.
+@Suite(.serialized) struct ArchiveCleanupDaemonTests {
+    @Test func archivingAnOwnedWorktreeCleansTheSimulatorsOfTheInjectedStore() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let xcslot = temp.url.appending(path: "xcslot", directoryHint: .isDirectory)
+        let log = temp.url.appending(path: "xcrun.log")
+        let xcrun = temp.url.appending(path: "fake-xcrun")
+        try "#!/bin/sh\necho \"$@\" >> '\(log.path)'\n".write(to: xcrun, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: xcrun.path)
+        let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
+        let path = try StubClaude.path(in: temp.url)
+        let home = temp.url.path, xcslotPath = xcslot.path, xcrunPath = xcrun.path
+        let daemon = try await Daemon(paths: paths, version: "test", environment: {
+            ["PATH": path, "HOME": home, "XCSLOT_HOME": xcslotPath, "XCSLOT_XCRUN": xcrunPath]
+        })
+        try await daemon.start()
+        defer { Task { await daemon.stop() } }
+
+        var client = try await EnvelopeClient.connect(to: paths.socket)
+        guard case let .project(project) = try await client.request(1, .projectAdd(ProjectAddParams(path: repo.path))),
+              case let .sessionCreated(created) = try await client.request(
+                2, .sessionCreate(SessionCreateParams(projectID: project.id, name: "wt", workspace: .newWorktree(branch: nil, baseRef: nil)))
+              ),
+              case let .worktree(worktree, _, _, _) = created.session.workspace else { throw ClientError.unexpectedResponse }
+
+        // The store resolves lazily: nothing exists until the first archive.
+        #expect(!FileManager.default.fileExists(atPath: xcslot.path))
+        let registry = SimRegistry(root: SlotStore.defaultRoot(environment: ["XCSLOT_HOME": xcslot.path]))
+        let canonical = URL(fileURLWithPath: worktree).canonicalized.path
+        try registry.register(udid: "SIM-IN", worktree: canonical)
+        try registry.register(udid: "SIM-OUT", worktree: "/elsewhere")
+
+        _ = try await client.request(3, .sessionArchive(SessionArchiveParams(sessionID: created.session.id, removeWorktree: true, force: false)))
+        var done = false
+        for _ in 0..<200 where !done {
+            done = try registry.entries().map(\.udid) == ["SIM-OUT"]
+            if !done { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        #expect(done)
+        #expect(try String(contentsOf: log, encoding: .utf8).contains("simctl delete SIM-IN"))
+    }
+}

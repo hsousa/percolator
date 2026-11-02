@@ -5,10 +5,12 @@ import SwiftUI
 
 /// A session row in its own view: its account and provider read the session, so only this row follows that session's
 /// changes and the list (built from `sidebarSessions`) isn't re-run by them. The row's id (`session-row-<name>`) is set
-/// by `SidebarSessionRowView` on its text block; never on this wrapper.
+/// by `SidebarSessionRowView` on its text block; never on this wrapper. Its queue chip reads the host's `SlotQueue`
+/// here too (#192).
 private struct SidebarSessionRow: View {
     let row: SidebarModel.Row
     let store: DaemonStore
+    let slots: SlotQueue
     let selected: Bool
     let respond: ((PermissionDecision) -> Void)?
     @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
@@ -16,7 +18,10 @@ private struct SidebarSessionRow: View {
     var body: some View {
         let session = store.session(row.id)
         SidebarSessionRowView(
-            content: SidebarRowInputs.content(for: row, session: session, account: session.flatMap { sidebarAccount(for: $0, store: store) }),
+            content: SidebarRowInputs.content(
+                for: row, session: session, account: session.flatMap { sidebarAccount(for: $0, store: store) },
+                slot: slots.status(for: row.id)
+            ),
             providerBadge: providerBadge(for: session, store: store, modeRaw: providerBadgeMode),
             selected: selected, rowID: "session-row-\(row.name)", respond: respond
         )
@@ -34,10 +39,11 @@ private func sidebarAccount(for session: Session, store: DaemonStore) -> Sidebar
 
 /// A project header in its own view: it owns the hover state (so a pointer entering or leaving re-runs only this view,
 /// not the List body) and reads the home session, its account and provider badge itself. The menu, popover and
-/// responder are the sidebar's.
+/// responder are the sidebar's. The home's queue chip reads the host's `SlotQueue` here (#192).
 private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
+    let slots: SlotQueue
     let selected: Bool
     let onNewSession: () -> Void
     let respond: (SidebarModel.Row) -> ((PermissionDecision) -> Void)?
@@ -53,7 +59,10 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
         SidebarProjectHeaderView(
             projectName: section.name, icon: .default, tint: project?.tint,
             home: section.home.map {
-                SidebarRowInputs.content(for: $0, session: homeSession, account: homeSession.flatMap { sidebarAccount(for: $0, store: store) })
+                SidebarRowInputs.content(
+                    for: $0, session: homeSession, account: homeSession.flatMap { sidebarAccount(for: $0, store: store) },
+                    slot: slots.status(for: $0.id)
+                )
             },
             providerBadge: providerBadge(for: homeSession, store: store, modeRaw: providerBadgeMode),
             selected: selected,
@@ -147,7 +156,7 @@ struct SidebarView: View {
                             .transition(.opacity)
                         ForEach(section.rows) { row in
                             SidebarSessionRow(
-                                row: row, store: store, selected: scene.selectedSessionID == row.id,
+                                row: row, store: store, slots: host.slots, selected: scene.selectedSessionID == row.id,
                                 respond: respond(to: row, store: store)
                             )
                             .listRowInsets(Self.rowInsets)
@@ -278,7 +287,7 @@ struct SidebarView: View {
     /// `project-header-<name>` and `new-session-<name>` itself.
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
         SidebarProjectHeader(
-            section: section, store: host.store, selected: section.home.map { scene.selectedSessionID == $0.id } ?? false,
+            section: section, store: host.store, slots: host.slots, selected: section.home.map { scene.selectedSessionID == $0.id } ?? false,
             onNewSession: { scene.newSessionProject = section.id },
             respond: { respond(to: $0, store: host.store) },
             showsPopover: tintBinding(section.id),

@@ -22,6 +22,7 @@ Files: `RemoteListener`, `RemoteService`, `DeviceStore`, `HostKeyStore`, `Pairin
 - Welcome on remote carries `routes` (`RemoteService.advertisedRoutes()`: current addresses, loopback never, nil while configure moves them).
 - Limits: Hello deadline 15 s; before handshake completes transport limited to 1025-byte messages; pending peer frames ≤64 KiB (`DaemonServer.maxPendingFrameSize`); 64 pending upgrades (4/source), 10 handshakes/min/source, 16 pre-auth, 32 adopted.
 - Topics: remote connection always gets host-level events, may open `agent.subscribe`/`terminal.subscribe`/`diff.subscribe` only for a session joined with `sub session:<id>` (else `invalidRequest`; `unsub` stops that session's streams before answering). Local connections need no topic (`sub`/`unsub` no-ops). Topics die with connection; `DaemonStore.followSession` re-sends before exposing a new link.
+- Slots (#192): paired device may use `slots.subscribe`/`unsubscribe`/`prioritize`/`cancel`; machine-wide, so `slots.subscribe` needs no topic (`RemoteSlotsTests`).
 
 ## Pairing code (`PairingCode`, Protocol)
 - Handshake carries initiator nonce commitment (`SHA256(n)` in msg 1, `n` in msg 3, checked by responder) so MITM can't grind the hash offline; each end derives the code from its own handshake hash.

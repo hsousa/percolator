@@ -4,7 +4,8 @@ import PercolatorUI
 import SwiftUI
 
 /// The helper's popover: what is waiting for you and what is running, each a button that opens the session in the
-/// app; then Open Percolator and the daemon's Restart and Quit (each asks first). While This Mac's daemon isn't
+/// app; the build/test queue's line (`2 running · 3 waiting`, omitted while idle) opening its list (read-only but for
+/// Run next: an extra's window can't host a confirmation, and Cancel lives in the app's popover); then Open Percolator and the daemon's Restart and Quit (each asks first). While This Mac's daemon isn't
 /// connected the rows are hidden (they would be stale) and the state shows instead.
 struct MenuBarContent: View {
     private struct Entry: Identifiable {
@@ -16,6 +17,8 @@ struct MenuBarContent: View {
 
     let model: MenuBarHelperModel
     let opener: AppOpener
+    @State private var showsQueue = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
@@ -28,6 +31,7 @@ struct MenuBarContent: View {
                 }
                 group("Waiting for you", waiting)
                 group("Running", running)
+                queue
             } else {
                 Text(model.mismatchText ?? String(localized: "Reconnecting…")).foregroundStyle(.secondary)
             }
@@ -39,8 +43,44 @@ struct MenuBarContent: View {
             Button("Quit Daemon…") { Task { await model.quitDaemon() } }
                 .accessibilityIdentifier("quit-daemon")
         }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsQueue)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.queueLine == nil)
         .padding(Spacing.l)
         .frame(width: 280, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var queue: some View {
+        if let line = model.queueLine {
+            Button { showsQueue.toggle() } label: {
+                HStack(spacing: Spacing.s) {
+                    Image(systemName: "hammer").foregroundStyle(.secondary)
+                    Text(verbatim: line).monospacedDigit()
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .imageScale(.small)
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(showsQueue ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("menu-bar-slots")
+            .accessibilityValue(showsQueue ? "expanded" : "collapsed")
+            .transition(.opacity)
+            if showsQueue {
+                ScrollView {
+                    SlotQueueList(
+                        snapshot: model.slots.snapshot,
+                        onRunNext: { job in Task { await model.runNext(job) } },
+                        onCancel: nil
+                    )
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 240)
+                .transition(.opacity)
+            }
+        }
     }
 
     private func entries(in summary: SidebarModel, badge: SidebarModel.Badge) -> [Entry] {

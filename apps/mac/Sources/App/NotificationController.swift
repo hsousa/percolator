@@ -21,12 +21,31 @@ struct NotificationContent: Equatable, Sendable {
     let body: String
     /// The tool approval the notification's Allow / Deny answer; nil: no actions.
     var approval: ApprovalRef?
+    /// A "long build/test job finished" notice (#192): its own identifier, so it never replaces (or is replaced by) the
+    /// session's turn notification.
+    var isSlot = false
 
     /// One delivered notification per session per host: a later one replaces the earlier. Host-qualified, so equal
     /// session ids on two hosts never replace (or remove) each other's; never a pairing's form (`pairing-<id>`).
-    var identifier: String { Self.identifier(host: host, session: sessionID) }
+    /// A slot notice is `<host>|<session>|slot`.
+    var identifier: String {
+        isSlot ? Self.slotIdentifier(host: host, session: sessionID) : Self.identifier(host: host, session: sessionID)
+    }
 
     static func identifier(host: HostRef, session: SessionID) -> String { "\(host.rawValue)|\(session.description)" }
+
+    static func slotIdentifier(host: HostRef, session: SessionID) -> String { identifier(host: host, session: session) + "|slot" }
+
+    /// What posting this removes first: a turn notification replaces the session's earlier forms (the bare pre-upgrade
+    /// id); a slot notice removes nothing (it replaces only an earlier slot notice, by its own identifier).
+    var staleIdentifiers: [String] {
+        isSlot ? [] : Self.deliveredIdentifiers(host: host, session: sessionID).filter { $0 != identifier }
+    }
+
+    /// What reading a session removes: its turn notification (every form) and its slot notice.
+    static func readIdentifiers(host: HostRef, session: SessionID) -> [String] {
+        deliveredIdentifiers(host: host, session: session) + [slotIdentifier(host: host, session: session)]
+    }
 
     /// Every identifier a delivered notification for this session on this host may have: the host-qualified one, and
     /// for This Mac also the bare session id a build from before remote hosts used (only This Mac posted then).
@@ -39,6 +58,21 @@ struct NotificationContent: Equatable, Sendable {
     /// remote, and remotes never had the bare form).
     static func isIdentifier(_ identifier: String, of host: HostRef) -> Bool {
         identifier.hasPrefix("\(host.rawValue)|")
+    }
+
+    /// `demo` (`Studio · demo` on a remote) over `main · test --ui finished (waited 5m, ran 10m)`. The daemon doesn't know
+    /// the job's exit status: the text never claims success.
+    static func make(
+        from notice: SlotFinishedNotice, sessionName: String, projectName: String, host: HostRef, hostName: String?
+    ) -> NotificationContent {
+        var title = projectName.isEmpty ? sessionName : projectName
+        if let hostName { title = "\(hostName) · \(title)" }
+        let waited = SlotStatus.age(notice.waited)
+        let ran = SlotStatus.age(notice.ran)
+        let body = String(localized: "\(sessionName) · \(notice.label) finished (waited \(waited), ran \(ran))")
+        return NotificationContent(
+            host: host, hostName: hostName, sessionID: notice.sessionID, title: title, body: body, isSlot: true
+        )
     }
 
     /// What a click hands back (`NotificationClick`).
@@ -211,8 +245,10 @@ struct PairingNotificationContent: Equatable, Sendable {
 /// What the controller needs from the system's notification centre. `UserNotificationCenter` is the real one.
 protocol NotificationPosting: Sendable {
     func requestAuthorization() async
-    /// One notification per session per host at a time: a later one for the same session replaces the earlier.
+    /// One notification per session per host at a time: a later one for the same session replaces the earlier (a slot
+    /// notice replaces only a slot notice).
     func post(_ content: NotificationContent) async
+    /// Removes the session's turn notification and its slot notice.
     func removeDelivered(host: HostRef, session: SessionID) async
     /// Removes every delivered session notification of `host` (the host was removed).
     func removeAllDelivered(host: HostRef) async
@@ -272,6 +308,9 @@ final class NotificationController {
     /// connected, and the store keeps its sessions meanwhile), so a session the next Welcome lacks was removed while away.
     private var known: Set<SessionID>?
     private var task: Task<Void, Never>?
+    /// The queue's last live snapshot; nil while it isn't live (a disconnect is never "everything finished").
+    private var previousSlots: SlotSnapshot?
+    private var slotsTask: Task<Void, Never>?
 
     init(
         center: any NotificationPosting = NullNotificationCenter(),
@@ -310,17 +349,56 @@ final class NotificationController {
         }
     }
 
+    /// Follows the host's build/test queue for "long job finished" notices (`SlotNotificationPolicy`).
+    func observe(slots: SlotQueue) {
+        guard slotsTask == nil else { return }
+        // Weak: a queue (or scope) dropped without `stop()` must not be kept alive by this loop.
+        let states = Observations { [weak slots] in slots.map { ($0.snapshot, $0.isLive) } }
+        slotsTask = Task { [weak self] in
+            for await state in states {
+                guard let self, let (snapshot, isLive) = state else { return }
+                await self.syncSlots(snapshot, isLive: isLive)
+            }
+        }
+    }
+
+    /// Applies one queue snapshot: posts a notice per long job of a session no window shows that finished since the
+    /// last live one. A snapshot that isn't live resets the baseline.
+    func syncSlots(_ snapshot: SlotSnapshot, isLive: Bool, now: Date = .now) async {
+        guard isLive else {
+            previousSlots = nil
+            return
+        }
+        let notices = SlotNotificationPolicy.finished(previous: previousSlots, current: snapshot, viewing: viewing(), now: now)
+        previousSlots = snapshot
+        guard !notices.isEmpty else { return }
+        let name = hostName()
+        let projects = projects()
+        for notice in notices {
+            // A session the mirror doesn't know (not synced yet, or gone) has nothing to open: skipped.
+            guard let session = previous?[notice.sessionID] else { continue }
+            let project = projects.first { $0.id == session.projectID }?.name ?? ""
+            await center.post(NotificationContent.make(
+                from: notice, sessionName: session.name, projectName: project, host: host, hostName: name))
+        }
+    }
+
     /// Forgets the last snapshot, so the next `sync` is a baseline again (nothing is posted for it).
     func resetBaseline() { previous = nil }
 
     #if DEBUG
     /// For tests: following a store (between `observe` and `stop`).
     var isObserving: Bool { task != nil }
+    /// For tests: following a slot queue (between `observe(slots:)` and `stop`).
+    var isObservingSlots: Bool { slotsTask != nil }
     #endif
 
     func stop() {
         task?.cancel()
         task = nil
+        slotsTask?.cancel()
+        slotsTask = nil
+        previousSlots = nil
     }
 
     /// The host was removed: its delivered notifications point at nothing any more.

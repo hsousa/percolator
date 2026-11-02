@@ -1,0 +1,27 @@
+import Foundation
+import Slots
+
+// `xcslot`: machine-wide build/test slot queue (spec §1 CLI). Parsing and messages are pure, in `Slots` (`RunPlan`).
+let dispositions = SignalDispositions.capture()  // before anything changes a disposition
+let environment = ProcessInfo.processInfo.environment
+let command: CLICommand
+do {
+    command = try CLIParse.parse(Array(CommandLine.arguments.dropFirst()), environment: environment)
+} catch {
+    Console.error("xcslot: \(error.message)")
+    Console.error(CLIParse.usage)
+    exit(ExitCode.usage)
+}
+
+switch command {
+case .run(let options): exit(await RunCommand(options: options, environment: environment, dispositions: dispositions).execute())
+case .status(let json, let pool): exit(StatusCommand.run(json: json, pool: pool, environment: environment))
+case .prioritize(let worktree, let duration, let clear):
+    exit(PrioritizeCommand.run(worktree: worktree, duration: duration, clear: clear, environment: environment))
+case .simRegister(let udid, let worktree): exit(SimCommand.register(udid: udid, worktree: worktree, environment: environment))
+case .simList(let json): exit(SimCommand.list(json: json, environment: environment))
+case .simPrune: exit(SimCommand.prune(environment: environment))
+case .version:
+    Console.out(CLIParse.version)
+    exit(ExitCode.ok)
+}

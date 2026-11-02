@@ -32,6 +32,7 @@ public struct RequestHandler: RequestHandling {
     let agents: AgentSupervisor
     let terminals: TerminalSupervisor
     let diffs: (any DiffSubscribing)?
+    let slots: (any SlotSubscribing)?
     let accounts: AccountService?
     let remote: RemoteService?
     let hostID: HostID
@@ -43,8 +44,8 @@ public struct RequestHandler: RequestHandling {
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
-        diffs: (any DiffSubscribing)? = nil, accounts: AccountService? = nil, remote: RemoteService? = nil,
-        hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
+        diffs: (any DiffSubscribing)? = nil, slots: (any SlotSubscribing)? = nil, accounts: AccountService? = nil,
+        remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil
     ) {
         self.manager = manager
@@ -52,6 +53,7 @@ public struct RequestHandler: RequestHandling {
         self.agents = agents
         self.terminals = terminals
         self.diffs = diffs
+        self.slots = slots
         self.accounts = accounts
         self.remote = remote
         self.hostID = hostID
@@ -135,9 +137,11 @@ public struct RequestHandler: RequestHandling {
                 return .accepted
             case .agentHistory(let params):
                 return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
-            case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .sub, .unsub:
+            case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
+            case .slotsPrioritize, .slotsCancel:
+                return try await handleSlots(request)
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):
@@ -268,6 +272,16 @@ public struct RequestHandler: RequestHandling {
             // The stop is released only after the notice is out, and always (defer), so it never stays unstarted.
             defer { shutdown?.release() }
             await store.publishNotice(.daemonStopping(DaemonStopping(restart: restart)))
+        }
+        return .accepted
+    }
+
+    private func handleSlots(_ request: Request) async throws -> Response {
+        guard let slots else { return .failure(ProtocolError(code: .invalidRequest, message: "Slots aren't available")) }
+        switch request {
+        case .slotsPrioritize(let params): try await slots.prioritize(params)
+        case .slotsCancel(let params): try await slots.cancel(params)
+        default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a slots request"))
         }
         return .accepted
     }

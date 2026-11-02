@@ -1,0 +1,86 @@
+import Foundation
+@testable import Slots
+import Testing
+
+@Suite struct SimRegistryTests {
+    let root = TempRoot()
+    var sims: SimRegistry { SlotStore(root: root.url).sims }
+    var file: URL { root.url.appending(path: "sims.json") }
+
+    @Test func registerAndList() throws {
+        #expect(try sims.entries().isEmpty)
+        try sims.register(udid: "A", worktree: "/r/a")
+        try sims.register(udid: "B", worktree: "/r/b")
+        let entries = try sims.entries()
+        #expect(entries.map(\.udid) == ["A", "B"])
+        #expect(entries.map(\.worktree) == ["/r/a", "/r/b"])
+        #expect(entries.allSatisfy { abs($0.registeredAt.timeIntervalSinceNow) < 60 })
+        // On-disk format: an array of {udid, worktree, registeredAt}.
+        let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]]
+        #expect(raw?.first?["udid"] as? String == "A")
+        #expect(raw?.first?["registeredAt"] is String)
+    }
+
+    @Test func reRegisterReplaces() throws {
+        try sims.register(udid: "A", worktree: "/r/a")
+        try sims.register(udid: "B", worktree: "/r/b")
+        try sims.register(udid: "A", worktree: "/r/c")
+        #expect(try sims.entries().map(\.udid).sorted() == ["A", "B"])
+        #expect(try sims.entries().first { $0.udid == "A" }?.worktree == "/r/c")
+    }
+
+    @Test func entriesInsideUsesPathPrefix() throws {
+        try sims.register(udid: "exact", worktree: "/a/wt")
+        try sims.register(udid: "inner", worktree: "/a/wt/sub")
+        try sims.register(udid: "sibling", worktree: "/a/wt2")
+        #expect(try sims.entries(inside: "/a/wt").map(\.udid).sorted() == ["exact", "inner"])
+        #expect(try sims.entries(inside: "/a/wt/").map(\.udid).sorted() == ["exact", "inner"])
+        #expect(try sims.entries(inside: "/b").isEmpty)
+    }
+
+    @Test func remove() throws {
+        try sims.register(udid: "A", worktree: "/r/a")
+        try sims.register(udid: "B", worktree: "/r/b")
+        try sims.register(udid: "C", worktree: "/r/c")
+        try sims.remove(udids: ["A", "C", "missing"])
+        #expect(try sims.entries().map(\.udid) == ["B"])
+        try sims.remove(udids: [])
+        #expect(try sims.entries().map(\.udid) == ["B"])
+    }
+
+    @Test func concurrentRegistersKeepEveryEntry() async throws {
+        let sims = self.sims
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0..<30 {
+                group.addTask { try sims.register(udid: "U\(index)", worktree: "/r/\(index)") }
+            }
+            try await group.waitForAll()
+        }
+        #expect(try Set(sims.entries().map(\.udid)) == Set((0..<30).map { "U\($0)" }))
+    }
+
+    @Test(arguments: [Data("not json".utf8), Data(#"{"udid":"x"}"#.utf8), Data(#"[{"udid":1}]"#.utf8), Data(repeating: 0x5B, count: 5_000_000)])
+    func corruptFileTreatedEmptyAndRewritten(contents: Data) throws {
+        try contents.write(to: file)
+        #expect(try sims.entries().isEmpty)
+        try sims.register(udid: "A", worktree: "/r/a")
+        #expect(try sims.entries().map(\.udid) == ["A"])
+    }
+
+    @Test func badEntriesDroppedGoodKept() throws {
+        let json = #"[{"udid":"A","worktree":"/r/a","registeredAt":"2026-01-01T00:00:00Z"},{"udid":5},{"udid":"B","worktree":"/r/b","registeredAt":"2026-01-01T00:00:00.5Z","extra":true}]"#
+        try Data(json.utf8).write(to: file)
+        #expect(try sims.entries().map(\.udid) == ["A", "B"])
+    }
+
+    @Test func aWorktreeOnAnUnmountedVolumeIsNotGone() {
+        let dirs: Set<String> = ["/r/here", "/Volumes/Mounted"]
+        let isDirectory = { dirs.contains($0) }
+        #expect(!SimRegistry.worktreeIsGone("/r/here", isDirectory: isDirectory))
+        #expect(SimRegistry.worktreeIsGone("/r/removed", isDirectory: isDirectory))
+        #expect(SimRegistry.worktreeIsGone("", isDirectory: isDirectory))
+        #expect(SimRegistry.worktreeIsGone("/Volumes/Mounted/wt", isDirectory: isDirectory))
+        #expect(!SimRegistry.worktreeIsGone("/Volumes/Unplugged/wt", isDirectory: isDirectory))
+        #expect(!SimRegistry.worktreeIsGone("/Volumes/Unplugged/a/../wt", isDirectory: isDirectory))
+    }
+}

@@ -184,7 +184,7 @@ final class AppModel {
         // A daemon the menu bar's Quit Daemon stopped stays loaded but stopped: opening the app starts it.
         if let launcher, launcher.state == .enabled { daemonStart = Task { await launcher.start() } }
         hosts.startAll()
-        for scope in scopes { scope.notifications.observe(scope.store) }
+        for scope in scopes { scope.start() }
     }
 
     /// Starts the app and takes the URLs the system opens with it (the early ones first). Called once the app has
@@ -290,7 +290,7 @@ final class AppModel {
         let remotes = hosts.remotes
         let known = Set(remotes.map(\.ref))
         for (ref, scope) in remoteScopes where !known.contains(ref) {
-            scope.notifications.stop()
+            scope.stop()
             remoteScopes[ref] = nil
             // A removed host's notifications would open nothing (a click on an unknown host only brings the app
             // forward).
@@ -300,13 +300,13 @@ final class AppModel {
             if let existing = remoteScopes[connection.ref], existing.connection === connection, existing.isCurrent {
                 continue
             }
-            remoteScopes[connection.ref]?.notifications.stop()
+            remoteScopes[connection.ref]?.stop()
             let viewing = self.viewing
             let ref = connection.ref
             let scope = HostScope(connection: connection, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: ref) })
             if let systemNotifications { scope.notifications.useCenter(systemNotifications) }
             remoteScopes[connection.ref] = scope
-            if hasStarted { scope.notifications.observe(scope.store) }
+            if hasStarted { scope.start() }
         }
     }
 

@@ -1,0 +1,364 @@
+import Darwin
+import Foundation
+@testable import Slots
+import Testing
+
+@Suite struct SlotStoreTests {
+    let root = TempRoot()
+    var store: SlotStore { SlotStore(root: root.url) }
+    var pid: Int32 { getpid() }
+
+    func enqueue(_ pool: String = "xcode", weight: Int = 1, worktree: String = "/r/main", label: String = "job") throws -> HeldTicket {
+        try store.enqueue(pool: pool, weight: weight, identity: WorkspaceIdentity(project: "proj", worktree: worktree), label: label, command: ["make", "it"])
+    }
+
+    @Test func enqueueAssignsIncreasingSeq() throws {
+        let a = try enqueue(), b = try enqueue()
+        #expect(a.ticket.seq == 1)
+        #expect(b.ticket.seq == 2)
+        #expect(a.ticket.pid == pid)
+        #expect(a.ticket.pool == "xcode")
+        #expect(a.ticket.project == "proj" && a.ticket.worktree == "/r/main" && a.ticket.label == "job" && a.ticket.command == "make it")
+        #expect(a.ticket.admittedAt == nil)
+        #expect(root.ticketFiles() == ["1-\(pid).json", "2-\(pid).json"])
+        let seq = try String(contentsOf: root.url.appending(path: "pools/xcode/seq"), encoding: .utf8)
+        #expect(seq.trimmingCharacters(in: .whitespacesAndNewlines) == "2")
+        #expect(isLockedElsewhere(root.ticketsDir().appending(path: "1-\(pid).json")))
+    }
+
+    @Test func seqSurvivesCorruptSeqFile() throws {
+        let a = try enqueue()
+        try Data("garbage".utf8).write(to: root.url.appending(path: "pools/xcode/seq"))
+        let b = try enqueue()
+        #expect(b.ticket.seq > a.ticket.seq)
+    }
+
+    @Test func commandIsTruncated() throws {
+        let held = try store.enqueue(pool: "xcode", weight: 1, identity: testIdentity, label: "l", command: [String(repeating: "x", count: 500)])
+        #expect(held.ticket.command.count == Ticket.maxCommandLength)
+    }
+
+    @Test func concurrentEnqueuesGetDistinctSeq() async throws {
+        let store = self.store
+        let held = try await withThrowingTaskGroup(of: HeldTicket.self) { group in
+            for _ in 0..<20 {
+                group.addTask { try store.enqueue(pool: "xcode", weight: 1, identity: testIdentity, label: "c", command: ["c"]) }
+            }
+            var all: [HeldTicket] = []
+            for try await ticket in group { all.append(ticket) }
+            return all
+        }
+        #expect(Set(held.map(\.ticket.seq)) == Set(1...20))
+        #expect(root.ticketFiles().count == 20)
+        #expect(try store.snapshot().pools.first?.waiting.map(\.seq) == Array(1...20))
+    }
+
+    @Test func releaseDeletesTicket() throws {
+        let held = try enqueue()
+        held.release()
+        held.release()
+        #expect(root.ticketFiles().isEmpty)
+        #expect(throws: SlotError.released) { try held.tryAdmit(budget: 1, now: Date()) }
+    }
+
+    @Test func deinitReleases() throws {
+        do { _ = try enqueue() }
+        #expect(root.ticketFiles().isEmpty)
+    }
+
+    @Test func closedHolderIsStaleAndReclaimed() throws {
+        let crashed = try enqueue()
+        _ = try crashed.tryAdmit(budget: 1, now: Date())
+        crashed.abandonForTesting()
+        #expect(root.ticketFiles() == ["1-\(pid).json"])
+        // A waiting job reclaims the crashed holder's slot.
+        let next = try enqueue()
+        #expect(try next.tryAdmit(budget: 1, now: Date()) == .admitted)
+        #expect(root.ticketFiles() == ["2-\(pid).json"])
+        next.abandonForTesting()
+        #expect(try store.snapshot().pools.map(\.running) == [[]])
+        #expect(root.ticketFiles().isEmpty)
+    }
+
+    @Test func unparsableLockedCountsAsUnknownRunning() throws {
+        let garbage = root.writeTicket("7-4242.json", Data("{not json".utf8))
+        let huge = root.writeTicket("8-4243.json", Data(repeating: 0x41, count: 1_000_000))
+        let wrongTypes = root.writeTicket("9-4244.json", Data(#"{"seq":"nine","pid":[],"pool":1}"#.utf8))
+        let holders = [garbage, huge, wrongTypes].map(ForeignHolder.init)
+        // Not named `<seq>-<pid>.json`: not a ticket, left alone.
+        root.writeTicket("notes.json", Data("x".utf8))
+        let pool = try #require(try store.snapshot().pools.first)
+        #expect(pool.running.map(\.seq) == [7, 8, 9])
+        for ticket in pool.running {
+            #expect(ticket.label == "unknown" && ticket.weight == 1 && ticket.admittedAt != nil && ticket.pool == "xcode")
+        }
+        #expect(pool.running.first { $0.seq == 7 }?.pid == 4242)
+        #expect(pool.waiting.isEmpty)
+        // They take budget: a new job waits behind three weight-1 holders.
+        let own = try enqueue()
+        #expect(own.ticket.seq == 10)
+        guard case let .waiting(position, used, _, holding) = try own.tryAdmit(budget: 3, now: Date()) else {
+            Issue.record("admitted past unknown holders")
+            return
+        }
+        #expect(position == 1 && used == 3 && holding.count == 3)
+        holders.forEach { $0.crash() }
+        #expect(try own.tryAdmit(budget: 3, now: Date()) == .admitted)
+        #expect(root.ticketFiles() == ["10-\(pid).json", "notes.json"])
+    }
+
+    @Test func unparsableUnlockedDeleted() throws {
+        root.writeTicket("3-1.json", Data("garbage".utf8))
+        root.writeTicket("4-1.json", Data())
+        root.writeTicket(".tmp-5-1.json-abc", Data("{}".utf8))
+        let snapshot = try store.snapshot()
+        #expect(snapshot.pools.map(\.running) == [[]] && snapshot.pools.map(\.waiting) == [[]])
+        #expect(root.ticketFiles().isEmpty)
+    }
+
+    @Test func lockedTempFileIsKept() throws {
+        let temp = root.writeTicket(".tmp-5-1.json-abc", Data("{}".utf8))
+        let holder = ForeignHolder(temp)
+        defer { holder.crash() }
+        let snapshot = try store.snapshot()
+        #expect(snapshot.pools.map(\.running) == [[]])
+        #expect(root.ticketFiles() == [".tmp-5-1.json-abc"])
+    }
+
+    @Test func olderTicketMissingOptionalKeysDecodes() throws {
+        let file = root.writeTicket("3-\(pid).json", Data(#"{"seq":3,"pid":\#(pid),"pool":"xcode"}"#.utf8))
+        let holder = ForeignHolder(file)
+        defer { holder.crash() }
+        let waiting = try #require(try store.snapshot().pools.first?.waiting)
+        #expect(waiting.count == 1)
+        let ticket = try #require(waiting.first)
+        #expect(ticket.seq == 3 && ticket.weight == 1 && ticket.label == "" && ticket.formatVersion == 1 && ticket.admittedAt == nil)
+    }
+
+    @Test func hostileOptionalValuesFallBack() throws {
+        let json = #"{"seq":1,"pid":2,"pool":"xcode","weight":-7,"label":42,"enqueuedAt":"yesterday","admittedAt":17,"command":"\#(String(repeating: "y", count: 400))"}"#
+        let ticket = try StoreCoding.decoder().decode(Ticket.self, from: Data(json.utf8))
+        #expect(ticket.weight == 1)
+        #expect(ticket.label == "")
+        #expect(ticket.enqueuedAt == Date(timeIntervalSince1970: 0))
+        #expect(ticket.admittedAt == nil)
+        #expect(ticket.command.count == Ticket.maxCommandLength)
+        #expect(throws: (any Error).self) { try StoreCoding.decoder().decode(Ticket.self, from: Data(#"{"seq":-1,"pid":2,"pool":"x"}"#.utf8)) }
+        #expect(throws: (any Error).self) { try StoreCoding.decoder().decode(Ticket.self, from: Data(#"[1,2]"#.utf8)) }
+    }
+
+    @Test func unknownKeysIgnored() throws {
+        let json = #"{"seq":4,"pid":\#(pid),"pool":"xcode","weight":2,"label":"new","future":{"nested":[1,2]},"formatVersion":9}"#
+        let holder = ForeignHolder(root.writeTicket("4-\(pid).json", Data(json.utf8)))
+        defer { holder.crash() }
+        let ticket = try #require(try store.snapshot().pools.first?.waiting.first)
+        #expect(ticket.seq == 4 && ticket.weight == 2 && ticket.label == "new" && ticket.formatVersion == 9)
+    }
+
+    @Test func ticketRoundTrips() throws {
+        let date = Date(timeIntervalSince1970: 1_700_000_000.25)
+        let ticket = Ticket(seq: 1, pid: 2, pool: "vm", weight: 2, project: "p", worktree: "/w", label: "l", command: "c", enqueuedAt: date, admittedAt: date)
+        let decoded = try StoreCoding.decoder().decode(Ticket.self, from: StoreCoding.encoder().encode(ticket))
+        #expect(decoded == ticket)
+        // Plain (no fractional seconds) ISO 8601 is accepted too.
+        let plain = try StoreCoding.decoder().decode(Ticket.self, from: Data(#"{"seq":1,"pid":2,"pool":"vm","enqueuedAt":"2024-01-02T03:04:05Z"}"#.utf8))
+        #expect(plain.enqueuedAt == Date(timeIntervalSince1970: 1_704_164_645))
+    }
+
+    @Test func admissionRewriteKeepsLock() throws {
+        let first = try enqueue()
+        let now = Date()
+        #expect(try first.tryAdmit(budget: 1, now: now) == .admitted)
+        #expect(first.ticket.admittedAt != nil)
+        #expect(try first.tryAdmit(budget: 1, now: now) == .admitted)
+        let file = root.ticketsDir().appending(path: "1-\(pid).json")
+        #expect(isLockedElsewhere(file))
+        #expect(root.ticketFiles() == ["1-\(pid).json"])
+        let other = SlotStore(root: root.url)
+        let pool = try #require(try other.snapshot().pools.first)
+        #expect(pool.running.map(\.seq) == [1])
+        #expect(pool.running.first?.admittedAt != nil)
+        let second = try enqueue()
+        #expect(try second.tryAdmit(budget: 1, now: now) == .waiting(position: 1, used: 1, budget: 1, holders: [first.ticket]))
+        first.release()
+        #expect(try second.tryAdmit(budget: 1, now: now) == .admitted)
+    }
+
+    @Test func snapshotOrdersPoolsAndTickets() throws {
+        let custom = try enqueue("zeta"), alpha = try enqueue("alpha"), x1 = try enqueue(), x2 = try enqueue(), vm = try enqueue("vm")
+        _ = try x1.tryAdmit(budget: 5, now: Date())
+        try FileManager.default.createDirectory(at: root.url.appending(path: "pools/Bad_Name"), withIntermediateDirectories: true)
+        let snapshot = try store.snapshot()
+        #expect(snapshot.pools.map(\.name) == ["vm", "xcode", "alpha", "zeta"])
+        let xcode = try #require(snapshot.pools.first { $0.name == "xcode" })
+        #expect(xcode.running.map(\.seq) == [1] && xcode.waiting.map(\.seq) == [2])
+        #expect(snapshot.pools.first { $0.name == "vm" }?.budget == 2)
+        _ = (custom, alpha, x2, vm)
+    }
+
+    @Test func emptyRootSnapshotIsEmpty() throws {
+        #expect(try SlotStore(root: root.url.appending(path: "missing")).snapshot() == StoreSnapshot(pools: []))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func pidAliveLiveness() async throws {
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleeper.arguments = ["60"]
+        try sleeper.run()
+        defer { if sleeper.isRunning { sleeper.terminate() } }
+        let sleeperPID = sleeper.processIdentifier
+        let json = #"{"seq":1,"pid":\#(sleeperPID),"pool":"xcode","label":"sleeper"}"#
+        root.writeTicket("1-\(sleeperPID).json", Data(json.utf8)) // unlocked: only pid liveness keeps it
+        let store = SlotStore(root: root.url, liveness: .pidAlive)
+        #expect(try store.snapshot().pools.first?.waiting.map(\.label) == ["sleeper"])
+        sleeper.terminate()
+        // Bounded, async: `waitUntilExit()` would block a cooperative thread and ignore the time limit.
+        try #require(await eventually(within: 20) { !sleeper.isRunning }, "sleeper still running after SIGTERM")
+        #expect(try store.snapshot().pools.first?.waiting == [])
+        #expect(root.ticketFiles().isEmpty)
+        // Under `.flock` the same unlocked file would have been stale right away.
+        root.writeTicket("2-\(sleeperPID).json", Data(json.utf8))
+        #expect(try SlotStore(root: root.url).snapshot().pools.first?.waiting == [])
+    }
+
+    @Test func budgetPrecedence() throws {
+        let config = #"{"pools":{"xcode":{"budget":3},"vm":{"budget":0},"zz":{"budget":5},"flag":{"budget":true},"str":{"budget":"9"}}}"#
+        try Data(config.utf8).write(to: root.url.appending(path: "config.json"))
+        #expect(store.budget(pool: "xcode", environment: ["XCSLOT_BUDGET": "7"]) == 7)
+        #expect(store.budget(pool: "xcode", environment: ["XCSLOT_BUDGET": "0"]) == 1)
+        #expect(store.budget(pool: "xcode", environment: ["XCSLOT_BUDGET": "-2"]) == 1)
+        #expect(store.budget(pool: "xcode", environment: ["XCSLOT_BUDGET": "abc"]) == 3)
+        #expect(store.budget(pool: "xcode", environment: ["XCSLOT_VM_BUDGET": "9"]) == 3)
+        #expect(store.budget(pool: "xcode", environment: [:]) == 3)
+        #expect(store.budget(pool: "vm", environment: [:]) == 1)
+        #expect(store.budget(pool: "vm", environment: ["XCSLOT_VM_BUDGET": "4"]) == 4)
+        #expect(store.budget(pool: "zz", environment: ["XCSLOT_BUDGET": "8"]) == 5)
+        #expect(store.budget(pool: "flag", environment: [:]) == 1)
+        #expect(store.budget(pool: "str", environment: [:]) == 1)
+        #expect(store.budget(pool: "other", environment: [:]) == 1)
+
+        try Data("{corrupt".utf8).write(to: root.url.appending(path: "config.json"))
+        let expected = PoolConfig.defaultBudget(pool: "xcode", performanceCores: PoolConfig.performanceCores())
+        #expect(store.budget(pool: "xcode", environment: [:]) == expected)
+        #expect(store.budget(pool: "vm", environment: [:]) == 2)
+        try FileManager.default.removeItem(at: root.url.appending(path: "config.json"))
+        #expect(store.budget(pool: "xcode", environment: [:]) == expected)
+    }
+
+    @Test func defaultBudgets() {
+        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 6) == 4)
+        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 2) == 2)
+        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 0) == 2)
+        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 12) == 8)
+        #expect(PoolConfig.defaultBudget(pool: "xcode", performanceCores: 4) == 3)
+        #expect(PoolConfig.defaultBudget(pool: "vm", performanceCores: 12) == 2)
+        #expect(PoolConfig.defaultBudget(pool: "other", performanceCores: 12) == 1)
+        #expect(PoolConfig.performanceCores() >= 1)
+    }
+
+    @Test func defaultRoot() {
+        #expect(SlotStore.defaultRoot(environment: ["XCSLOT_HOME": "/tmp/xs"]).path == "/tmp/xs/v1")
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        #expect(SlotStore.defaultRoot(environment: [:]).path == "\(home)/Library/Application Support/xcslot/v1")
+        #expect(SlotStore.defaultRoot(environment: ["XCSLOT_HOME": ""]).path == "\(home)/Library/Application Support/xcslot/v1")
+    }
+
+    @Test(arguments: ["", "../x", "..", ".", "X", "a/b", "a b", "xc_ode", "/abs", "x\u{0}", "ü", String(repeating: "a", count: 65)])
+    func invalidPoolNameThrows(name: String) throws {
+        #expect(throws: SlotError.invalidPool(name)) {
+            try store.enqueue(pool: name, weight: 1, identity: testIdentity, label: "l", command: [])
+        }
+        #expect(!FileManager.default.fileExists(atPath: root.url.appending(path: "x").path))
+        #expect(!FileManager.default.fileExists(atPath: root.url.appending(path: "pools").path))
+    }
+
+    @Test func validPoolNames() {
+        for name in ["xcode", "vm", "a-1", "0", String(repeating: "a", count: 64)] { #expect(PoolConfig.isValidPoolName(name)) }
+    }
+
+    @Test func nonPositiveWeightClampsToOne() throws {
+        #expect(try enqueue(weight: 0).ticket.weight == 1)
+        #expect(try enqueue(weight: -3).ticket.weight == 1)
+    }
+
+    @Test func priorityWrittenForAllPools() throws {
+        let vmJob = try enqueue("vm"), custom = try enqueue("custom")
+        let until = Date().addingTimeInterval(600)
+        try store.setPriority(worktree: "/r/b", until: until)
+        for pool in ["vm", "custom", "xcode"] {
+            let data = try Data(contentsOf: root.url.appending(path: "pools/\(pool)/priority"))
+            let priority = try StoreCoding.decoder().decode(Priority.self, from: data)
+            #expect(priority.worktree == "/r/b")
+            #expect(abs(priority.until.timeIntervalSince(until)) < 0.01)
+        }
+        let snapshot = try store.snapshot()
+        #expect(snapshot.pools.map(\.name) == ["vm", "xcode", "custom"])
+        #expect(snapshot.pools.allSatisfy { $0.priority?.worktree == "/r/b" })
+        try store.clearPriority()
+        for pool in ["vm", "custom", "xcode"] {
+            #expect(!FileManager.default.fileExists(atPath: root.url.appending(path: "pools/\(pool)/priority").path))
+        }
+        try store.clearPriority()
+        _ = (vmJob, custom)
+    }
+
+    @Test func priorityReordersAdmission() throws {
+        let a = try enqueue(worktree: "/r/a"), b = try enqueue(worktree: "/r/b/sub")
+        try store.setPriority(worktree: "/r/b", until: Date().addingTimeInterval(60))
+        #expect(try a.tryAdmit(budget: 1, now: Date()) == .waiting(position: 2, used: 0, budget: 1, holders: []))
+        #expect(try b.tryAdmit(budget: 1, now: Date()) == .admitted)
+        #expect(try store.snapshot().pools.first?.waiting.map(\.seq) == [1])
+    }
+
+    @Test func priorityExcludeRoundTripsAndKeepsNestedWorktreesInLine() throws {
+        let nested = try enqueue(worktree: "/r/.wt/x"), plain = try enqueue(worktree: "/r/b")
+        try store.setPriority(worktree: "/r", until: Date().addingTimeInterval(60), exclude: ["/r/.wt/x"])
+        #expect(try store.snapshot().pools.first?.priority?.exclude == ["/r/.wt/x"])
+        #expect(try nested.tryAdmit(budget: 1, now: Date()) == .waiting(position: 2, used: 0, budget: 1, holders: []))
+        #expect(try plain.tryAdmit(budget: 1, now: Date()) == .admitted)
+        // Without an exclude the key is left out (older readers see the v1 format they know).
+        try store.setPriority(worktree: "/r", until: Date().addingTimeInterval(60))
+        let data = try Data(contentsOf: root.url.appending(path: "pools/xcode/priority"))
+        #expect(!String(decoding: data, as: UTF8.self).contains("exclude"))
+    }
+
+    @Test func priorityExpires() throws {
+        let a = try enqueue(worktree: "/r/a"), b = try enqueue(worktree: "/r/b")
+        try store.setPriority(worktree: "/r/b", until: Date().addingTimeInterval(-1))
+        #expect(try b.tryAdmit(budget: 1, now: Date()) == .waiting(position: 2, used: 0, budget: 1, holders: []))
+        #expect(try a.tryAdmit(budget: 1, now: Date()) == .admitted)
+    }
+
+    @Test func corruptPriorityIgnored() throws {
+        let a = try enqueue(worktree: "/r/a"), b = try enqueue(worktree: "/r/b")
+        try Data(#"{"worktree":5}"#.utf8).write(to: root.url.appending(path: "pools/xcode/priority"))
+        #expect(try store.snapshot().pools.first?.priority == nil)
+        #expect(try b.tryAdmit(budget: 1, now: Date()) == .waiting(position: 2, used: 0, budget: 1, holders: []))
+        _ = a
+    }
+
+    @Test func changesStreamFiresOnEnqueue() async throws {
+        let held = try enqueue()
+        let counter = Counter()
+        let stream = held.changes(tick: .seconds(3600))
+        let task = Task { for await _ in stream { counter.increment() } }
+        defer { task.cancel() }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(counter.value == 0)
+        let other = try enqueue()
+        #expect(await eventually { counter.value > 0 })
+        let afterEnqueue = counter.value
+        try store.setPriority(worktree: "/r/x", until: Date().addingTimeInterval(60))
+        #expect(await eventually { counter.value > afterEnqueue })
+        _ = other
+    }
+
+    @Test func changesStreamTicks() async throws {
+        let held = try enqueue()
+        let counter = Counter()
+        let stream = held.changes(tick: .milliseconds(50))
+        let task = Task { for await _ in stream { counter.increment() } }
+        defer { task.cancel() }
+        #expect(await eventually { counter.value >= 2 })
+    }
+}

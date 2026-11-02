@@ -157,6 +157,11 @@ extension WireSurfaceTests {
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
              "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable"],
+        46: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
+             "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable"],
     ]
 }
 
@@ -533,6 +538,16 @@ extension WireSurfaceTests {
              "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings", "project.setAgentDefaults",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
              "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "sub", "unsub"],
+        46: ["hello", "project.add", "host.browse", "project.trust", "project.setTrust", "project.setTint", "project.branches", "link.preview", "project.rename", "project.remove", "projects.setGrouping", "session.create", "session.previewWorkspace",
+             "session.archive", "session.unarchive", "session.rename",
+             "layout.apply", "session.markSeen", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "agent.clear", "agent.queueSendNow", "agent.queueCancel", "agent.queueTake", "task.output", "task.stop", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings", "project.setAgentDefaults",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
+             "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub"],
     ]
 }
 
@@ -618,6 +633,16 @@ extension WireSurfaceTests {
             ],
         ],
         45: [
+            "Project": [
+                "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
+                "trustedConfigHash",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        46: [
             "Project": [
                 "agentDefaults", "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "slashCommands", "tint",
                 "trustedConfigHash",

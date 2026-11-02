@@ -42,6 +42,7 @@
 /// 43: link.preview + LinkPreviewParams, the linkPreview result, LinkPreview/LinkPreviewKind/LinkPreviewState, previewUnavailable (#228)
 /// 44: Snapshot.fullDiskAccess, host.checkAccess request, hostAccess result, host.access event (#243)
 /// 45: project.remove + ProjectRemoveParams, the projectRemoved result (ProjectRemoval, KeptWorktree), the project.removed event (ProjectRemoved) (#242)
+/// 46: slots.subscribe/unsubscribe/prioritize/cancel, slotSnapshot result, slots envelope (#192)
 public enum ProtocolVersion {
-    public static let current = 45
+    public static let current = 46
 }

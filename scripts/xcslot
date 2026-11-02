@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Shim for the machine-wide build/test slot queue CLI (packages/PercolatorSlots, see its AGENTS.md).
+# Uses `xcslot` from PATH when installed (scripts/install-xcslot.sh), else builds and runs this checkout's copy.
+# If it cannot be built, `run` executes the command unqueued (warning on stderr); other subcommands exit 69.
+# XCSLOT_DISABLE=1: `run` execs the command directly, nothing is resolved or built.
+# XCSLOT_PACKAGE overrides the package path (test hook).
+set -uo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
+self=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)/xcslot
+
+# The command after `--` of a `run`, if any (sets `command`).
+command=()
+if [[ "${1:-}" == run ]]; then
+  seen=0
+  for arg in "$@"; do
+    if ((seen)); then command+=("$arg"); elif [[ "$arg" == -- ]]; then seen=1; fi
+  done
+fi
+
+if [[ "${XCSLOT_DISABLE:-}" == 1 && ${#command[@]} -gt 0 ]]; then
+  exec "${command[@]}"
+fi
+
+bin=""
+path_bin=$(command -v xcslot 2> /dev/null || true)
+if [[ -n "$path_bin" && ! "$path_bin" -ef "$self" ]]; then
+  bin=$path_bin
+else
+  package=${XCSLOT_PACKAGE:-$root/packages/PercolatorSlots}
+  scratch="$package/.build/shim"
+  # Every call: an up-to-date build is a quick no-op and the binary never lags the sources. A separate scratch
+  # path keeps SwiftPM's lock off a concurrent `swift test` of the package.
+  if swift build --quiet -c release --package-path "$package" --scratch-path "$scratch" --product xcslot >&2 && [[ -x "$scratch/release/xcslot" ]]; then
+    bin="$scratch/release/xcslot"
+  fi
+fi
+
+if [[ -z "$bin" ]]; then
+  if [[ ${#command[@]} -gt 0 ]]; then
+    echo "xcslot unavailable, running unqueued" >&2
+    exec "${command[@]}"
+  fi
+  echo "xcslot unavailable" >&2
+  exit 69
+fi
+exec "$bin" "$@"

@@ -1,0 +1,129 @@
+import Foundation
+import PercolatorProtocol
+import Slots
+import Testing
+@testable import PercolatorCore
+
+@Suite struct SlotSessionMapperTests {
+    static let host = HostID(rawValue: "t")
+    static let root = "/nonexistent-percolator-slots/snout"
+    static let project = Project(id: ProjectID(host: host, local: "p"), name: "snout", path: root, isGitRepository: true)
+
+    static func session(_ local: String, _ workspace: Workspace, status: SessionStatus = .idle, project: Project = project, age: TimeInterval = 0) -> Session {
+        Session(
+            id: SessionID(host: host, local: local), projectID: project.id, name: local, workspace: workspace, status: status,
+            agents: [], createdAt: Date(timeIntervalSince1970: 1_000 + age), lastActivityAt: Date(timeIntervalSince1970: 1_000)
+        )
+    }
+
+    static func worktree(_ path: String) -> Workspace { .worktree(path: path, branch: "b", baseRef: "main", owned: true) }
+
+    static func ticket(_ seq: UInt64, pool: String = "xcode", worktree: String, admitted: Bool = false, weight: Int = 1) -> Ticket {
+        Ticket(
+            seq: seq, pid: Int32(100 + seq), pool: pool, weight: weight, project: "snout", worktree: worktree, label: "build \(seq)",
+            command: "xcodebuild build", enqueuedAt: Date(timeIntervalSince1970: 2_000 + Double(seq)),
+            admittedAt: admitted ? Date(timeIntervalSince1970: 3_000) : nil
+        )
+    }
+
+    static func store(_ pools: [StoreSnapshot.Pool]) -> StoreSnapshot { StoreSnapshot(pools: pools) }
+
+    @Test func aWorktreeSessionBeatsItsProjectsRootSession() {
+        let home = Self.session("home", .root)
+        let wt = Self.session("wt", Self.worktree("\(Self.root)/.worktrees/a"))
+        let snapshot = SlotSessionMapper.map(
+            Self.store([StoreSnapshot.Pool(name: "xcode", budget: 2, running: [Self.ticket(1, worktree: "\(Self.root)/.worktrees/a/sub", admitted: true)],
+                                           waiting: [Self.ticket(2, worktree: Self.root)])]),
+            sessions: [home, wt], projects: [Self.project], caseInsensitive: { _ in false }
+        )
+        #expect(snapshot.jobs.map(\.id) == ["xcode:1", "xcode:2"])
+        #expect(snapshot.jobs.map(\.sessionID) == [wt.id, home.id])
+        #expect(snapshot.jobs.map(\.state) == [.running, .waiting])
+        #expect(snapshot.jobs.map(\.position) == [nil, 1])
+        #expect(snapshot.pools == [SlotPool(name: "xcode", budget: 2, used: 1)])
+        #expect(snapshot.revision == 0)
+        guard let job = snapshot.jobs.first else { Issue.record("expected a job"); return }
+        #expect(job.label == "build 1" && job.command == "xcodebuild build" && job.project == "snout")
+        #expect(job.worktree == "\(Self.root)/.worktrees/a/sub" && job.admittedAt == Date(timeIntervalSince1970: 3_000))
+    }
+
+    @Test func aJobOutsideEverySessionAndAPrefixThatIsNotAComponentStayUnmatched() {
+        let wt = Self.session("wt", Self.worktree("/nonexistent-percolator-slots/wt"))
+        let snapshot = SlotSessionMapper.map(
+            Self.store([StoreSnapshot.Pool(name: "xcode", budget: 2, running: [],
+                                           waiting: [Self.ticket(1, worktree: "/nonexistent-percolator-slots/wt2/x"), Self.ticket(2, worktree: "/elsewhere")])]),
+            sessions: [wt], projects: [Self.project], caseInsensitive: { _ in false }
+        )
+        #expect(snapshot.jobs.map(\.sessionID) == [nil, nil])
+    }
+
+    @Test func anArchivedSessionIsIgnored() {
+        let home = Self.session("home", .root)
+        let archived = Self.session("old", Self.worktree("\(Self.root)/.worktrees/old"), status: .archived)
+        let snapshot = SlotSessionMapper.map(
+            Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: "\(Self.root)/.worktrees/old")])]),
+            sessions: [home, archived], projects: [Self.project], caseInsensitive: { _ in false }
+        )
+        #expect(snapshot.jobs.first?.sessionID == home.id)
+    }
+
+    @Test func aSessionWhoseProjectIsUnknownIsIgnored() {
+        let stray = Project(id: ProjectID(host: Self.host, local: "gone"), name: "gone", path: "/gone", isGitRepository: true)
+        let orphan = Self.session("orphan", .root, project: stray)
+        let snapshot = SlotSessionMapper.map(
+            Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: "/gone")])]),
+            sessions: [orphan], projects: [Self.project], caseInsensitive: { _ in false }
+        )
+        #expect(snapshot.jobs.first?.sessionID == nil)
+    }
+
+    @Test func positionsCountPerPoolInPoolOrder() {
+        let snapshot = SlotSessionMapper.map(
+            Self.store([
+                StoreSnapshot.Pool(name: "vm", budget: 2, running: [Self.ticket(9, pool: "vm", worktree: "/x", admitted: true, weight: 2)],
+                                   waiting: [Self.ticket(10, pool: "vm", worktree: "/x")]),
+                StoreSnapshot.Pool(name: "xcode", budget: 2, running: [], waiting: [Self.ticket(3, worktree: "/x"), Self.ticket(2, worktree: "/x")]),
+            ]),
+            sessions: [], projects: [], caseInsensitive: { _ in false }
+        )
+        #expect(snapshot.jobs.map(\.id) == ["vm:9", "vm:10", "xcode:3", "xcode:2"])
+        #expect(snapshot.jobs.map(\.position) == [nil, 1, 1, 2])
+        #expect(snapshot.pools == [SlotPool(name: "vm", budget: 2, used: 2), SlotPool(name: "xcode", budget: 2, used: 0)])
+    }
+
+    @Test func caseIsIgnoredOnlyWhenTheVolumeIgnoresIt() {
+        let wt = Self.session("wt", Self.worktree("/nonexistent-percolator-slots/Snout-WT"))
+        let pools = Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: "/NONEXISTENT-percolator-slots/snout-wt/App")])])
+        let insensitive = SlotSessionMapper.map(pools, sessions: [wt], projects: [Self.project], caseInsensitive: { _ in true })
+        #expect(insensitive.jobs.first?.sessionID == wt.id)
+        let sensitive = SlotSessionMapper.map(pools, sessions: [wt], projects: [Self.project], caseInsensitive: { _ in false })
+        #expect(sensitive.jobs.first?.sessionID == nil)
+    }
+
+    @Test func twoRootSessionsOfOneProjectPreferTheHomeSession() {
+        var project = Self.project
+        let other = Self.session("other", .root, age: 0)
+        let home = Self.session("home", .root, age: 10)
+        project.homeSessionID = home.id
+        let snapshot = SlotSessionMapper.map(
+            Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: Self.root)])]),
+            sessions: [other, home], projects: [project], caseInsensitive: { _ in false }
+        )
+        #expect(snapshot.jobs.first?.sessionID == home.id)
+    }
+
+    @Test func aSymlinkedSessionRootMatchesTheCanonicalTicketPath() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let real = temp.url.appending(path: "real", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        let link = temp.url.appending(path: "link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let wt = Self.session("wt", Self.worktree(link.path))
+        let snapshot = SlotSessionMapper.map(
+            Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: real.path + "/App")])]),
+            sessions: [wt], projects: [Self.project]
+        )
+        #expect(snapshot.jobs.first?.sessionID == wt.id)
+    }
+}

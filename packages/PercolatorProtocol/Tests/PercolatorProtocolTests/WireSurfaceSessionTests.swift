@@ -27,6 +27,7 @@ extension WireSurfaceTests {
         43: ["fiveHour", "plan", "sevenDay", "updatedAt"],
         44: ["fiveHour", "plan", "sevenDay", "updatedAt"],
         45: ["fiveHour", "plan", "sevenDay", "updatedAt"],
+        46: ["fiveHour", "plan", "sevenDay", "updatedAt"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAccountUsageFields() throws {
@@ -72,6 +73,10 @@ extension WireSurfaceTests {
             "runningTasks", "settings", "turn", "turnStartedAt",
         ],
         45: [
+            "context", "conversationID", "effective", "id", "lastExit", "limit", "mode", "pendingRequest", "previousConversationIDs", "provider",
+            "runningTasks", "settings", "turn", "turnStartedAt",
+        ],
+        46: [
             "context", "conversationID", "effective", "id", "lastExit", "limit", "mode", "pendingRequest", "previousConversationIDs", "provider",
             "runningTasks", "settings", "turn", "turnStartedAt",
         ],
@@ -209,6 +214,19 @@ extension WireSurfaceTests {
             "BranchInfo": ["checkedOutIn", "name"],
             "SetAccountParams": ["accountID", "restart", "sessionID"],
         ],
+        46: [
+            "Session": [
+                "accountID", "agents", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "projectID", "status",
+                "terminals", "unread", "workspace",
+            ],
+            "SessionCreateParams": ["accountID", "autoName", "name", "projectID", "prompt", "provider", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+            "SetAccountParams": ["accountID", "restart", "sessionID"],
+        ],
     ]
 
     static let existingBranchEncodings: [Int: String] = [
@@ -221,6 +239,7 @@ extension WireSurfaceTests {
         43: #"{"existingBranch":{"name":"x"}}"#,
         44: #"{"existingBranch":{"name":"x"}}"#,
         45: #"{"existingBranch":{"name":"x"}}"#,
+        46: #"{"existingBranch":{"name":"x"}}"#,
     ]
 
     @Test func currentVersionMatchesItsPinnedPromptFirstFields() throws {

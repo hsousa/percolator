@@ -1,3 +1,4 @@
+import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
@@ -12,13 +13,17 @@ struct StatusBar: View {
     static let itemSpacing = Spacing.l
 
     let input: StatusBarModel.Input
+    /// Read here, not by the host: replaces `input.slot`, so a machine-wide queue push re-runs only this view.
+    var slot: (@MainActor () -> SlotStatus?)?
     let onPick: (AgentSettings) async -> Void
     @State private var pending: Field?
     @State private var showsUsage = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
+        var input = input
+        if let slot { input.slot = slot() }
+        return TimelineView(.periodic(from: .now, by: 30)) { [input] context in
             content(StatusBarModel(input, now: context.date))
         }
     }
@@ -30,6 +35,15 @@ struct StatusBar: View {
                     .transition(.opacity)
             }
             Spacer(minLength: Spacing.m)
+            if let slot = model.slotText {
+                Text(verbatim: slot)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(slot)
+                    .accessibilityIdentifier("status-slot")
+                    .transition(.opacity)
+            }
             if model.showsUsage { usageButton(model).transition(.opacity) }
             if model.showsModels {
                 modelMenu(model).overlay(alignment: .leading) { spinner(.model) }
@@ -44,6 +58,7 @@ struct StatusBar: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsUsage)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsModels)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.showsEffort)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.slotText == nil)
         .font(.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, Spacing.xl)

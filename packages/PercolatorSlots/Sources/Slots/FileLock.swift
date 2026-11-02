@@ -1,0 +1,161 @@
+import Darwin
+import Foundation
+
+/// Thin Darwin wrappers. Every fd is `O_CLOEXEC` so a spawned child never inherits a lock. `flock` locks belong to the
+/// open file description, so two `open`s of one file contend even inside one process.
+enum FileLock {
+    static func open(_ path: String, flags: Int32, mode: mode_t = 0o644) throws -> Int32 {
+        while true {
+            let fd = Darwin.open(path, flags | O_CLOEXEC, mode)
+            if fd >= 0 { return fd }
+            if errno != EINTR { throw SlotError.system("open \(path)", errno) }
+        }
+    }
+
+    /// Blocking exclusive lock.
+    static func lock(_ fd: Int32) throws {
+        while flock(fd, LOCK_EX) != 0 {
+            if errno != EINTR { throw SlotError.system("flock", errno) }
+        }
+    }
+
+    /// Non-blocking exclusive lock: false when another open file description holds it. Any other failure (no flock
+    /// support on the filesystem, `ENOLCK`, …) throws, so callers never mistake it for "held" (every ticket would look
+    /// live forever) or "free" (live tickets deleted).
+    static func tryLock(_ fd: Int32) throws -> Bool {
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let code = errno
+            if code == EINTR { continue }
+            return try classifyTryLockFailure(code)
+        }
+        return true
+    }
+
+    /// `EWOULDBLOCK`/`EAGAIN` → false (held elsewhere); anything else throws.
+    static func classifyTryLockFailure(_ code: Int32) throws -> Bool {
+        guard code == EWOULDBLOCK || code == EAGAIN else { throw SlotError.system("flock", code) }
+        return false
+    }
+
+    static func close(_ fd: Int32) {
+        _ = Darwin.close(fd)
+    }
+
+    /// Runs `body` holding `flock(LOCK_EX)` on `path` (created if missing); the lock drops when the fd closes.
+    static func withLock<T>(at path: String, _ body: () throws -> T) throws -> T {
+        let fd = try open(path, flags: O_RDWR | O_CREAT)
+        defer { close(fd) }
+        try lock(fd)
+        return try body()
+    }
+
+    static func writeAll(_ fd: Int32, _ data: Data) throws {
+        try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+            guard var base = buffer.baseAddress else { return }
+            var remaining = buffer.count
+            while remaining > 0 {
+                let written = Darwin.write(fd, base, remaining)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw SlotError.system("write", errno)
+                }
+                remaining -= written
+                base += written
+            }
+        }
+    }
+}
+
+/// Store file I/O: size-capped reads (a hostile or garbage file never gets loaded whole) and atomic writes
+/// (temp file in the same directory + `rename`).
+enum StoreFiles {
+    static let maxTicketBytes = 64 * 1024
+    static let maxConfigBytes = 64 * 1024
+    static let maxSimsBytes = 4 * 1024 * 1024
+    /// Temp files start with this prefix; a crashed writer's leftovers are swept when unlocked.
+    static let tempPrefix = ".tmp-"
+
+    /// Contents of `url`, or nil when missing, unreadable or larger than `limit`.
+    static func read(_ url: URL, limit: Int) -> Data? {
+        guard let fd = try? FileLock.open(url.path, flags: O_RDONLY) else { return nil }
+        defer { FileLock.close(fd) }
+        return read(fd: fd, limit: limit)
+    }
+
+    static func read(fd: Int32, limit: Int) -> Data? {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if count == 0 { return data }
+            data.append(contentsOf: buffer[0..<count])
+            if data.count > limit { return nil }
+        }
+    }
+
+    /// Creates a locked temp file next to `url` holding `data`, renames it over `url` and returns its still-locked fd.
+    static func writeLocked(_ data: Data, to url: URL) throws -> Int32 {
+        let temp = url.deletingLastPathComponent().appending(path: "\(tempPrefix)\(url.lastPathComponent)-\(UUID().uuidString)")
+        let fd = try FileLock.open(temp.path, flags: O_RDWR | O_CREAT | O_EXCL)
+        do {
+            try FileLock.lock(fd)
+            try FileLock.writeAll(fd, data)
+            if Darwin.rename(temp.path, url.path) != 0 { throw SlotError.system("rename \(url.path)", errno) }
+            return fd
+        } catch {
+            _ = Darwin.unlink(temp.path)
+            FileLock.close(fd)
+            throw error
+        }
+    }
+
+    static func writeAtomically(_ data: Data, to url: URL) throws {
+        FileLock.close(try writeLocked(data, to: url))
+    }
+
+    /// Entry names of `dir`; a missing directory is empty, any other failure throws (an unreadable directory must not
+    /// look like an empty pool).
+    static func list(
+        _ dir: URL, next: (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>? = { readdir($0) }
+    ) throws -> [String] {
+        guard let stream = opendir(dir.path) else {
+            if errno == ENOENT { return [] }
+            throw SlotError.system("opendir \(dir.path)", errno)
+        }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while true {
+            // readdir returns NULL at the end and on error; only errno (cleared first) tells them apart.
+            errno = 0
+            guard let entry = next(stream) else {
+                if errno != 0 { throw SlotError.system("readdir \(dir.path)", errno) }
+                return names
+            }
+            let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
+                String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+            }
+            if name != ".", name != ".." { names.append(name) }
+        }
+    }
+
+    /// Deletes `.tmp-*` leftovers in `dir` that no writer holds locked (writers lock temp files until the rename).
+    /// Call under the lock that guards writes into `dir`.
+    static func sweepTemps(in dir: URL) throws {
+        for name in try list(dir) where name.hasPrefix(tempPrefix) {
+            let path = dir.appending(path: name).path
+            if try !Liveness.flock.isLive(path: path, pid: 0) { _ = Darwin.unlink(path) }
+        }
+    }
+
+    static func createDirectory(_ url: URL) throws {
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        } catch {
+            throw SlotError.system("mkdir \(url.path): \(error.localizedDescription)", EIO)
+        }
+    }
+}

@@ -106,6 +106,8 @@ extension SessionManager {
                 Self.logger.error("Kept \(path, privacy: .public) of \(project.name, privacy: .public): \(String(describing: error), privacy: .public)")
                 if FileManager.default.fileExists(atPath: path) { kept.append(KeptWorktree(path: path, reason: .dirty)) }
             }
+            // Gone (removed above, even when a later prune or branch delete threw): its DerivedData and simulators go too.
+            if !FileManager.default.fileExists(atPath: path) { cleanArtifacts(ofRemovedWorktree: worktree.canonicalized.path) }
         }
         return kept
     }

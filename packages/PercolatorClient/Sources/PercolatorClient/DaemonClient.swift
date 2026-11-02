@@ -53,6 +53,8 @@ public actor DaemonClient {
         var held: DiffSummary?
     }
     private var diffStreams: [SessionID: DiffSubscription] = [:]
+    /// The one slot-queue subscription (`DaemonClient+Slots.swift`).
+    var slotStream: SlotSubscription?
     private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
@@ -561,7 +563,7 @@ public actor DaemonClient {
         subscription.continuation.yield(summary)
     }
 
-    private func expectAccepted(_ request: Request) async throws {
+    func expectAccepted(_ request: Request) async throws {
         switch try await self.request(request) {
         case .accepted: return
         case .failure(let error): throw error
@@ -916,6 +918,7 @@ public actor DaemonClient {
         case let .terminalNotice(notice):
             receiveNotice(notice)
         case let .diff(summary): deliverDiff(summary)
+        case let .slots(snapshot): deliverSlots(snapshot)
         case .request:
             break
         }
@@ -975,6 +978,8 @@ public actor DaemonClient {
         let diffs = diffStreams.values
         diffStreams.removeAll()
         for subscription in diffs { subscription.continuation.finish() }
+        slotStream?.continuation.finish()
+        slotStream = nil
         let terminals = terminalStreams.values
         terminalStreams.removeAll()
         currentTerminalStream.removeAll()

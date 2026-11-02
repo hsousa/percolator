@@ -9,17 +9,17 @@ scripts/test.sh --ui 2>&1 | xcsift -f toon -E                                   
 
 `scripts/test.sh --ui` chooses the lane itself. It uses the VM when `tart` and the `percolator-golden` image exist and `CI` is unset, and otherwise runs on the host's own screen (printing a notice), so CI, another Mac without the image, and a checkout elsewhere keep working with no change. `PERCOLATOR_UI=vm` forces the VM and fails with exit 6 when it isn't there; `PERCOLATOR_UI=local` forces the host and is refused unless `PERCOLATOR_ALLOW_LOCAL=1` is set too, since it takes over the screen (the automatic fallback on a Mac with no image is not affected). Inside the guest the run never routes again (`PERCOLATOR_UI_IN_VM`). `scripts/test-vm.sh` takes the same arguments if you want the VM explicitly.
 
-Arguments go to `scripts/test.sh --ui` in the guest; the output is raw xcodebuild output, and results land in `<worktree>/.build/vm-results/<stamp>-slotN/` (`ui.log`, `results.xcresult`). The exit status is the tests' own, `3` if the lane ran zero tests (a wrong `-only-testing` name or a file missing from the project), `4` if no slot freed up in time, `5` if the VM wouldn't boot, `6` if `tart` or the image is missing. Environment knobs are listed at the top of the script.
+Arguments go to `scripts/test.sh --ui` in the guest; the output is raw xcodebuild output, and results land in `<worktree>/.build/vm-results/<stamp>-slotN/` (`ui.log`, `results.xcresult`). The exit status is the tests' own, `3` if the lane ran zero tests (a wrong `-only-testing` name or a file missing from the project), `5` if the VM wouldn't boot, `6` if `tart` or the image is missing, `75` if no slot freed up in time. Environment knobs are listed at the top of the script.
 
 ## How a run works
 
-1. **Slot.** Apple's license allows two macOS VMs per host, so a run first takes one of `PERCOLATOR_VM_SLOTS` (2) lock directories in `~/.percolator-vm/slots/`. Each holds the owner's pid and worktree; a dead owner's lock is reclaimed. When both are busy the run queues and prints who holds them. Any number of worktrees can call the script; no flagging or coordinator.
+1. **Slot.** Apple's license allows two macOS VMs per host, so a run queues through `scripts/xcslot` for a slot in pool `vm` (budget 2, `XCSLOT_VM_BUDGET`) and one in pool `xcode`, machine-wide with every other build and test job (`scripts/xcslot status` shows the queue). Wait limit `XCSLOT_MAX_WAIT` (3600 s); no slot in time exits 75. The guest runs with `XCSLOT_DISABLE=1`, so nothing queues inside it. With xcslot disabled or failing open the 2-VM cap is not enforced. Clones left by crashed runs are removed by the next run.
 2. **Clone.** `tart clone percolator-golden percolator-run-<slot>` (APFS copy-on-write, about a second, almost no disk), booted headless. Every run starts from the golden image, so `~/.percolator-dev`, window-restoration data and Keychain entries cannot leak between runs. The golden image itself is never booted by the script.
 3. **Copy in.** The worktree as git sees it (tracked and untracked, never ignored) is streamed into the guest with `tar` over `tart exec`.
 4. **Run.** `scripts/test.sh --ui …` in the guest, ad-hoc signed (`CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=`), because the guest has no signing certificate; `project.yml` is untouched.
-5. **Collect and clean up.** The result bundle and log are copied out; the clone is stopped and deleted and the slot released, also on failure or Ctrl-C. `PERCOLATOR_VM_KEEP=1` stops but keeps the clone for debugging (`tart run percolator-run-<slot>`; delete it by hand).
+5. **Collect and clean up.** The result bundle and log are copied out; the clone is stopped and deleted and the slot released, also on failure or Ctrl-C. `PERCOLATOR_VM_KEEP=1` stops but keeps the clone for debugging (renamed to `percolator-keep-<slot>`, outside the next run's leftover sweep; `tart run percolator-keep-<slot>`; delete it by hand).
 
-Tests for the scripts: `scripts/tests/test-vm.sh` (slots, cleanup, exit codes) and `scripts/tests/test-ui-routing.sh` (lane choice), both with a stub `tart`, no VM.
+Tests for the scripts: `scripts/tests/test-vm.sh` (queueing through the real xcslot, cleanup, exit codes) and `scripts/tests/test-ui-routing.sh` (lane choice), both with a stub `tart`, no VM.
 
 ## Rebuilding the golden image
 

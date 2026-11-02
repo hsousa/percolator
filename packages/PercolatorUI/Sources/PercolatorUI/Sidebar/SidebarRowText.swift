@@ -19,12 +19,14 @@ public struct SidebarRowContent: Equatable, Sendable {
     public var account: SidebarAccountBadge?
     /// Another session uses this session's folder (`SidebarModel.Row.sharedWorkspace`).
     public var sharedWorkspace: Bool
+    /// The session's place in the machine-wide build/test queue (#192); nil when it has no job there.
+    public var slot: SlotStatus?
 
     public init(
         name: String, glyph: SidebarModel.GlyphState, runningTasks: Int = 0, turnStartedAt: Date? = nil,
         pending: PendingRequestSummary? = nil, git: GitSummary? = nil, hasAgent: Bool = true,
         fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil,
-        sharedWorkspace: Bool = false
+        sharedWorkspace: Bool = false, slot: SlotStatus? = nil
     ) {
         self.name = name
         self.glyph = glyph
@@ -36,13 +38,16 @@ public struct SidebarRowContent: Equatable, Sendable {
         self.fallbackBranch = fallbackBranch
         self.account = account
         self.sharedWorkspace = sharedWorkspace
+        self.slot = slot
     }
 
-    public init(row: SidebarModel.Row, fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil) {
+    public init(
+        row: SidebarModel.Row, fallbackBranch: String? = nil, account: SidebarAccountBadge? = nil, slot: SlotStatus? = nil
+    ) {
         self.init(
             name: row.name, glyph: row.glyph, runningTasks: row.runningTasks, turnStartedAt: row.turnStartedAt,
             pending: row.pending, git: row.git, hasAgent: row.hasAgent,
-            fallbackBranch: fallbackBranch, account: account, sharedWorkspace: row.sharedWorkspace
+            fallbackBranch: fallbackBranch, account: account, sharedWorkspace: row.sharedWorkspace, slot: slot
         )
     }
 
@@ -184,7 +189,7 @@ enum SidebarRowText {
             || content.sharedWorkspace
     }
 
-    /// Name, state, elapsed time, pending tool, "N running task(s)", "Provider: <name>", "Account: <label>", "Another
+    /// Name, state, elapsed time, pending tool, the queue chip's full text, "N running task(s)", "Provider: <name>", "Account: <label>", "Another
     /// session uses this folder", branch, change summary.
     static func accessibilityLabel(_ content: SidebarRowContent, provider: String?, now: Date) -> String {
         var parts = [content.name]
@@ -196,6 +201,7 @@ enum SidebarRowText {
                 parts.append(String(localized: "\(pending.count - 1) more waiting", bundle: #bundle))
             }
         }
+        if let slot = content.slot { parts.append(SlotChipPresentation(status: slot, now: now).label) }
         if let tasks = RunningTasksPresentation(count: content.runningTasks) { parts.append(tasks.label) }
         if let provider { parts.append(String(localized: "Provider: \(provider)", bundle: #bundle)) }
         if let account = content.account { parts.append(accountLabel(account)) }

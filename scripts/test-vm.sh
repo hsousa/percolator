@@ -8,36 +8,30 @@
 # Everything goes to `scripts/test.sh --ui` in the guest. The output is the raw xcodebuild output, so pipe it
 # through xcsift like the other scripts. `scripts/test.sh --ui` calls this script itself when the VM exists.
 #
-# Per run: wait for a free slot (at most PERCOLATOR_VM_SLOTS VMs at once; Apple's license allows
-# two macOS VMs per host), clone the golden image, boot it headless, copy this worktree in, run the
-# suite, copy the result bundle and log back, then stop and delete the clone. The golden image is
-# never run. Exit status: the tests' own; 3 if the lane ran zero tests; 4 if no slot freed in time;
-# 5 if the VM would not boot; 6 if tart or the golden image is missing. Setup of the golden image: docs/ui-tests-vm.md.
+# Per run: queue for a slot (scripts/xcslot: pool `vm`, at most 2 VMs at once since Apple's license allows two macOS
+# VMs per host, plus a pool `xcode` slot), clone the golden image, boot it headless, copy this worktree in, run the
+# suite, copy the result bundle and log back, then stop and delete the clone. The golden image is never run. The slot
+# is acquired before any timer starts. Exit status: the tests' own; 3 if the lane ran zero tests; 5 if the VM would
+# not boot; 6 if tart or the golden image is missing; 75 if no slot freed in time.
+# Setup of the golden image: docs/ui-tests-vm.md.
 #
 # Environment (all optional):
+#   XCSLOT_VM_BUDGET            concurrent VMs (default 2); XCSLOT_MAX_WAIT seconds to wait for a slot (default 3600);
+#                               XCSLOT_HOME the queue (packages/PercolatorSlots/AGENTS.md)
 #   PERCOLATOR_VM_IMAGE         golden image name (default percolator-golden)
-#   PERCOLATOR_VM_SLOTS         concurrent VMs (default 2)
-#   PERCOLATOR_VM_WAIT          seconds to wait for a slot (default 3600)
-#   PERCOLATOR_VM_HOME          slot locks (default ~/.percolator-vm)
 #   PERCOLATOR_VM_RESULTS       where results land (default <worktree>/.build/vm-results)
 #   PERCOLATOR_VM_KEEP=1        stop the clone but don't delete it (debugging)
 #   PERCOLATOR_VM_BOOT_TIMEOUT  seconds to wait for the guest agent (default 240)
-#   PERCOLATOR_VM_POLL          seconds between slot/boot polls (default 5)
+#   PERCOLATOR_VM_POLL          seconds between boot polls (default 5)
 #   TART                        the tart binary (default tart; tests stub it)
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)
 tart=${TART:-tart}
 image=${PERCOLATOR_VM_IMAGE:-percolator-golden}
-max_slots=${PERCOLATOR_VM_SLOTS:-2}
-wait_limit=${PERCOLATOR_VM_WAIT:-3600}
-vm_home=${PERCOLATOR_VM_HOME:-$HOME/.percolator-vm}
 results_root=${PERCOLATOR_VM_RESULTS:-$root/.build/vm-results}
 boot_timeout=${PERCOLATOR_VM_BOOT_TIMEOUT:-240}
 poll=${PERCOLATOR_VM_POLL:-5}
-slots="$vm_home/slots"
-
-slot=""
 clone=""
 vm_pid=""
 
@@ -47,51 +41,6 @@ if ! command -v "$tart" > /dev/null || ! "$tart" list 2> /dev/null | awk -v imag
   log "no '$image' VM image (or no tart) on this Mac; see docs/ui-tests-vm.md, or run scripts/test.sh --ui with PERCOLATOR_UI=local PERCOLATOR_ALLOW_LOCAL=1"
   exit 6
 fi
-
-# A lock is stale when its owner is gone; one with no owner file yet is a slot being taken, stale only once a minute old.
-reclaim_if_stale() {
-  local dir=$1 pid
-  if [[ -f "$dir/owner" ]]; then
-    pid=$(sed -n 's/^pid=//p' "$dir/owner")
-    [[ -n "$pid" ]] && kill -0 "$pid" 2> /dev/null && return 1
-  else
-    [[ -n $(find "$dir" -maxdepth 0 -mmin +1 2> /dev/null) ]] || return 1
-  fi
-  # mv is atomic: of several reclaimers only one wins.
-  if mv "$dir" "$dir.stale.$$" 2> /dev/null; then
-    rm -rf "$dir.stale.$$"
-    log "reclaimed stale slot ${dir##*/}"
-  fi
-  return 0
-}
-
-acquire_slot() {
-  local deadline=$((SECONDS + wait_limit)) n dir announced=0
-  mkdir -p "$slots"
-  while :; do
-    for ((n = 1; n <= max_slots; n++)); do
-      dir="$slots/$n"
-      if mkdir "$dir" 2> /dev/null; then
-        printf 'pid=%s\nworktree=%s\nstarted=%s\n' "$$" "$root" "$(date -u +%FT%TZ)" > "$dir/owner"
-        slot=$n
-        return 0
-      fi
-      reclaim_if_stale "$dir" && n=$((n - 1))
-    done
-    if ((SECONDS >= deadline)); then
-      log "no free VM slot after ${wait_limit}s"
-      return 1
-    fi
-    if ((announced == 0)); then
-      log "all $max_slots VM slots busy, waiting:"
-      for ((n = 1; n <= max_slots; n++)); do
-        log "  slot $n: $(sed -n 's/^worktree=//p' "$slots/$n/owner" 2> /dev/null)"
-      done
-      announced=1
-    fi
-    sleep "$poll"
-  done
-}
 
 cleanup() {
   local status=$?
@@ -105,20 +54,69 @@ cleanup() {
     if [[ "${PERCOLATOR_VM_KEEP:-}" != 1 ]]; then
       "$tart" delete "$clone" > /dev/null 2>&1 || true
     else
-      log "kept clone $clone (stopped)"
+      # Renamed out of the percolator-run-* pattern so the next run's leftover sweep leaves it alone.
+      if "$tart" rename "$clone" "percolator-keep-$slot" > /dev/null 2>&1; then
+        log "kept clone percolator-keep-$slot (stopped; delete it by hand: tart delete percolator-keep-$slot)"
+      else
+        log "kept clone $clone (stopped; the next run's sweep may delete it)"
+      fi
     fi
   fi
-  [[ -n "$slot" ]] && rm -rf "$slots/$slot"
   exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-acquire_slot || exit 4
+# Queue for a vm slot and an xcode slot (lock order: vm first), then run this script again under both. The queue
+# releases them when this run ends or dies. PERCOLATOR_VM_QUEUED stops a loop when xcslot fails open or is disabled
+# (no ticket then: the clone name falls back to the pid).
+if [[ ":${XCSLOT_HELD:-}:" != *:vm:* && -z "${PERCOLATOR_VM_QUEUED:-}" ]]; then
+  export PERCOLATOR_VM_QUEUED=1
+  exec "$root/scripts/xcslot" run --pool vm --weight 1 --label "ui vm" -- \
+    "$root/scripts/xcslot" run --pool xcode --weight 1 --label "ui vm" -- "$0" "$@"
+fi
+# Only an xcode ticket names the clone (reclaim matches seqs against the xcode pool): when the inner xcode run failed
+# open, XCSLOT_TICKET is still the outer vm ticket, whose seq could collide with a live xcode seq.
+if [[ "${XCSLOT_TICKET:-}" == xcode:* ]]; then
+  slot=${XCSLOT_TICKET##*:}
+else
+  # No xcode ticket (xcslot disabled or failed open): a name that cannot collide with a ticket seq.
+  slot=pid$$
+fi
+clone="percolator-run-$slot"
 log "slot $slot, image $image"
 
-clone="percolator-run-$slot"
-# The slot is ours, so a clone left by a crashed run is garbage.
+# Reclaim clones left by crashed runs: a seq-named clone whose xcode ticket is gone, a pid-named one whose pid is dead.
+# Seqs only grow, so nothing ever reuses a dead run's name and its clone would stay forever.
+reclaim_clones() {
+  local live name id names
+  if ! command -v jq > /dev/null; then
+    echo "test-vm.sh: jq not found, skipping clone reclaim" >&2
+    return 0
+  fi
+  # Clones first, tickets second: a run admitted after the snapshot makes its clone after the list, so it is never
+  # in the list; the reverse order could delete a clone whose ticket the snapshot missed.
+  names=$("$tart" list 2> /dev/null | awk '$1 == "local" && $2 ~ /^percolator-run-/ { print $2 }')
+  live=$("$root/scripts/xcslot" status --json --pool xcode 2> /dev/null | jq -r '.pools[].running[], .pools[].waiting[] | .seq' 2> /dev/null) || return 0
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    [[ "$name" == "$clone" ]] && continue
+    id=${name#percolator-run-}
+    if [[ "$id" =~ ^[0-9]+$ ]]; then
+      grep -qx "$id" <<< "$live" && continue
+    elif [[ "$id" =~ ^pid([0-9]+)$ ]]; then
+      kill -0 "${BASH_REMATCH[1]}" 2> /dev/null && continue
+    else
+      continue
+    fi
+    log "removing leftover clone $name"
+    "$tart" stop "$name" --timeout 5 > /dev/null 2>&1 || true
+    "$tart" delete "$name" > /dev/null 2>&1 || true
+  done <<< "$names"
+}
+reclaim_clones
+
+# Our own name may still be left over from an earlier run with this ticket or pid.
 "$tart" stop "$clone" --timeout 5 > /dev/null 2>&1 || true
 "$tart" delete "$clone" > /dev/null 2>&1 || true
 "$tart" clone "$image" "$clone"
@@ -159,7 +157,7 @@ set +e
 "$tart" exec "$clone" bash -c '
   eval "$(/opt/homebrew/bin/brew shellenv)"
   cd "$HOME/percolator"
-  PERCOLATOR_UI_IN_VM=1 scripts/test.sh --ui "$@" \
+  XCSLOT_DISABLE=1 PERCOLATOR_UI_IN_VM=1 scripts/test.sh --ui "$@" \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
     -resultBundlePath "$HOME/results.xcresult" 2>&1
 ' test-vm "$@" | tee "$out/ui.log"

@@ -1,0 +1,85 @@
+import Foundation
+import PercolatorProtocol
+
+extension SlotJob {
+    /// `project/<last path component of the worktree>`; the project alone when the worktree path has no component.
+    public var displayName: String {
+        let name = (worktree as NSString).lastPathComponent
+        return name.isEmpty || name == "/" ? project : "\(project)/\(name)"
+    }
+
+    /// The label, else the command, shortened for a chip.
+    public var shortLabel: String {
+        let text = label.isEmpty ? command : label
+        return text.count > 40 ? String(text.prefix(39)) + "…" : text
+    }
+}
+
+/// One session's place in the queue, for its row and tab chips.
+public struct SlotStatus: Equatable, Sendable {
+    public enum Phase: Equatable, Sendable {
+        case running(since: Date)
+        /// `behind`: the pool's first running holder (by `admittedAt`), nil when nothing runs. Ages are formatted at render.
+        case waiting(position: Int, behind: SlotJob?)
+    }
+
+    public var job: SlotJob
+    public var phase: Phase
+
+    public init(job: SlotJob, phase: Phase) {
+        self.job = job
+        self.phase = phase
+    }
+
+    /// `session`'s status in `snapshot`: a running job over a waiting one, then the lowest position. nil when it has none.
+    public static func of(_ session: SessionID, in snapshot: SlotSnapshot) -> SlotStatus? {
+        let mine = snapshot.jobs.filter { $0.sessionID == session }
+        if let running = mine.filter({ $0.state == .running }).min(by: { ($0.admittedAt ?? $0.enqueuedAt) < ($1.admittedAt ?? $1.enqueuedAt) }) {
+            return SlotStatus(job: running, phase: .running(since: running.admittedAt ?? running.enqueuedAt))
+        }
+        guard let waiting = mine.min(by: { ($0.position ?? .max) < ($1.position ?? .max) }) else { return nil }
+        let holder = snapshot.jobs
+            .filter { $0.pool == waiting.pool && $0.state == .running }
+            .min { ($0.admittedAt ?? $0.enqueuedAt) < ($1.admittedAt ?? $1.enqueuedAt) }
+        return SlotStatus(job: waiting, phase: .waiting(position: waiting.position ?? 1, behind: holder))
+    }
+
+    /// `Queued · 2nd, behind snout/snt-2 (test --ui, 6m)` or `Running build · 3m`.
+    public func chipText(now: Date) -> String {
+        switch phase {
+        case .running(let since):
+            return "Running \(job.shortLabel) · \(Self.age(now.timeIntervalSince(since)))"
+        case .waiting(let position, let behind):
+            guard let behind else { return "Queued · \(Self.ordinal(position))" }
+            let age = Self.age(now.timeIntervalSince(behind.admittedAt ?? behind.enqueuedAt))
+            return "Queued · \(Self.ordinal(position)), behind \(behind.displayName) (\(behind.shortLabel), \(age))"
+        }
+    }
+
+    /// `Queued · 2nd` or `Running · 3m`: what a narrow chip shows (the full `chipText` goes in its help).
+    public func compactText(now: Date) -> String {
+        switch phase {
+        case .running(let since): "Running · \(Self.age(now.timeIntervalSince(since)))"
+        case .waiting(let position, _): "Queued · \(Self.ordinal(position))"
+        }
+    }
+
+    public static func ordinal(_ n: Int) -> String {
+        let suffix = switch (n % 100, n % 10) {
+        case (11 ... 13, _): "th"
+        case (_, 1): "st"
+        case (_, 2): "nd"
+        case (_, 3): "rd"
+        default: "th"
+        }
+        return "\(n)\(suffix)"
+    }
+
+    /// `<1m`, `6m`, `1h05m`.
+    public static func age(_ interval: TimeInterval) -> String {
+        let minutes = Int(max(0, interval) / 60)
+        if minutes < 1 { return "<1m" }
+        if minutes < 60 { return "\(minutes)m" }
+        return "\(minutes / 60)h" + String(format: "%02dm", minutes % 60)
+    }
+}

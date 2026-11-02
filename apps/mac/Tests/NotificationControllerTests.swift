@@ -581,4 +581,107 @@ final class FakeCenter: NotificationPosting, Sendable {
         #expect(answerer.answers.count == 1)
         #expect(answerer.answers.first?.2 == .allow)
     }
+
+    // MARK: Long build/test job finished (#192)
+
+    static let now = Date(timeIntervalSince1970: 1_000_000)
+
+    static func slots(_ jobs: SlotJob...) -> SlotSnapshot { SlotSnapshot(revision: 1, pools: [], jobs: jobs) }
+
+    /// Enqueued 15 minutes before `now`, admitted 5 minutes after that.
+    static let longJob = SlotJob(
+        id: "xcode:1", pool: "xcode", weight: 1, state: .running, project: "demo", worktree: "/w/main", sessionID: id,
+        label: "test --ui", command: "xcodebuild test", enqueuedAt: now.addingTimeInterval(-900),
+        admittedAt: now.addingTimeInterval(-600)
+    )
+
+    @Test func aLongJobThatFinishesPostsItsOwnNotification() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.syncSlots(Self.slots(Self.longJob), isLive: true, now: Self.now)
+        #expect(rig.center.posted.isEmpty)
+        await rig.controller.syncSlots(Self.slots(), isLive: true, now: Self.now)
+        #expect(rig.center.posted.count == 1)
+        let notice = rig.center.posted.first
+        #expect(notice?.sessionID == Self.id)
+        #expect(notice?.title == "demo")
+        #expect(notice?.body == "main · test --ui finished (waited 5m, ran 10m)")
+        // Never replaces (or is replaced by) the session's turn notification.
+        #expect(notice?.identifier == "local|h:s|slot")
+        #expect(notice?.identifier != NotificationContent.identifier(host: .local, session: Self.id))
+        #expect(notice.map { NotificationContent.isIdentifier($0.identifier, of: .local) } == true)
+    }
+
+    @Test func aShortJobOrAViewedSessionPostsNothing() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        var short = Self.longJob
+        short.enqueuedAt = Self.now.addingTimeInterval(-300)
+        await rig.controller.syncSlots(Self.slots(short), isLive: true, now: Self.now)
+        await rig.controller.syncSlots(Self.slots(), isLive: true, now: Self.now)
+        rig.viewing = [Self.id]
+        await rig.controller.syncSlots(Self.slots(Self.longJob), isLive: true, now: Self.now)
+        await rig.controller.syncSlots(Self.slots(), isLive: true, now: Self.now)
+        #expect(rig.center.posted.isEmpty)
+    }
+
+    @Test func aQueueThatStopsBeingLiveIsBaselineNotEverythingFinished() async {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.syncSlots(Self.slots(Self.longJob), isLive: true, now: Self.now)
+        // Disconnected: the queue empties without being live.
+        await rig.controller.syncSlots(.empty, isLive: false, now: Self.now)
+        // Reconnected: the first live snapshot is a baseline again.
+        await rig.controller.syncSlots(Self.slots(), isLive: true, now: Self.now)
+        #expect(rig.center.posted.isEmpty)
+    }
+
+    @Test func aRemoteHostsSlotNoticeNamesTheHost() async {
+        let rig = Rig(host: Self.studio, hostName: "Studio")
+        await rig.controller.sync(Self.session(status: .running))
+        await rig.controller.syncSlots(Self.slots(Self.longJob), isLive: true, now: Self.now)
+        await rig.controller.syncSlots(Self.slots(), isLive: true, now: Self.now)
+        #expect(rig.center.posted.first?.title == "Studio · demo")
+        #expect(rig.center.posted.first?.identifier.hasSuffix("|slot") == true)
+    }
+
+    @Test func aSlotNoticeForASessionTheMirrorDoesntKnowIsSkipped() async {
+        let rig = Rig()
+        // No sessions synced: the finished job's session is unknown.
+        await rig.controller.syncSlots(Self.slots(Self.longJob), isLive: true, now: Self.now)
+        await rig.controller.syncSlots(Self.slots(), isLive: true, now: Self.now)
+        #expect(rig.center.posted.isEmpty)
+    }
+
+    @Test func observingAQueuePostsWhenALongJobFinishes() async throws {
+        let rig = Rig()
+        await rig.controller.sync(Self.session(status: .running))
+        var job = Self.longJob
+        // Real clock: the observed path stamps `now` itself.
+        job.enqueuedAt = Date().addingTimeInterval(-900)
+        job.admittedAt = Date().addingTimeInterval(-600)
+        let source = FakeSlotSource(initial: Self.slots(job))
+        let queue = SlotQueue(source: { source })
+        rig.controller.observe(slots: queue)
+        #expect(rig.controller.isObservingSlots)
+        queue.start()
+        #expect(await HostScopeFixtures.eventually { queue.isLive })
+        source.push(SlotSnapshot(revision: 2, pools: [], jobs: []))
+        #expect(await HostScopeFixtures.eventually { !rig.center.posted.isEmpty })
+        #expect(rig.center.posted.first?.identifier == "local|h:s|slot")
+        rig.controller.stop()
+        #expect(!rig.controller.isObservingSlots)
+        await queue.stop()
+    }
+
+    @Test func aSlotPostKeepsTheTurnNotificationAndReadingRemovesBoth() {
+        let turn = NotificationContent(host: .local, hostName: nil, sessionID: Self.id, title: "t", body: "b")
+        let slot = NotificationContent(host: .local, hostName: nil, sessionID: Self.id, title: "t", body: "b", isSlot: true)
+        #expect(slot.staleIdentifiers.isEmpty)
+        // A turn notification still replaces This Mac's pre-upgrade bare form, never the slot notice.
+        #expect(turn.staleIdentifiers == ["h:s"])
+        let read = NotificationContent.readIdentifiers(host: .local, session: Self.id)
+        #expect(read.contains(turn.identifier))
+        #expect(read.contains(slot.identifier))
+    }
 }

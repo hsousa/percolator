@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import OSLog
 import PercolatorProtocol
+import Slots
 import Synchronization
 
 public enum DaemonError: Error, Equatable, Sendable, LocalizedError {
@@ -96,6 +97,8 @@ public final class Daemon: Sendable {
     /// Keeps `Session.git` current for live sessions.
     let gitStatus: GitStatusService
     private let gitStatusEnabled: Bool
+    /// Internal for tests (subscriber counts).
+    let slots: SlotMonitor
     /// Internal for tests.
     let remote: RemoteService
     /// Always present: it listens nowhere while remote access is off (or has no host key), and `remote.configure`
@@ -220,9 +223,10 @@ public final class Daemon: Sendable {
             paths: paths
         )
         let diffs = DiffService(store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()))
+        let slots = Self.makeSlots(environment: environment, sessions: store)
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
-            terminals: terminals, accounts: accounts, paths: paths, hostID: hostID
+            terminals: terminals, accounts: accounts, paths: paths, hostID: hostID, cleaner: Self.makeCleaner(environment: environment)
         )
         // Before any terminal is restored: an agent's TUI comes back with its command built again, and ends its hand-off on exit.
         await manager.installTerminalHooks()
@@ -264,7 +268,7 @@ public final class Daemon: Sendable {
         let shutdownRequests = ShutdownRequests()
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
         let handler = RequestHandler(
-            manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, accounts: accountService,
+            manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, slots: slots, accounts: accountService,
             remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
             fullDiskAccess: fullDiskAccess
         )
@@ -287,10 +291,11 @@ public final class Daemon: Sendable {
         self.diffs = diffs
         self.gitStatusEnabled = gitStatus
         self.gitStatus = gitStatusService
+        self.slots = slots
         self.remote = remote
         let server = DaemonServer(
-            socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, remote: remote,
-            sessions: store, gate: gate
+            socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, slots: slots,
+            remote: remote, sessions: store, gate: gate
         )
         self.server = server
         // Without a host key no remote connection could be served: nothing listens (status says why) until
@@ -343,6 +348,17 @@ public final class Daemon: Sendable {
                 userAgent: "Percolator/\(version) (link preview)"
             ),
         ])
+    }
+
+    /// Archive cleanup: the same lazily read environment as the monitor (`XCSLOT_HOME`, `HOME`, `XCSLOT_XCRUN`).
+    private static func makeCleaner(environment: (@Sendable () async -> [String: String])?) -> WorktreeArtifactCleaner {
+        WorktreeArtifactCleaner(environment: { await environment?() ?? ProcessInfo.processInfo.environment })
+    }
+
+    /// The `xcslot` queue monitor: `XCSLOT_HOME` from the injected environment (tests), else this process's (launchd's for
+    /// the LaunchAgent; never the login shell's), read on the first `slots.*` request.
+    private static func makeSlots(environment: (@Sendable () async -> [String: String])?, sessions: StateStore) -> SlotMonitor {
+        SlotMonitor(environment: { await environment?() ?? ProcessInfo.processInfo.environment }, sessions: sessions)
     }
 
     /// Prompt-first sessions get their names in the background, from a `claude -p` one-shot under the session's account,
@@ -531,11 +547,12 @@ public final class Daemon: Sendable {
         async let terminalsDone: Void = terminals.shutdown()
         async let diffsDone: Void = diffs.shutdown()
         async let gitStatusDone: Void = gitStatus.stop()
+        async let slotsDone: Void = slots.shutdown()
         async let loginsDone: Void = accountService.shutdown()
         async let remoteDone: Void = remote.shutdown()
         async let probesDone: Void = probers.shutdown()
         async let namesDone: Void? = namer?.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone, gitStatusDone, loginsDone, remoteDone, probesDone, namesDone)
+        _ = await (agentsDone, terminalsDone, diffsDone, gitStatusDone, slotsDone, loginsDone, remoteDone, probesDone, namesDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }

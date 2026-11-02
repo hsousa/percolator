@@ -3,7 +3,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// A sidebar session row: title (tail-truncated, bold when unread), running-tasks capsule, state glyph; subtitle of
+/// A sidebar session row: title (tail-truncated, bold when unread), build/test queue chip, running-tasks capsule, state glyph; subtitle of
 /// provider mark, live branch and `+a −d`/`clean`; and, while an approval waits, the tool with Allow / Deny. No state
 /// wording in the row: the state and the turn's elapsed time are in the tooltip and the accessibility label.
 ///
@@ -244,6 +244,7 @@ private struct SidebarRowLines<Accessory: View>: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: approvalTool)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsDetails)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: content.runningTasks)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: content.slot)
     }
 
     private var titleLine: some View {
@@ -258,6 +259,11 @@ private struct SidebarRowLines<Accessory: View>: View {
                 accessory()
                     .hidden()
                     .anchorPreference(key: AccessorySlot.self, value: .bounds) { $0 }
+            }
+            if showsDetails, let slot = content.slot {
+                SlotChip(status: slot)
+                    .fixedSize()
+                    .transition(.opacity.combined(with: .scale))
             }
             if showsDetails, let tasks = RunningTasksPresentation(count: content.runningTasks) {
                 RunningTasksCapsule(presentation: tasks)

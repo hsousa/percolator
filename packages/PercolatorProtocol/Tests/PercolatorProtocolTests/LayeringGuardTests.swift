@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// One-way layering (AGENTS.md): Protocol ← Core, Client ← UI ← app. Core and Client never depend on each other
+/// One-way layering (AGENTS.md): Protocol, Slots ← Core; Protocol ← Client ← UI ← app. Core and Client never depend on each other
 /// (Core's tests may use Client). Reads manifests and sources from the source tree via `#filePath`.
 @Suite struct LayeringGuardTests {
     /// `<repo>/` (the file is `<repo>/packages/PercolatorProtocol/Tests/PercolatorProtocolTests/LayeringGuardTests.swift`).
@@ -14,18 +14,23 @@ import Testing
 
     /// What each package may depend on and import. Core's Package.swift lists Client for its test target only;
     /// its sources are held to the stricter import rule below.
+    /// `PercolatorSlots` (#192) is a leaf whose library module is `Slots`; only Core may use it.
     static let allowedDependencies: [String: Set<String>] = [
         "PercolatorProtocol": [],
+        "PercolatorSlots": [],
         "PercolatorClient": ["PercolatorProtocol"],
-        "PercolatorCore": ["PercolatorProtocol", "PercolatorClient"],
+        "PercolatorCore": ["PercolatorProtocol", "PercolatorClient", "PercolatorSlots"],
         "PercolatorUI": ["PercolatorProtocol", "PercolatorClient"],
     ]
     static let allowedSourceImports: [String: Set<String>] = [
         "PercolatorProtocol": [],
+        "PercolatorSlots": ["Slots"],
         "PercolatorClient": ["PercolatorProtocol"],
-        "PercolatorCore": ["PercolatorProtocol"],
+        "PercolatorCore": ["PercolatorProtocol", "Slots"],
         "PercolatorUI": ["PercolatorProtocol", "PercolatorClient"],
     ]
+    /// Module names the import parser collects besides `Percolator*`.
+    static let otherGuardedModules: Set<String> = ["Slots"]
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
     /// The app's own module in each configuration (`@testable import Percolator_Dev` in the unit tests), and the menu
     /// bar helper's (#110).
@@ -46,7 +51,7 @@ import Testing
             words = words.dropFirst()
             if let kind = words.first, importKinds.contains(kind), words.count > 1 { words = words.dropFirst() }
             guard let path = words.first, let module = path.split(separator: ".").first else { continue }
-            if module.hasPrefix("Percolator") { modules.insert(String(module)) }
+            if module.hasPrefix("Percolator") || otherGuardedModules.contains(String(module)) { modules.insert(String(module)) }
         }
         return modules
     }
@@ -125,15 +130,17 @@ import Testing
         return enumerator.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
     }
 
-    @Test func importParserFindsPercolatorModulesOnly() {
+    @Test func importParserFindsGuardedModulesOnly() {
         let source = """
         import Foundation
         @testable import PercolatorCore
         import PercolatorClient.Something
         // import PercolatorUI
         let text = "import PercolatorProtocol"
+        @testable import Slots
+        import SlotsExtra
         """
-        #expect(Self.importedModules(in: source) == ["PercolatorCore", "PercolatorClient"])
+        #expect(Self.importedModules(in: source) == ["PercolatorCore", "PercolatorClient", "Slots"])
     }
 
     @Test(arguments: [
@@ -189,20 +196,20 @@ import Testing
         #expect(Self.localPackageDependencies(in: manifest) == ["PercolatorProtocol", "PercolatorClient"])
     }
 
-    @Test(arguments: ["PercolatorProtocol", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
+    @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageManifestsStayWithinTheirLayer(package: String) throws {
         let manifest = try String(contentsOf: Self.repo.appending(path: "packages/\(package)/Package.swift"), encoding: .utf8)
         let extra = Self.localPackageDependencies(in: manifest).subtracting(Self.allowedDependencies[package] ?? [])
         #expect(extra.isEmpty, "\(package) depends on \(extra.sorted())")
     }
 
-    @Test(arguments: ["PercolatorProtocol", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
+    @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageSourcesImportOnlyLowerLayers(package: String) throws {
         try Self.expectImports(in: "packages/\(package)/Sources", within: (Self.allowedSourceImports[package] ?? []).union([package]))
     }
 
     /// Tests follow the same rule, except Core's tests which may use Client (AGENTS.md).
-    @Test(arguments: ["PercolatorProtocol", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
+    @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageTestsImportOnlyLowerLayers(package: String) throws {
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
         if package == "PercolatorCore" { allowed.insert("PercolatorClient") }

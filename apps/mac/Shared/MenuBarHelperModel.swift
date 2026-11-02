@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 
 /// The menu bar helper's logic (#110), in `Shared` so the Mac unit tests cover it: This Mac's store, Restart/Quit
 /// asked first then sent as `daemon.shutdown`, and when the helper quits on its own: the daemon quit (`.stopped`), the
@@ -29,6 +30,8 @@ final class MenuBarHelperModel {
     static let versionMismatchExitCode = Int32(EX_PROTOCOL)
 
     let store: DaemonStore
+    /// This Mac's build/test queue (#192), followed from `start()`.
+    let slots: SlotQueue
     @ObservationIgnored private let effects: Effects
     @ObservationIgnored private var watchers: [Task<Void, Never>] = []
     @ObservationIgnored private var hasStarted = false
@@ -40,9 +43,11 @@ final class MenuBarHelperModel {
     /// The mismatch text, shown in place of the rows until the helper quits.
     private(set) var mismatchText: String?
 
-    init(store: DaemonStore, effects: Effects) {
+    /// `slots` defaults to the queue over `store`'s connection (tests pass one over a fake source).
+    init(store: DaemonStore, effects: Effects, slots: SlotQueue? = nil) {
         self.store = store
         self.effects = effects
+        self.slots = slots ?? SlotQueue(source: { store.client })
     }
 
     isolated deinit {
@@ -53,11 +58,27 @@ final class MenuBarHelperModel {
     var attention: AttentionCounts { store.attention }
     var isConnected: Bool { if case .connected = store.connection { true } else { false } }
 
+    /// `2 running · 3 waiting`; nil while nothing is queued (or the queue isn't live).
+    var queueLine: String? { Self.queueLine(for: slots.snapshot) }
+
+    static func queueLine(for snapshot: SlotSnapshot) -> String? { SlotQueueSummary(snapshot: snapshot).line }
+
+    /// Runs the job's session's waiting jobs next; a refusal is shown (`showFailure`).
+    func runNext(_ job: SlotJob) async {
+        guard let session = job.sessionID else { return }
+        do {
+            try await slots.prioritize(session)
+        } catch {
+            effects.showFailure(UserMessage.text(for: error))
+        }
+    }
+
     /// Connects and starts the watchers; once per launch (a second call does nothing).
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
         store.start()
+        slots.start()
         let store = self.store
         let sleep = effects.sleep
         let startupCheck = Task { [weak self] in
@@ -108,6 +129,8 @@ final class MenuBarHelperModel {
         switch connection {
         case .connected:
             hasConnected = true
+            // A daemon that is back is followed at once, not after the queue's back-off.
+            slots.retryNow()
         case .stopped:
             quit()
         case .reconnecting, .blocked:
@@ -138,9 +161,12 @@ final class MenuBarHelperModel {
         isQuitting = true
         for watcher in watchers { watcher.cancel() }
         let store = self.store
+        let slots = self.slots
         let terminate = effects.terminate
         Task {
             await store.stop()
+            // After the store: no link left, so stopping never waits on an unfollow.
+            await slots.stop()
             terminate(exitCode)
         }
     }

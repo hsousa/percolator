@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+@testable import PercolatorProtocol
+
+@Suite struct SlotsWireTests {
+    static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+
+    static let snapshot = SlotSnapshot(
+        revision: 7,
+        pools: [SlotPool(name: "build", budget: 2, used: 1)],
+        jobs: [
+            SlotJob(
+                id: "build:1", pool: "build", weight: 1, state: .running, project: "snout", worktree: "snt-2",
+                sessionID: session, label: "UI tests", command: "xcodebuild test",
+                enqueuedAt: Date(timeIntervalSince1970: 1000), admittedAt: Date(timeIntervalSince1970: 1010)
+            ),
+            SlotJob(
+                id: "build:2", pool: "build", weight: 2, state: .waiting, position: 1, project: "snout", worktree: "snt-3",
+                label: "build", command: "swift build", enqueuedAt: Date(timeIntervalSince1970: 1020)
+            ),
+        ]
+    )
+
+    private func roundTrip(_ envelope: Envelope) throws -> Envelope {
+        try PercolatorJSON.decoder().decode(Envelope.self, from: PercolatorJSON.encoder().encode(envelope))
+    }
+
+    @Test func requestsRoundTrip() throws {
+        let requests: [Request] = [
+            .slotsSubscribe, .slotsUnsubscribe,
+            .slotsPrioritize(SlotPrioritizeParams(sessionID: Self.session, minutes: 10)),
+            .slotsPrioritize(SlotPrioritizeParams(sessionID: Self.session)),
+            .slotsCancel(SlotCancelParams(jobID: "build:2")),
+        ]
+        for request in requests {
+            #expect(try roundTrip(.request(id: 1, request)) == .request(id: 1, request))
+        }
+        #expect(Request.slotsSubscribe.method == "slots.subscribe")
+        #expect(Request.slotsUnsubscribe.method == "slots.unsubscribe")
+        #expect(Request.slotsPrioritize(SlotPrioritizeParams(sessionID: Self.session)).method == "slots.prioritize")
+        #expect(Request.slotsCancel(SlotCancelParams(jobID: "x")).method == "slots.cancel")
+    }
+
+    @Test func responseRoundTrips() throws {
+        let envelope = Envelope.response(id: 2, .slotSnapshot(Self.snapshot))
+        #expect(try roundTrip(envelope) == envelope)
+        let json = try String(decoding: PercolatorJSON.encoder().encode(envelope), as: UTF8.self)
+        #expect(json.contains("\"slotSnapshot\""))
+    }
+
+    @Test func envelopeRoundTripsWithType() throws {
+        let envelope = Envelope.slots(Self.snapshot)
+        #expect(try roundTrip(envelope) == envelope)
+        let json = try String(decoding: PercolatorJSON.encoder().encode(envelope), as: UTF8.self)
+        #expect(json.contains("\"type\":\"slots\""))
+    }
+
+    @Test func jobDecodesWithoutOptionalKeys() throws {
+        let json = #"""
+        {"id":"build:3","pool":"build","weight":1,"state":"waiting","project":"p","worktree":"w","label":"l","command":"c","enqueuedAt":"2026-11-02T10:00:00Z"}
+        """#
+        let job = try PercolatorJSON.decoder().decode(SlotJob.self, from: Data(json.utf8))
+        #expect(job.position == nil)
+        #expect(job.sessionID == nil)
+        #expect(job.admittedAt == nil)
+    }
+
+    @Test func unknownStateDecodesAsWaiting() throws {
+        #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""paused""#.utf8)) == .waiting)
+        #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""running""#.utf8)) == .running)
+    }
+
+    @Test func sessionIDUsesQualifiedWireString() throws {
+        let data = try PercolatorJSON.encoder().encode(SlotPrioritizeParams(sessionID: Self.session, minutes: 5))
+        #expect(String(decoding: data, as: UTF8.self).contains("\"h:s\""))
+    }
+
+    /// JSON keys of the slots structs with every field set; pinned from version 46.
+    static let slotFieldSurfaces: [Int: [String: [String]]] = [
+        46: [
+            "SlotPool": ["budget", "name", "used"],
+            "SlotJob": ["admittedAt", "command", "enqueuedAt", "id", "label", "pool", "position", "project", "sessionID", "state", "weight", "worktree"],
+            "SlotSnapshot": ["jobs", "pools", "revision"],
+            "SlotPrioritizeParams": ["minutes", "sessionID"],
+            "SlotCancelParams": ["jobID"],
+        ],
+    ]
+
+    private func keys(_ value: some Encodable) throws -> [String] {
+        let object = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any]
+        return object?.keys.sorted() ?? []
+    }
+
+    @Test func fieldKeysArePinned() throws {
+        let pinned = try #require(Self.slotFieldSurfaces[ProtocolVersion.current])
+        var job = Self.snapshot.jobs[0]
+        job.position = 1
+        #expect(try keys(Self.snapshot.pools[0]) == pinned["SlotPool"])
+        #expect(try keys(job) == pinned["SlotJob"])
+        #expect(try keys(Self.snapshot) == pinned["SlotSnapshot"])
+        #expect(try keys(SlotPrioritizeParams(sessionID: Self.session, minutes: 5)) == pinned["SlotPrioritizeParams"])
+        #expect(try keys(SlotCancelParams(jobID: "x")) == pinned["SlotCancelParams"])
+    }
+
+    @Test func emptySnapshot() {
+        #expect(SlotSnapshot.empty.revision == 0)
+        #expect(SlotSnapshot.empty.pools.isEmpty)
+        #expect(SlotSnapshot.empty.jobs.isEmpty)
+    }
+}

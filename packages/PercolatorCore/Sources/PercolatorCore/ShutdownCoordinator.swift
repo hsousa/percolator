@@ -14,7 +14,8 @@ public final class ShutdownCoordinator: Sendable {
     private let killGroups: @Sendable () -> Void
     private let requestGrace: Duration
 
-    /// A requested shutdown's exit code for a restart: launchd's `KeepAlive {SuccessfulExit: false}` starts it again.
+    /// A requested shutdown's exit code for a restart: launchd's `KeepAlive {SuccessfulExit: false}` starts it again, but
+    /// not while the gui domain is in on-demand-only mode, so the daemon's exit hook (`LaunchdSelfRestart`) kickstarts the job first (#238).
     public static let restartExitCode = Int32(EX_TEMPFAIL)
     /// How long a requested shutdown waits before stopping, so the request's answer and the `daemon.stopping` notice
     /// reach the local connections before they close.

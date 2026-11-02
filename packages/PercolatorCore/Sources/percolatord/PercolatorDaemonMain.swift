@@ -35,13 +35,14 @@ struct PercolatorDaemonMain {
         // Only the LaunchAgent passes --menu-bar (#110): `swift run`, TestDaemon and the VM harness never spawn a helper.
         let menuBar = arguments.menuBarHelper.map { MenuBarSupervisor(executable: $0) }
         // `daemon.forceStop()` kills every group in the shared registry, the menu bar helper's included.
+        let selfRestart = LaunchdSelfRestart.current(launchAgent: arguments.menuBarHelper != nil)
         let coordinator = ShutdownCoordinator(
             timeout: 10, killGroups: { daemon.forceStop() },
             stop: {
                 await menuBar?.stop()
                 await daemon.stop()
             },
-            exit: { exit($0) }
+            exit: { code in selfRestart.exit(code: code, terminate: { exit($0) }) }
         )
         // `daemon.shutdown` (#110): the same bounded stop, exiting 0 for a quit or 75 for a restart.
         daemon.onShutdownRequest({ coordinator.requested(restart: $0) }, release: { coordinator.releaseRequested() })

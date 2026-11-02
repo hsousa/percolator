@@ -3,6 +3,8 @@ import Foundation
 public enum Request: Sendable, Equatable {
     case hello(Hello)
     case projectAdd(ProjectAddParams)
+    /// Added in 42 (#208). Result: .hostDirectory.
+    case hostBrowse(HostBrowseParams)
     case projectTrust(ProjectTarget)
     case projectSetTrust(SetTrustParams)
     case projectSetTint(SetTintParams)
@@ -80,6 +82,7 @@ public enum Request: Sendable, Equatable {
         switch self {
         case .hello: "hello"
         case .projectAdd: "project.add"
+        case .hostBrowse: "host.browse"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
         case .projectSetTint: "project.setTint"
@@ -149,6 +152,7 @@ public enum Request: Sendable, Equatable {
         switch self {
         case .hello(let params): try container.encode(params, forKey: key)
         case .projectAdd(let params): try container.encode(params, forKey: key)
+        case .hostBrowse(let params): try container.encode(params, forKey: key)
         case .projectTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTint(let params): try container.encode(params, forKey: key)
@@ -211,6 +215,7 @@ public enum Request: Sendable, Equatable {
         switch method {
         case "hello": .hello(try container.decode(Hello.self, forKey: key))
         case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
+        case "host.browse": .hostBrowse(try container.decodeIfPresent(HostBrowseParams.self, forKey: key) ?? HostBrowseParams())
         case "project.trust": .projectTrust(try container.decode(ProjectTarget.self, forKey: key))
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "project.setTint": .projectSetTint(try container.decode(SetTintParams.self, forKey: key))
@@ -294,6 +299,8 @@ public enum Response: Sendable, Equatable {
     case workspacePreview(WorkspacePreview)
     /// `project.branches`'s answer. Added in 37.
     case branches(ProjectBranches)
+    /// host.browse's answer. Added in 42 (#208).
+    case hostDirectory(HostDirectory)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -349,6 +356,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .branches(let value):
             try container.encode("branches", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .hostDirectory(let value):
+            try container.encode("hostDirectory", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
@@ -417,6 +427,7 @@ public enum Response: Sendable, Equatable {
         case "agent": .agent(try container.decode(Agent.self, forKey: key))
         case "workspacePreview": .workspacePreview(try container.decode(WorkspacePreview.self, forKey: key))
         case "branches": .branches(try container.decode(ProjectBranches.self, forKey: key))
+        case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))

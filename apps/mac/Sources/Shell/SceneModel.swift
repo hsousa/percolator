@@ -143,8 +143,16 @@ final class SceneModel {
 
     var selectedSessionID: SessionID? {
         get { state.selectedSession }
-        set { state.selectedSession = newValue }
+        set {
+            state.selectedSession = newValue
+            // Selecting anything else drops a reveal still waiting for its session (`show(project:)`).
+            if newValue != pendingReveal { pendingReveal = nil }
+        }
     }
+
+    /// A project home `show(project:)` selected before its session reached the store: revealed once it arrives
+    /// (`revealIfPending`), dropped when the selection moves elsewhere first. Transient.
+    private(set) var pendingReveal: SessionID?
 
     /// The sessions ⌘1–9 reach, in the order the sidebar shows them (this window's filter applies). Kept here, set only
     /// when it changes, so the Session menu follows this alone and not every session update.
@@ -204,6 +212,32 @@ final class SceneModel {
         selectHost(target.host)
         if let session = sessions.first(where: { $0.id == target.session }) { state.reveal(session, in: projects) }
         selectedSessionID = target.session
+    }
+
+    /// Shows a project Add Project added or pointed at: its home selected and revealed (a filter hiding it cleared).
+    /// `project.add`'s answer can beat the home's session event: then the reveal waits for it (`revealIfPending`).
+    /// A known home's collapsed group expands here (the home may be selected already, so the selection's side effect,
+    /// `RootView`'s `selectionAnchor`, may not run); a pending one's expands through that side effect when it resolves.
+    /// `sessions` and `projects` are the shown host's.
+    func show(project: Project, sessions: [Session], projects: [Project]) {
+        guard let homeID = project.homeSessionID else { return }
+        selectedSessionID = homeID
+        if let home = sessions.first(where: { $0.id == homeID }) {
+            pendingReveal = nil
+            state.reveal(home, in: projects)
+            // Already selected (Show It on the shown home): the selection's side effect won't run, so expand here.
+            expandGroup(containing: home, in: projects)
+        } else {
+            pendingReveal = homeID
+        }
+    }
+
+    /// Reveals `session` when it is the selected home `show(project:)` is still waiting for.
+    func revealIfPending(_ session: Session, in projects: [Project]) {
+        guard let pending = pendingReveal, pending == session.id else { return }
+        pendingReveal = nil
+        guard selectedSessionID == pending else { return }
+        state.reveal(session, in: projects)
     }
 
     /// What a window reports to `AppModel.setViewing`: the shown host's selected session while the window is active,

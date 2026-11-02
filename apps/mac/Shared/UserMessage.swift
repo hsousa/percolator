@@ -12,11 +12,28 @@ enum UserMessage {
         return error.localizedDescription
     }
 
+    /// A failed folder listing (Add Project) on the host named `hostName`: `permissionDenied` (a macOS privacy denial,
+    /// or a privacy prompt left unanswered on that host's screen) says where to allow it; `internalError` shows the
+    /// daemon's own sentence (the listing timeout, "Couldn't list …"), which reads better than the generic summary;
+    /// anything else as `text(for:)`.
+    static func folderText(for error: any Error, hostName: String) -> String {
+        if let error = error as? ProtocolError {
+            if error.code == .permissionDenied {
+                return String(localized: """
+                    macOS needs permission on \(hostName) for Percolator to open this folder. Allow it there, or give \
+                    Percolator Full Disk Access in System Settings > Privacy & Security.
+                    """)
+            }
+            if error.code == .internalError, !error.message.isEmpty { return error.message }
+        }
+        return text(for: error)
+    }
+
     private static func text(for error: ProtocolError) -> String {
         // The daemon's message names the branch and the rule it breaks; the fixed text is the fallback.
         if error.code == .invalidBranchName, !error.message.isEmpty { return error.message }
         // The daemon's message says the same thing as the fixed text: never both.
-        if error.code == .worktreeMissing { return summary(for: error.code) }
+        if error.code == .worktreeMissing || error.code == .permissionDenied { return summary(for: error.code) }
         let detail = error.message.isEmpty ? "" : " (\(error.message))"
         return summary(for: error.code) + detail
     }
@@ -52,6 +69,7 @@ enum UserMessage {
         case .providerUnavailable: String(localized: "That agent isn't available on this Mac.")
         case .worktreeMissing:
             String(localized: "This session's worktree was removed, so it can't be restored. Start a new session instead.")
+        case .permissionDenied: String(localized: "Percolator isn't allowed to read that folder.")
         }
     }
 

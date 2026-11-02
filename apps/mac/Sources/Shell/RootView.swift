@@ -239,6 +239,8 @@ private struct SceneSideEffects: View {
             // a collapsed group: its group expands.
             .onChange(of: selectionAnchor, initial: true) { _, anchor in
                 guard anchor.resolved, let id = anchor.session, let session = host.store.session(id) else { return }
+                // A home Add Project selected before its session arrived is revealed now (filter cleared).
+                scene.revealIfPending(session, in: host.store.projects)
                 scene.expandGroup(containing: session, in: host.store.projects)
             }
             // A removed selected host falls back to This Mac (nothing selected).

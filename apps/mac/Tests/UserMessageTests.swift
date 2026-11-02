@@ -53,4 +53,26 @@ import Testing
         let text = UserMessage.text(for: ProtocolError(code: .worktreeMissing, message: "fix's worktree was removed, so it can't be restored."))
         #expect(text == "This session's worktree was removed, so it can't be restored. Start a new session instead.")
     }
+
+    @Test func permissionDeniedSaysItOnce() {
+        let text = UserMessage.text(for: ProtocolError(code: .permissionDenied, message: "Percolator can't read /Users/me/Desktop."))
+        #expect(text == "Percolator isn't allowed to read that folder.")
+    }
+
+    @Test func aFolderPermissionDenialSaysWhereToAllowIt() {
+        let denied = ProtocolError(code: .permissionDenied, message: "macOS needs permission for Percolator to open this folder.")
+        #expect(UserMessage.folderText(for: denied, hostName: "Studio") == """
+            macOS needs permission on Studio for Percolator to open this folder. Allow it there, or give Percolator Full \
+            Disk Access in System Settings > Privacy & Security.
+            """)
+    }
+
+    @Test func aFolderListingTimeoutReadsAsTheDaemonsSentence() {
+        let timeout = ProtocolError(code: .internalError, message: "Listing the folder took too long. Try again.")
+        #expect(UserMessage.folderText(for: timeout, hostName: "This Mac") == "Listing the folder took too long. Try again.")
+        #expect(UserMessage.folderText(for: ProtocolError(code: .internalError, message: ""), hostName: "This Mac")
+            == "The daemon hit an internal error.")
+        #expect(UserMessage.folderText(for: ProtocolError(code: .notFound, message: "No such folder: /x"), hostName: "This Mac")
+            == "The daemon could not find it. (No such folder: /x)")
+    }
 }

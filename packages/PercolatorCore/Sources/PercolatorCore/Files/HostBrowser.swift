@@ -1,0 +1,159 @@
+import Foundation
+import PercolatorProtocol
+
+/// Builds `host.browse`'s answer. Not confined: a connection allowed to send requests already has full authority over
+/// the host (paired devices included).
+struct HostBrowser: Sendable {
+    /// The host's home (the daemon's `NSHomeDirectory()`; a temp folder in tests).
+    let home: URL
+    var lister = DirectoryLister()
+
+    static let placeNames = ["Desktop", "Documents", "Developer"]
+    /// Home children macOS guards with a privacy (TCC) prompt: listing home reads nothing inside them, so showing home
+    /// never prompts. Opening one is an explicit action and may prompt, as in Finder.
+    static let protectedHomeChildren: Set = ["Desktop", "Documents", "Downloads"]
+    /// `host.browse`'s listing budget and the answer when it runs out.
+    static let timeoutSeconds = 5.0
+    static let timeoutMessage = "Listing the folder took too long. Try again."
+    static let privacyMessage = "macOS needs permission for Percolator to open this folder."
+
+    /// Whether macOS guards `path` with a privacy (TCC) prompt: home's Desktop/Documents/Downloads, iCloud Drive
+    /// (`~/Library/Mobile Documents`), a volume under `/Volumes`, or anything inside one. Case-insensitive (the
+    /// default volume format; a wrong match only changes the error's wording).
+    static func isPrivacyProtected(_ path: String, home: String) -> Bool {
+        let components = URL(fileURLWithPath: path).standardized.pathComponents.map { $0.lowercased() }
+        if components.count >= 3, components[1] == "volumes" { return true }
+        let homeComponents = URL(fileURLWithPath: home).standardized.pathComponents.map { $0.lowercased() }
+        guard components.count > homeComponents.count, Array(components.prefix(homeComponents.count)) == homeComponents else {
+            return false
+        }
+        let rest = components.dropFirst(homeComponents.count)
+        if let first = rest.first, protectedHomeChildren.contains(where: { $0.lowercased() == first }) { return true }
+        return rest.starts(with: ["library", "mobile documents"])
+    }
+
+    /// `host.browse`'s failure as the person should read it: a privacy denial or a listing timeout (an unanswered
+    /// privacy prompt blocks the listing) on a protected location says macOS needs permission; anything else as is.
+    func explaining(_ error: any Error, path: String?, recentProjectPath: String?) -> any Error {
+        guard let error = error as? ProtocolError,
+              error.code == .permissionDenied || (error.code == .internalError && error.message == Self.timeoutMessage)
+        else { return error }
+        let attempted: String
+        if let path {
+            attempted = path == "~" ? home.path : path.hasPrefix("~/") ? home.path + path.dropFirst() : path
+        } else if let recentProjectPath {
+            attempted = URL(fileURLWithPath: recentProjectPath, isDirectory: true).deletingLastPathComponent().path
+        } else {
+            return error
+        }
+        let protected = Self.isPrivacyProtected(attempted, home: home.path)
+            || Self.isPrivacyProtected(attempted, home: home.canonicalized.path)
+        return protected ? ProtocolError(code: .permissionDenied, message: Self.privacyMessage) : error
+    }
+
+    func browse(path: String?, projects: [Project], recentProjectPath: String?) throws -> HostDirectory {
+        let url = try resolve(path, recentProjectPath: recentProjectPath)
+        let caseInsensitive = url.isOnCaseInsensitiveVolume
+        let isHome = URL.pathsMatch(url.path, home.canonicalized.path, caseInsensitive: caseInsensitive)
+        let entries = try lister.list(url, foldersOnly: true, includeHidden: false).map { entry in
+            let child = url.appending(path: entry.name, directoryHint: .isDirectory)
+            if isHome, Self.protectedHomeChildren.contains(entry.name) {
+                return HostEntry(
+                    name: entry.name,
+                    projectID: Self.project(at: child.path, in: projects, caseInsensitive: caseInsensitive),
+                    unreadable: !entry.isReadable
+                )
+            }
+            return HostEntry(
+                name: entry.name,
+                isRepo: Self.exists(".git", in: child),
+                hasConfig: Self.exists(".percolator.json", in: child),
+                projectID: Self.project(at: child.canonicalized.path, in: projects, caseInsensitive: caseInsensitive),
+                unreadable: !entry.isReadable
+            )
+        }
+        return HostDirectory(
+            path: url.path,
+            home: home.canonicalized.path,
+            parent: url.path == "/" ? nil : url.deletingLastPathComponent().path,
+            projectID: Self.project(at: url.path, in: projects, caseInsensitive: caseInsensitive),
+            repository: Self.repository(containing: url).map { root in
+                HostRepository(path: root.path, projectID: Self.project(at: root.path, in: projects, caseInsensitive: caseInsensitive))
+            },
+            entries: entries,
+            places: places(),
+            projectFolders: Self.projectFolders(projects)
+        )
+    }
+
+    /// The path of the project whose home session was created last.
+    static func recentProjectPath(projects: [Project], createdAt: (SessionID) -> Date?) -> String? {
+        projects
+            .compactMap { project in project.homeSessionID.flatMap(createdAt).map { (project.path, $0) } }
+            .max { $0.1 < $1.1 }?
+            .0
+    }
+
+    /// The git work tree holding `url` (canonical): the nearest ancestor-or-self with a `.git` file or folder, as
+    /// `git rev-parse --show-toplevel` finds it (and `project.add` maps to). No git process.
+    static func repository(containing url: URL) -> URL? {
+        var current = url
+        while true {
+            if exists(".git", in: current) { return current }
+            let parent = current.deletingLastPathComponent()
+            guard parent.path != current.path else { return nil }
+            current = parent
+        }
+    }
+
+    private func resolve(_ path: String?, recentProjectPath: String?) throws -> URL {
+        guard let path else {
+            if let recentProjectPath {
+                let parent = URL(fileURLWithPath: recentProjectPath, isDirectory: true).deletingLastPathComponent()
+                if Self.isDirectory(parent), access(parent.path, R_OK | X_OK) == 0 { return parent.canonicalized }
+            }
+            return home.canonicalized
+        }
+        let expanded = path == "~" ? home.path : path.hasPrefix("~/") ? home.path + path.dropFirst() : path
+        guard expanded.hasPrefix("/"), !expanded.contains("\0") else {
+            throw ProtocolError(code: .invalidRequest, message: "Not an absolute path: \(path)")
+        }
+        let url = URL(fileURLWithPath: expanded, isDirectory: true).canonicalized
+        var info = stat()
+        guard stat(url.path, &info) == 0 else {
+            // Inside a privacy-protected folder the lookup itself is denied: that isn't a missing folder.
+            if errno == EACCES || errno == EPERM {
+                throw ProtocolError(code: .permissionDenied, message: "Percolator can't read \(url.path).")
+            }
+            throw ProtocolError(code: .notFound, message: "No such folder: \(url.path)")
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR else {
+            throw ProtocolError(code: .invalidRequest, message: "Not a folder: \(url.path)")
+        }
+        return url
+    }
+
+    private func places() -> [String] {
+        let home = home.canonicalized
+        return [home.path] + Self.placeNames.map { home.appending(path: $0, directoryHint: .isDirectory) }.filter(Self.isDirectory).map(\.path)
+    }
+
+    static func projectFolders(_ projects: [Project]) -> [ProjectFolder] {
+        Dictionary(grouping: projects, by: \.parentPath)
+            .map { ProjectFolder(path: $0.key, count: $0.value.count) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    }
+
+    private static func project(at path: String, in projects: [Project], caseInsensitive: Bool) -> ProjectID? {
+        projects.first { URL.pathsMatch($0.path, path, caseInsensitive: caseInsensitive) }?.id
+    }
+
+    private static func exists(_ name: String, in folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appending(path: name).path)
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+}

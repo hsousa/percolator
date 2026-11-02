@@ -16,7 +16,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorUI/` transcript, message actions, composer/slash, status bar, capability-driven UI, motion
   - `packages/PercolatorClient/` DaemonStore, Hosts
   - `packages/PercolatorProtocol/` wire, Noise
-  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`), `Git/` (live `Session.git`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`
+  - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`), `Git/` (live `Session.git`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`, `Files/`
 
 ## Build & Test
 
@@ -50,7 +50,7 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 - Only the daemon touches git, processes, PTYs, filesystem.
 - IDs host-qualified (`QualifiedID<Tag>`, wire `"host:local"`).
 - Persisted/wire models: new fields optional (or `decodeIfPresent` + default). Bump `StateStore.schemaVersion` only for changes older daemons can't read.
-- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` (now 41) on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
+- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` (now 42) on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
 - Layout ownership: daemon owns each session's layout, changes only via `layout.apply` (no whole-layout writes). Tab selection, window frames, sidebar state per client (`ClientSceneState`).
 - Diff (`Diff/`: `DiffService`, `DiffComputer`, `FileWatcher` = one FSEvents watcher per followed session): `DiffService` only code running `git diff` for clients; summaries to connections that sent `diff.subscribe` (pushed `diff` envelope, newest-only); hunks per file (`diff.file`). Read-only: no stage/discard/commit.
 - Unread: `Session.unread` daemon-owned (set when turn ends; cleared when next starts or `session.markSeen`). Notifications are the Mac app's (`NotificationPolicy` decides, `NotificationController` posts); session shown by a window never notified.

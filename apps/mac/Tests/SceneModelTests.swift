@@ -487,6 +487,69 @@ import Testing
         #expect(unknown.state.sidebarFilter == "zzz")
     }
 
+    /// Add Project's project, its home `Self.session`; the filter hides both.
+    private static let addedProject = Project(
+        id: session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true, homeSessionID: session.id
+    )
+
+    @Test func showingAnAddedProjectWhoseHomeIsKnownSelectsAndRevealsIt() {
+        let model = SceneModel()
+        model.state.sidebarFilter = "zzz"
+        model.show(project: Self.addedProject, sessions: [Self.session], projects: [Self.addedProject])
+        #expect(model.selectedSessionID == Self.session.id)
+        #expect(model.state.sidebarFilter == "")
+        #expect(model.pendingReveal == nil)
+    }
+
+    /// Show It on the home already selected: no selection change, so `show` itself expands the hand-collapsed group.
+    @Test func showingTheAlreadySelectedHomeExpandsItsCollapsedGroup() {
+        let model = SceneModel()
+        model.selectedSessionID = Self.session.id
+        model.state.setGroup(Self.addedProject.parentPath, collapsed: true)
+        model.show(project: Self.addedProject, sessions: [Self.session], projects: [Self.addedProject])
+        #expect(model.selectedSessionID == Self.session.id)
+        #expect(!model.state.isCollapsed(group: Self.addedProject.parentPath))
+    }
+
+    @Test func anAddedProjectsHomeArrivingAfterTheAnswerIsRevealedThen() {
+        let model = SceneModel()
+        model.state.sidebarFilter = "zzz"
+        model.show(project: Self.addedProject, sessions: [], projects: [Self.addedProject])
+        #expect(model.selectedSessionID == Self.session.id)
+        #expect(model.state.sidebarFilter == "zzz")
+        #expect(model.pendingReveal == Self.session.id)
+
+        model.revealIfPending(Self.session, in: [Self.addedProject])
+        #expect(model.state.sidebarFilter == "")
+        #expect(model.pendingReveal == nil)
+
+        // Only once: a later resolve of the same session leaves a new filter alone.
+        model.state.sidebarFilter = "zzz"
+        model.revealIfPending(Self.session, in: [Self.addedProject])
+        #expect(model.state.sidebarFilter == "zzz")
+    }
+
+    @Test func aPendingRevealIsDroppedWhenTheSelectionMovesAwayFirst() {
+        let model = SceneModel()
+        model.state.sidebarFilter = "zzz"
+        model.show(project: Self.addedProject, sessions: [], projects: [Self.addedProject])
+        let other = SessionID(host: Self.host, local: "other")
+        model.selectedSessionID = other
+        #expect(model.pendingReveal == nil)
+
+        model.revealIfPending(Self.session, in: [Self.addedProject])
+        #expect(model.selectedSessionID == other)
+        #expect(model.state.sidebarFilter == "zzz")
+    }
+
+    @Test func aProjectWithoutAHomeIsNotShown() {
+        let model = SceneModel()
+        let homeless = Project(id: Self.session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
+        model.show(project: homeless, sessions: [Self.session], projects: [homeless])
+        #expect(model.selectedSessionID == nil)
+        #expect(model.pendingReveal == nil)
+    }
+
     @Test func theWindowViewsTheShownHostsSessionOnlyWhileActiveAndAvailable() {
         let id = Self.session.id
         #expect(

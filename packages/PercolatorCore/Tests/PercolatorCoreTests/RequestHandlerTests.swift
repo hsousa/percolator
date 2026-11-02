@@ -359,4 +359,28 @@ import PercolatorProtocol
         }
         #expect(error.code == .invalidRequest)
     }
+
+    @Test func hostBrowseListsTheRepoParentAndFlagsTheProject() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let response = await handler(f).handle(.hostBrowse(HostBrowseParams(path: f.repo.deletingLastPathComponent().path)))
+        guard case let .hostDirectory(directory) = response else {
+            Issue.record("unexpected \(response)")
+            return
+        }
+        #expect(directory.entries.first { $0.name == f.repo.lastPathComponent }?.projectID == project.id)
+    }
+
+    @Test func hostBrowseWithoutAPathOpensTheRecentProjectsParent() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        _ = try await f.manager.addProject(path: f.repo.path)
+        let response = await handler(f).handle(.hostBrowse(HostBrowseParams()))
+        guard case let .hostDirectory(directory) = response else {
+            Issue.record("unexpected \(response)")
+            return
+        }
+        #expect(directory.path == f.repo.deletingLastPathComponent().path)
+    }
 }

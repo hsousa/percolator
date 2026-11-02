@@ -2,7 +2,6 @@ import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// A session row in its own view: its account and provider read the session, so only this row follows that session's
 /// changes and the list (built from `sidebarSessions`) isn't re-run by them. The row's id (`session-row-<name>`) is set
@@ -87,7 +86,7 @@ private struct GroupingAnimationKey: Equatable {
 struct SidebarView: View {
     @Bindable var scene: SceneModel
     let host: HostScope
-    @State private var showsFolderPicker = false
+    @State private var showsAddProject = false
     @State private var renaming: Session?
     /// The grouping just chosen and not yet confirmed by the daemon's `projects.order` event, so the toggle shows the
     /// choice at once instead of snapping back until the event arrives.
@@ -183,13 +182,15 @@ struct SidebarView: View {
         .toolbar {
             ToolbarItem { groupToggle(store: store) }
             ToolbarItem {
-                Button("Add Project", systemImage: "folder.badge.plus") { showsFolderPicker = true }
+                Button("Add Project", systemImage: "folder.badge.plus") { showsAddProject = true }
                     .help("Add a project folder")
                     .accessibilityIdentifier("add-project")
             }
         }
-        .fileImporter(isPresented: $showsFolderPicker, allowedContentTypes: [.folder]) { result in
-            addProject(result)
+        .sheet(isPresented: $showsAddProject) {
+            AddProjectSheet(host: host) { project in
+                scene.show(project: project, sessions: host.store.sessions, projects: host.store.projects)
+            }
         }
         .sheet(item: newSessionProjectBinding(in: store)) { project in
             NewSessionSheet(
@@ -203,7 +204,7 @@ struct SidebarView: View {
             RenameSessionSheet(session: session, host: host)
         }
         // The archive confirmations are the window's (`SceneModel.confirmingArchive`), presented by `RootView`.
-        .reportsPresentation("sidebar-folder-picker", isPresented: showsFolderPicker)
+        .reportsPresentation("sidebar-add-project", isPresented: showsAddProject)
     }
 
     // MARK: Pieces
@@ -439,20 +440,5 @@ struct SidebarView: View {
 
     private func project(_ id: ProjectID?, in store: DaemonStore) -> Project? {
         id.flatMap { id in store.projects.first { $0.id == id } }
-    }
-
-    private func addProject(_ result: Result<URL, any Error>) {
-        switch result {
-        case .success(let url):
-            Task {
-                do {
-                    try await host.store.addProject(path: url.path)
-                } catch {
-                    scene.errorMessage = UserMessage.text(for: error)
-                }
-            }
-        case .failure(let error):
-            scene.errorMessage = error.localizedDescription
-        }
     }
 }

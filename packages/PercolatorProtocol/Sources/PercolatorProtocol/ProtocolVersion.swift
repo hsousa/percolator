@@ -38,6 +38,7 @@
 /// 39: ProviderID, Agent.provider, SessionCreateParams.provider, Project.defaultProvider, ProviderInfo + Snapshot.providers/modelCatalogs/slashCommands per provider, providers event, UsageWindow.durationMinutes, providerUnavailable (#220); also Agent.conversationID/previousConversationIDs (were claudeSessionID/previousClaudeSessionIDs), AgentSessionInfo.conversationID, ModelInfo (was ClaudeModel), per-provider modelCatalog/slashCommands event payloads; AccountCreateParams.provider, SetDefaultAccountParams.provider, DefaultAccount.provider, Snapshot.defaultAccountIDs (#221); ProviderInfo.icon (#230); project.setDefault + SetProjectDefaultParams (#231); System accounts `default`/`default:<provider>` listed in Snapshot.accounts; Surface.home, session.unarchive, ProtocolError.Code.worktreeMissing (#216)
 /// 40: Agent.turnStartedAt, Agent.pendingRequest, Session.git (#237, #195, #196)
 /// 41: SetAccountParams.restart (#140)
+/// 42: host.browse + HostBrowseParams, the hostDirectory result (HostDirectory, HostEntry, ProjectFolder, HostRepository), ProtocolError.Code.permissionDenied (#208)
 public enum ProtocolVersion {
-    public static let current = 41
+    public static let current = 42
 }

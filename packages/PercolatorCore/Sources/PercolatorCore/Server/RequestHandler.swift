@@ -99,6 +99,8 @@ public struct RequestHandler: RequestHandling {
                 ))
             case .projectAdd(let params):
                 return .project(try await manager.addProject(path: params.path))
+            case .hostBrowse(let params):
+                return .hostDirectory(try await browseHost(params))
             case .projectsSetGrouping(let grouping):
                 return .projectGrouping(try await manager.setProjectGrouping(grouping))
             case .projectTrust(let target):
@@ -207,6 +209,22 @@ public struct RequestHandler: RequestHandling {
             return .failure(error)
         } catch {
             return .failure(ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+    }
+
+    /// `host.browse` within its deadline; a privacy denial or timeout on a protected location says macOS needs permission.
+    private func browseHost(_ params: HostBrowseParams) async throws -> HostDirectory {
+        let snapshot = await store.snapshot
+        let created = Dictionary(snapshot.sessions.map { ($0.id, $0.createdAt) }, uniquingKeysWith: { first, _ in first })
+        let recent = HostBrowser.recentProjectPath(projects: snapshot.projects) { created[$0] }
+        let browser = HostBrowser(home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+        let projects = snapshot.projects
+        do {
+            return try await Deadline.run(seconds: HostBrowser.timeoutSeconds, timeoutMessage: HostBrowser.timeoutMessage) {
+                try browser.browse(path: params.path, projects: projects, recentProjectPath: recent)
+            }
+        } catch {
+            throw browser.explaining(error, path: params.path, recentProjectPath: recent)
         }
     }
 

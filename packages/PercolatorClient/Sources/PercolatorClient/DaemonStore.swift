@@ -548,6 +548,14 @@ public final class DaemonStore {
         return project
     }
 
+    /// Lists a folder on the host for Add Project (`host.browse`); nil = the daemon's starting folder. Plain request.
+    public func browseHost(path: String?) async throws -> HostDirectory {
+        guard case .hostDirectory(let directory) = try await send(.hostBrowse(HostBrowseParams(path: path))) else {
+            throw ClientError.unexpectedResponse
+        }
+        return directory
+    }
+
     /// What `createSession` with the same parameters would make (branch, directory, name), without making it.
     public func previewWorkspace(projectID: ProjectID, name: String, prompt: String? = nil, workspace: WorkspaceRequest?) async throws -> WorkspacePreview {
         let params = SessionPreviewParams(projectID: projectID, name: name, workspace: workspace, prompt: prompt)

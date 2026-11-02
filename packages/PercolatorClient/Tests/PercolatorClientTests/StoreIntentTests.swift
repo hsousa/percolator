@@ -161,4 +161,20 @@ import PercolatorProtocol
         await #expect(throws: ClientError.self) { try await store.unarchiveSession(archived.id) }
         await store.stop()
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func browseHostSendsThePathAndReturnsTheDirectory() async throws {
+        let directory = HostDirectory(path: "/Users/me", home: "/Users/me", parent: "/Users", entries: [HostEntry(name: "Code")], places: ["/Users/me"], projectFolders: [])
+        let (store, link) = await connectedStore(sessions: []) { _ in .hostDirectory(directory) }
+        #expect(try await store.browseHost(path: "/Users/me") == directory)
+        #expect(link.intents == [.hostBrowse(HostBrowseParams(path: "/Users/me"))])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func browseHostRejectsAnUnexpectedAnswer() async throws {
+        let (store, _) = await connectedStore(sessions: []) { _ in .accepted }
+        await #expect(throws: ClientError.self) { try await store.browseHost(path: nil) }
+        await store.stop()
+    }
 }

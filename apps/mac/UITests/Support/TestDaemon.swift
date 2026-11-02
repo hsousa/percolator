@@ -466,6 +466,18 @@ final class TestDaemon: @unchecked Sendable {
         try git(["branch", name], in: repo)
     }
 
+    /// A committed git repo at `<home>/<parent>/<name>` that isn't a project, for Add Project's browser.
+    @discardableResult
+    func makeRepository(named name: String, parent: String = "repos") throws -> URL {
+        let repo = home.appending(path: "\(parent)/\(name)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try git(["init", "-b", "main"], in: repo)
+        try "# \(name)\n".write(to: repo.appending(path: "README.md"), atomically: true, encoding: .utf8)
+        try git(["add", "README.md"], in: repo)
+        try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
+        return repo
+    }
+
     private func git(_ arguments: [String], in directory: URL) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")

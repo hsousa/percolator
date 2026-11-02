@@ -25,6 +25,7 @@ let package = Package(
                 "Accounts/AGENTS.md", "Accounts/CLAUDE.md",
                 "Agents/AGENTS.md", "Agents/CLAUDE.md",
                 "Agents/Providers/Codex/AGENTS.md", "Agents/Providers/Codex/CLAUDE.md",
+                "Files/AGENTS.md", "Files/CLAUDE.md",
                 "Git/AGENTS.md", "Git/CLAUDE.md",
                 "MenuBar/AGENTS.md", "MenuBar/CLAUDE.md",
                 "Remote/AGENTS.md", "Remote/CLAUDE.md",

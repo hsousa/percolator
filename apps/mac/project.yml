@@ -138,6 +138,7 @@ targets:
     platform: macOS
     sources:
       - path: Tests
+        excludes: [.swiftlint.yml]
     dependencies:
       - target: Percolator
       - package: PercolatorProtocol
@@ -157,6 +158,7 @@ targets:
     platform: macOS
     sources:
       - path: UITests
+        excludes: [.swiftlint.yml]
     dependencies:
       - target: Percolator
       - package: PercolatorProtocol

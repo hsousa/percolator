@@ -32,7 +32,7 @@ scripts/test.sh --ui              # UI tests, see policy below
 
 Debug state `~/.percolator-dev`, Release `~/.percolator` (`PercolatorHome` in PercolatorProtocol); `PERCOLATOR_HOME` overrides. Debug/Release never share state. Pipe app/ui scripts through `xcsift -f toon -E`.
 
-Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. tests and the Mac app target. One config root `.swiftlint.yml`, symlinked at each package root and `apps/mac`; tests use `packages/swiftlint-tests.yml` (symlink `Tests/.swiftlint.yml`). Fix a finding or disable the rule (config/inline) with a reason. `swift build` shows only plugin errors; warnings: `scripts/build.sh` or `.build/artifacts/swiftlintplugins/.../swiftlint lint Sources Tests` from a package root.
+Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. tests and the Mac app target. One config root `.swiftlint.yml`, symlinked at each package root and `apps/mac`; tests use `packages/swiftlint-tests.yml` (symlink `Tests/.swiftlint.yml` in each package and `apps/mac/{Tests,UITests}`, those two in `project.yml` `excludes`). Mac test targets run no lint plugin: from `apps/mac` run `<plugin swiftlint> lint Sources Tests UITests`. Fix a finding or disable the rule (config/inline) with a reason. `swift build` shows only plugin errors; warnings: `scripts/build.sh` or `.build/artifacts/swiftlintplugins/.../swiftlint lint Sources Tests` from a package root.
 
 ## Layout (one-way deps)
 

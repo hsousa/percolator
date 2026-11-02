@@ -57,8 +57,6 @@ struct TestAliasProvider: AgentProvider {
         claude.launchEnvironment(base: base, config: config, accountOverlay: accountOverlay)
     }
 
-    // The protocol's parameters.
-    // swiftlint:disable:next function_parameter_count
     func launch(
         binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
         workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]

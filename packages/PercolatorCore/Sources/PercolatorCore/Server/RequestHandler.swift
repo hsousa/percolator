@@ -105,22 +105,15 @@ public struct RequestHandler: RequestHandling {
                     seq: state.seq,
                     epoch: state.epoch
                 ))
-            case .projectAdd(let params):
-                return .project(try await manager.addProject(path: params.path))
+            case .projectAdd, .projectsSetGrouping, .projectTrust, .projectSetTrust, .projectBranches, .projectRename, .projectRemove,
+                .projectSetTint, .projectSetDefaultAccount, .projectSetDefault, .projectSetAgentDefaults:
+                return try await handleProject(request)
             case .hostBrowse(let params):
                 return .hostDirectory(try await browseHost(params))
-            case .projectsSetGrouping(let grouping):
-                return .projectGrouping(try await manager.setProjectGrouping(grouping))
-            case .projectTrust(let target):
-                return .projectTrust(try await manager.projectTrust(target))
-            case .projectSetTrust(let params):
-                return .project(try await manager.setProjectTrust(params))
             case .sessionCreate(let params):
                 return .sessionCreated(try await manager.createSession(params))
             case .sessionRename(let params):
                 return .session(try await manager.renameSession(params))
-            case .projectBranches(let params):
-                return .branches(try await manager.projectBranches(params))
             case .linkPreview(let params):
                 return .linkPreview(try await linkPreview(params.url))
             case .sessionPreviewWorkspace(let params):
@@ -179,22 +172,10 @@ public struct RequestHandler: RequestHandling {
             case .taskStop(let params):
                 try await agents.stopTask(params.agentID, taskID: params.taskID)
                 return .accepted
-            case .projectRename(let params):
-                return .project(try await manager.renameProject(params))
-            case .projectRemove(let params):
-                return .projectRemoved(try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force))
-            case .projectSetTint(let params):
-                return .project(try await manager.setProjectTint(params))
             case .sessionSetAccount(let params):
                 return .session(try await manager.setSessionAccount(params))
-            case .projectSetDefaultAccount(let params):
-                return .project(try await manager.setProjectDefaultAccount(params))
-            case .projectSetDefault(let params):
-                return .project(try await manager.setProjectDefault(params))
             case .agentSetSettings(let params):
                 return .agent(try await manager.setAgentSettings(params))
-            case .projectSetAgentDefaults(let params):
-                return .project(try await manager.setProjectAgentDefaults(params))
             case .pairingApprove, .pairingDeny, .deviceList, .deviceRevoke, .remoteStatus, .remoteConfigure, .remoteInterfaces, .invitationCreate, .invitationCancel:
                 return await handleRemote(request)
             case .hostCheckAccess:
@@ -210,6 +191,36 @@ public struct RequestHandler: RequestHandling {
             return .failure(error)
         } catch {
             return .failure(ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+    }
+
+    /// `project.*` requests (`route` hands over only those).
+    private func handleProject(_ request: Request) async throws -> Response {
+        switch request {
+        case .projectAdd(let params):
+            return .project(try await manager.addProject(path: params.path))
+        case .projectsSetGrouping(let grouping):
+            return .projectGrouping(try await manager.setProjectGrouping(grouping))
+        case .projectTrust(let target):
+            return .projectTrust(try await manager.projectTrust(target))
+        case .projectSetTrust(let params):
+            return .project(try await manager.setProjectTrust(params))
+        case .projectBranches(let params):
+            return .branches(try await manager.projectBranches(params))
+        case .projectRename(let params):
+            return .project(try await manager.renameProject(params))
+        case .projectRemove(let params):
+            return .projectRemoved(try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force))
+        case .projectSetTint(let params):
+            return .project(try await manager.setProjectTint(params))
+        case .projectSetDefaultAccount(let params):
+            return .project(try await manager.setProjectDefaultAccount(params))
+        case .projectSetDefault(let params):
+            return .project(try await manager.setProjectDefault(params))
+        case .projectSetAgentDefaults(let params):
+            return .project(try await manager.setProjectAgentDefaults(params))
+        default:
+            return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a project request"))
         }
     }
 

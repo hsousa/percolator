@@ -87,7 +87,8 @@ extension PercolatorUITestCase {
         lines.insert(limit, at: max(lines.count - 1, 0))
         let turn = daemon.home.appending(path: "control-turn.jsonl")
         try (lines.joined(separator: "\n") + "\n").write(to: turn, atomically: true, encoding: .utf8)
-        let catalog = #"{"models":[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5","description":"Everyday coding","supportedEffortLevels":["low","medium","high","xhigh","max"]},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"Hardest problems","supportedEffortLevels":["low","medium","high","xhigh","max"]}],"current_permission_mode":"MODE"}"#
+        let catalog = #"{"models":[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5","description":"Everyday coding","supportedEffortLevels":["low","medium","high","xhigh","max"]},"#
+            + #"{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"Hardest problems","supportedEffortLevels":["low","medium","high","xhigh","max"]}],"current_permission_mode":"MODE"}"#
         let script = daemon.home.appending(path: "fake-claude-control")
         try #"""
         #!/bin/zsh -f
@@ -273,6 +274,8 @@ extension PercolatorUITestCase {
     func installTodoFakeClaude() throws {
         let filler = (1...40).map { "Paragraph \($0) of the answer." }.joined(separator: "\\n\\n")
         let turn = daemon.home.appending(path: "todo-turn.jsonl")
+        // One JSON event per line (the TodoWrite line can't wrap).
+        // swiftlint:disable line_length
         try #"""
         {"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
         {"type":"assistant","message":{"id":"msg_todo","role":"assistant","content":[{"type":"tool_use","id":"toolu_todo","name":"TodoWrite","input":{"todos":[{"content":"First step","status":"completed","activeForm":"Doing the first step"},{"content":"Second step","status":"completed","activeForm":"Doing the second step"},{"content":"Third step","status":"completed","activeForm":"Doing the third step"}]}}]},"parent_tool_use_id":null}
@@ -282,6 +285,7 @@ extension PercolatorUITestCase {
         {"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":1,"total_cost_usd":0}
 
         """#.write(to: turn, atomically: true, encoding: .utf8)
+        // swiftlint:enable line_length
         let script = daemon.home.appending(path: "fake-claude-todo")
         try "#!/bin/zsh -f\nIFS= read -r input || exit 0\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)

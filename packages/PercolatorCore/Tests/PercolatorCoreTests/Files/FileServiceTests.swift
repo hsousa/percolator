@@ -9,9 +9,13 @@ struct FileServiceRig {
     let f: ManagerFixture
     let service: FileService
 
+    /// Tests that want real `git check-ignore` answers must not race the production 2 s fallback on a loaded machine (#277);
+    /// only the test of that fallback uses a short timeout, with a fake runner.
+    static let checkIgnoreTimeout: Duration = .seconds(60)
+
     static func make() async throws -> FileServiceRig {
         let f = try await ManagerFixture.make()
-        return FileServiceRig(f: f, service: FileService(store: f.store))
+        return FileServiceRig(f: f, service: FileService(store: f.store, checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout))
     }
 
     /// The home session of a project over `path`.
@@ -192,7 +196,7 @@ struct FileServiceRig {
         try "*.log\n".write(to: rig.f.repo.appending(path: ".gitignore"), atomically: true, encoding: .utf8)
         try "x".write(to: rig.f.repo.appending(path: "a.log"), atomically: true, encoding: .utf8)
         try "x".write(to: rig.f.repo.appending(path: "z.log"), atomically: true, encoding: .utf8)
-        let listing = try await FileService(store: rig.f.store, maxListed: 2).list(session, path: "")
+        let listing = try await FileService(store: rig.f.store, checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout, maxListed: 2).list(session, path: "")
         #expect(listing.entries.map(\.name) == [".gitignore", "a.log"])
         #expect(listing.entries.map(\.ignored) == [false, true])
         #expect(listing.truncated == true)
@@ -227,7 +231,9 @@ struct FileServiceRig {
         try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
         try "x".write(to: plain.appending(path: "a.txt"), atomically: true, encoding: .utf8)
         let spy = CheckIgnoreSpyRunner()
-        let service = FileService(store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)))
+        let service = FileService(
+            store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout
+        )
         let session = try await rig.home(of: plain)
         #expect(try await service.list(session, path: "").entries.map(\.name) == ["a.txt"])
         #expect(spy.checkIgnoreCalls.withLock { $0 } == 0)
@@ -239,7 +245,9 @@ struct FileServiceRig {
             let rig = try await FileServiceRig.make()
             defer { rig.f.temp.remove() }
             let spy = CheckIgnoreSpyRunner(mode: mode)
-            let service = FileService(store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)))
+            let service = FileService(
+            store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout
+        )
             let session = try await rig.home(of: rig.f.repo)
             let entries = try await service.list(session, path: "").entries
             #expect(entries.map(\.name) == ["README.md"])
@@ -256,7 +264,9 @@ struct FileServiceRig {
         defer { rig.f.temp.remove() }
         let spy = CheckIgnoreSpyRunner(mode: .gated)
         defer { spy.gate.openForever() }
-        let service = FileService(store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)))
+        let service = FileService(
+            store: rig.f.store, computer: DiffComputer(git: Git(runner: spy)), checkIgnoreTimeout: FileServiceRig.checkIgnoreTimeout
+        )
         let session = try await rig.home(of: rig.f.repo)
         let first = Task { try await service.list(session, path: "").entries }
         try #require(await pollUntil { spy.checkIgnoreCalls.withLock { $0 } == 1 })

@@ -43,6 +43,42 @@ private func perform(_ scene: SceneModel, _ work: @escaping @MainActor () async 
     }
 }
 
+/// Runs a scope-menu or override-line action as `project.updateSetting` (#249); a refusal shows in the window's alert.
+@MainActor
+private func scopeAction(_ scope: SettingScope, project: ProjectID, scene: SceneModel, store: DaemonStore) -> (SettingScopeAction) -> Void {
+    { action in
+        guard let write = scope.write(for: action) else { return }
+        perform(scene) { try await store.updateProjectSetting(project, write) }
+    }
+}
+
+/// Sends a picker's value as a User-scope edit (`SettingWrite.pick`); a refusal shows in the window's alert.
+@MainActor
+private func pick(_ value: ProjectSettingValue?, key: ProjectSettingKey, project: Project, scene: SceneModel, store: DaemonStore) {
+    let write = SettingWrite.pick(value, key: key, in: project.settings)
+    perform(scene) { [id = project.id] in try await store.updateProjectSetting(id, write) }
+}
+
+/// The read-only Icon row's value (the picker is #133): the SF Symbol, the image's file name, or Default.
+private struct IconValue: View {
+    let display: SettingsModel.IconDisplay
+
+    var body: some View {
+        switch display {
+        case .symbol(let name):
+            Label { Text(verbatim: name) } icon: { Image(systemName: name) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: name))
+                .accessibilityIdentifier("settings-icon")
+                .id(name)
+        case .image(let name):
+            ChangingValue(text: name, id: "settings-icon")
+        case .none:
+            ChangingValue(text: String(localized: "Default"), id: "settings-icon")
+        }
+    }
+}
+
 @MainActor
 private func revealInFinder(_ path: String) {
     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -101,36 +137,69 @@ private struct ProjectSettingsSection: View {
     @FocusState private var nameFocused: Bool
 
     var body: some View {
+        let tint = SettingScope(settings: project.settings, key: .tint)
+        let icon = SettingScope(settings: project.settings, key: .icon)
+        let tintAction = scopeAction(tint, project: project.id, scene: scene, store: host.store)
+        let iconAction = scopeAction(icon, project: project.id, scene: scene, store: host.store)
         Section {
-            TextField("Name", text: $name)
-                .focused($nameFocused)
-                .onSubmit(commitName)
-                .onChange(of: nameFocused) { _, focused in if !focused { commitName() } }
-                // A tab closed (or the session switched) while the field is focused never blurs it; the baseline keeps a
-                // blur after this from sending the name twice.
-                .onDisappear(perform: commitName)
-                .onChange(of: project.name, initial: true) { _, current in
-                    guard !nameFocused else { return }
-                    name = current
-                    baseline = current
+            LabeledContent("Name") {
+                HStack(spacing: Spacing.m) {
+                    nameField
+                    HostScopeCell(id: "settings-scope-name")
                 }
-                .accessibilityIdentifier("settings-project-name")
+            }
             LabeledContent("Path") {
-                PathValue(path: project.path, canReveal: host.ref == .local, revealID: "settings-project-reveal")
+                HStack(spacing: Spacing.m) {
+                    PathValue(path: project.path, canReveal: host.ref == .local, revealID: "settings-project-reveal")
+                    EmptyScopeCell()
+                }
             }
             LabeledContent("Tint") {
-                TintPicker(project: project, scene: scene, host: host, alignment: .trailing)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("settings-tint")
+                HStack(alignment: .top, spacing: Spacing.m) {
+                    TintPicker(project: project, scene: scene, host: host, alignment: .trailing)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("settings-tint")
+                    ScopeAccessory(scope: tint, perform: tintAction)
+                }
             }
+            OverrideLine(scope: tint, perform: tintAction)
+            LabeledContent("Icon") {
+                HStack(spacing: Spacing.m) {
+                    IconValue(display: SettingsModel.iconDisplay(project.settings))
+                    ScopeAccessory(scope: icon, perform: iconAction)
+                }
+            }
+            OverrideLine(scope: icon, perform: iconAction)
         } header: {
             Text("Project")
         } footer: {
-            Text("The name and tint apply to the whole project.")
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text("The name and tint apply to the whole project.")
+                if let note = SettingsModel.localFileNote(project.settings) {
+                    Text(verbatim: note).accessibilityIdentifier("settings-local-file-tracked")
+                }
+            }
         }
         AgentDefaultsSection(project: project, scene: scene, host: host)
         CommandsSection(project: project, scene: scene, host: host)
         RemoveProjectSection(project: project, scene: scene, host: host)
+    }
+
+    private var nameField: some View {
+        TextField("Name", text: $name)
+            .labelsHidden()
+            .focused($nameFocused)
+            .onSubmit(commitName)
+            .onChange(of: nameFocused) { _, focused in if !focused { commitName() } }
+            // A tab closed (or the session switched) while the field is focused never blurs it; the baseline keeps a
+            // blur after this from sending the name twice.
+            .onDisappear(perform: commitName)
+            .onChange(of: project.name, initial: true) { _, current in
+                guard !nameFocused else { return }
+                name = current
+                baseline = current
+            }
+            .accessibilityIdentifier("settings-project-name")
     }
 
     /// Sends an edited, non-empty name; anything else (empty, untouched) shows the project's current name.
@@ -170,26 +239,38 @@ private struct AgentDefaultsSection: View {
         let efforts = choices.efforts
         let modes = choices.defaultModes
         Section {
-            ProviderAccountPicker(title: "Provider & Account", id: "settings-default-account", groups: accountGroups, selection: defaultSelection)
-            Picker("Model", selection: selection(.model, defaults.model)) {
-                Text("Default").tag(String?.none)
-                ForEach(models, id: \.value) { model in Text(verbatim: model.displayName).tag(String?.some(model.value)) }
-            }
-            .accessibilityIdentifier("settings-default-model")
-            Picker("Effort", selection: selection(.effort, defaults.effort)) {
-                Text("Default").tag(String?.none)
-                ForEach(SettingsModel.choices(efforts, current: defaults.effort), id: \.self) { level in
-                    Text(verbatim: StatusBarModel.effortLabel(level)).tag(String?.some(level))
+            LabeledContent("Provider & Account") {
+                HStack(spacing: Spacing.m) {
+                    ProviderAccountPicker(title: "Provider & Account", id: "settings-default-account", groups: accountGroups, selection: defaultSelection)
+                        .labelsHidden()
+                    HostScopeCell(id: "settings-scope-default-account")
                 }
             }
-            .accessibilityIdentifier("settings-default-effort")
-            Picker("Permission Mode", selection: selection(.permissionMode, defaults.permissionMode)) {
-                Text("Default").tag(String?.none)
-                ForEach(SettingsModel.choices(modes, current: defaults.permissionMode), id: \.self) { mode in
-                    Text(verbatim: choices.label(forMode: mode)).tag(String?.some(mode))
+            scoped("Model", key: .model) {
+                Picker("Model", selection: selection(.model, defaults.model)) {
+                    Text("Default").tag(String?.none)
+                    ForEach(models, id: \.value) { model in Text(verbatim: model.displayName).tag(String?.some(model.value)) }
                 }
+                .accessibilityIdentifier("settings-default-model")
             }
-            .accessibilityIdentifier("settings-default-mode")
+            scoped("Effort", key: .effort) {
+                Picker("Effort", selection: selection(.effort, defaults.effort)) {
+                    Text("Default").tag(String?.none)
+                    ForEach(SettingsModel.choices(efforts, current: defaults.effort), id: \.self) { level in
+                        Text(verbatim: StatusBarModel.effortLabel(level)).tag(String?.some(level))
+                    }
+                }
+                .accessibilityIdentifier("settings-default-effort")
+            }
+            scoped("Permission Mode", key: .permissionMode) {
+                Picker("Permission Mode", selection: selection(.permissionMode, defaults.permissionMode)) {
+                    Text("Default").tag(String?.none)
+                    ForEach(SettingsModel.choices(modes, current: defaults.permissionMode), id: \.self) { mode in
+                        Text(verbatim: choices.label(forMode: mode)).tag(String?.some(mode))
+                    }
+                }
+                .accessibilityIdentifier("settings-default-mode")
+            }
         } header: {
             Text("Agent Defaults")
         } footer: {
@@ -215,12 +296,26 @@ private struct AgentDefaultsSection: View {
         )
     }
 
-    private func selection(_ field: SettingsModel.AgentDefaultField, _ value: String?) -> Binding<String?> {
+    /// A picker row with its scope column and, for an override, the "Overrides Shared" line under it.
+    @ViewBuilder
+    private func scoped(_ title: LocalizedStringKey, key: ProjectSettingKey, @ViewBuilder picker: () -> some View) -> some View {
+        let scope = SettingScope(settings: project.settings, key: key)
+        let action = scopeAction(scope, project: project.id, scene: scene, store: host.store)
+        LabeledContent(title) {
+            HStack(spacing: Spacing.m) {
+                picker().labelsHidden().fixedSize()
+                ScopeAccessory(scope: scope, perform: action)
+            }
+        }
+        OverrideLine(scope: scope, perform: action)
+    }
+
+    /// A picker edits the User scope (`SettingWrite.pick`: Default, or Shared's value, removes the User value).
+    private func selection(_ key: ProjectSettingKey, _ value: String?) -> Binding<String?> {
         Binding(
             get: { value },
-            set: { [scene, store = host.store, id = project.id] picked in
-                let (key, change) = SettingsModel.userChange(for: field, to: picked)
-                perform(scene) { try await store.updateProjectSetting(id, key: key, user: change, shared: nil) }
+            set: { [scene, store = host.store, project] picked in
+                pick(picked.map { .string($0) }, key: key, project: project, scene: scene, store: store)
             }
         )
     }
@@ -236,7 +331,10 @@ private struct CommandsSection: View {
         let trust = host.trust
         Section {
             LabeledContent("Status") {
-                ChangingValue(text: SettingsModel.trustLabel(trust.status(for: project.id)?.state), id: "settings-trust-status")
+                HStack(spacing: Spacing.m) {
+                    ChangingValue(text: SettingsModel.trustLabel(trust.status(for: project.id)?.state), id: "settings-trust-status")
+                    HostScopeCell(id: "settings-scope-trust")
+                }
             }
             if trust.needsReview(project.id), let status = trust.status(for: project.id) {
                 Button("Review…") { scene.trustReview = SceneModel.TrustReview(status: status) }

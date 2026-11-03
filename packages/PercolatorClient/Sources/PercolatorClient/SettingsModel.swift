@@ -4,9 +4,6 @@ import PercolatorProtocol
 /// A session's facts as the window title, Home and the (project-only) Settings tab show them, plus the Settings tab's
 /// pure helpers: from the store's values.
 public struct SettingsModel: Equatable, Sendable {
-    /// One of a project's agent defaults, as a Settings picker changes it.
-    public enum AgentDefaultField: Sendable { case model, effort, permissionMode }
-
     /// The session is its project's home (`Project.homeSessionID`): the only session whose Settings tab shows the
     /// project's settings. Any other session's (a `.settings` tab stored before Settings became project-only) shows
     /// an empty state pointing at the project's Home.
@@ -61,14 +58,30 @@ public struct SettingsModel: Equatable, Sendable {
         return trimmed.isEmpty || trimmed == baseline ? .revert : .send(trimmed)
     }
 
-    /// The User-layer write a Settings picker makes for `field`: `value` sets it, nil ("Default") removes it.
-    public static func userChange(for field: AgentDefaultField, to value: String?) -> (ProjectSettingKey, SettingChange) {
-        let key: ProjectSettingKey = switch field {
-        case .model: .model
-        case .effort: .effort
-        case .permissionMode: .permissionMode
+    /// The Settings page's read-only Icon row (#249; the picker is #133).
+    public enum IconDisplay: Equatable, Sendable {
+        /// An SF Symbol name.
+        case symbol(String)
+        /// An image in the repo: its file name.
+        case image(String)
+        /// No icon set anywhere.
+        case none
+    }
+
+    /// The icon in effect (applied User, else applied Shared, else the global one) as the Icon row shows it.
+    public static func iconDisplay(_ settings: ProjectSettings?) -> IconDisplay {
+        switch (settings ?? ProjectSettings())[.icon].effective?.iconValue {
+        case .symbol(let name)?: .symbol(name)
+        case .image(let path)?: .image((path as NSString).lastPathComponent)
+        case nil: .none
         }
-        return (key, value.map { .set(.string($0)) } ?? .remove)
+    }
+
+    /// The Project section's footer note when `.percolator.local.json` is tracked by git: User values then show up in
+    /// `git status`. nil otherwise.
+    public static func localFileNote(_ settings: ProjectSettings?) -> String? {
+        guard settings?.localFileTracked == true else { return nil }
+        return String(localized: "This repo tracks .percolator.local.json, so values you set for yourself show up in git status.")
     }
 
     /// A project's agent defaults as clients show them (Settings pickers, the status bar's Default): each field's applied

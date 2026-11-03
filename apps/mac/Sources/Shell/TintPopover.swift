@@ -105,10 +105,11 @@ struct TintPicker: View {
         set(hex)
     }
 
+    /// Writes the User scope (`SettingWrite.pick`): Default, or the colour Shared already holds, removes the User value.
     private func set(_ hex: String?) {
+        let write = SettingWrite.pick(hex.map { .string($0) }, key: .tint, in: project.settings)
         Task {
-            let change: SettingChange = hex.map { .set(.string($0)) } ?? .remove
-            do { try await host.store.updateProjectSetting(project.id, key: .tint, user: change, shared: nil) } catch {
+            do { try await host.store.updateProjectSetting(project.id, write) } catch {
                 scene.errorMessage = UserMessage.text(for: error)
             }
         }

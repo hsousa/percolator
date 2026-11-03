@@ -609,17 +609,6 @@ public struct ProjectRemoved: Codable, Hashable, Sendable {
     public init(projectID: ProjectID) { self.projectID = projectID }
 }
 
-/// `project.setTint`: `tint` is `#RRGGBB`, or nil to go back to the default (Percolator crimson).
-public struct SetTintParams: Codable, Hashable, Sendable {
-    public var projectID: ProjectID
-    public var tint: String?
-
-    public init(projectID: ProjectID, tint: String?) {
-        self.projectID = projectID
-        self.tint = tint
-    }
-}
-
 /// `account.create`: registers a new account (a config directory) under this label.
 public struct AccountCreateParams: Codable, Hashable, Sendable {
     public var label: String

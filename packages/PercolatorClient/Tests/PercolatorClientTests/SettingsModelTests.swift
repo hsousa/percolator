@@ -100,12 +100,26 @@ import PercolatorProtocol
         #expect(SettingsModel.projectNameCommit("renamed", baseline: "renamed") == .revert)
     }
 
-    @Test func anAgentDefaultPickWritesOnlyItsKeyInTheUserLayer() {
-        #expect(SettingsModel.userChange(for: .effort, to: "low") == (.effort, .set(.string("low"))))
-        #expect(SettingsModel.userChange(for: .model, to: "opus") == (.model, .set(.string("opus"))))
-        #expect(SettingsModel.userChange(for: .permissionMode, to: "auto") == (.permissionMode, .set(.string("auto"))))
-        // "Default" removes the User value (a Shared one then applies).
-        #expect(SettingsModel.userChange(for: .model, to: nil) == (.model, .remove))
+    @Test func theIconRowShowsTheIconInEffect() {
+        #expect(SettingsModel.iconDisplay(nil) == .none)
+        #expect(SettingsModel.iconDisplay(ProjectSettings()) == .none)
+        let symbol = ProjectSettings(entries: [.icon: ProjectSettingEntry(user: .icon(.symbol("hammer")), shared: .icon(.symbol("leaf")))])
+        #expect(SettingsModel.iconDisplay(symbol) == .symbol("hammer"))
+        let image = ProjectSettings(entries: [.icon: ProjectSettingEntry(shared: .icon(.image("assets/logo.png")))])
+        #expect(SettingsModel.iconDisplay(image) == .image("logo.png"))
+        let inherited = ProjectSettings(entries: [.icon: ProjectSettingEntry(inherited: .icon(.symbol("star")))])
+        #expect(SettingsModel.iconDisplay(inherited) == .symbol("star"))
+        // An unapplied Shared value isn't in effect.
+        let gated = ProjectSettings(entries: [.icon: ProjectSettingEntry(shared: .icon(.symbol("leaf")), sharedApplied: false)])
+        #expect(SettingsModel.iconDisplay(gated) == .none)
+    }
+
+    @Test func theLocalFileNoteShowsOnlyWhenTheFileIsTracked() {
+        #expect(SettingsModel.localFileNote(nil) == nil)
+        #expect(SettingsModel.localFileNote(ProjectSettings(sharedAvailable: true)) == nil)
+        let note = SettingsModel.localFileNote(ProjectSettings(sharedAvailable: true, localFileTracked: true))
+        #expect(note?.contains(".percolator.local.json") == true)
+        #expect(note?.contains("git status") == true)
     }
 
     @Test func agentDefaultsTheProviderRefusesShowAsDefault() {

@@ -126,10 +126,30 @@ import PercolatorProtocol
         let (store, link) = await connected(Fixtures.welcome(projects: [project])) { request in
             if case .projectUpdateSetting = request { .project(answer) } else { .failure(ProtocolError(code: .invalidRequest, message: "unexpected")) }
         }
-        let (key, change) = SettingsModel.userChange(for: .permissionMode, to: "plan")
-        try await store.updateProjectSetting(project.id, key: key, user: change, shared: nil)
+        let write = SettingWrite.pick(.string("plan"), key: .permissionMode, in: project.settings)
+        try await store.updateProjectSetting(project.id, write)
         #expect(link.intents == [.projectUpdateSetting(UpdateProjectSettingParams(projectID: project.id, key: .permissionMode, user: .set(.string("plan"))))])
         #expect(store.projects.first?.settings?.agentDefaults == AgentSettings(permissionMode: "plan"))
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func updateProjectSettingForwardsBothSidesOfAScopeWrite() async throws {
+        let project = Fixtures.project()
+        let answer = project
+        let (store, link) = await connected(Fixtures.welcome(projects: [project])) { request in
+            if case .projectUpdateSetting = request { .project(answer) } else { .failure(ProtocolError(code: .invalidRequest, message: "unexpected")) }
+        }
+        let userValue = ProjectSettings(
+            entries: [.model: ProjectSettingEntry(user: .string("opus"))], sharedAvailable: true)
+        let move = try #require(SettingScope(settings: userValue, key: .model).write(for: .useShared))
+        try await store.updateProjectSetting(project.id, move)
+        let reset = try #require(SettingScope(settings: userValue, key: .model).write(for: .resetToDefault))
+        try await store.updateProjectSetting(project.id, reset)
+        #expect(link.intents == [
+            .projectUpdateSetting(UpdateProjectSettingParams(projectID: project.id, key: .model, user: .remove, shared: .set(.string("opus")))),
+            .projectUpdateSetting(UpdateProjectSettingParams(projectID: project.id, key: .model, user: .remove, shared: .remove)),
+        ])
         await store.stop()
     }
 

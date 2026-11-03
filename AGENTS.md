@@ -29,6 +29,7 @@ swift build --package-path packages/PercolatorCore && swift run --package-path p
 scripts/build.sh [--release]      # Mac app
 scripts/test.sh --mac             # unit tests hosted by Debug app (Debug only)
 scripts/test.sh --ui              # UI tests, see policy below
+scripts/release.sh <version> [--notes f.md] [--publish]   # sign, notarize, appcast, upload (#114): docs/releasing.md, apps/mac/AGENTS.md
 ```
 
 Queue: `scripts/test.sh` (per package; `--mac` weight 1, local `--ui` weight 2), `scripts/build.sh`, `scripts/test-vm.sh` run through `scripts/xcslot` (shim: `xcslot` on PATH, else builds `packages/PercolatorSlots`; fails open = runs unqueued) = machine-wide slots shared by all worktrees; `scripts/xcslot status` shows the queue. A queued command may wait: give the Bash call a long timeout or run it in background and wait once; never poll. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. `XCSLOT_DISABLE=1` bypasses. `scripts/install-xcslot.sh` installs to `~/.local/bin`. Details: `packages/PercolatorSlots/AGENTS.md`.
@@ -43,7 +44,7 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 - `packages/PercolatorSlots`: library `Slots` (machine-wide slot queue store, admission) + `xcslot` CLI. Leaf, no deps. Only Core may depend on it; Protocol, Client, UI, app never.
 - `packages/PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, Slots.
 - `packages/PercolatorClient`: connection, `DaemonStore`, `TrustCenter`, `AgentSession`(+`TasksModel`, shared per agent via `AgentSessionRegistry`). Deps: Protocol only.
-- `packages/PercolatorUI`: tokens + components iOS will reuse (`Agent/`, `Highlighting/`). Deps: Client. Third-party (MarkdownView, swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) allowed here only.
+- `packages/PercolatorUI`: tokens + components iOS will reuse (`Agent/`, `Highlighting/`). Deps: Client. Third-party (MarkdownView, swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) allowed here only (Sparkle: the Mac app only).
 - `apps/mac`: app (`Sources`), menu bar helper (`MenuBar`, target `PercolatorMenuBar`), shared (`Shared`). Deps: Protocol, Client, UI; never Core. `LayeringGuardTests` (Protocol tests) enforces for packages, app sources, `project.yml`.
 - Core and Client never depend on each other (Core tests may use Client).
 

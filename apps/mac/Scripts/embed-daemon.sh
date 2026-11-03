@@ -3,6 +3,10 @@
 # daemon's LaunchAgent plist. The helper gives every terminal a controlling terminal; percolatord looks for it next to
 # itself (Contents/Helpers), and terminals fail to start without it.
 # Debug builds percolatord in SwiftPM debug mode, so it defaults to ~/.percolator-dev like the Debug app.
+# With ENABLE_HARDENED_RUNTIME=YES (Release) the helpers are signed with the hardened runtime; an archive
+# (ACTION=install, what `xcodebuild archive` runs, so scripts/release.sh) also gets a secure timestamp, as notarization
+# requires, while a plain Release build (scripts/build.sh --release) skips it so it works offline. Debug: no runtime,
+# no timestamp.
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
@@ -21,12 +25,20 @@ executables=(percolatord percolator-pty-helper)
 swift build -c "$swift_configuration" --package-path "$package" --scratch-path "$scratch"
 bin="$(swift build -c "$swift_configuration" --package-path "$package" --scratch-path "$scratch" --show-bin-path)"
 
+if [[ "${ENABLE_HARDENED_RUNTIME:-NO}" == "YES" && "${ACTION:-}" == "install" ]]; then
+  sign_options=(--options runtime --timestamp)
+elif [[ "${ENABLE_HARDENED_RUNTIME:-NO}" == "YES" ]]; then
+  sign_options=(--options runtime --timestamp=none)
+else
+  sign_options=(--timestamp=none)
+fi
+
 contents="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"
 mkdir -p "$contents/Helpers" "$contents/Library/LaunchAgents"
 for product in "${executables[@]}"; do
   cp -f "$bin/$product" "$contents/Helpers/$product"
   if [[ "${CODE_SIGNING_ALLOWED:-NO}" == "YES" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
-    codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$contents/Helpers/$product"
+    codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" "${sign_options[@]}" "$contents/Helpers/$product"
   fi
 done
 

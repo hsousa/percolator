@@ -31,5 +31,9 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>SUFeedURL</key>
+	<string>$(PERCOLATOR_FEED_URL)</string>
+	<key>SUPublicEDKey</key>
+	<string>$(PERCOLATOR_SU_PUBLIC_KEY)</string>
 </dict>
 </plist>

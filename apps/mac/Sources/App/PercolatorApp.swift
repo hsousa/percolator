@@ -5,6 +5,8 @@ import SwiftUI
 @main
 struct PercolatorApp: App {
     @State private var model = AppModel()
+    /// Sparkle, when `UpdatePolicy` allows (never in Debug, UI tests or a hosted unit-test run).
+    @State private var updater = Updater()
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
     /// Registered at launch. Without `NSQuitAlwaysKeepsWindows`, macOS's default ("Close windows when quitting an app")
@@ -28,7 +30,10 @@ struct PercolatorApp: App {
         .defaultSize(width: 1100, height: 720)
         // An opened link is the delegate's (`AppDelegate`); without this SwiftUI opens another main window for it.
         .handlesExternalEvents(matching: [])
-        .commands { SessionCommands(app: model, delegate: appDelegate) }
+        .commands {
+            UpdateCommands(updater: updater)
+            SessionCommands(app: model, delegate: appDelegate)
+        }
 
         Settings {
             SettingsView()

@@ -16,6 +16,9 @@ packages:
   SwiftLintPlugins:
     url: https://github.com/SimplyDanny/SwiftLintPlugins
     from: "0.63.2"
+  Sparkle:
+    url: "https://github.com/sparkle-project/Sparkle"
+    from: "2.10.0"
 
 settings:
   base:
@@ -49,6 +52,7 @@ targets:
       # "Percolator Dev Menu.app".
       - target: PercolatorMenuBar
         embed: false
+      - package: Sparkle
     preBuildScripts:
       - name: Build and embed percolatord and percolator-pty-helper
         script: '"$SRCROOT/Scripts/embed-daemon.sh"'
@@ -73,6 +77,9 @@ targets:
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes:
               - $(PERCOLATOR_URL_SCHEME)
+        # Sparkle (`UpdatePolicy`): no updater without an https feed and a key, so Debug never runs one.
+        SUFeedURL: $(PERCOLATOR_FEED_URL)
+        SUPublicEDKey: $(PERCOLATOR_SU_PUBLIC_KEY)
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
@@ -82,6 +89,9 @@ targets:
         # The app has no App Intents; skipping extraction silences "Metadata extraction skipped" (tool warning).
         # Only this target: remove it when App Intents are added.
         LM_SKIP_METADATA_EXTRACTION: YES
+        # EdDSA public key from Sparkle's `generate_keys` (see docs/releasing.md). Public, so committed; empty = no
+        # updater (a Release build made before the key exists ships without one).
+        PERCOLATOR_SU_PUBLIC_KEY: "GqVDT8yjBns0c1yjX+ya/nMPUhPp0p4lfse5k/MhhAo="
       configs:
         Debug:
           PRODUCT_NAME: Percolator Dev
@@ -92,6 +102,7 @@ targets:
           PERCOLATOR_URL_SCHEME: percolator-dev
           # The menu bar helper's PRODUCT_NAME (below), for embed-daemon.sh's ProgramArguments.
           PERCOLATOR_MENU_BAR_NAME: Percolator Dev Menu
+          PERCOLATOR_FEED_URL: ""
         Release:
           PRODUCT_NAME: Percolator
           PRODUCT_BUNDLE_IDENTIFIER: com.butitworks.percolator
@@ -100,6 +111,9 @@ targets:
           PERCOLATOR_DAEMON_LABEL: com.butitworks.percolator.daemon
           PERCOLATOR_URL_SCHEME: percolator
           PERCOLATOR_MENU_BAR_NAME: Percolator Menu
+          PERCOLATOR_FEED_URL: "https://percolator.updates.butitworks.com/appcast.xml"
+          # Notarization requires it; Debug (and the unit and UI tests it hosts) keep it off.
+          ENABLE_HARDENED_RUNTIME: YES
 
   # The menu bar helper (#110): percolatord runs it (`--menu-bar`), embedded at Contents/Helpers/<name>.app.
   PercolatorMenuBar:
@@ -132,6 +146,8 @@ targets:
           PRODUCT_NAME: Percolator Menu
           PRODUCT_BUNDLE_IDENTIFIER: com.butitworks.percolator.menubar
           INFOPLIST_KEY_CFBundleDisplayName: Percolator Menu
+          # Notarization requires it, like the main app's.
+          ENABLE_HARDENED_RUNTIME: YES
 
   PercolatorMacTests:
     type: bundle.unit-test

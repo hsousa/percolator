@@ -34,6 +34,84 @@ import WebKit
         #expect(scene.existingBrowserPage(Self.tab) == nil)
     }
 
+    /// Puts the page's container in a window, as a shown tab's is.
+    static func show(_ page: BrowserPage) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(page.container)
+        return window
+    }
+
+    /// #265: while a tab drag lasts every on-screen page of the window is covered (an empty page at once), also one made
+    /// mid-drag; every end (drop/cancel, watchdog, host switch) uncovers them all.
+    @Test func everyPageIsCoveredWhileATabDragLastsAndUncoveredOnEveryEnd() {
+        let scene = SceneModel()
+        scene.mouseIsDown = { true }
+        scene.tabDragWatchInterval = .seconds(3600)
+        let page = scene.browserPage(for: Self.tab) { Self.page() }
+        let window = Self.show(page)
+        defer { window.close() }
+        #expect(page.isInWindow)
+        #expect(page.dragCover == .none)
+
+        scene.beginTabDrag(.diff, from: .main)
+        #expect(page.dragCover == .shown(nil))
+        let later = BrowserTabID(host: Self.host, local: "c")
+        let laterPage = scene.browserPage(for: later) { Self.page(later) }
+        #expect(laterPage.dragCover == .shown(nil))
+        scene.endTabDrag()
+        #expect(page.dragCover == .none)
+        #expect(laterPage.dragCover == .none)
+        #expect(scene.browserPage(for: BrowserTabID(host: Self.host, local: "d")) { Self.page() }.dragCover == .none)
+
+        scene.beginTabDrag(.diff, from: .main)
+        scene.mouseIsDown = { false }
+        while scene.tickTabDragWatch() {}
+        #expect(page.dragCover == .none)
+
+        scene.mouseIsDown = { true }
+        scene.beginTabDrag(.diff, from: .main)
+        #expect(page.dragCover == .shown(nil))
+        scene.selectHost(.remote("studio"))
+        #expect(page.dragCover == .none)
+    }
+
+    /// #265: a page whose tab isn't shown (container in no window) is never covered: no snapshot wakes its web content.
+    @Test func aPageNotOnScreenStaysUncoveredDuringADrag() {
+        let scene = SceneModel()
+        scene.mouseIsDown = { true }
+        scene.tabDragWatchInterval = .seconds(3600)
+        let shown = scene.browserPage(for: Self.tab) { Self.page() }
+        let window = Self.show(shown)
+        defer { window.close() }
+        let hiddenID = BrowserTabID(host: Self.host, local: "hidden")
+        let hidden = scene.browserPage(for: hiddenID) { Self.page(hiddenID) }
+        #expect(!hidden.isInWindow)
+
+        scene.beginTabDrag(.diff, from: .main)
+        #expect(shown.dragCover == .shown(nil))
+        #expect(hidden.dragCover == .none)
+        scene.endTabDrag()
+        #expect(shown.dragCover == .none)
+        #expect(hidden.dragCover == .none)
+    }
+
+    /// #265: a loaded page keeps its web view until its snapshot or the wait's end; a later snapshot still replaces the
+    /// plain surface; nothing changes without a drag or once a snapshot shows.
+    @Test func aDragCoverWaitsForTheSnapshotThenNeverFlashesBack() {
+        let image = NSImage(size: NSSize(width: 4, height: 4))
+        let other = NSImage(size: NSSize(width: 2, height: 2))
+        #expect(BrowserDragCover.begin(showsPage: true) == .pending)
+        #expect(BrowserDragCover.begin(showsPage: false) == .shown(nil))
+        #expect(BrowserDragCover.pending.arriving(image) == .shown(image))
+        #expect(BrowserDragCover.pending.arriving(nil) == .shown(nil))
+        #expect(BrowserDragCover.shown(nil).arriving(image) == .shown(image))
+        #expect(BrowserDragCover.shown(nil).arriving(nil) == .shown(nil))
+        #expect(BrowserDragCover.shown(image).arriving(nil) == .shown(image))
+        #expect(BrowserDragCover.shown(image).arriving(other) == .shown(image))
+        #expect(BrowserDragCover.none.arriving(image) == .none)
+    }
+
     @Test func aClosedWindowsSceneAndItsPagesAreFreed() {
         weak var weakScene: SceneModel?
         weak var weakPage: BrowserPage?

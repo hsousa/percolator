@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import PercolatorClient
@@ -64,6 +65,99 @@ final class SceneModel {
     var diffSelections: [SessionID: String] = [:]
     /// This window's browser pages (#255); observed, since the tab strip reads a page's favicon.
     private var browserPages: [BrowserTabID: BrowserPage] = [:]
+
+    // MARK: Tab drag (#265)
+
+    /// The tab drag this window started, while it lasts (transient, never persisted).
+    private(set) var tabDrag: TabDragState?
+    /// The dragged tab alone (`tabDrag?.surface`), changed only when a drag begins or ends: views that dim the source
+    /// tab read this, so pointer updates (`tabDrag`) never re-render them.
+    private(set) var draggedTab: Surface?
+    /// Whether the primary mouse button is down: the drag watchdog's seam (tests replace it).
+    @ObservationIgnored var mouseIsDown: @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    /// How often the drag watchdog ticks (tests set a long one and tick by hand with `tickTabDragWatch()`).
+    @ObservationIgnored var tabDragWatchInterval: Duration = TabDragWatchdog.interval
+    @ObservationIgnored private var tabDragWatch: Task<Void, Never>?
+    @ObservationIgnored private var tabDragWatchdog = TabDragWatchdog()
+    @ObservationIgnored private var dropLatch = TabDropLatch()
+
+    /// A strip's tab started dragging. Another surface replaces the drag; the same one keeps its target and pointer.
+    /// Ignored once the button is up: a late payload request (the drop's data transfer) must not start a drag again.
+    /// A new drag resets the drop latch, so a quick re-drag of the tab just dropped is never refused.
+    func beginTabDrag(_ surface: Surface, from region: LayoutRegion) {
+        guard tabDrag?.surface != surface else { return }
+        guard mouseIsDown() else { return }
+        tabDrag = TabDragState(surface: surface, sourceRegion: region)
+        draggedTab = surface
+        setBrowserPagesCovered(true)
+        dropLatch.reset()
+        watchTabDrag()
+    }
+
+    /// The drag ended: dropped, cancelled (Esc, released outside any zone), or the watchdog saw the button up.
+    func endTabDrag() {
+        tabDragWatch?.cancel()
+        tabDragWatch = nil
+        guard tabDrag != nil else { return }
+        tabDrag = nil
+        draggedTab = nil
+        setBrowserPagesCovered(false)
+    }
+
+    /// While a tab drag lasts this window's on-screen browser pages show a static cover instead of their web view
+    /// (`BrowserPage.dragCover`): every way a drag ends comes through `endTabDrag` (drop, cancel, watchdog, host switch).
+    /// A page whose container is in no window (tab not shown) is left alone: covering it would wake its web content
+    /// process for a snapshot and fire a needless `visibilitychange`. Uncovering reaches every page.
+    private func setBrowserPagesCovered(_ covered: Bool) {
+        for page in browserPages.values where !covered || page.isInWindow { page.coverForTabDrag(covered) }
+    }
+
+    /// The pointer moved over the workspace (workspace coordinates; nil: it left): re-targets the drag.
+    func moveTabDrag(to point: CGPoint?, in geometry: TabDropGeometry) {
+        guard var drag = tabDrag else { return }
+        drag.move(to: point, in: geometry)
+        if drag != tabDrag { tabDrag = drag }
+    }
+
+    /// The pointer left the workspace (`TabDragState.leaveWorkspace`: a toggle's own target stays).
+    func leaveWorkspaceTabDrag() {
+        guard var drag = tabDrag else { return }
+        drag.leaveWorkspace()
+        if drag != tabDrag { tabDrag = drag }
+    }
+
+    /// A target outside the workspace's coordinates (a toolbar toggle) is hovered, or left (nil).
+    func hoverTabDrag(_ target: TabDropTarget?) {
+        guard var drag = tabDrag else { return }
+        drag.hover(target)
+        if drag != tabDrag { tabDrag = drag }
+    }
+
+    /// True for the first handler of a drop of `surface`; a second handler of the same drop (within
+    /// `TabDropLatch.window`) gets false and does nothing.
+    func claimTabDrop(_ surface: Surface) -> Bool { dropLatch.claim(surface) }
+
+    /// The safety net: SwiftUI reports the drag's end, but if that is ever missed the drag ends once the button is up.
+    private func watchTabDrag() {
+        tabDragWatch?.cancel()
+        tabDragWatchdog = TabDragWatchdog()
+        let interval = tabDragWatchInterval
+        tabDragWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard let self, !Task.isCancelled, tickTabDragWatch() else { return }
+            }
+        }
+    }
+
+    /// One watchdog tick: ends the drag once the button stayed up (`TabDragWatchdog`). False when no drag is left.
+    @discardableResult
+    func tickTabDragWatch() -> Bool {
+        guard tabDrag != nil else { return false }
+        guard tabDragWatchdog.tick(mouseDown: mouseIsDown()) else { return true }
+        endTabDrag()
+        return false
+    }
 
     /// This window's Tasks tab state for `agent` (selection, cleared rows, polled output); transient, never persisted.
     func tasksModel(for agent: AgentID) -> TasksModel {
@@ -219,6 +313,7 @@ final class SceneModel {
         handoffConfirmation = nil
         returnConfirmation = nil
         closeConfirmation = nil
+        endTabDrag()
     }
 
     /// Shows a session a notification or a session link asked for: its host first (another host clears the
@@ -470,6 +565,7 @@ final class SceneModel {
     func browserPage(for tab: BrowserTabID, make: () -> BrowserPage) -> BrowserPage {
         if let page = browserPages[tab] { return page }
         let page = make()
+        if tabDrag != nil { page.coverForTabDrag(true) }
         browserPages[tab] = page
         return page
     }

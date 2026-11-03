@@ -27,7 +27,13 @@ final class BrowserPage {
     private(set) var failure: BrowserLoadFailure?
     /// Bumped to ask the view to focus its address field (⌘L).
     private(set) var addressFocusRequests = 0
+    /// While this window's tab drag lasts, what the tab shows instead of its web view (#265, `coverForTabDrag`).
+    private(set) var dragCover: BrowserDragCover = .none
 
+    /// How long a drag waits for the page's snapshot before covering it with a plain surface (tests shorten it).
+    @ObservationIgnored var dragSnapshotWait: Duration = .milliseconds(120)
+    /// Bumped by each `coverForTabDrag`: a snapshot or deadline from an earlier drag is ignored.
+    @ObservationIgnored private var dragCoverGeneration = 0
     @ObservationIgnored private var daemonTab: BrowserTab?
     @ObservationIgnored private var sync = BrowserSync()
     @ObservationIgnored private var titles = BrowserTitleCoalescer()
@@ -79,6 +85,41 @@ final class BrowserPage {
         failure = nil
         webView.load(URLRequest(url: target))
     }
+
+    /// A tab drag began (true) or ended (false) in this window (`SceneModel.beginTabDrag`/`endTabDrag`). Over a loaded
+    /// `WKWebView` SwiftUI's drop session stops updating and the release is lost (#265), so while a drag lasts the tab
+    /// shows a static SwiftUI cover in place of the web view: the page's snapshot once it arrives (the web view stays
+    /// until then, at most `dragSnapshotWait`, so nothing flashes), else a plain surface. The view leaves the hierarchy as
+    /// on a tab switch: the page, its history and its inspector stay (this object keeps them).
+    func coverForTabDrag(_ covered: Bool) {
+        dragCoverGeneration &+= 1
+        guard covered else {
+            if dragCover != .none { dragCover = .none }
+            return
+        }
+        dragCover = BrowserDragCover.begin(showsPage: url != nil && failure == nil)
+        guard dragCover == .pending else { return }
+        let generation = dragCoverGeneration
+        let webView = webView
+        let wait = dragSnapshotWait
+        Task { [weak self] in
+            let image = try? await webView.takeSnapshot(configuration: nil)
+            self?.dragCoverArrived(image, generation: generation)
+        }
+        Task { [weak self] in
+            guard (try? await Task.sleep(for: wait)) != nil else { return }
+            self?.dragCoverArrived(nil, generation: generation)
+        }
+    }
+
+    private func dragCoverArrived(_ image: NSImage?, generation: Int) {
+        guard generation == dragCoverGeneration else { return }
+        let next = dragCover.arriving(image)
+        if next != dragCover { dragCover = next }
+    }
+
+    /// Whether the page is on screen: its container is in a window (a tab not shown has left the hierarchy).
+    var isInWindow: Bool { container.window != nil }
 
     /// The person's navigation (address field, a recent page): reported once it commits (or fails).
     func open(_ target: URL) {

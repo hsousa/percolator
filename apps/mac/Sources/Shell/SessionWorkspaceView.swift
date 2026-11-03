@@ -11,6 +11,8 @@ struct SessionWorkspaceView: View {
     let host: HostScope
     @State private var dragFraction: Double?
     @State private var sideDragFraction: Double?
+    /// Live region frames for the tab drag (#265); only drag callbacks and `TabDropOverlay` read them.
+    @State private var frames = TabDropFrames()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Whether a dragged size still overrides the daemon's: until the daemon's value catches up with it.
@@ -28,28 +30,52 @@ struct SessionWorkspaceView: View {
                     VStack(spacing: 0) {
                         EditorTabStrip(
                             session: session, region: .main, surfaces: layout.main, selected: selection.main,
-                            scene: scene, host: host
+                            scene: scene, host: host, frames: frames
                         )
                         Divider()
                         SurfaceBody(surface: selection.main, session: session, scene: scene, host: host)
                         if !layout.bottomCollapsed {
                             divider(height: proxy.size.height)
                             BottomPanel(
-                                session: session, surfaces: layout.bottom, selected: selection.bottom, scene: scene, host: host
+                                session: session, surfaces: layout.bottom, selected: selection.bottom, scene: scene, host: host,
+                                frames: frames
                             )
                                 .frame(height: bottomHeight(layout: layout, total: proxy.size.height))
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: {
+                                    frames.bottom = $0
+                                }
                         }
                     }
                     .coordinateSpace(.named("workspace"))
                 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { frames.column = $0 }
                 if !layout.sideCollapsed {
                     sideDivider(width: row.size.width)
-                    SidePanel(session: session, surfaces: layout.side, selected: selection.side, scene: scene, host: host)
+                    SidePanel(
+                        session: session, surfaces: layout.side, selected: selection.side, scene: scene, host: host, frames: frames
+                    )
                         .frame(width: sideWidth(layout: layout, total: row.size.width))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { frames.side = $0 }
                         .transition(.move(edge: .trailing))
                 }
             }
-            .coordinateSpace(.named("workspace-row"))
+            .coordinateSpace(.named(TabDropFrames.space))
+            // The row's own bounds: the space above is defined on it, drop locations are local to it.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .local) } action: { frames.row = $0 }
+            // Above every region, in the row's space; draws only during a tab drag and never takes clicks or drops.
+            .overlay { TabDropOverlay(scene: scene, frames: frames, layout: layout) }
+            .dropDestination(for: TabDragPayload.self) { items, drop in dropOnWorkspace(items, at: drop.location) }
+            .onDropSessionUpdated { drop in
+                switch drop.phase {
+                case .entering, .active:
+                    scene.moveTabDrag(to: drop.location, in: frames.geometry(for: session.effectiveLayout))
+                case .exiting:
+                    // Onto a strip (whose own destination reports the pointer next) or out of the workspace.
+                    if TabDropFrames.leavesWorkspace(at: drop.location, row: frames.row) { scene.leaveWorkspaceTabDrag() }
+                default:
+                    break
+                }
+            }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: layout.sideCollapsed)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -58,6 +84,7 @@ struct SessionWorkspaceView: View {
         .onChange(of: session.id) { // the view is reused across sessions: a drag is per session
             dragFraction = nil
             sideDragFraction = nil
+            scene.endTabDrag() // a tab drag of the session left behind must not drop into this one
         }
         .onChange(of: layout.bottomFraction) { _, daemon in
             dragFraction = Self.localFraction(drag: dragFraction, daemon: daemon)
@@ -108,14 +135,31 @@ struct SessionWorkspaceView: View {
                     Task { await actions.setCollapsed(.bottom, !layout.bottomCollapsed, in: session) }
                 }
                 .help("Show or hide the bottom panel (⌘J)")
+                .modifier(ToggleDropTarget(region: .bottom, isEnabled: layout.bottomCollapsed, drop: dropOnToggle, scene: scene))
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("Toggle Inspector", systemImage: "sidebar.trailing") {
                     Task { await actions.setCollapsed(.side, !layout.sideCollapsed, in: session) }
                 }
                 .help("Show or hide the inspector (⌥⌘S)")
+                .modifier(ToggleDropTarget(region: .side, isEnabled: layout.sideCollapsed, drop: dropOnToggle, scene: scene))
             }
         }
+    }
+
+    /// A tab dropped on the workspace outside any strip: the zone under the drop (a collapsed region's drop area, a
+    /// region's body or empty state) decides where it goes, appended there; its own region's body does nothing.
+    private func dropOnWorkspace(_ items: [TabDragPayload], at location: CGPoint) {
+        guard let target = TabDropZone.target(at: location, in: frames.geometry(for: session.effectiveLayout)) else {
+            scene.endTabDrag()
+            return
+        }
+        TabDrop.drop(items.map(\.id), on: target, before: nil, session: session, scene: scene, actions: actions)
+    }
+
+    /// A tab dropped on a collapsed region's toolbar toggle: appended there, the region opens in the same batch.
+    private func dropOnToggle(_ items: [TabDragPayload], region: LayoutRegion) {
+        TabDrop.drop(items.map(\.id), on: .toggle(region), before: nil, session: session, scene: scene, actions: actions)
     }
 
     private var tasksAgent: AgentID? { session.tasksAgent(selection: scene.state.selection(in: session)) }
@@ -146,7 +190,7 @@ struct SessionWorkspaceView: View {
 
     private func bottomHeight(layout: SessionLayout, total: CGFloat) -> CGFloat {
         let daemon = layout.bottomFraction
-        return max(80, total * (Self.localFraction(drag: dragFraction, daemon: daemon) ?? daemon))
+        return TabDropFrames.panelHeight(fraction: Self.localFraction(drag: dragFraction, daemon: daemon) ?? daemon, total: total)
     }
 
     /// A thin drag handle between the main surface and the bottom panel. The size follows the drag locally and is

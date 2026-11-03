@@ -40,5 +40,18 @@
 	<string>$(PERCOLATOR_FEED_URL)</string>
 	<key>SUPublicEDKey</key>
 	<string>$(PERCOLATOR_SU_PUBLIC_KEY)</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Percolator Tab</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.butitworks.percolator.surface</string>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -11,10 +11,13 @@ struct SidePanel: View {
     let selected: Surface?
     let scene: SceneModel
     let host: HostScope
+    let frames: TabDropFrames
 
     var body: some View {
         VStack(spacing: 0) {
-            EditorTabStrip(session: session, region: .side, surfaces: surfaces, selected: selected, scene: scene, host: host)
+            EditorTabStrip(
+                session: session, region: .side, surfaces: surfaces, selected: selected, scene: scene, host: host, frames: frames
+            )
             Divider()
             if surfaces.isEmpty {
                 ContentUnavailableView {

@@ -83,6 +83,12 @@ targets:
         # Browser tabs (#255) load whatever dev server or site the person opens, plain http included.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
+        # A dragged tab (#265, `SurfaceTransfer.swift`): only this app reads it.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.butitworks.percolator.surface
+            UTTypeDescription: Percolator Tab
+            UTTypeConformsTo:
+              - public.data
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

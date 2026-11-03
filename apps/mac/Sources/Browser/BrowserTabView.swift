@@ -180,8 +180,17 @@ struct BrowserTabView: View {
     private func content(_ page: BrowserPage) -> some View {
         let isEmpty = page.url == nil && (tab?.url.isEmpty ?? true) && page.failure == nil
         ZStack {
-            BrowserWebViewHost(container: page.container)
-                .opacity(isEmpty || page.failure != nil ? 0 : 1)
+            if case .shown(let snapshot) = page.dragCover {
+                // A tab drag: no platform view under the pointer, so the region body takes the drop (#265).
+                if isEmpty || page.failure != nil {
+                    Color.clear
+                } else {
+                    BrowserDragCoverView(snapshot: snapshot)
+                }
+            } else {
+                BrowserWebViewHost(container: page.container)
+                    .opacity(isEmpty || page.failure != nil ? 0 : 1)
+            }
             if let failure = page.failure {
                 BrowserFailureView(failure: failure) { page.reload() }
             } else if isEmpty {
@@ -200,5 +209,22 @@ struct BrowserTabView: View {
         }
         address = url.absoluteString
         page.open(url)
+    }
+}
+
+/// A page's stand-in while a tab drag lasts (#265): its snapshot at its own size from the top-left corner (where the
+/// page sits beside a docked inspector), over the page's plain background.
+private struct BrowserDragCoverView: View {
+    let snapshot: NSImage?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(nsColor: .textBackgroundColor)
+            if let snapshot {
+                Image(nsImage: snapshot)
+            }
+        }
+        .clipped()
+        .accessibilityHidden(true)
     }
 }

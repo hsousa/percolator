@@ -1,4 +1,5 @@
 import PercolatorClient
+import PercolatorProtocol
 import Testing
 @testable import Percolator_Dev
 
@@ -33,6 +34,32 @@ struct SessionLeaseTests {
         // The new registry never saw the key: its first acquire makes its own session.
         _ = new.acquire(1)
         #expect(made.count == 3)
+    }
+
+    /// #265: a tab moved to another region is a new view; SwiftUI may run the old one's `onDisappear` (release) before
+    /// the new one's `onAppear` (acquire). The scope's agent and terminal registries are warm, so the last release keeps
+    /// the session running and the re-acquire gets the same one: no stop, no re-subscribe, in-flight state kept.
+    @Test func aTabMovedBetweenRegionsKeepsItsSharedAgentAndTerminalSessions() async {
+        let hosts = HostScopeFixtures.hosts()
+        let scope = HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        let terminal = TerminalID(host: HostID(rawValue: "h"), local: "t")
+
+        let agentLease = SessionLease.acquire(agent, from: scope.agentSessions)
+        agentLease.release() // the old view went first
+        #expect(scope.agentSessions.existing(agent) === agentLease.session)
+        let movedAgent = SessionLease.acquire(agent, from: scope.agentSessions)
+        #expect(movedAgent.session === agentLease.session)
+
+        let terminalLease = SessionLease.acquire(terminal, from: scope.terminalSessions)
+        terminalLease.release()
+        #expect(scope.terminalSessions.existing(terminal) === terminalLease.session)
+        let movedTerminal = SessionLease.acquire(terminal, from: scope.terminalSessions)
+        #expect(movedTerminal.session === terminalLease.session)
+
+        movedAgent.release()
+        movedTerminal.release()
+        await hosts.stopAll()
     }
 
     @Test func aRebuiltScopeHasDistinctRegistries() async throws {

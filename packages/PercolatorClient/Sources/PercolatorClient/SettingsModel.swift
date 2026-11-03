@@ -35,6 +35,11 @@ public struct SettingsModel: Equatable, Sendable {
         }
     }
 
+    /// The `isHome` rule over a host's projects: `session` is its project's home (false when the project isn't listed).
+    public static func isHome(_ session: Session, in projects: [Project]) -> Bool {
+        projects.first { $0.id == session.projectID }?.homeSessionID == session.id
+    }
+
     /// A session's branch: the worktree's; nil for a root session or a detached HEAD.
     public static func branch(of session: Session) -> String? {
         switch session.workspace {

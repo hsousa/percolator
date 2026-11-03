@@ -189,24 +189,54 @@ struct WorkspaceActions {
         }
     }
 
+    /// Closes a tab; the last tab of a shown bottom/side region collapses it (`TabClose`). A terminal is closed through
+    /// `terminal.close` (its tab goes with it), so its region collapses in a second `layout.apply` after that answer;
+    /// every other tab closes and collapses in one batch.
     func close(_ surface: Surface, in session: Session) async {
+        // Planned on the store's current copy: another tab may have left the region since the view's copy.
+        let layout = (store.session(session.id) ?? session).effectiveLayout
         do {
             if case .terminal(let id) = surface {
+                let emptied = TabClose.emptiedRegion(removing: surface, from: layout)
                 try await store.closeTerminal(id)
+                if let emptied { _ = try await store.applyLayout(.setCollapsed(emptied, true), to: session.id) }
             } else {
-                _ = try await store.applyLayout(.closeTab(surface), to: session.id)
+                let ops = TabClose.ops(closing: surface, in: layout)
+                guard !ops.isEmpty else { return }
+                _ = try await store.applyLayout(ops, to: session.id)
             }
         } catch {
             scene.errorMessage = UserMessage.text(for: error)
         }
     }
 
-    func reorder(_ ops: [LayoutOp], in session: Session) async {
+    /// Moves a tab to `region` before `before` (nil: at the end) as one `layout.apply` batch (`TabMove.ops`: opens a
+    /// collapsed target), then selects and focuses it there. Nothing to do (Home, not open, no-op) sends nothing; a
+    /// refusal (`notFound`: closed meanwhile) shows in the window's alert.
+    /// Returns the session the daemon answered with (nil: nothing sent, or refused).
+    @discardableResult
+    func moveTab(_ surface: Surface, to region: LayoutRegion, before: Surface?, in session: Session) async -> Session? {
+        let pinned: Surface? = SettingsModel.isHome(session, in: store.projects) ? .home : nil
+        let ops = TabMove.ops(moving: surface, to: region, before: before, in: session.effectiveLayout, pinned: pinned)
+        guard !ops.isEmpty else { return nil }
         do {
-            guard !ops.isEmpty else { return }
-            _ = try await store.applyLayout(ops, to: session.id)
+            let updated = try await store.applyLayout(ops, to: session.id)
+            scene.select(surface, in: updated)
+            return updated
         } catch {
             scene.errorMessage = UserMessage.text(for: error)
+            return nil
+        }
+    }
+
+    /// Carries out a drop's moves (`TabDropRouting.moves`), one batch each, in order. The first is planned against the
+    /// drop's session (what the moves were routed on), each later one against the session after the move before (the
+    /// daemon's answer, else the store's current one), never the drop's now stale copy.
+    func perform(_ moves: [TabDropMove], in session: Session) async {
+        var current = session
+        for move in moves {
+            let updated = await moveTab(move.surface, to: move.region, before: move.before, in: current)
+            current = updated ?? store.session(session.id) ?? current
         }
     }
 

@@ -8,13 +8,14 @@ struct BottomPanel: View {
     let selected: Surface?
     let scene: SceneModel
     let host: HostScope
+    let frames: TabDropFrames
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 EditorTabStrip(
                     session: session, region: .bottom, surfaces: surfaces, selected: selected,
-                    scene: scene, host: host
+                    scene: scene, host: host, frames: frames
                 )
                 Button("New Terminal", systemImage: "plus") {
                     Task { await WorkspaceActions(store: host.store, scene: scene).openTerminal(in: session) }

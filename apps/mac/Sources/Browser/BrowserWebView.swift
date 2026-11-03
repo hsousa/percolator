@@ -60,6 +60,28 @@ final class BrowserContainerView: NSView {
     }
 }
 
+/// What a browser tab shows in place of its web view while a tab drag lasts (#265, `BrowserPage.coverForTabDrag`).
+enum BrowserDragCover: Equatable {
+    /// No drag: the web view.
+    case none
+    /// A drag began over a loaded page: the web view stays until its snapshot or the wait's end.
+    case pending
+    /// The web view is out of the hierarchy: its snapshot, or nil (a plain surface; nothing over an empty or failed tab).
+    case shown(NSImage?)
+
+    /// A drag began: a shown page waits for its snapshot; an empty or failed tab (its web view invisible) at once.
+    static func begin(showsPage: Bool) -> Self { showsPage ? .pending : .shown(nil) }
+
+    /// The snapshot (an image) or the wait's end (nil) arrived: the first one covers the page; a snapshot after the
+    /// wait still replaces the plain surface. Nothing changes once a snapshot shows, nor without a drag.
+    func arriving(_ image: NSImage?) -> Self {
+        switch self {
+        case .none, .shown(.some): self
+        case .pending, .shown(nil): image.map { .shown($0) } ?? (self == .pending ? .shown(nil) : self)
+        }
+    }
+}
+
 /// Shows the page's container (its web view and, while docked, WebKit's inspector). The container outlives this
 /// representable (`BrowserPage` keeps it), so a tab switch or a move to another region keeps the page, its history
 /// and its inspector. Never hand SwiftUI the web view itself: the docked inspector splits the web view's superview

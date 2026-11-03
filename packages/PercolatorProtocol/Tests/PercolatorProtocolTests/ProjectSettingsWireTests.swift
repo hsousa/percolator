@@ -43,6 +43,106 @@ import Testing
         #expect(throws: DecodingError.self) { try decode(ProjectIcon.self, #"{"other":"a"}"#) }
     }
 
+    @Test func resolvedIconOnSettings() throws {
+        let older = try decode(ProjectSettings.self, #"{"entries":{},"sharedAvailable":true,"localFileTracked":false}"#)
+        #expect(older.resolvedIcon == nil)
+        for resolved in [ResolvedProjectIcon.symbol("star"), .image(path: "a/b.png", token: "t1")] {
+            let settings = ProjectSettings(sharedAvailable: true, resolvedIcon: resolved)
+            #expect(try roundTrip(settings) == settings)
+            #expect(try roundTrip(settings).resolvedIcon == resolved)
+        }
+        #expect(try json(ResolvedProjectIcon.symbol("s")) == #"{"symbol":"s"}"#)
+        #expect(try json(ResolvedProjectIcon.image(path: "p.png", token: "t")) == #"{"image":"p.png","token":"t"}"#)
+    }
+
+    @Test func unknownResolvedIconKindDecodesToNil() throws {
+        let text = ##"{"entries":{"appearance.tint":{"user":"#112233"}},"sharedAvailable":true,"resolvedIcon":{"emoji":"x"}}"##
+        let settings = try decode(ProjectSettings.self, text)
+        #expect(settings.resolvedIcon == nil)
+        #expect(settings.sharedAvailable)
+        #expect(settings[.tint].user == .string("#112233"))
+        #expect(try decode(ProjectSettings.self, #"{"resolvedIcon":"junk"}"#).resolvedIcon == nil)
+    }
+
+    @Test func automaticIconIsNoLongerAKindButToleratedInContainers() throws {
+        #expect(throws: DecodingError.self) { try decode(ProjectIcon.self, #"{"automatic":true}"#) }
+        let entry = try decode(ProjectSettingEntry.self, #"{"user":{"automatic":true},"shared":{"symbol":"s"}}"#)
+        #expect(entry.user == nil)
+        #expect(entry.shared == .icon(.symbol("s")))
+        let settings = try decode(ProjectSettings.self, #"{"entries":{"appearance.icon":{"user":{"automatic":true}}},"sharedAvailable":true}"#)
+        #expect(settings[.icon].user == nil)
+        #expect(settings.sharedAvailable)
+        let user = try decode(ProjectUserSettings.self, #"{"icon":{"automatic":true},"iconAutomatic":true,"model":"m"}"#)
+        #expect(user.icon == nil)
+        #expect(user.model == "m")
+        #expect(try json(ProjectUserSettings(model: "m")) == #"{"model":"m"}"#)
+    }
+
+    @Test func iconCandidateShapes() throws {
+        let candidate = IconCandidate(path: "a/logo.png", kind: .file, token: "t1")
+        #expect(try json(candidate) == #"{"kind":"file","path":"a/logo.png","token":"t1"}"#)
+        #expect(try roundTrip(candidate) == candidate)
+        for kind in [IconCandidateKind.xcodeAppIcon, .iconComposer, .android, .web, .file] {
+            let item = IconCandidate(path: "p", kind: kind, token: "t")
+            #expect(try roundTrip(item) == item)
+        }
+        #expect(try decode(IconCandidate.self, #"{"path":"p","kind":"hologram","token":"t"}"#).kind == .file)
+        let params = ProjectIconCandidatesParams(projectID: Self.project)
+        #expect(try roundTrip(params) == params)
+        #expect(try json(params) == #"{"projectID":"h:p"}"#)
+        let result = ProjectIconCandidates(candidates: [candidate])
+        #expect(try roundTrip(result) == result)
+        #expect(try json(ProjectIconCandidates(candidates: [])) == #"{"candidates":[]}"#)
+        let request = Request.projectIconCandidates(params)
+        #expect(request.method == "project.iconCandidates")
+        let requestData = try PercolatorJSON.encoder().encode(Envelope.request(id: 1, request))
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: requestData) == .request(id: 1, request))
+        let response = Response.projectIconCandidates(result)
+        let responseData = try PercolatorJSON.encoder().encode(Envelope.response(id: 1, response))
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: responseData) == .response(id: 1, response))
+    }
+
+    @Test func iconParamsPathsAreOptionalAndOldShapesDecode() throws {
+        let image = try decode(ProjectIconImageParams.self, #"{"projectID":"h:p"}"#)
+        #expect(image.path == nil)
+        #expect(image.pixels == nil)
+        let oldPath = try decode(ProjectIconImageParams.self, #"{"projectID":"h:p","path":"a/b.png"}"#)
+        #expect(oldPath.pixels == nil)
+        let sized = ProjectIconImageParams(projectID: Self.project, path: "a/b.png", pixels: 256)
+        #expect(try roundTrip(sized) == sized)
+        #expect(try json(sized) == #"{"path":"a/b.png","pixels":256,"projectID":"h:p"}"#)
+        let withPath = ProjectIconImageParams(projectID: Self.project, path: "a/b.png")
+        #expect(try roundTrip(withPath) == withPath)
+        #expect(try json(withPath) == #"{"path":"a/b.png","projectID":"h:p"}"#)
+        let old = try decode(ImportProjectIconParams.self, #"{"projectID":"h:p","data":"AQID","ext":"png"}"#)
+        #expect(old.sourcePath == nil)
+        #expect(old.data == Data([1, 2, 3]))
+        let search = ImportProjectIconParams(projectID: Self.project, data: Data(), ext: "png", sourcePath: "a/b.png")
+        #expect(try roundTrip(search) == search)
+        #expect(try json(search) == #"{"data":"","ext":"png","projectID":"h:p","sourcePath":"a/b.png"}"#)
+    }
+
+    @Test func iconImageMessagesRoundTrip() throws {
+        let image = ProjectIconImage(data: Data([1, 2, 3]), type: "png", token: "tok")
+        #expect(try roundTrip(image) == image)
+        let result = ImportProjectIconResult(path: ".percolator/icon.png")
+        #expect(try roundTrip(result) == result)
+        let params = ProjectIconImageParams(projectID: Self.project)
+        #expect(try roundTrip(params) == params)
+        let importParams = ImportProjectIconParams(projectID: Self.project, data: Data([9]), ext: "png")
+        #expect(try roundTrip(importParams) == importParams)
+        for request in [Request.projectIconImage(params), .projectImportIcon(importParams)] {
+            let data = try PercolatorJSON.encoder().encode(Envelope.request(id: 1, request))
+            #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: data) == .request(id: 1, request))
+        }
+        #expect(Request.projectIconImage(params).method == "project.iconImage")
+        #expect(Request.projectImportIcon(importParams).method == "project.importIcon")
+        for response in [Response.projectIconImage(image), .projectIconImported(result)] {
+            let data = try PercolatorJSON.encoder().encode(Envelope.response(id: 1, response))
+            #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: data) == .response(id: 1, response))
+        }
+    }
+
     @Test func valueShapes() throws {
         #expect(try json(ProjectSettingValue.string("opus")) == #""opus""#)
         #expect(try json(ProjectSettingValue.icon(.symbol("s"))) == #"{"symbol":"s"}"#)
@@ -188,5 +288,15 @@ import Testing
         let legacy = try decode(
             Project.self, ##"{"id":"h:p","name":"p","path":"/p","isGitRepository":true,"tint":"#112233","agentDefaults":{"model":"m"}}"##)
         #expect(legacy.tint == "#112233" && legacy.agentDefaults == AgentSettings(model: "m"))
+    }
+
+    @Test func unknownUserIconShapeDecodesToNilKeepingTheRest() throws {
+        let settings = try decode(ProjectUserSettings.self, ##"{"tint":"#112233","icon":{"emoji":"x"},"model":"m"}"##)
+        #expect(settings.icon == nil)
+        #expect(settings.tint == "#112233")
+        #expect(settings.model == "m")
+        #expect(try decode(ProjectUserSettings.self, #"{"icon":"junk"}"#).isEmpty)
+        let text = #"{"id":"h:p","name":"p","path":"/p","isGitRepository":false,"userSettings":{"icon":{"emoji":"x"},"model":"m"}}"#
+        #expect(try decode(Project.self, text).userSettings?.model == "m")
     }
 }

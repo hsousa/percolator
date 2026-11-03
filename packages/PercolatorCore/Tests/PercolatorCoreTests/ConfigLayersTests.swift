@@ -163,6 +163,32 @@ import Testing
         #expect(result.icon == .symbol("hammer") && result.issues.isEmpty)
     }
 
+    /// An icon kind this daemon doesn't know (a newer daemon's) drops only the icon, with an issue: the rest of the
+    /// layer still applies (#133).
+    @Test func unknownIconKindDropsOnlyTheIcon() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(##"{"appearance": {"tint": "#112233", "icon": {"emoji": "x"}}, "agent": {"model": "m"}}"##, to: f.repoFile)
+        let result = f.loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
+        #expect(result.config.icon == nil)
+        #expect(result.config.tint == "#112233")
+        #expect(result.config.agentModel == "m")
+        #expect(result.issues.count == 1)
+        #expect(result.issues.first?.file == f.repoFile.path)
+        #expect(result.issues.first?.message.contains("appearance.icon") == true)
+    }
+
+    /// The withdrawn `{"automatic": true}` icon (written by an earlier build) reads like any unknown kind.
+    @Test func theWithdrawnAutomaticIconDropsOnlyTheIcon() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(##"{"appearance": {"tint": "#112233", "icon": {"automatic": true}}}"##, to: f.localFile)
+        let result = f.loader.loadWithTrust(repositoryRoot: f.repo, approvedHash: nil)
+        #expect(result.config.icon == nil)
+        #expect(result.config.tint == "#112233")
+        #expect(result.issues.count == 1)
+    }
+
     @Test func imageInsideTheRepoIsKept() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

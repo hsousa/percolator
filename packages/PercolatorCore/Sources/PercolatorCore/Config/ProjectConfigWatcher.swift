@@ -3,8 +3,8 @@ import os
 import PercolatorProtocol
 import Synchronization
 
-/// Watches the two repo config files (`.percolator.json`, `.percolator.local.json`) of every git project: one FSEvents
-/// stream per project root, filtered to those two paths, debounced (each event restarts the window). `onChange` runs once
+/// Watches the two repo config files (`.percolator.json`, `.percolator.local.json`) and the resolved icon image
+/// (`IconWatchPaths`) of every git project: one FSEvents stream per project root, filtered to those paths, debounced (each event restarts the window). `onChange` runs once
 /// per quiet window; it refreshes the project's settings (a no-op for the daemon's own writes). Non-git projects have no
 /// repo layers and aren't watched. A stream FSEvents refuses is logged and dropped: no polling fallback, settings still
 /// refresh on start and on requests.
@@ -13,16 +13,19 @@ actor ProjectConfigWatcher {
     private let debounce: Duration
     private let clock: any Clock<Duration>
     private let onChange: @Sendable (ProjectID) async -> Void
+    /// The resolved icon image per project (`ProjectSettingsService` keeps it current): an event on it counts too (#133).
+    private let iconPaths: IconWatchPaths
     private var watches: [ProjectID: (handle: any FileWatchHandle, debouncer: Debouncer)] = [:]
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "settings")
 
     init(
         watching: any FileWatching, debounce: Duration = .milliseconds(200), clock: any Clock<Duration> = ContinuousClock(),
-        onChange: @escaping @Sendable (ProjectID) async -> Void
+        iconPaths: IconWatchPaths = IconWatchPaths(), onChange: @escaping @Sendable (ProjectID) async -> Void
     ) {
         self.watching = watching
         self.debounce = debounce
         self.clock = clock
+        self.iconPaths = iconPaths
         self.onChange = onChange
     }
 
@@ -36,7 +39,9 @@ actor ProjectConfigWatcher {
         let debouncer = Debouncer(delay: debounce, clock: clock) { await onChange(id) }
         let rootURL = URL(fileURLWithPath: project.path, isDirectory: true).canonicalized
         let root = rootURL.path
-        let handle = watching.watch(rootURL, isRelevant: { Self.isConfigFile($0, root: root) }, onChange: { debouncer.poke() })
+        let iconPaths = iconPaths
+        let handle = watching.watch(
+            rootURL, isRelevant: { Self.isConfigFile($0, root: root) || iconPaths.matches(id, eventPath: $0) }, onChange: { debouncer.poke() })
         guard handle.isWatching else {
             handle.stop()
             debouncer.stop()

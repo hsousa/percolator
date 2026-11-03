@@ -52,6 +52,21 @@ public struct AppearanceConfig: Codable, Sendable, Equatable {
     public var tint: String?
     /// Display-only, so read without trust. An `image` is validated by `ConfigLoader.validatedIcon`.
     public var icon: ProjectIcon?
+
+    init(tint: String? = nil, icon: ProjectIcon? = nil) {
+        self.tint = tint
+        self.icon = icon
+    }
+
+    private enum CodingKeys: String, CodingKey { case tint, icon }
+
+    /// Tolerant for `icon`: a kind this daemon doesn't know (a newer one's) reads as no icon instead of failing the whole
+    /// layer (`ConfigLoader.read` reports it, #133).
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tint = try container.decodeIfPresent(String.self, forKey: .tint)
+        icon = (try? container.decodeIfPresent(ProjectIcon.self, forKey: .icon)) ?? nil
+    }
 }
 
 /// Global-only settings (ignored in repo layers).

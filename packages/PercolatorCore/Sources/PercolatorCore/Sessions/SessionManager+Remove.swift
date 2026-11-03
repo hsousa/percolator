@@ -96,6 +96,7 @@ extension SessionManager {
         }
         await configWatcher?.unwatch(id)
         await projectSettings.forget(id)
+        IconThumbnailCache(root: paths.iconCacheRoot).removeProject(id)
         await sessionsRemoved?(sessions.map(\.id))
         return ProjectRemoval(projectID: id, keptWorktrees: kept)
     }

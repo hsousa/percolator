@@ -352,6 +352,33 @@ import PercolatorProtocol
         #expect(!rewritten.contains("previousClaudeSessionIDs"))
     }
 
+    /// A `project.json` from a build with the withdrawn automatic icon (`{"automatic": true}` plus the `iconAutomatic`
+    /// marker) loads: the icon reads as unset, the rest of `userSettings` stays (#133).
+    @Test func theWithdrawnAutomaticIconLoadsAsNoIcon() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        var configured = makeProject("p1")
+        configured.userSettings = ProjectUserSettings(tint: "#112233")
+        let project = configured
+        try await store.addProject(at: project.path) { project }
+        let file = paths.projectDirectory(project.id).appending(path: "project.json")
+        var stored = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var body = try #require(stored["project"] as? [String: Any])
+        var settings = try #require(body["userSettings"] as? [String: Any])
+        settings["icon"] = ["automatic": true]
+        settings["iconAutomatic"] = true
+        body["userSettings"] = settings
+        stored["project"] = body
+        try JSONSerialization.data(withJSONObject: stored).write(to: file)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        let issues = try await reloaded.load()
+        #expect(issues.isEmpty)
+        let loaded = try #require(await reloaded.project(project.id))
+        #expect(loaded.userSettings?.icon == nil)
+        #expect(loaded.userSettings?.tint == "#112233")
+    }
+
     @Test func corruptProjectFileIsQuarantinedAndTheRestLoads() async throws {
         let (temp, paths, _, store) = try makeStore()
         defer { temp.remove() }

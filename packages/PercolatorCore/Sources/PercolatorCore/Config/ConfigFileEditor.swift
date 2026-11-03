@@ -14,12 +14,14 @@ struct ConfigFileEditor: Sendable {
     /// Only what settings need. Nested here: PercolatorProtocol's `JSONValue` (dictionary-backed) is used across Core.
     enum JSONValue: Sendable, Equatable {
         case string(String)
+        case bool(Bool)
         /// Members in order.
         case object([(String, JSONValue)])
 
         static func == (lhs: JSONValue, rhs: JSONValue) -> Bool {
             switch (lhs, rhs) {
             case let (.string(a), .string(b)): a == b
+            case let (.bool(a), .bool(b)): a == b
             case let (.object(a), .object(b)): a.elementsEqual(b) { $0.0 == $1.0 && $0.1 == $1.1 }
             default: false
             }
@@ -138,6 +140,7 @@ struct ConfigFileEditor: Sendable {
     static func encode(_ value: JSONValue) -> String {
         switch value {
         case let .string(string): encode(string)
+        case let .bool(flag): flag ? "true" : "false"
         case let .object(members): "{" + members.map { "\(encode($0.0)): \(encode($0.1))" }.joined(separator: ", ") + "}"
         }
     }

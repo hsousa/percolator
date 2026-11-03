@@ -59,26 +59,6 @@ private func pick(_ value: ProjectSettingValue?, key: ProjectSettingKey, project
     perform(scene) { [id = project.id] in try await store.updateProjectSetting(id, write) }
 }
 
-/// The read-only Icon row's value (the picker is #133): the SF Symbol, the image's file name, or Default.
-private struct IconValue: View {
-    let display: SettingsModel.IconDisplay
-
-    var body: some View {
-        switch display {
-        case .symbol(let name):
-            Label { Text(verbatim: name) } icon: { Image(systemName: name) }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: name))
-                .accessibilityIdentifier("settings-icon")
-                .id(name)
-        case .image(let name):
-            ChangingValue(text: name, id: "settings-icon")
-        case .none:
-            ChangingValue(text: String(localized: "Default"), id: "settings-icon")
-        }
-    }
-}
-
 @MainActor
 private func revealInFinder(_ path: String) {
     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -165,7 +145,11 @@ private struct ProjectSettingsSection: View {
             OverrideLine(scope: tint, perform: tintAction)
             LabeledContent("Icon") {
                 HStack(spacing: Spacing.m) {
-                    IconValue(display: SettingsModel.iconDisplay(project.settings))
+                    IconTileButton(project: project, host: host, scope: icon) {
+                        // Inline in the picker (a failure shows as `icon-picker-error`), never the window alert.
+                        guard let write = icon.write(for: .resetToDefault) else { return }
+                        try await host.store.updateProjectSetting(project.id, write)
+                    }
                     ScopeAccessory(scope: icon, perform: iconAction)
                 }
             }
@@ -174,7 +158,7 @@ private struct ProjectSettingsSection: View {
             Text("Project")
         } footer: {
             VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text("The name and tint apply to the whole project.")
+                Text("The name, tint and icon apply to the whole project.")
                 if let note = SettingsModel.localFileNote(project.settings) {
                     Text(verbatim: note).accessibilityIdentifier("settings-local-file-tracked")
                 }

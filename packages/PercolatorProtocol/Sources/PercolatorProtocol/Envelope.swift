@@ -10,6 +10,12 @@ public enum Request: Sendable, Equatable {
     /// Added in 49 (#248). Result: .project.
     case projectUpdateSetting(UpdateProjectSettingParams)
     case projectRename(ProjectRenameParams)
+    /// `project.iconImage`: the bytes of the project's resolved icon image; answered with `.projectIconImage`. Added in 52 (#133).
+    case projectIconImage(ProjectIconImageParams)
+    /// `project.importIcon`: store an image in the repo as the project's icon file; answered with `.projectIconImported`. Added in 52 (#133).
+    case projectImportIcon(ImportProjectIconParams)
+    /// `project.iconCandidates`: images in the project that could be its icon; answered with `.projectIconCandidates`. Added in 52 (#133).
+    case projectIconCandidates(ProjectIconCandidatesParams)
     /// `project.remove`: answered with `.projectRemoved`. Added in 42 (#242).
     case projectRemove(ProjectRemoveParams)
     /// `projects.setGrouping`: set the host-wide project grouping; answered with `.projectGrouping`. Added in 26.
@@ -126,6 +132,9 @@ public enum Request: Sendable, Equatable {
         case .sessionUnarchive: "session.unarchive"
         case .sessionRename: "session.rename"
         case .projectBranches: "project.branches"
+        case .projectIconImage: "project.iconImage"
+        case .projectImportIcon: "project.importIcon"
+        case .projectIconCandidates: "project.iconCandidates"
         case .linkPreview: "link.preview"
         case .layoutApply: "layout.apply"
         case .sessionMarkSeen: "session.markSeen"
@@ -210,6 +219,9 @@ public enum Request: Sendable, Equatable {
         case .sessionUnarchive(let target): try container.encode(target, forKey: key)
         case .sessionRename(let params): try container.encode(params, forKey: key)
         case .projectBranches(let params): try container.encode(params, forKey: key)
+        case .projectIconImage(let params): try container.encode(params, forKey: key)
+        case .projectImportIcon(let params): try container.encode(params, forKey: key)
+        case .projectIconCandidates(let params): try container.encode(params, forKey: key)
         case .linkPreview(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
         case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
@@ -282,6 +294,9 @@ public enum Request: Sendable, Equatable {
         case "session.unarchive": .sessionUnarchive(try container.decode(SessionTarget.self, forKey: key))
         case "session.rename": .sessionRename(try container.decode(SessionRenameParams.self, forKey: key))
         case "project.branches": .projectBranches(try container.decode(ProjectBranchesParams.self, forKey: key))
+        case "project.iconImage": .projectIconImage(try container.decode(ProjectIconImageParams.self, forKey: key))
+        case "project.importIcon": .projectImportIcon(try container.decode(ImportProjectIconParams.self, forKey: key))
+        case "project.iconCandidates": .projectIconCandidates(try container.decode(ProjectIconCandidatesParams.self, forKey: key))
         case "link.preview": .linkPreview(try container.decode(LinkPreviewParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
@@ -368,6 +383,12 @@ public enum Response: Sendable, Equatable {
     case workspacePreview(WorkspacePreview)
     /// `project.branches`'s answer. Added in 37.
     case branches(ProjectBranches)
+    /// `project.iconImage`'s answer. Added in 52 (#133).
+    case projectIconImage(ProjectIconImage)
+    /// `project.importIcon`'s answer. Added in 52 (#133).
+    case projectIconImported(ImportProjectIconResult)
+    /// `project.iconCandidates`'s answer. Added in 52 (#133).
+    case projectIconCandidates(ProjectIconCandidates)
     /// host.browse's answer. Added in 42 (#208).
     case hostDirectory(HostDirectory)
     /// `link.preview`'s answer. Added in 43 (#228).
@@ -442,6 +463,15 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .branches(let value):
             try container.encode("branches", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .projectIconImage(let value):
+            try container.encode("projectIconImage", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .projectIconImported(let value):
+            try container.encode("projectIconImported", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .projectIconCandidates(let value):
+            try container.encode("projectIconCandidates", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .hostDirectory(let value):
             try container.encode("hostDirectory", forKey: kindKey)
@@ -535,6 +565,9 @@ public enum Response: Sendable, Equatable {
         case "agent": .agent(try container.decode(Agent.self, forKey: key))
         case "workspacePreview": .workspacePreview(try container.decode(WorkspacePreview.self, forKey: key))
         case "branches": .branches(try container.decode(ProjectBranches.self, forKey: key))
+        case "projectIconImage": .projectIconImage(try container.decode(ProjectIconImage.self, forKey: key))
+        case "projectIconImported": .projectIconImported(try container.decode(ImportProjectIconResult.self, forKey: key))
+        case "projectIconCandidates": .projectIconCandidates(try container.decode(ProjectIconCandidates.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))

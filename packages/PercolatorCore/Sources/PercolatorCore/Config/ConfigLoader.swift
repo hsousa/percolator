@@ -127,18 +127,7 @@ public struct ConfigLoader: Sendable {
             return nil
         }
         guard let repositoryRoot else { return rejected("needs a repository; images are only allowed in a repo's config") }
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~") else { return rejected("must be relative to the repository root") }
-        let root = repositoryRoot.resolvingSymlinksInPath().standardizedFileURL
-        let resolved = repositoryRoot.appending(path: path).resolvingSymlinksInPath().standardizedFileURL
-        guard resolved.pathComponents.count > root.pathComponents.count, resolved.pathComponents.starts(with: root.pathComponents) else {
-            return rejected("is outside the repository")
-        }
-        guard Self.iconImageExtensions.contains(resolved.pathExtension.lowercased()) else {
-            return rejected("isn't a PNG, JPEG, HEIC, PDF or SVG")
-        }
-        let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard values?.isRegularFile == true, let size = values?.fileSize else { return rejected("isn't a file") }
-        guard size <= Self.maxIconImageBytes else { return rejected("is larger than 1 MiB") }
+        if case .failure(let rejection) = checkedIconImage(path, repositoryRoot: repositoryRoot) { return rejected(rejection.reason) }
         return icon
     }
 
@@ -185,6 +174,10 @@ public struct ConfigLoader: Sendable {
             if let object = try JSONSerialization.jsonObject(with: data, options: .json5Allowed) as? [String: Any] {
                 for key in object.keys.sorted() where !PercolatorConfig.knownKeys.contains(key) {
                     issues.append(ConfigIssue(file: url.path, message: #"Unknown key "\#(key)""#))
+                }
+                // `AppearanceConfig` reads an icon it can't decode as none; say so.
+                if config.appearance?.icon == nil, let icon = (object["appearance"] as? [String: Any])?["icon"], !(icon is NSNull) {
+                    issues.append(ConfigIssue(file: url.path, message: #""appearance.icon" isn't a symbol or image icon; ignored"#))
                 }
             }
             return config

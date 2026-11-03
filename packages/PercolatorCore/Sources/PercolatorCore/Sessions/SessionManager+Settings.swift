@@ -4,9 +4,6 @@ import PercolatorProtocol
 /// `project.updateSetting` (#248): writes one setting to the User (`.percolator.local.json`, or `Project.userSettings`
 /// outside git) and/or Shared (`.percolator.json`) layer, then refreshes `Project.settings` and reconciles agents.
 extension SessionManager {
-    /// The longest SF Symbol name accepted, in UTF-8 bytes.
-    static let maxSymbolBytes = 128
-
     /// A change to the stored project, applied with the settings computed for it (`ProjectSettingsService.update`).
     typealias ProjectMutation = @Sendable (inout Project) -> Void
 
@@ -62,11 +59,39 @@ extension SessionManager {
             failure = failure ?? ProtocolError(code: .internalError, message: "Couldn't save the project's settings: \(error.localizedDescription)")
         }
         await reconcileAgents(previousConfig: previous ?? snapshot.config, sessions: sessions)
+        if params.key == .icon, before.isGitRepository { await syncIconExclude(params.projectID) }
         if let failure { throw failure }
         guard let stored = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
         return stored
+    }
+
+    /// Keeps `.git/info/exclude` in step with the icon: a User-layer `.image(".percolator/icon.*")` (an imported, personal
+    /// icon) is excluded (probing that file); else the entry is dropped only when the Shared layer names a
+    /// `.percolator/icon.*` (that file must be committable) or no icon file is left in `.percolator/`; otherwise it stays,
+    /// so a private file left behind by Reset or a symbol never shows up as committable. Failures are logged.
+    private func syncIconExclude(_ id: ProjectID) async {
+        guard let project = await store.project(id) else { return }
+        let root = URL(fileURLWithPath: project.path, isDirectory: true)
+        func importedPath(_ value: ProjectSettingValue?) -> String? {
+            let prefix = IconImageStore.directoryName + "/"
+            guard case .icon(.image(let path))? = value, path.hasPrefix(prefix),
+                  IconImageStore.isIconName(String(path.dropFirst(prefix.count))) else { return nil }
+            return path
+        }
+        let entry = project.settings?[.icon]
+        let directory = root.appending(path: IconImageStore.directoryName).path
+        let iconLeft = ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).contains(where: IconImageStore.isIconName)
+        do {
+            if let path = importedPath(entry?.user) {
+                try await GitExclude.ensureIconExcluded(root: root, path: path)
+            } else if importedPath(entry?.shared) != nil || !iconLeft {
+                try await GitExclude.removeIconExclude(root: root)
+            }
+        } catch {
+            Self.logger.warning("Couldn't update the icon exclude in \(project.path, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// Recomputes every project's settings (daemon start, before serving).
@@ -82,7 +107,9 @@ extension SessionManager {
     /// between is missed); `addProject` adds later ones. A second call does nothing.
     func startConfigWatcher(watching: any FileWatching = FSEventsWatching()) async {
         guard configWatcher == nil else { return }
-        let watcher = ProjectConfigWatcher(watching: watching) { [weak self] id in await self?.configFilesChanged(id) }
+        let watcher = ProjectConfigWatcher(watching: watching, iconPaths: projectSettings.iconPaths) { [weak self] id in
+            await self?.configFilesChanged(id)
+        }
         configWatcher = watcher
         for project in await store.projects { await watcher.watch(project) }
     }
@@ -141,9 +168,8 @@ extension SessionManager {
     private func validate(_ icon: ProjectIcon, project: Project) throws {
         switch icon {
         case .symbol(let name):
-            guard !name.isEmpty, name.utf8.count <= Self.maxSymbolBytes,
-                  !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
-                throw ProtocolError(code: .invalidRequest, message: "An icon symbol is a non-empty SF Symbol name of at most \(Self.maxSymbolBytes) bytes")
+            guard IconSymbolRule.isValid(name) else {
+                throw ProtocolError(code: .invalidRequest, message: "An icon symbol is a non-empty SF Symbol name of at most \(IconSymbolRule.maxBytes) bytes")
             }
         case .image:
             var issues: [ConfigIssue] = []

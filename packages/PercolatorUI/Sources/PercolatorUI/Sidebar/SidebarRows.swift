@@ -78,6 +78,7 @@ public struct SidebarSessionRowView: View {
 public struct SidebarProjectHeaderView: View {
     private let projectName: String
     private let icon: ProjectIcon
+    private let iconImage: ProjectTileImage?
     private let tint: String?
     private let home: SidebarRowContent?
     private let providerBadge: ProviderBadge.Label?
@@ -89,12 +90,13 @@ public struct SidebarProjectHeaderView: View {
     @Environment(\.appearsActive) private var appearsActive
 
     public init(
-        projectName: String, icon: ProjectIcon, tint: String?, home: SidebarRowContent?,
+        projectName: String, icon: ProjectIcon, iconImage: ProjectTileImage? = nil, tint: String?, home: SidebarRowContent?,
         providerBadge: ProviderBadge.Label? = nil, selected: Bool, hovering: Bool,
         onNewSession: @escaping () -> Void, respond: ((PermissionDecision) -> Void)? = nil
     ) {
         self.projectName = projectName
         self.icon = icon
+        self.iconImage = iconImage
         self.tint = tint
         self.home = home
         self.providerBadge = providerBadge
@@ -105,12 +107,12 @@ public struct SidebarProjectHeaderView: View {
     }
 
     public init(
-        projectName: String, icon: ProjectIcon, tint: String?, home: SidebarModel.Row?, fallbackBranch: String? = nil,
+        projectName: String, icon: ProjectIcon, iconImage: ProjectTileImage? = nil, tint: String?, home: SidebarModel.Row?, fallbackBranch: String? = nil,
         providerBadge: ProviderBadge.Label? = nil, selected: Bool, hovering: Bool,
         onNewSession: @escaping () -> Void, respond: ((PermissionDecision) -> Void)? = nil
     ) {
         self.init(
-            projectName: projectName, icon: icon, tint: tint,
+            projectName: projectName, icon: icon, iconImage: iconImage, tint: tint,
             home: home.map { SidebarRowContent(row: $0, fallbackBranch: fallbackBranch) }, providerBadge: providerBadge,
             selected: selected, hovering: hovering, onNewSession: onNewSession, respond: respond
         )
@@ -138,7 +140,9 @@ public struct SidebarProjectHeaderView: View {
         // One chain for both modes, so a home coming alive animates in place instead of replacing the header.
         let content = content
         HStack(alignment: .sidebarTwoLines, spacing: Spacing.m) {
-            ProjectTile(icon: icon, tint: tint, selected: emphasized)
+            ProjectTile(
+                icon: icon, tint: tint, selected: emphasized, image: iconImage, accessibilityID: "project-tile-\(projectName)"
+            )
                 .sidebarAnchor(.tile)
             SidebarRowLines(
                 content: content, title: projectName, titleWeight: .semibold, providerBadge: providerBadge,

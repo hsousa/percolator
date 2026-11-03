@@ -44,6 +44,7 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
     let slots: SlotQueue
+    let icons: ProjectIconCache
     let selected: Bool
     let onNewSession: () -> Void
     let respond: (SidebarModel.Row) -> ((PermissionDecision) -> Void)?
@@ -56,8 +57,11 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
     var body: some View {
         let homeSession = section.home.flatMap { store.session($0.id) }
         let project = store.projects.first { $0.id == section.id }
+        let icon = ProjectIcon(resolved: project?.settings?.effectiveIcon)
+        let iconData: Data? = if case .image(let token) = icon { icons.image(for: section.id, token: token) } else { nil }
         SidebarProjectHeaderView(
-            projectName: section.name, icon: .default, tint: ProjectTint.shown(project?.settings),
+            projectName: section.name, icon: icon, iconImage: iconData.map { ProjectTileImage(project: section.id, data: $0) },
+            tint: ProjectTint.shown(project?.settings),
             home: section.home.map {
                 SidebarRowInputs.content(
                     for: $0, session: homeSession, account: homeSession.flatMap { sidebarAccount(for: $0, store: store) },
@@ -287,7 +291,7 @@ struct SidebarView: View {
     /// `project-header-<name>` and `new-session-<name>` itself.
     private func header(_ section: SidebarModel.ProjectSection) -> some View {
         SidebarProjectHeader(
-            section: section, store: host.store, slots: host.slots, selected: section.home.map { scene.selectedSessionID == $0.id } ?? false,
+            section: section, store: host.store, slots: host.slots, icons: host.projectIcons, selected: section.home.map { scene.selectedSessionID == $0.id } ?? false,
             onNewSession: { scene.newSessionProject = section.id },
             respond: { respond(to: $0, store: host.store) },
             showsPopover: tintBinding(section.id),

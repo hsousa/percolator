@@ -32,6 +32,8 @@ final class HostScope {
     /// The link card's "via <name>" host for `linkPreviewer(scene:session:)`: nil on This Mac, else the connection's
     /// name when the scope was built.
     let previewHostName: String?
+    /// This host's project icon images (#133), fetched on demand and kept per project token.
+    let projectIcons: ProjectIconCache
     /// The host's machine-wide build/test queue (#192), followed from `start()` while the host is connected (it
     /// resubscribes after a reconnect on its own).
     let slots: SlotQueue
@@ -80,6 +82,9 @@ final class HostScope {
         let linkPreviews = LinkPreviewCache(fetch: { [store] url in try await store.linkPreview(url) })
         self.linkPreviews = linkPreviews
         previewHostName = ref == .local ? nil : builtName
+        projectIcons = ProjectIconCache(
+            fetch: { [store] id, pixels in try await store.projectIconImage(id, pixels: pixels) },
+            preview: { [store] id, path, pixels in try await store.projectIconImage(id, path: path, pixels: pixels) })
         slots = SlotQueue(source: { store.client })
     }
 

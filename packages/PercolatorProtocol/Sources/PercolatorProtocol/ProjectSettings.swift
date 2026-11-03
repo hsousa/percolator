@@ -26,7 +26,8 @@ extension ProjectSettingKey: CodingKeyRepresentable {
 }
 
 /// A project's icon: an SF Symbol name or an image path relative to the repo root. JSON `{"symbol": …}` or
-/// `{"image": …}`; exactly one key.
+/// `{"image": …}`; exactly one key. Any other shape (e.g. the withdrawn `{"automatic": true}`) fails to decode; the
+/// containers that hold an icon (`ProjectSettingEntry`, `ProjectUserSettings`) read that as no icon.
 public enum ProjectIcon: Codable, Hashable, Sendable {
     case symbol(String)
     case image(String)
@@ -53,6 +54,138 @@ public enum ProjectIcon: Codable, Hashable, Sendable {
         case .image(let path): try container.encode(path, forKey: .image)
         }
     }
+}
+
+/// What the daemon resolved `appearance.icon` to for display. Added in 52 (#133).
+public enum ResolvedProjectIcon: Codable, Hashable, Sendable {
+    case symbol(String)
+    case image(path: String, token: String)
+
+    private enum CodingKeys: String, CodingKey { case symbol, image, token }
+
+    /// JSON `{"symbol": name}` or `{"image": path, "token": t}`. Anything else throws (`ProjectSettings` then reads nil).
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let symbol = try container.decodeIfPresent(String.self, forKey: .symbol) {
+            self = .symbol(symbol)
+        } else if let path = try container.decodeIfPresent(String.self, forKey: .image) {
+            self = .image(path: path, token: try container.decode(String.self, forKey: .token))
+        } else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "unknown resolved icon kind"))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .symbol(let name): try container.encode(name, forKey: .symbol)
+        case .image(let path, let token):
+            try container.encode(path, forKey: .image)
+            try container.encode(token, forKey: .token)
+        }
+    }
+}
+
+/// What kind of place a candidate icon was found in. Unknown raw values from a newer daemon decode to `.file`.
+public enum IconCandidateKind: String, Codable, Hashable, Sendable {
+    case xcodeAppIcon, iconComposer, android, web, file
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .file
+    }
+}
+
+/// One image the daemon found in a project that could be its icon. `path` is repo-relative (an Icon Composer bundle's
+/// path ends in `.icon`); `token` changes when the file does. Added in 52 (#133).
+public struct IconCandidate: Codable, Hashable, Sendable {
+    public var path: String
+    public var kind: IconCandidateKind
+    public var token: String
+    public init(path: String, kind: IconCandidateKind, token: String) {
+        self.path = path
+        self.kind = kind
+        self.token = token
+    }
+}
+
+/// `project.iconCandidates`. Added in 52 (#133).
+public struct ProjectIconCandidatesParams: Codable, Hashable, Sendable {
+    public var projectID: QualifiedID<ProjectTag>
+    public init(projectID: QualifiedID<ProjectTag>) { self.projectID = projectID }
+}
+
+/// `project.iconCandidates`' answer, ranked, at most 24. Added in 52 (#133).
+public struct ProjectIconCandidates: Codable, Hashable, Sendable {
+    public var candidates: [IconCandidate]
+    public init(candidates: [IconCandidate]) { self.candidates = candidates }
+}
+
+/// `project.iconImage`. `path` (repo-relative, a candidate's) asks for that file instead of the resolved icon. `pixels`
+/// asks for a daemon-rendered thumbnail at most that many pixels square (clamped up to 64, 128 or 256; nil or 0 = the
+/// original bytes). Added in 52 (#133).
+public struct ProjectIconImageParams: Codable, Hashable, Sendable {
+    public var projectID: QualifiedID<ProjectTag>
+    public var path: String?
+    public var pixels: Int?
+    public init(projectID: QualifiedID<ProjectTag>, path: String? = nil, pixels: Int? = nil) {
+        self.projectID = projectID
+        self.path = path
+        self.pixels = pixels
+    }
+
+    private enum CodingKeys: String, CodingKey { case projectID, path, pixels }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectID = try container.decode(QualifiedID<ProjectTag>.self, forKey: .projectID)
+        path = try container.decodeIfPresent(String.self, forKey: .path)
+        pixels = try container.decodeIfPresent(Int.self, forKey: .pixels)
+    }
+}
+
+/// `project.iconImage`'s answer. Added in 52 (#133).
+public struct ProjectIconImage: Codable, Hashable, Sendable {
+    public var data: Data
+    public var type: String
+    public var token: String
+    public init(data: Data, type: String, token: String) {
+        self.data = data
+        self.type = type
+        self.token = token
+    }
+}
+
+/// `project.importIcon`. With `sourcePath` (repo-relative, e.g. an Icon Composer bundle) the daemon renders that file
+/// and `data` is ignored (may be empty). Added in 52 (#133).
+public struct ImportProjectIconParams: Codable, Hashable, Sendable {
+    public var projectID: QualifiedID<ProjectTag>
+    public var data: Data
+    public var ext: String
+    public var sourcePath: String?
+    public init(projectID: QualifiedID<ProjectTag>, data: Data, ext: String, sourcePath: String? = nil) {
+        self.projectID = projectID
+        self.data = data
+        self.ext = ext
+        self.sourcePath = sourcePath
+    }
+
+    private enum CodingKeys: String, CodingKey { case projectID, data, ext, sourcePath }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        projectID = try container.decode(QualifiedID<ProjectTag>.self, forKey: .projectID)
+        data = try container.decode(Data.self, forKey: .data)
+        ext = try container.decode(String.self, forKey: .ext)
+        sourcePath = try container.decodeIfPresent(String.self, forKey: .sourcePath)
+    }
+}
+
+/// `project.importIcon`'s answer. Added in 52 (#133).
+public struct ImportProjectIconResult: Codable, Hashable, Sendable {
+    public var path: String
+    public init(path: String) { self.path = path }
 }
 
 /// One setting's value: a string, or the icon object. JSON: a string, or `{"symbol"|"image": …}`.
@@ -145,13 +278,14 @@ public struct ProjectSettingEntry: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case user, userApplied, shared, sharedApplied, inherited }
 
+    /// Tolerant per layer: a value shape this peer doesn't know (the withdrawn `{"automatic": true}` icon) reads as unset.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        user = try container.decodeIfPresent(ProjectSettingValue.self, forKey: .user)
+        user = (try? container.decodeIfPresent(ProjectSettingValue.self, forKey: .user)) ?? nil
         userApplied = try container.decodeIfPresent(Bool.self, forKey: .userApplied) ?? true
-        shared = try container.decodeIfPresent(ProjectSettingValue.self, forKey: .shared)
+        shared = (try? container.decodeIfPresent(ProjectSettingValue.self, forKey: .shared)) ?? nil
         sharedApplied = try container.decodeIfPresent(Bool.self, forKey: .sharedApplied) ?? true
-        inherited = try container.decodeIfPresent(ProjectSettingValue.self, forKey: .inherited)
+        inherited = (try? container.decodeIfPresent(ProjectSettingValue.self, forKey: .inherited)) ?? nil
     }
 }
 
@@ -162,11 +296,17 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
     public var sharedAvailable: Bool
     /// `.percolator.local.json` is tracked by git (so User writes would be committed).
     public var localFileTracked: Bool
+    /// The icon the daemon resolved for display (nil: none yet, or an older daemon). Added in 52 (#133).
+    public var resolvedIcon: ResolvedProjectIcon?
 
-    public init(entries: [ProjectSettingKey: ProjectSettingEntry] = [:], sharedAvailable: Bool = false, localFileTracked: Bool = false) {
+    public init(
+        entries: [ProjectSettingKey: ProjectSettingEntry] = [:], sharedAvailable: Bool = false, localFileTracked: Bool = false,
+        resolvedIcon: ResolvedProjectIcon? = nil
+    ) {
         self.entries = entries
         self.sharedAvailable = sharedAvailable
         self.localFileTracked = localFileTracked
+        self.resolvedIcon = resolvedIcon
     }
 
     /// A missing key reads as all nil with `userApplied` and `sharedApplied` true.
@@ -181,7 +321,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
 
     public var effectiveTint: String? { self[.tint].effective?.stringValue }
 
-    private enum CodingKeys: String, CodingKey { case entries, sharedAvailable, localFileTracked }
+    private enum CodingKeys: String, CodingKey { case entries, sharedAvailable, localFileTracked, resolvedIcon }
 
     private struct EntryKey: CodingKey {
         var stringValue: String
@@ -205,6 +345,8 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         self.entries = entries
         sharedAvailable = try container.decodeIfPresent(Bool.self, forKey: .sharedAvailable) ?? false
         localFileTracked = try container.decodeIfPresent(Bool.self, forKey: .localFileTracked) ?? false
+        // Tolerant: a kind a newer daemon added reads as no icon rather than failing the whole settings value.
+        resolvedIcon = try? container.decodeIfPresent(ResolvedProjectIcon.self, forKey: .resolvedIcon)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -212,6 +354,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         try container.encode(Dictionary(uniqueKeysWithValues: entries.map { ($0.key.rawValue, $0.value) }), forKey: .entries)
         try container.encode(sharedAvailable, forKey: .sharedAvailable)
         try container.encode(localFileTracked, forKey: .localFileTracked)
+        try container.encodeIfPresent(resolvedIcon, forKey: .resolvedIcon)
     }
 }
 
@@ -261,6 +404,28 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
     }
 
     public var isEmpty: Bool { tint == nil && icon == nil && model == nil && effort == nil && permissionMode == nil }
+
+    private enum CodingKeys: String, CodingKey { case tint, icon, model, effort, permissionMode }
+
+    /// Tolerant per field for the icon: a shape this peer doesn't know (including the withdrawn `{"automatic": true}`
+    /// and its `iconAutomatic` marker, which is ignored) reads as no icon, the rest still decodes (#133).
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tint = try container.decodeIfPresent(String.self, forKey: .tint)
+        icon = (try? container.decodeIfPresent(ProjectIcon.self, forKey: .icon)) ?? nil
+        model = try container.decodeIfPresent(String.self, forKey: .model)
+        effort = try container.decodeIfPresent(String.self, forKey: .effort)
+        permissionMode = try container.decodeIfPresent(String.self, forKey: .permissionMode)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(tint, forKey: .tint)
+        try container.encodeIfPresent(icon, forKey: .icon)
+        try container.encodeIfPresent(model, forKey: .model)
+        try container.encodeIfPresent(effort, forKey: .effort)
+        try container.encodeIfPresent(permissionMode, forKey: .permissionMode)
+    }
 }
 
 /// `project.updateSetting`: change one setting in the User and/or Shared layer. A nil side is left alone. Answered

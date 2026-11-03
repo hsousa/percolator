@@ -26,6 +26,25 @@ import Testing
         #expect(!ProjectConfigWatcher.isConfigFile("/private/var/folders/x/other/.percolator.json", root: root))
     }
 
+    @Test func theResolvedIconImageCountsToo() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let root = temp.url.canonicalized
+        let id = Self.project().id
+        let paths = IconWatchPaths()
+        #expect(!paths.matches(id, eventPath: root.appending(path: "assets/logo.png").path))
+        paths.set(id, path: "assets/logo.png", root: root)
+        #expect(paths.matches(id, eventPath: root.appending(path: "assets/logo.png").path))
+        // Reported through `/var` while the stored root is `/private/var` (or the file is gone): canonicalized.
+        let viaVar = root.path.replacingOccurrences(of: "/private/var/", with: "/var/") + "/assets/logo.png"
+        #expect(paths.matches(id, eventPath: viaVar))
+        #expect(!paths.matches(id, eventPath: root.appending(path: "assets/other.png").path))
+        #expect(!paths.matches(id, eventPath: root.appending(path: "logo.png").path))
+        #expect(!paths.matches(ProjectID(host: HostID(rawValue: "other")), eventPath: root.appending(path: "assets/logo.png").path))
+        paths.set(id, path: nil, root: root)
+        #expect(!paths.matches(id, eventPath: root.appending(path: "assets/logo.png").path))
+    }
+
     // MARK: Fake file system: deterministic
 
     @Test(.timeLimit(.minutes(1)))
@@ -190,6 +209,28 @@ import Testing
             upserts += 1
         }
         #expect(upserts == 1)
+        await f.manager.stopConfigWatcher()
+    }
+
+    /// Editing the resolved icon image (no config file touched) refreshes the project: a new token, live (#133).
+    @Test(.timeLimit(.minutes(3)))
+    func editingTheResolvedIconImageRefreshesTheToken() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await Self.watchedProject(f)
+        let logo = f.repo.appending(path: "logo.png")
+        try Data(repeating: 0x41, count: 9).write(to: logo)
+        _ = try await f.update(project, .icon, user: .set(.icon(.image("logo.png"))))
+        var size = 10
+        let write = {
+            try Data(repeating: 0x42, count: size).write(to: logo)
+            size += 1
+        }
+        let refreshed = try await Self.rewriting(write) {
+            guard case .image(_, let token)? = await f.store.project(project.id)?.settings?.resolvedIcon else { return false }
+            return !token.hasSuffix(":9")
+        }
+        #expect(refreshed)
         await f.manager.stopConfigWatcher()
     }
 

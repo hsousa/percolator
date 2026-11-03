@@ -8,6 +8,8 @@ public enum SidebarMetrics {
     public static let tileCornerRadius: CGFloat = 8
     /// The white ring round a selected image tile.
     public static let tileRing: CGFloat = 1.5
+    /// The hairline around a project image.
+    public static let tileHairline: CGFloat = 1
     public static let headerHorizontalPadding: CGFloat = Spacing.s
     /// Where a session row's text starts: the header's padding, its tile and the gap before the project name.
     public static let sessionTextInset: CGFloat = headerHorizontalPadding + tile + Spacing.m

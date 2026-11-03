@@ -27,6 +27,9 @@ import Testing
         case .projectSetTrust: "project.setTrust"
         case .projectUpdateSetting: "project.updateSetting"
         case .projectBranches: "project.branches"
+        case .projectIconImage: "project.iconImage"
+        case .projectImportIcon: "project.importIcon"
+        case .projectIconCandidates: "project.iconCandidates"
         case .linkPreview: "link.preview"
         case .projectRename: "project.rename"
         case .projectRemove: "project.remove"
@@ -115,6 +118,9 @@ import Testing
         case .agent: "agent"
         case .workspacePreview: "workspacePreview"
         case .branches: "branches"
+        case .projectIconImage: "projectIconImage"
+        case .projectIconImported: "projectIconImported"
+        case .projectIconCandidates: "projectIconCandidates"
         case .hostDirectory: "hostDirectory"
         case .linkPreview: "linkPreview"
         case .browserTab: "browserTab"
@@ -323,6 +329,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
         51: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        52: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -363,6 +371,7 @@ import Testing
         49: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         50: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         51: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        52: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -384,6 +393,9 @@ import Testing
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project.id, key: .tint, user: .remove)),
             .projectBranches(ProjectBranchesParams(projectID: project.id)),
+            .projectIconImage(ProjectIconImageParams(projectID: project.id)),
+            .projectImportIcon(ImportProjectIconParams(projectID: project.id, data: Data(), ext: "png")),
+            .projectIconCandidates(ProjectIconCandidatesParams(projectID: project.id)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project.id, name: "n")),
             .projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)),
@@ -469,6 +481,9 @@ import Testing
             .agent(Agent(id: agent, conversationID: nil, previousConversationIDs: [])),
             .workspacePreview(WorkspacePreview(kind: .worktree, branch: "b", directoryName: "d")),
             .branches(ProjectBranches(branches: [BranchInfo(name: "main")], defaultBase: "HEAD")),
+            .projectIconImage(ProjectIconImage(data: Data(), type: "png", token: "t")),
+            .projectIconImported(ImportProjectIconResult(path: "icon.png")),
+            .projectIconCandidates(ProjectIconCandidates(candidates: [IconCandidate(path: "a.png", kind: .file, token: "t")])),
             .hostDirectory(HostDirectory(path: "/", home: "/", parent: nil, entries: [], places: [], projectFolders: [])),
             .linkPreview(LinkPreview(url: "https://example.com", kind: .generic, title: "t", fetchedAt: Date(timeIntervalSince1970: 0))),
             .browserTab(browserTab),
@@ -605,6 +620,9 @@ import Testing
         51: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "hostDirectory", "linkPreview",
              "browserTab", "accepted", "conversation", "history", "taskOutput", "queueTaken", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        52: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "accepted", "conversation", "history", "taskOutput", "queueTaken", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -658,6 +676,7 @@ import Testing
         49: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         50: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         51: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
+        52: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -711,9 +730,10 @@ import Testing
         49: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
         50: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
         51: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
+        52: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = Dictionary(uniqueKeysWithValues: (2...51).map { ($0, 12) })
+    static let dataHeaderLengths: [Int: Int] = Dictionary(uniqueKeysWithValues: (2...52).map { ($0, 12) })
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
     static let dataHeaderGolden: [Int: [UInt8]] = [
@@ -767,6 +787,7 @@ import Testing
         49: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         50: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         51: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        52: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
     ]
 
     /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
@@ -811,6 +832,7 @@ import Testing
         49: [64, 96, 96],
         50: [64, 96, 96],
         51: [64, 96, 96],
+        52: [64, 96, 96],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -848,6 +870,7 @@ import Testing
         49: [96, 96, 96],
         50: [96, 96, 96],
         51: [96, 96, 96],
+        52: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -884,6 +907,7 @@ import Testing
         49: ["expired": 1, "used": 2, "invalid": 3],
         50: ["expired": 1, "used": 2, "invalid": 3],
         51: ["expired": 1, "used": 2, "invalid": 3],
+        52: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -989,6 +1013,7 @@ import Testing
         49: ["agent", "diff", "terminal", "tasks", "settings", "home", "files"],
         50: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         51: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
+        52: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {

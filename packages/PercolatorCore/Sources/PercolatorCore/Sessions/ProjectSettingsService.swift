@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PercolatorProtocol
 
 /// Computes `Project.settings` (every layer of each `ProjectSettingKey`, #248) and keeps it in `StateStore`, which holds
@@ -21,9 +22,16 @@ actor ProjectSettingsService {
         var error: (any Error)?
     }
 
-    init(configs: ProjectConfigs, store: StateStore) {
+    /// The resolved icon image per project, for `ProjectConfigWatcher`'s filter (#133).
+    nonisolated let iconPaths: IconWatchPaths
+    /// The icon issues last logged per project (logged again only when they change).
+    private var loggedIssues: [ProjectID: [String]] = [:]
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "settings")
+
+    init(configs: ProjectConfigs, store: StateStore, iconPaths: IconWatchPaths = IconWatchPaths()) {
         self.configs = configs
         self.store = store
+        self.iconPaths = iconPaths
     }
 
     /// The settings of a project not stored yet (`project.add`), remembering its config as the project's first refresh
@@ -34,7 +42,11 @@ actor ProjectSettingsService {
         return resolved.settings
     }
 
-    func forget(_ id: ProjectID) { configsByProject[id] = nil }
+    func forget(_ id: ProjectID) {
+        configsByProject[id] = nil
+        loggedIssues[id] = nil
+        iconPaths.forget(id)
+    }
 
     /// Recomputes the project's settings and stores them (`StateStore.setSettings` publishes only a change). True when
     /// they changed. An unknown project is false.
@@ -132,8 +144,35 @@ actor ProjectSettingsService {
                 user: user, userApplied: userApplied, shared: shared, sharedApplied: applied, inherited: inherited)
             if entry != ProjectSettingEntry() { entries[key] = entry }
         }
-        let settings = ProjectSettings(entries: entries, sharedAvailable: project.isGitRepository, localFileTracked: read.localTracked)
+        var settings = ProjectSettings(entries: entries, sharedAvailable: project.isGitRepository, localFileTracked: read.localTracked)
+        let icon = resolvedIcon(entries[.icon], project: project, root: root)
+        settings.resolvedIcon = icon.resolved
+        if case .image(let path, _)? = icon.resolved {
+            iconPaths.set(project.id, path: path, root: root)
+        } else {
+            iconPaths.set(project.id, path: nil, root: root)
+        }
+        logIfChanged(issues + icon.issues, project: project)
         return (settings, read.config)
+    }
+
+    /// The icon in force (User, else Shared when applied, else global), resolved against the project root.
+    private func resolvedIcon(
+        _ entry: ProjectSettingEntry?, project: Project, root: URL
+    ) -> (resolved: ResolvedProjectIcon?, issues: [ConfigIssue]) {
+        let value = (entry?.userApplied == true ? entry?.user : nil)
+            ?? (entry?.sharedApplied == true ? entry?.shared : nil) ?? entry?.inherited
+        return IconResolver().resolve(value?.iconValue, root: root)
+    }
+
+    /// Icon problems (an invalid image or symbol in a layer) have no client channel; they go to the log, once per change.
+    private func logIfChanged(_ issues: [ConfigIssue], project: Project) {
+        let messages = issues.map(\.message)
+        guard loggedIssues[project.id, default: []] != messages else { return }
+        loggedIssues[project.id] = messages
+        for message in messages {
+            Self.logger.warning("\(project.path, privacy: .public): \(message, privacy: .public)")
+        }
     }
 
     /// Tints as `#RRGGBB` uppercased; a tint that isn't one reads as unset (the merged config ignores nothing, but the

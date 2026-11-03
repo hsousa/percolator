@@ -33,6 +33,8 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var hostKeyFile: URL { remoteRoot.appending(path: "host.key") }
     public var devicesFile: URL { remoteRoot.appending(path: "devices.json") }
     public var logsRoot: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
+    /// Rendered icon thumbnails (`IconThumbnailCache`, #133): disposable.
+    public var iconCacheRoot: URL { root.appending(path: "icon-cache", directoryHint: .isDirectory) }
     /// Where Claude sign-ins keep their `BROWSER` capture dirs (`LoginBrowserCapture`; 0700, swept at startup).
     public var loginScratchRoot: URL { root.appending(path: "tmp/login", directoryHint: .isDirectory) }
 

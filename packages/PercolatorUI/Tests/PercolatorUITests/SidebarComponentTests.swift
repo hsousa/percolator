@@ -53,11 +53,33 @@ struct ProjectTileStyleTests {
 
     /// An image (#133) keeps its own colours; selection rings it in white instead of washing it out.
     @Test func anImageKeepsItsColoursAndIsRingedWhenSelected() {
-        let plain = ProjectTileStyle(icon: .image("logo"), tint: "#2F9E44", selected: false)
-        let selected = ProjectTileStyle(icon: .image("logo"), tint: "#2F9E44", selected: true)
+        let plain = ProjectTileStyle(icon: .image("logo"), tint: "#2F9E44", selected: false, hasImage: true)
+        let selected = ProjectTileStyle(icon: .image("logo"), tint: "#2F9E44", selected: true, hasImage: true)
         #expect(plain.fill == .image && selected.fill == .image)
+        #expect(plain.glyph == .image("logo"))
         #expect(!plain.ring && selected.ring)
         #expect(!plain.glyphIsWhite)
+    }
+
+    /// No decoded image (still loading, removed, failed, undecodable): the default tile, so a bad image never leaves
+    /// a blank or odd tile.
+    @Test func anImageWithoutDataIsTheDefaultTile() {
+        for selected in [false, true] {
+            let style = ProjectTileStyle(icon: .image("logo"), tint: "#2F9E44", selected: selected, hasImage: false)
+            #expect(style == ProjectTileStyle(icon: .default, tint: "#2F9E44", selected: selected))
+        }
+    }
+
+    @Test func aResolvedIconMapsToTheTilesIcon() {
+        #expect(ProjectIcon(resolved: nil) == .default)
+        #expect(ProjectIcon(resolved: .symbol("hammer.fill")) == .symbol("hammer.fill"))
+        #expect(ProjectIcon(resolved: .image(path: "assets/logo.png", token: "abc")) == .image("abc"))
+    }
+
+    @Test func theSidebarTilesAccessibilityValueNamesTheShownIcon() {
+        #expect(ProjectIcon.symbol("star.fill").accessibilityValue == "symbol:star.fill")
+        #expect(ProjectIcon.image("abc").accessibilityValue == "image")
+        #expect(ProjectIcon.default.accessibilityValue == "default")
     }
 }
 

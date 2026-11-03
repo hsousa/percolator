@@ -108,6 +108,12 @@ public struct RequestHandler: RequestHandling {
             case .projectAdd, .projectsSetGrouping, .projectTrust, .projectSetTrust, .projectBranches, .projectRename, .projectRemove,
                 .projectUpdateSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
+            case .projectIconImage(let params):
+                return .projectIconImage(try await iconImage(params))
+            case .projectImportIcon(let params):
+                return .projectIconImported(try await importIcon(params))
+            case .projectIconCandidates(let params):
+                return .projectIconCandidates(try await iconCandidates(params))
             case .hostBrowse(let params):
                 return .hostDirectory(try await browseHost(params))
             case .sessionCreate(let params):
@@ -260,6 +266,66 @@ public struct RequestHandler: RequestHandling {
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not a browser request"))
         }
+    }
+
+
+    /// `project.iconCandidates`: the project's images that could be its icon (`IconCandidateFinder`), on demand.
+    /// Project-scoped, no trust, remote connections included.
+    private func iconCandidates(_ params: ProjectIconCandidatesParams) async throws -> ProjectIconCandidates {
+        guard let project = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        let root = URL(fileURLWithPath: project.path, isDirectory: true)
+        let name = project.name
+        return ProjectIconCandidates(candidates: try await Self.offActor { IconCandidateFinder().find(root: root, names: [name]) })
+    }
+
+    /// Blocking file work (a scan, a render) away from the caller's executor.
+    private static func offActor<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await Task.detached(priority: .userInitiated) { try work() }.value
+    }
+
+    /// `project.iconImage`: the bytes of the project's resolved icon image (`notFound` when it has none or it no longer
+    /// validates), or with `path` of that repo-relative candidate (image rules; a `*.icon` bundle rendered to PNG).
+    /// With `pixels` a PNG thumbnail of that side (`IconThumbnailCache`; the original when it can't do better).
+    /// Project-scoped like the other project requests: no session topic is needed, remote connections included.
+    private func iconImage(_ params: ProjectIconImageParams) async throws -> ProjectIconImage {
+        guard let project = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        let root = URL(fileURLWithPath: project.path, isDirectory: true)
+        let thumbnails = IconThumbnailCache(root: manager.paths.iconCacheRoot)
+        let (id, pixels) = (project.id, params.pixels)
+        if let path = params.path {
+            return try await Self.offActor {
+                thumbnails.thumbnail(of: try IconImageStore().read(root: root, path: path), source: path, project: id, pixels: pixels)
+            }
+        }
+        guard let resolved = project.settings?.resolvedIcon, case .image(let path, _) = resolved else {
+            throw ProtocolError(code: .notFound, message: "\(project.name) has no icon image")
+        }
+        return try await Self.offActor {
+            thumbnails.thumbnail(of: try IconImageStore().read(root: root, resolved: resolved), source: path, project: id, pixels: pixels)
+        }
+    }
+
+    /// `project.importIcon`: stores the image in the repo (`.percolator/icon.<ext>`, or `icon.local.<ext>` beside a
+    /// tracked or Shared icon, which is never replaced); settings are not changed. With `sourcePath` the repo's Icon
+    /// Composer bundle is rendered to PNG and stored the same way (`data`/`ext` ignored).
+    private func importIcon(_ params: ImportProjectIconParams) async throws -> ImportProjectIconResult {
+        guard let project = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        let root = URL(fileURLWithPath: project.path, isDirectory: true)
+        let keeping = await IconImageStore.protectedNames(
+            root: root, isGitRepository: project.isGitRepository, shared: project.settings?[.icon].shared)
+        let path: String
+        if let sourcePath = params.sourcePath {
+            path = try await Self.offActor { try IconImageStore().importBundle(root: root, sourcePath: sourcePath, keeping: keeping) }
+        } else {
+            path = try IconImageStore().importImage(root: root, data: params.data, ext: params.ext, keeping: keeping)
+        }
+        return ImportProjectIconResult(path: path)
     }
 
     /// `host.browse` within its deadline; a privacy denial or timeout on a protected location says macOS needs permission.

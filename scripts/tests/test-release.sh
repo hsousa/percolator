@@ -35,6 +35,7 @@ case "$1" in
     echo app > "$contents/MacOS/Percolator"
     echo daemon > "$contents/Helpers/percolatord"
     echo helper > "$contents/Helpers/percolator-pty-helper"
+    echo xcslot > "$contents/Helpers/xcslot"
     [[ -n "${STUB_NO_MENUBAR:-}" ]] || { mkdir -p "$contents/Helpers/Percolator Menu.app/Contents/MacOS"; echo menu > "$contents/Helpers/Percolator Menu.app/Contents/MacOS/Percolator Menu"; }
     cat > "$contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>

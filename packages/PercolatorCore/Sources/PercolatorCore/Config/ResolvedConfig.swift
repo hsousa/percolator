@@ -16,6 +16,10 @@ public struct ResolvedLinkPreviews: Sendable, Equatable {
     public var ghBinaryPath: String?
 }
 
+public struct ResolvedXcslot: Sendable, Equatable {
+    public var shims: Bool = true
+}
+
 public struct ResolvedAutoName: Sendable, Equatable {
     public var enabled: Bool
     public var model: String
@@ -52,6 +56,7 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var codexAllowUntestedVersion: Bool
     public var remote: ResolvedRemote
     public var linkPreviews: ResolvedLinkPreviews
+    public var xcslot: ResolvedXcslot
     public var autoName: ResolvedAutoName
 
     init(_ config: PercolatorConfig) {
@@ -82,6 +87,7 @@ public struct ResolvedConfig: Sendable, Equatable {
             invitationOnly: config.remote?.invitationOnly ?? false
         )
         linkPreviews = ResolvedLinkPreviews(generic: config.linkPreviews?.generic ?? true, ghBinaryPath: config.linkPreviews?.ghBinaryPath)
+        xcslot = ResolvedXcslot(shims: config.xcslot?.shims ?? true)
     }
 
     /// `path` with `~` expanded and `.`/`..` resolved, or nil when it isn't absolute: a relative path would resolve against

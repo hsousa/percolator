@@ -153,6 +153,7 @@ public final class Daemon: Sendable {
     ///     persist them. Tests pass a private one so parallel daemons never see each other's groups.
     ///   - catalogProbeTimeout: How long a probe waits for Claude's `initialize` answer.
     ///   - linkPreviews: Replaces the GitHub/generic providers (tests, no network).
+    ///   - xcslotBinary: The `xcslot` the daemon's shims exec (`DaemonShims`); nil installs none (removes old ones).
     ///   - knownEnvironment: What the providers' availability reads without waiting (`ShellEnvironment.known()`); nil:
     ///     the shell's, or an injected `environment` taken as current.
     init(
@@ -162,7 +163,7 @@ public final class Daemon: Sendable {
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [],
         systemAccountStatus: Bool = false, gitStatus: Bool = false, linkPreviews linkPreviewsOverride: LinkPreviewService? = nil,
-        fullDiskAccess: FullDiskAccessProbe? = nil
+        fullDiskAccess: FullDiskAccessProbe? = nil, xcslotBinary: URL? = XcslotHelper.url
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -183,45 +184,24 @@ public final class Daemon: Sendable {
             await accounts.account(id) != nil
         })
         await hostCache.load()
-        let shell = ShellEnvironment()
-        let inherited = environment ?? { await shell.environment() }
-        let accountsRoot = paths.accountsRoot
         let loginScratch = paths.loginScratchRoot
         // Before any login service exists: capture dirs a crashed daemon left go. A failure here only fails sign-ins
         // (`launchFailed` when a capture can't be made), never startup.
         try? LoginBrowserCapture.prepareScratch(loginScratch)
         let providers = testProviders.isEmpty ? AgentProviders.default : AgentProviders([ClaudeProvider()] + testProviders.map { TestAliasProvider($0, loginScratch: loginScratch) })
         let accountsProvider = AgentProviders.accountsProvider
-        // A daemon started from an account's terminal must not run default-account agents and terminals under that account
-        // (any provider's: Claude's config directories, Codex's `CODEX_HOME`).
-        let clearInherited: @Sendable ([String: String]) -> [String: String] = { environment in
-            providers.clearingInheritedAccounts(environment, accountsRoot: accountsRoot)
-        }
-        let base: @Sendable () async -> [String: String] = { clearInherited(await inherited()) }
-        let knownInherited = Self.knownInherited(knownEnvironment: knownEnvironment, environment: environment, shell: shell)
-        let knownBase: @Sendable () async -> KnownEnvironment = {
-            var known = await knownInherited()
-            known.environment = clearInherited(known.environment)
-            return known
-        }
+        let loader = ConfigLoader(paths: paths)
+        let (base, knownBase) = Self.baseEnvironments(
+            providers: providers, paths: paths, environment: environment, knownEnvironment: knownEnvironment,
+            xcslotBinary: xcslotBinary, loader: loader
+        )
         let agents = AgentSupervisor(
-            store: store,
-            accounts: accounts,
-            configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: base,
-            registry: registry,
-            paths: paths,
-            hostCache: hostCache,
-            providers: providers,
-            knownEnvironment: knownBase
+            store: store, accounts: accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
+            environment: base, registry: registry, paths: paths, hostCache: hostCache, providers: providers, knownEnvironment: knownBase
         )
         let terminals = TerminalSupervisor(
-            store: store,
-            configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: base,
-            shell: terminalShell ?? URL(filePath: ShellEnvironment.loginShell()),
-            registry: registry,
-            paths: paths
+            store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()), environment: base,
+            shell: terminalShell ?? URL(filePath: ShellEnvironment.loginShell()), registry: registry, paths: paths
         )
         // One FSEvents stream per session, shared by Diff and Files (#226).
         let watches = SessionWatches()
@@ -237,7 +217,6 @@ public final class Daemon: Sendable {
         await manager.installTerminalHooks()
         // Before any prompt: a turn's end starts the agent's next queued prompt.
         await manager.installQueueHooks()
-        let loader = ConfigLoader(paths: paths)
         let gitStatusService = GitStatusService(store: store, hub: hub, configs: ProjectConfigs(loader: loader, worktrees: WorktreeService()))
         // A removed project's sessions: their diff streams end and their git watches stop (#242).
         await manager.setSessionsRemovedHook { ids in
@@ -328,6 +307,35 @@ public final class Daemon: Sendable {
         let listing = await accounts.listing()
         await store.setAccounts(listing.accounts, defaultAccountIDs: listing.defaultAccountIDs, revision: listing.revision)
         return accounts
+    }
+
+    /// The launch environment every agent, terminal and helper starts from (`base`) and what provider availability reads
+    /// without waiting (`knownBase`): the login shell's (or injected) environment with inherited account variables cleared
+    /// (a daemon started from an account's terminal must not run default-account agents and terminals under that account:
+    /// Claude's config directories, Codex's `CODEX_HOME`), then the xcslot shims first on PATH while global `xcslot.shims`
+    /// is on (read per call; off → removed, `DaemonShims`).
+    private static func baseEnvironments(
+        providers: AgentProviders, paths: PercolatorPaths, environment: (@Sendable () async -> [String: String])?,
+        knownEnvironment: (@Sendable () async -> KnownEnvironment)?, xcslotBinary: URL?, loader: ConfigLoader
+    ) -> (base: @Sendable () async -> [String: String], knownBase: @Sendable () async -> KnownEnvironment) {
+        let shell = ShellEnvironment()
+        let inherited = environment ?? { await shell.environment() }
+        let accountsRoot = paths.accountsRoot
+        let shims = DaemonShims(directory: paths.xcslotShims, zshDirectory: paths.xcslotZsh, binary: xcslotBinary)
+        let prepare: @Sendable ([String: String]) -> [String: String] = { environment in
+            shims.apply(
+                to: providers.clearingInheritedAccounts(environment, accountsRoot: accountsRoot),
+                enabled: loader.load(repositoryRoot: nil).config.xcslot.shims
+            )
+        }
+        let knownInherited = Self.knownInherited(knownEnvironment: knownEnvironment, environment: environment, shell: shell)
+        let base: @Sendable () async -> [String: String] = { prepare(await inherited()) }
+        let knownBase: @Sendable () async -> KnownEnvironment = {
+            var known = await knownInherited()
+            known.environment = prepare(known.environment)
+            return known
+        }
+        return (base, knownBase)
     }
 
     /// What a hello and startup read for the providers' availability, never waiting on the login shell: the shell's last

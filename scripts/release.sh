@@ -212,7 +212,7 @@ app="$work/export/Percolator.app"
 # 4. Verify
 step "Verifying the signature"
 # The menu bar helper (#110) is an app bundle in Helpers: notarization wants it hardened-runtime signed like the rest.
-helpers=("$app/Contents/Helpers/percolatord" "$app/Contents/Helpers/percolator-pty-helper" "$app/Contents/Helpers/Percolator Menu.app")
+helpers=("$app/Contents/Helpers/percolatord" "$app/Contents/Helpers/percolator-pty-helper" "$app/Contents/Helpers/xcslot" "$app/Contents/Helpers/Percolator Menu.app")
 "$CODESIGN" --verify --deep --strict --verbose=2 "$app" || die "codesign --verify failed for Percolator.app"
 for helper in "${helpers[@]}"; do
   name=$(basename "$helper")

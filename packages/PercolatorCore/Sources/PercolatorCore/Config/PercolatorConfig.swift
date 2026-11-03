@@ -100,6 +100,11 @@ public struct LinkPreviewsConfig: Codable, Sendable, Equatable {
     public var ghBinaryPath: String?
 }
 
+/// Global-only: `shims` (default true) lets the daemon install `xcodebuild`/`swift` shims first on agent and terminal PATH.
+public struct XcslotConfig: Codable, Sendable, Equatable {
+    public var shims: Bool?
+}
+
 /// One config layer as written on disk; every field optional.
 public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var version: Int?
@@ -113,10 +118,11 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var codex: CodexConfig?
     public var remote: RemoteConfig?
     public var linkPreviews: LinkPreviewsConfig?
+    public var xcslot: XcslotConfig?
 
     public static let knownKeys: Set<String> = [
         "version", "sessions", "worktrees", "agent", "terminals", "env", "appearance", "claude", "codex", "remote",
-        "linkPreviews",
+        "linkPreviews", "xcslot",
     ]
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -242,7 +248,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             linkPreviews: LinkPreviewsConfig(
                 generic: overlay.linkPreviews?.generic ?? linkPreviews?.generic,
                 ghBinaryPath: overlay.linkPreviews?.ghBinaryPath ?? linkPreviews?.ghBinaryPath
-            )
+            ),
+            xcslot: XcslotConfig(shims: overlay.xcslot?.shims ?? xcslot?.shims)
         )
     }
 }
@@ -257,7 +264,7 @@ extension PercolatorConfig {
     }
 
     /// Drops what only the global config may set (a repo file's `claude`, `codex`, `remote`, `linkPreviews`,
-    /// `sessions.autoName.instructions`), reporting each.
+    /// `xcslot`, `sessions.autoName.instructions`), reporting each.
     func removingGlobalOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -278,6 +285,10 @@ extension PercolatorConfig {
         if linkPreviews != nil {
             report("linkPreviews")
             copy.linkPreviews = nil
+        }
+        if xcslot != nil {
+            report("xcslot")
+            copy.xcslot = nil
         }
         if sessions?.autoName?.instructions != nil {
             report("sessions.autoName.instructions")

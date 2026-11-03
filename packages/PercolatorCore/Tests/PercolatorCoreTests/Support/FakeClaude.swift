@@ -7,7 +7,7 @@ import PercolatorProtocol
 ///
 /// Scenario steps are printed verbatim (one NDJSON line each), except for directives:
 /// `#await` reads one stdin line, past (but logging) any `initialize`/`get_settings` request it meets, so a scenario that doesn't answer the runner's startup requests still awaits the prompt; `#control JSON` reads one stdin line (a control request), logs it and answers it with a success `control_response` of the same `request_id` whose payload is JSON; `#control-error MESSAGE` answers with an error one (MESSAGE needs no JSON escaping); `#control-silent` reads one line and answers nothing; `#hang` reads stdin until it closes, then exits 0;
-/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#closestdin` closes its stdin (writes to it then fail); `#browser URL` runs `$BROWSER URL` (the CLI opening the sign-in page; nothing when BROWSER is unset). Each launch's working directory is logged (`launchDirectories()`), and so is its pid (`launchPIDs()`). `@SESSION@` in a printed line becomes the session ID the fake was
+/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#closestdin` closes its stdin (writes to it then fail); `#browser URL` runs `$BROWSER URL` (the CLI opening the sign-in page; nothing when BROWSER is unset). Each launch's working directory is logged (`launchDirectories()`), its `PATH` (`launchPaths()`), its `ZDOTDIR`/`PERCOLATOR_SHIMS_DIR` (`launchZshVariables()`), and so is its pid (`launchPIDs()`). `@SESSION@` in a printed line becomes the session ID the fake was
 /// launched with (`--session-id` or `--resume`). After the last step the fake idles, logging stdin, until stdin closes.
 ///
 /// On a terminal (stdin is a tty) it is the TUI of a hand-off: it prints each argument as `TUI:<arg>`, then `READY`, and answers
@@ -27,6 +27,8 @@ struct FakeClaude {
     print -r -- "$PWD" >> "$dir/cwd.log"
     print -r -- $$ >> "$dir/pid.log"
     print -r -- "${BROWSER-}" >> "$dir/browser.log"
+    print -r -- "${PATH-}" >> "$dir/path.log"
+    print -r -- "${ZDOTDIR-}|${PERCOLATOR_SHIMS_DIR-}" >> "$dir/zsh.log"
     if [[ -t 0 ]]; then
       stty -echo
       for arg in "$@"; do print -r -- "TUI:$arg"; done
@@ -128,6 +130,23 @@ struct FakeClaude {
     func launchBrowsers() -> [String] {
         guard let log = try? String(contentsOf: directory.appending(path: "browser.log"), encoding: .utf8) else { return [] }
         return log.split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init)
+    }
+
+    /// `PATH` of each launch so far ("" when unset).
+    func launchPaths() -> [String] {
+        guard let log = try? String(contentsOf: directory.appending(path: "path.log"), encoding: .utf8) else { return [] }
+        return log.split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init)
+    }
+
+    /// `ZDOTDIR` and `PERCOLATOR_SHIMS_DIR` of each launch so far (keys present only when set and non-empty).
+    func launchZshVariables() -> [[String: String]] {
+        guard let log = try? String(contentsOf: directory.appending(path: "zsh.log"), encoding: .utf8) else { return [] }
+        return log.split(separator: "\n", omittingEmptySubsequences: false).dropLast().map { line in
+            let fields = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            var variables: [String: String] = [:]
+            for (key, value) in zip(["ZDOTDIR", "PERCOLATOR_SHIMS_DIR"], fields) where !value.isEmpty { variables[key] = value }
+            return variables
+        }
     }
 
     /// The pid of each launch so far (empty: the fake never started).

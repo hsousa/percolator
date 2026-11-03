@@ -42,6 +42,11 @@ public enum CLICommand: Sendable, Equatable {
     case simList(json: Bool)
     case simPrune
     case version
+    /// `xcslot shim <tool> -- args…`: what the PATH shims exec; queues or passes through per `ShimPlan`.
+    case shim(tool: ShimTool, arguments: [String])
+    case shimsInstall
+    case shimsUninstall
+    case shimsPath
 }
 
 public enum CLIParse {
@@ -54,6 +59,7 @@ public enum CLIParse {
                xcslot status [--json] [--pool P]
                xcslot prioritize <worktree> [--for D] | xcslot prioritize --clear
                xcslot sim register <udid> [--worktree PATH] | sim list [--json] | sim prune
+               xcslot shims install|uninstall|path
                xcslot --version
         D: seconds, or 90s, 30m, 2h.
         """
@@ -75,6 +81,8 @@ public enum CLIParse {
             return .status(json: json, pool: pool)
         case "prioritize": return try parsePrioritize(&rest)
         case "sim": return try parseSim(&rest)
+        case "shim": return try parseShim(&rest)
+        case "shims": return try parseShims(&rest)
         case "--version", "version":
             try rest.expectEnd(verb)
             return .version
@@ -131,13 +139,47 @@ public enum CLIParse {
             options.maxWait = .zero
         } else if let maxWait {
             options.maxWait = maxWait
-        } else if let text = environment["XCSLOT_MAX_WAIT"] {
+        } else {
+            applyEnvironmentMaxWait(&options, environment: environment)
+        }
+        return options
+    }
+
+    /// `XCSLOT_MAX_WAIT` if valid, else the default (recording the unparsable value in `ignoredMaxWait`).
+    static func applyEnvironmentMaxWait(_ options: inout RunOptions, environment: [String: String]) {
+        if let text = environment["XCSLOT_MAX_WAIT"] {
             options.maxWait = duration(text) ?? defaultMaxWait
             if duration(text) == nil { options.ignoredMaxWait = text }
         } else {
             options.maxWait = defaultMaxWait
         }
+    }
+
+    /// Queued execution of a shimmed `command` (the real tool): xcode pool, weight 1, `XCSLOT_MAX_WAIT` rules of `run`.
+    public static func shimRunOptions(command: [String], environment: [String: String]) -> RunOptions {
+        var options = RunOptions(command: command)
+        applyEnvironmentMaxWait(&options, environment: environment)
         return options
+    }
+
+    static func parseShim(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        guard let name = rest.next() else { throw UsageError("shim: missing tool") }
+        guard let tool = ShimTool(rawValue: name) else { throw UsageError("shim: unknown tool '\(name)' (xcodebuild or swift)") }
+        guard rest.next() == "--" else { throw UsageError("shim: missing -- before the arguments") }
+        return .shim(tool: tool, arguments: rest.remaining())
+    }
+
+    static func parseShims(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        guard let sub = rest.next() else { throw UsageError("shims: missing install|uninstall|path") }
+        let command: CLICommand
+        switch sub {
+        case "install": command = .shimsInstall
+        case "uninstall": command = .shimsUninstall
+        case "path": command = .shimsPath
+        default: throw UsageError("shims: unknown subcommand '\(sub)'")
+        }
+        try rest.expectEnd("shims \(sub)")
+        return command
     }
 
     static func parsePrioritize(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

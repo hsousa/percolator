@@ -13,3 +13,26 @@ public enum ExecutableLocation {
         return URL(fileURLWithPath: path).resolvingSymlinksInPath().deletingLastPathComponent()
     }
 }
+
+/// Finds an executable shipped next to `percolatord` (`PTYSpawnHelper`, `XcslotHelper`): next to the running executable,
+/// then next to the image holding this code, or, when that image is inside an `.xctest` bundle (package tests), next to
+/// the bundle.
+enum BundledExecutable {
+    static func locate(_ name: String, in directories: [URL] = candidateDirectories()) -> URL? {
+        directories.lazy.map { $0.appending(path: name) }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    static func candidateDirectories() -> [URL] {
+        var directories: [URL] = []
+        if let executable = ExecutableLocation.directory() { directories.append(executable) }
+        var info = Dl_info()
+        if dladdr(#dsohandle, &info) != 0, let path = info.dli_fname {
+            let image = URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath()
+            directories.append(image.deletingLastPathComponent())
+            if let bundle = sequence(first: image, next: { $0.path == "/" ? nil : $0.deletingLastPathComponent() }).first(where: { $0.pathExtension == "xctest" }) {
+                directories.append(bundle.deletingLastPathComponent())
+            }
+        }
+        return directories
+    }
+}

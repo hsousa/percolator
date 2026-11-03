@@ -21,6 +21,11 @@ case .prioritize(let worktree, let duration, let clear):
 case .simRegister(let udid, let worktree): exit(SimCommand.register(udid: udid, worktree: worktree, environment: environment))
 case .simList(let json): exit(SimCommand.list(json: json, environment: environment))
 case .simPrune: exit(SimCommand.prune(environment: environment))
+case .shim(let tool, let arguments):
+    exit(await ShimCommand(tool: tool, arguments: arguments, environment: environment, dispositions: dispositions).execute())
+case .shimsInstall: exit(ShimsCommand.install(environment: environment))
+case .shimsUninstall: exit(ShimsCommand.uninstall(environment: environment))
+case .shimsPath: exit(ShimsCommand.path(environment: environment))
 case .version:
     Console.out(CLIParse.version)
     exit(ExitCode.ok)

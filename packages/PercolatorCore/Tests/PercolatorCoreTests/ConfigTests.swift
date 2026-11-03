@@ -296,6 +296,38 @@ import Testing
         #expect(merged.linkPreviews == LinkPreviewsConfig(generic: false, ghBinaryPath: "/b"))
     }
 
+    @Test func xcslotShimsResolveFromTheGlobalLayer() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"xcslot": {"shims": false}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(issues.isEmpty)
+        #expect(config.xcslot == ResolvedXcslot(shims: false))
+        #expect(PercolatorConfig.knownKeys.contains("xcslot"))
+    }
+
+    @Test func xcslotShimsDefaultToOn() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        let (config, _) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(config.xcslot.shims)
+    }
+
+    @Test func xcslotIgnoredAndReportedOutsideGlobal() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(#"{"xcslot": {"shims": false}}"#, to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(config.xcslot.shims)
+        #expect(issues.map(\.message) == [#""xcslot" is only allowed in the global config; ignored"#])
+    }
+
+    @Test func xcslotMergesOverlayWins() {
+        let base = PercolatorConfig(xcslot: XcslotConfig(shims: false))
+        #expect(base.merging(PercolatorConfig()).xcslot == XcslotConfig(shims: false))
+        #expect(base.merging(PercolatorConfig(xcslot: XcslotConfig(shims: true))).xcslot == XcslotConfig(shims: true))
+    }
+
     @Test func codexIsIgnoredAndReportedOutsideGlobal() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

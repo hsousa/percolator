@@ -1,0 +1,329 @@
+import Foundation
+import Slots
+import Testing
+
+@Suite struct ShimPlanTests {
+    func xb(_ args: String...) -> ShimDecision { ShimPlan.decide(tool: .xcodebuild, arguments: args) }
+    func sw(_ args: String...) -> ShimDecision { ShimPlan.decide(tool: .swift, arguments: args) }
+
+    @Test(arguments: [
+        "-showBuildSettings", "-showBuildSettingsForIndex", "-list", "-version", "-showsdks", "-showdestinations", "-showTestPlans",
+        "-showComponent", "-checkFirstLaunchStatus", "-runFirstLaunch", "-license", "-usage", "-help", "-h", "-find-executable",
+        "-find-library", "-exportArchive", "-exportNotarizedApp", "-importLocalizations", "-resolvePackageDependencies",
+        "-create-xcframework", "-downloadPlatform", "-downloadAllPlatforms", "-downloadComponent", "-importPlatform", "-dry-run", "-n",
+    ])
+    func xcodebuildInfoFlagsPassThrough(flag: String) {
+        #expect(xb(flag) == .passthrough)
+        #expect(xb("-scheme", "App", "build", flag) == .passthrough)
+    }
+
+    @Test func xcodebuildActions() {
+        #expect(xb("clean") == .passthrough)
+        #expect(xb("clean", "installsrc") == .passthrough)
+        #expect(xb("clean", "build") == .queue)
+        #expect(xb("-scheme", "clean") == .queue)
+        #expect(xb("-quiet", "clean") == .passthrough)
+        #expect(xb() == .queue)
+        #expect(xb("-scheme", "App") == .queue)
+        #expect(xb("KEY=VALUE") == .queue)
+        #expect(xb("KEY=VALUE", "clean") == .passthrough)
+        #expect(xb("-scheme", "X", "clean") == .passthrough)
+        #expect(xb("-exportLocalizations") == .queue)
+        #expect(xb("frobnicate") == .queue)
+        #expect(xb("test") == .queue)
+        #expect(xb("-destination", "platform=macOS", "clean") == .passthrough)
+    }
+
+    @Test func xcodebuildEqualsFlagConsumesNothing() {
+        #expect(xb("-configuration=Debug", "clean") == .passthrough)
+    }
+
+    @Test func xcodebuildFlagDoesNotConsumeDashValue() {
+        #expect(xb("-scheme", "-quiet", "clean") == .passthrough)
+    }
+
+    @Test func xcodebuildColonFlagsAndSafetyNet() {
+        #expect(xb("-scheme", "S", "clean", "-only-testing:Foo/Bar", "test") == .queue)
+        #expect(xb("-only-testing:Foo", "test") == .queue)
+        #expect(xb("-workspace", "X.xcworkspace", "-scheme", "Y", "-destination", "platform=macOS", "test") == .queue)
+        #expect(xb("-project", "P.xcodeproj", "-list") == .passthrough)
+        #expect(xb("-scheme", "build") == .queue)
+        #expect(xb("-retry-tests-on-failure", "clean") == .passthrough)
+        #expect(xb("-only-testing:Foo", "clean") == .passthrough)
+    }
+
+    @Test func swiftDecisions() {
+        #expect(sw("test", "--parallel", "--filter", "X") == .queue)
+        #expect(sw("build", "-c", "release", "--product", "x") == .queue)
+        #expect(sw("build") == .queue)
+        #expect(sw("test") == .queue)
+        #expect(sw("build", "--package-path", "x") == .queue)
+        #expect(sw("run") == .passthrough)
+        #expect(sw("package", "resolve") == .passthrough)
+        #expect(sw() == .passthrough)
+        #expect(sw("main.swift") == .passthrough)
+        #expect(sw("--version") == .passthrough)
+        #expect(sw("build", "--show-bin-path") == .passthrough)
+        #expect(sw("test", "--help") == .passthrough)
+        #expect(sw("build", "-h") == .passthrough)
+        #expect(sw("build", "-help") == .passthrough)
+        #expect(sw("build", "--version") == .passthrough)
+    }
+}
+
+@Suite struct ShimScriptTests {
+    @Test func xcodebuildScript() {
+        let text = ShimScript.render(tool: .xcodebuild, xcslot: "/opt/bin/xcslot")
+        #expect(text.hasPrefix("#!/bin/sh\n# xcslot-shim v1: queues heavy xcodebuild runs through xcslot."))
+        #expect(text.contains("xcslot='/opt/bin/xcslot'\n"))
+        #expect(text.contains("exec \"$xcslot\" shim xcodebuild -- \"$@\"; fi"))
+        #expect(text.contains("candidate=\"${dir:-.}/xcodebuild\""))
+        #expect(text.contains("! [ \"$candidate\" -ef \"$0\" ]"))
+        #expect(text.contains("! /usr/bin/head -n 2 \"$candidate\" 2>/dev/null | /usr/bin/grep -q '^# xcslot-shim'"))
+        #expect(!text.contains(" head ") && !text.contains(" grep "), "no PATH lookups in the fallback")
+        #expect(text.contains("[ -x /usr/bin/xcodebuild ] && exec /usr/bin/xcodebuild \"$@\"\n"))
+        #expect(text.contains("echo \"xcodebuild: not found (xcslot shim)\" >&2\nexit 127\n"))
+    }
+
+    @Test func swiftScriptOmitsXcodebuildFallback() {
+        let text = ShimScript.render(tool: .swift, xcslot: "/x/xcslot")
+        #expect(!text.contains("/usr/bin/xcodebuild"))
+        #expect(text.contains("shim swift --"))
+        #expect(text.contains("candidate=\"${dir:-.}/swift\""))
+        #expect(text.contains("echo \"swift: not found (xcslot shim)\" >&2"))
+    }
+
+    @Test func pathIsQuotedForSh() {
+        let text = ShimScript.render(tool: .swift, xcslot: "/Users/o'neil/My Apps/xcslot")
+        #expect(text.contains("xcslot='/Users/o'\\''neil/My Apps/xcslot'\n"))
+    }
+
+    @Test func isShimRules() {
+        #expect(ShimScript.isShim(prefix: Data(ShimScript.render(tool: .swift, xcslot: "/x").utf8.prefix(256))))
+        #expect(!ShimScript.isShim(prefix: Data([0xCF, 0xFA, 0xED, 0xFE, 0x00, 0x0A, 0xFF])))
+        #expect(!ShimScript.isShim(prefix: Data()))
+        #expect(!ShimScript.isShim(prefix: Data("# xcslot-shim\nrest\n".utf8)))
+        #expect(!ShimScript.isShim(prefix: Data("a\nb\n# xcslot-shim\n".utf8)))
+        #expect(ShimScript.isShim(prefix: Data("#!/bin/sh\n# xcslot-shim".utf8)))
+    }
+}
+
+@Suite struct ShimResolverTests {
+    func resolve(_ tool: ShimTool, _ path: String?, executable: Set<String>, shims: Set<String> = []) -> String? {
+        ShimResolver.resolve(tool: tool, path: path, isExecutableFile: { executable.contains($0) }, isShim: { shims.contains($0) })
+    }
+
+    func resolve(_ path: String?, executable: Set<String>, shims: Set<String> = []) -> String? {
+        resolve(.xcodebuild, path, executable: executable, shims: shims)
+    }
+
+    @Test func skipsShimEntries() {
+        let found = resolve(
+            "/shims:/real", executable: ["/shims/xcodebuild", "/real/xcodebuild"], shims: ["/shims/xcodebuild"])
+        #expect(found == "/real/xcodebuild")
+    }
+
+    @Test func emptyEntryIsCurrentDirectory() {
+        #expect(resolve(.swift, "/a::/b", executable: ["./swift"]) == "./swift")
+        #expect(resolve(.swift, ":/b", executable: ["./swift"]) == "./swift")
+    }
+
+    @Test func twoShimDirsThenReal() {
+        let found = resolve(
+            "/s1:/s2:/real", executable: ["/s1/xcodebuild", "/s2/xcodebuild", "/real/xcodebuild"],
+            shims: ["/s1/xcodebuild", "/s2/xcodebuild"])
+        #expect(found == "/real/xcodebuild")
+    }
+
+    @Test func nothingFound() {
+        #expect(resolve(.swift, "/a:/b", executable: []) == nil)
+        #expect(resolve(.swift, nil, executable: ["/usr/bin/swift"]) == nil)
+        #expect(resolve(.xcodebuild, "/a", executable: []) == nil)
+    }
+
+    @Test func xcodebuildFallback() {
+        #expect(resolve("/a", executable: ["/usr/bin/xcodebuild"]) == "/usr/bin/xcodebuild")
+        #expect(resolve(nil, executable: ["/usr/bin/xcodebuild"]) == "/usr/bin/xcodebuild")
+    }
+
+    @Test func fallbackThatIsAShimIsNil() {
+        #expect(resolve("/a", executable: ["/usr/bin/xcodebuild"], shims: ["/usr/bin/xcodebuild"]) == nil)
+    }
+
+    @Test func nonExecutableSkipped() {
+        #expect(resolve(.swift, "/a:/b", executable: ["/b/swift"]) == "/b/swift")
+    }
+}
+
+@Suite struct ShimDirectoryTests {
+    @Test func rules() {
+        #expect(ShimDirectory.user(environment: ["XCSLOT_SHIMS_DIR": "/tmp/s", "HOME": "/h"]).path == "/tmp/s")
+        #expect(ShimDirectory.user(environment: ["HOME": "/h"]).path == "/h/.local/share/xcslot/shims")
+        #expect(ShimDirectory.user(environment: [:]).path == NSHomeDirectory() + "/.local/share/xcslot/shims")
+    }
+}
+
+@Suite struct ShimInstallerTests {
+    func tempDir() throws -> URL {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("shims-\(UUID().uuidString)")
+        return url
+    }
+
+    func read(_ dir: URL, _ tool: String) -> String? { try? String(contentsOf: dir.appendingPathComponent(tool), encoding: .utf8) }
+
+    @Test func freshInstallThenIdempotent() throws {
+        let dir = try tempDir().appendingPathComponent("a/b")
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent().deletingLastPathComponent()) }
+        let first = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        #expect(first.map(\.tool) == ShimTool.allCases)
+        #expect(first.allSatisfy { $0.change == .written })
+        #expect(first.map(\.path) == ShimTool.allCases.map { dir.appendingPathComponent($0.rawValue).path })
+        #expect(read(dir, "swift") == ShimScript.render(tool: .swift, xcslot: "/x/xcslot"))
+        let attrs = try FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("swift").path)
+        #expect((attrs[.posixPermissions] as? Int) == 0o755)
+        let second = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        #expect(second.allSatisfy { $0.change == .unchanged })
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+        #expect(names == ["swift", "xcodebuild"])
+    }
+
+    @Test func rewritesWhenPathChanges() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        let again = try ShimInstaller.install(into: dir, xcslot: "/y/xcslot")
+        #expect(again.allSatisfy { $0.change == .written })
+        #expect(read(dir, "xcodebuild") == ShimScript.render(tool: .xcodebuild, xcslot: "/y/xcslot"))
+    }
+
+    @Test func foreignFileRefusesAndWritesNothing() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "#!/bin/sh\necho mine\n".write(to: dir.appendingPathComponent("xcodebuild"), atomically: true, encoding: .utf8)
+        let foreign = dir.appendingPathComponent("xcodebuild").path
+        #expect(throws: ShimInstallError.foreignFile(path: foreign)) {
+            try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        }
+        #expect(read(dir, "xcodebuild") == "#!/bin/sh\necho mine\n")
+        #expect(read(dir, "swift") == nil)
+    }
+
+    @Test func directoryAtToolPathRefuses() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let swiftPath = dir.appendingPathComponent("swift")
+        try FileManager.default.createDirectory(at: swiftPath, withIntermediateDirectories: true)
+        #expect(throws: ShimInstallError.foreignFile(path: swiftPath.path)) {
+            try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        }
+        #expect(read(dir, "xcodebuild") == nil)
+    }
+
+    @Test func uninstallRemovesShimsAndEmptyDirectory() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        let removed = try ShimInstaller.uninstall(from: dir)
+        #expect(Set(removed) == Set(ShimTool.allCases.map { dir.appendingPathComponent($0.rawValue).path }))
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+    }
+
+    @Test func uninstallLeavesForeignFileAndDirectory() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("swift"))
+        try "mine\n".write(to: dir.appendingPathComponent("swift"), atomically: true, encoding: .utf8)
+        let removed = try ShimInstaller.uninstall(from: dir)
+        #expect(removed == [dir.appendingPathComponent("xcodebuild").path])
+        #expect(read(dir, "swift") == "mine\n")
+        #expect(FileManager.default.fileExists(atPath: dir.path))
+    }
+
+    @Test func nonExecutableShimIsFixed() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        let path = dir.appendingPathComponent("swift").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        let outcomes = try ShimInstaller.install(into: dir, xcslot: "/x/xcslot")
+        #expect(outcomes.first { $0.tool == .swift }?.change == .written)
+        #expect(outcomes.first { $0.tool == .xcodebuild }?.change == .unchanged)
+        let attrs = try FileManager.default.attributesOfItem(atPath: path)
+        #expect((attrs[.posixPermissions] as? Int) == 0o755)
+    }
+
+    @Test func symlinkAtToolPathRefused() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let target = dir.appendingPathComponent("real-target")
+        try ShimScript.render(tool: .swift, xcslot: "/x/xcslot").write(to: target, atomically: true, encoding: .utf8)
+        let link = dir.appendingPathComponent("swift")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        #expect(throws: ShimInstallError.foreignFile(path: link.path)) {
+            try ShimInstaller.install(into: dir, xcslot: "/y/xcslot")
+        }
+        #expect(read(dir, "real-target") == ShimScript.render(tool: .swift, xcslot: "/x/xcslot"))
+        #expect(read(dir, "xcodebuild") == nil)
+    }
+
+    @Test func uninstallRegularFileInsteadOfDirectory() throws {
+        let file = try tempDir()
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "x".write(to: file, atomically: true, encoding: .utf8)
+        #expect(try ShimInstaller.uninstall(from: file) == [])
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func uninstallMissingDirectory() throws {
+        let dir = try tempDir()
+        #expect(try ShimInstaller.uninstall(from: dir) == [])
+    }
+}
+
+@Suite struct ShimCLIParseTests {
+    func parse(_ args: [String]) throws(UsageError) -> CLICommand { try CLIParse.parse(args, environment: [:]) }
+
+    @Test func shimParse() throws {
+        #expect(try parse(["shim", "xcodebuild", "--", "-scheme", "A", "build"]) == .shim(tool: .xcodebuild, arguments: ["-scheme", "A", "build"]))
+        #expect(try parse(["shim", "swift", "--"]) == .shim(tool: .swift, arguments: []))
+        #expect(try parse(["shim", "swift", "--", "--", "x"]) == .shim(tool: .swift, arguments: ["--", "x"]))
+    }
+
+    @Test func shimErrors() {
+        #expect(throws: UsageError.self) { try parse(["shim", "swift", "build"]) }
+        #expect(throws: UsageError.self) { try parse(["shim", "swift"]) }
+        #expect(throws: UsageError.self) { try parse(["shim"]) }
+        #expect(throws: UsageError("shim: unknown tool 'make' (xcodebuild or swift)")) { try parse(["shim", "make", "--", "x"]) }
+    }
+
+    @Test func shimsVerbs() throws {
+        #expect(try parse(["shims", "install"]) == .shimsInstall)
+        #expect(try parse(["shims", "uninstall"]) == .shimsUninstall)
+        #expect(try parse(["shims", "path"]) == .shimsPath)
+    }
+
+    @Test func shimsErrors() {
+        #expect(throws: UsageError.self) { try parse(["shims"]) }
+        #expect(throws: UsageError.self) { try parse(["shims", "bogus"]) }
+        #expect(throws: UsageError.self) { try parse(["shims", "install", "--dir", "x"]) }
+        #expect(throws: UsageError.self) { try parse(["shims", "path", "extra"]) }
+    }
+
+    @Test func usageMentionsShims() {
+        #expect(CLIParse.usage.contains("xcslot shims install|uninstall|path"))
+    }
+
+    @Test func shimRunOptionsMaxWait() {
+        let base = CLIParse.shimRunOptions(command: ["/x/swift", "build"], environment: [:])
+        #expect(base == RunOptions(pool: "xcode", weight: 1, label: nil, maxWait: .seconds(3600), command: ["/x/swift", "build"]))
+        let honoured = CLIParse.shimRunOptions(command: ["c"], environment: ["XCSLOT_MAX_WAIT": "5m"])
+        #expect(honoured.maxWait == .seconds(300))
+        #expect(honoured.ignoredMaxWait == nil)
+        let bad = CLIParse.shimRunOptions(command: ["c"], environment: ["XCSLOT_MAX_WAIT": "soon"])
+        #expect(bad.maxWait == .seconds(3600))
+        #expect(bad.ignoredMaxWait == "soon")
+    }
+}

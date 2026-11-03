@@ -13,10 +13,11 @@ Commands: root `AGENTS.md`. Daemon-side counterparts: `packages/PercolatorCore/S
 | Icon | `resources/Percolator-dev.icon` | `resources/Percolator.icon` |
 | LaunchAgent label | `com.butitworks.percolator.daemon.debug` | `com.butitworks.percolator.daemon` |
 | Embedded daemon | `Contents/Helpers/percolatord` (SwiftPM debug) | same path (SwiftPM release) |
+| Embedded xcslot | `Contents/Helpers/xcslot` (SwiftPM, same mode; daemon's shims run it) | same path |
 | Menu bar helper | `Contents/Helpers/Percolator Dev Menu.app`, `com.butitworks.percolator.debug.menubar` | `Contents/Helpers/Percolator Menu.app`, `com.butitworks.percolator.menubar` |
 | Home | `~/.percolator-dev` | `~/.percolator` |
 
-- Run: build, `open` built app from DerivedData (`.../Build/Products/Debug/Percolator Dev.app`). App registers its own LaunchAgent for the embedded daemon; `Scripts/embed-daemon.sh` builds daemon in matching SwiftPM mode and writes plist (with `--menu-bar`); `Scripts/embed-menu-bar.sh` copies `PercolatorMenuBar` build next to it.
+- Run: build, `open` built app from DerivedData (`.../Build/Products/Debug/Percolator Dev.app`). App registers its own LaunchAgent for the embedded daemon; `Scripts/embed-daemon.sh` builds daemon (+ `xcslot` from `packages/PercolatorSlots`, own scratch path, signed like the helpers; `release.sh` verifies it) in matching SwiftPM mode and writes plist (with `--menu-bar`); `Scripts/embed-menu-bar.sh` copies `PercolatorMenuBar` build next to it.
 - Install (Release): `scripts/build.sh --release`, copy `.../Release/Percolator.app` to `/Applications`, open (approve LaunchAgent in System Settings > General > Login Items if asked). Replace install: quit app, copy over, reopen; protocol mismatch → new app replaces old daemon on its own only when nothing runs in it (and it's older), else asks (live terminals/agents restart on Replace). Debug "Percolator Dev" never installed: run from DerivedData; uses only `~/.percolator-dev` and `.debug` label.
 - URL scheme `percolator` (Release) / `percolator-dev` (Debug) via `PERCOLATOR_URL_SCHEME`.
 

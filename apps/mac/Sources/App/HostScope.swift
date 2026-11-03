@@ -23,6 +23,7 @@ final class HostScope {
     let diffSessions: DiffSessionRegistry
     /// One `FilesSession` per session, shared by every window showing its Files tab.
     let filesSessions: FilesSessionRegistry
+    let portsSessions: PortsSessionRegistry
     /// One `TerminalSession` per terminal, shared by every window showing it.
     let terminalSessions: TerminalSessionRegistry
     /// Posts notifications for this host's sessions that need you, and clears unread for what a window is showing.
@@ -72,6 +73,7 @@ final class HostScope {
         agentSessions = AgentSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
         diffSessions = DiffSessionRegistry(store: store)
         filesSessions = FilesSessionRegistry(store: store)
+        portsSessions = PortsSessionRegistry(store: store)
         terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
         let ref = connection.ref
         // The name when the scope was built: a remote's title never reads as This Mac's, even without its connection.

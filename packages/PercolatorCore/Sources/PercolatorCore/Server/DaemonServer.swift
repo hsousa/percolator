@@ -42,6 +42,7 @@ public final class DaemonServer: @unchecked Sendable {
     private let diffs: (any DiffSubscribing)?
     private let slots: (any SlotSubscribing)?
     private let files: (any FilesServing)?
+    private let ports: (any PortSubscribing)?
     private let remote: RemoteService?
     private let sessions: (any SessionResolving)?
     private let attachments: AttachmentService?
@@ -65,8 +66,9 @@ public final class DaemonServer: @unchecked Sendable {
 
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
-         diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, slots: (any SlotSubscribing)? = nil,
-         remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
+         diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, ports: (any PortSubscribing)? = nil,
+         slots: (any SlotSubscribing)? = nil, remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil,
+         attachments: AttachmentService? = nil,
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
         self.socketPath = socketPath
@@ -77,6 +79,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.diffs = diffs
         self.slots = slots
         self.files = files
+        self.ports = ports
         self.remote = remote
         self.sessions = sessions
         self.attachments = attachments
@@ -168,10 +171,10 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, slots, remote, sessions, attachments, gate, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, slots, remote, sessions, attachments, gate, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
-                    slots: slots,
+                    ports: ports, slots: slots,
                     sessions: sessions, attachments: attachments, connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
@@ -383,68 +386,6 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
-    /// One `slots.subscribe`: waits for the stream it replaces, subscribes, answers with the snapshot, then pushes every
-    /// later one until cancelled or the monitor ends the stream. Only a failed send drops the connection. Cancelled before
-    /// it answers, it lets go of the subscription and answers with a failure.
-    static func followSlots(
-        requestID: UInt64, replacing previous: Task<Void, Never>?, slots: any SlotSubscribing, on connection: any FrameTransport
-    ) async {
-        await previous?.value
-        let superseded = ProtocolError(code: .internalError, message: "This slots subscription was replaced or unsubscribed")
-        guard !Task.isCancelled else {
-            _ = try? await send(.failure(superseded), id: requestID, on: connection)
-            return
-        }
-        let subscription = await slots.subscribe()
-        guard !Task.isCancelled else {
-            for await _ in subscription.events {}
-            _ = try? await send(.failure(superseded), id: requestID, on: connection)
-            return
-        }
-        do {
-            try await connection.send(fitted(subscription.snapshot) { .response(id: requestID, .slotSnapshot($0)) })
-            for await snapshot in subscription.events {
-                try await connection.send(fitted(snapshot, as: Envelope.slots))
-            }
-        } catch {
-            if !Task.isCancelled { connection.cancel() }
-        }
-    }
-
-    /// `snapshot` in `envelope` (the subscribe answer or a push) as a frame, cut to fit: the most waiting jobs that fit,
-    /// dropped from the end (lowest in the queue first); only if none fit, the most running ones too. Binary search on
-    /// the kept count, so a queue just over the limit loses only what it must.
-    static func fitted(_ snapshot: SlotSnapshot, as envelope: (SlotSnapshot) -> Envelope) throws -> Frame {
-        let whole = try envelope(snapshot).frame()
-        guard !FrameCodec.fits(whole) else { return whole }
-        let waiting = snapshot.jobs.filter { $0.state == .waiting }.map(\.id)
-        let running = snapshot.jobs.filter { $0.state != .waiting }.map(\.id)
-        func frame(running keptRunning: Int, waiting keptWaiting: Int) throws -> Frame? {
-            let kept = Set(running.prefix(keptRunning)).union(waiting.prefix(keptWaiting))
-            var trimmed = snapshot
-            trimmed.jobs = snapshot.jobs.filter { kept.contains($0.id) }
-            let frame = try envelope(trimmed).frame()
-            return FrameCodec.fits(frame) ? frame : nil
-        }
-        // The largest count below `limit` whose frame fits (`limit` itself is known not to).
-        func largest(below limit: Int, _ make: (Int) throws -> Frame?) throws -> Frame? {
-            var low = 0, high = limit - 1, best: Frame?
-            while low <= high {
-                let mid = (low + high) / 2
-                if let fits = try make(mid) {
-                    best = fits
-                    low = mid + 1
-                } else {
-                    high = mid - 1
-                }
-            }
-            return best
-        }
-        if let best = try largest(below: waiting.count, { try frame(running: running.count, waiting: $0) }) { return best }
-        if let best = try largest(below: running.count, { try frame(running: $0, waiting: 0) }) { return best }
-        return try envelope(SlotSnapshot(revision: snapshot.revision, pools: snapshot.pools, jobs: [])).frame()
-    }
-
     /// A pushed summary as a frame; one too big for a frame is cut to its first files and marked truncated.
     static func diffFrame(_ summary: DiffSummary) throws -> Frame {
         var summary = summary
@@ -492,7 +433,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// `agent.subscribe`/`agent.unsubscribe` each start a per-agent task that takes over from the previous one (`follow`),
     /// so a long rebuild never holds up the loop.
     /// `diff.subscribe`/`diff.unsubscribe` work the same way per session (`followDiff`), so a slow first `git diff` never does.
-    /// `files.subscribe`/`files.unsubscribe` likewise (`followFiles`).
+    /// `files.subscribe`/`files.unsubscribe` likewise (`followFiles`), and `ports.subscribe`/`ports.unsubscribe` (`followPorts`).
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
     /// Each request after hello goes to `handle(_:connection:)` with `connectionID`; once every request it sent has
     /// returned, `connectionEnded(connectionID)` runs.
@@ -501,14 +442,15 @@ public final class DaemonServer: @unchecked Sendable {
     static func serve(
         _ transport: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil,
-        slots: (any SlotSubscribing)? = nil,
+        ports: (any PortSubscribing)? = nil, slots: (any SlotSubscribing)? = nil,
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil, connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true }
     ) async {
         let served = Served(
-            handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, slots: slots,
-            sessions: sessions, attachments: attachments, connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote
+            handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
+            slots: slots, sessions: sessions, attachments: attachments, connectionID: connectionID, streamStopTimeout: streamStopTimeout,
+            kind: kind, remote: remote
         )
         switch kind {
         case .local:
@@ -542,13 +484,14 @@ public final class DaemonServer: @unchecked Sendable {
     ) async {
         let handler = served.handler, hub = served.hub, conversations = served.conversations, terminals = served.terminals
         let diffs = served.diffs, sessions = served.sessions, connectionID = served.connectionID, streamStopTimeout = served.streamStopTimeout
-        let files = served.files, kind = served.kind, slots = served.slots, attachments = served.attachments
+        let files = served.files, ports = served.ports, kind = served.kind, slots = served.slots, attachments = served.attachments
         // This connection's attachment uploads; chunks are written inline by the read loop, so they land in order.
         var uploads = ConnectionUploads()
         var forwarding: Task<Void, Never>?
         var streams: [AgentID: AgentStream] = [:]
         var diffStreams: [SessionID: Task<Void, Never>] = [:]
         var filesStreams: [SessionID: Task<Void, Never>] = [:]
+        var portsStreams: [SessionID: Task<Void, Never>] = [:]
         // The `slots.subscribe` stream (or the unsubscribe waiting for it); machine-wide, so one per connection.
         var slotsStream: Task<Void, Never>?
         // A remote connection's topics (`sub`/`unsub`) and the session each of its agent and terminal streams was
@@ -578,6 +521,7 @@ public final class DaemonServer: @unchecked Sendable {
             for task in diffStreams.values { task.cancel() }
             slotsStream?.cancel()
             for task in filesStreams.values { task.cancel() }
+            for task in portsStreams.values { task.cancel() }
             // Each forwarder detaches its subscriber as it exits.
             for stream in terminalStreams.values { stream.task.cancel() }
             connection.cancel()
@@ -744,6 +688,12 @@ public final class DaemonServer: @unchecked Sendable {
                             previous.cancel()
                             let standIn = Task { await previous.value }
                             filesStreams[session] = standIn
+                            stopping.append(standIn)
+                        }
+                        if let previous = portsStreams[session] {
+                            previous.cancel()
+                            let standIn = Task { await previous.value }
+                            portsStreams[session] = standIn
                             stopping.append(standIn)
                         }
                         for terminal in terminalSessions.filter({ $0.value == session }).keys {
@@ -959,6 +909,31 @@ public final class DaemonServer: @unchecked Sendable {
                         let previous = filesStreams[target.sessionID]
                         previous?.cancel()
                         filesStreams[target.sessionID] = Task {
+                            await previous?.value
+                            _ = try? await send(.accepted, id: id, on: connection)
+                        }
+                        continue
+                    case .portsSubscribe(let target):
+                        if kind.isRemote, !topics.contains(target.sessionID) {
+                            try await send(.failure(Self.notSubscribed(target.sessionID)), id: id, on: connection)
+                            continue
+                        }
+                        guard let ports else {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "Ports aren't available")), id: id, on: connection)
+                            continue
+                        }
+                        // A second subscribe replaces the first, like `files.subscribe`.
+                        let previous = portsStreams[target.sessionID]
+                        previous?.cancel()
+                        portsStreams[target.sessionID] = Task {
+                            await followPorts(target.sessionID, requestID: id, replacing: previous, ports: ports, on: connection)
+                        }
+                        continue
+                    case .portsUnsubscribe(let target):
+                        // Answered once the stream is done, so no push follows the answer (as `files.unsubscribe`).
+                        let previous = portsStreams[target.sessionID]
+                        previous?.cancel()
+                        portsStreams[target.sessionID] = Task {
                             await previous?.value
                             _ = try? await send(.accepted, id: id, on: connection)
                         }

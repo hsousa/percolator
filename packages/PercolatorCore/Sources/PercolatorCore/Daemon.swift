@@ -286,12 +286,20 @@ public final class Daemon: Sendable {
         self.remote = remote
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
-            slots: slots,
+            ports: Self.makePorts(agents: agents, terminals: terminals), slots: slots,
             remote: remote, sessions: store, attachments: attachmentService, gate: gate
         )
         self.attachmentStore = attachmentService.store
         self.server = server
         remoteListener = Self.makeListener(config: remoteConfig, server: server, remote: remote)
+    }
+
+    /// Port discovery (#257) over every session's process roots: its terminals' and agents' live processes.
+    private static func makePorts(agents: AgentSupervisor, terminals: TerminalSupervisor) -> PortDiscovery {
+        PortDiscovery(runner: ProcessRunner(), roots: {
+            // Terminal roots first: a pid listed twice goes to the first root (`PortAttribution`).
+            await terminals.processesBySession().merging(agents.processesBySession(), uniquingKeysWith: +)
+        })
     }
 
     /// The account store over the user's shared Claude/Codex config, loaded and mirrored into `store`.

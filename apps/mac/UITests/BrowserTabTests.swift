@@ -1,3 +1,4 @@
+import PercolatorClient
 import PercolatorProtocol
 import XCTest
 
@@ -36,5 +37,72 @@ final class BrowserTabTests: PercolatorUITestCase {
             try await self.daemon.sessions().first { $0.name == "work" }?.browserTabs?.first { $0.title == "Browser Fixture" }
         }
         XCTAssertEqual(stored.url, server.url)
+    }
+
+    /// A dev server started in a session's terminal (#257) is listed in the empty tab and the Dev servers popover;
+    /// picking it loads it in the tab; once its process is gone the popover says no servers run.
+    ///
+    /// `FixtureHTTPServer` lives in this test process, which no session owns: the server runs under the terminal's
+    /// scripted shell instead, a `/usr/bin/nc` loop answering one fixed page (python may be absent on the VM).
+    func testADevServerInASessionTerminalIsListedAndOpens() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
+        let port = TestDaemon.freeLoopbackPort()
+        let body = "<!doctype html><html><head><title>Dev Server Fixture</title></head><body>dev</body></html>"
+        let head = "HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\nContent-Length: \(body.utf8.count)\\r\\nConnection: close\\r\\n\\r\\n"
+        // Once the sentinel exists the `nc` loop (a background job) is stopped and its `nc` killed, wherever it is blocked;
+        // the terminal's shell stays.
+        let sentinel = daemon.home.appending(path: "stop-dev-server")
+        try daemon.scriptTerminalShell("""
+        stty -echo
+        print -r -- READY
+        response=$'\(head)\(body)'
+        ( while [[ ! -e '\(sentinel.path)' ]]; do
+          print -rn -- "$response" | /usr/bin/nc -l 127.0.0.1 \(port) > /dev/null || sleep 0.2
+        done ) &
+        loop=$!
+        while [[ ! -e '\(sentinel.path)' ]]; do sleep 0.2; done
+        while kill -0 $loop 2> /dev/null; do /usr/bin/pkill -P $loop; sleep 0.2; done
+        while true; do sleep 1; done
+        """)
+        let (client, _) = try await daemon.connect()
+        // Teardown blocks run last-added first: the terminal (its shell and `nc` loop) closes before the client, also
+        // when an assertion ends the test early. Closing an already closed terminal is ignored.
+        addTeardownBlock { await client.close() }
+        let work = try XCTUnwrap(seed.sessions.first { $0.name == "work" })
+        let terminal = try await client.openTerminal(session: work.id, cols: 80, rows: 24)
+        addTeardownBlock { try? await client.closeTerminal(terminal.id) }
+
+        launchApp()
+        XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
+        element("session-row-work").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
+        element("add-browser").click()
+        XCTAssertTrue(element("browser-empty").waitForExistence(timeout: 10))
+
+        let row = "browser-server-\(port)"
+        XCTAssertTrue(element(row).waitForExistence(timeout: 30), "the empty tab lists the terminal's server")
+
+        // The popover lists it too; nothing opens until a row is picked.
+        element("browser-servers-button").click()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), "the Dev servers popover didn't open")
+        XCTAssertTrue(popover.descendants(matching: .any).matching(identifier: row).firstMatch.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: popover)
+        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 5), .completed, "the popover didn't close")
+
+        element(row).click()
+        let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "tab-browser:")).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        XCTAssertTrue(tab.staticTexts["Dev Server Fixture"].waitForExistence(timeout: 20), "the server's page loaded in the tab")
+
+        // Only the server process exits (the terminal and its shell stay): the server leaves the list.
+        try Data().write(to: sentinel)
+        element("browser-servers-button").click()
+        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(element("browser-servers-empty").waitForExistence(timeout: 30), "the gone server is still listed")
+        waitUntilGone(row)
     }
 }

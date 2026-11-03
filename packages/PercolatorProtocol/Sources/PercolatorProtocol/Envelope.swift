@@ -84,6 +84,10 @@ public enum Request: Sendable, Equatable {
     case filesSubscribe(SessionTarget)
     /// Added in 48 (#226). Result: .accepted.
     case filesUnsubscribe(SessionTarget)
+    /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
+    case portsSubscribe(SessionTarget)
+    /// Added in 54 (#257). Result: .accepted.
+    case portsUnsubscribe(SessionTarget)
     case accountList
     case accountCreate(AccountCreateParams)
     case accountRename(AccountRenameParams)
@@ -180,6 +184,8 @@ public enum Request: Sendable, Equatable {
         case .filesSearch: "files.search"
         case .filesSubscribe: "files.subscribe"
         case .filesUnsubscribe: "files.unsubscribe"
+        case .portsSubscribe: "ports.subscribe"
+        case .portsUnsubscribe: "ports.unsubscribe"
         case .accountList: "account.list"
         case .accountCreate: "account.create"
         case .accountRename: "account.rename"
@@ -268,6 +274,7 @@ public enum Request: Sendable, Equatable {
         case .filesList(let params), .filesRead(let params): try container.encode(params, forKey: key)
         case .filesSearch(let params): try container.encode(params, forKey: key)
         case .filesSubscribe(let params), .filesUnsubscribe(let params): try container.encode(params, forKey: key)
+        case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .accountList: break
         case .accountCreate(let params): try container.encode(params, forKey: key)
         case .accountRename(let params): try container.encode(params, forKey: key)
@@ -349,6 +356,8 @@ public enum Request: Sendable, Equatable {
         case "files.search": .filesSearch(try container.decode(FileSearchParams.self, forKey: key))
         case "files.subscribe": .filesSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "files.unsubscribe": .filesUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "account.list": .accountList
         case "account.create": .accountCreate(try container.decode(AccountCreateParams.self, forKey: key))
         case "account.rename": .accountRename(try container.decode(AccountRenameParams.self, forKey: key))
@@ -697,6 +706,8 @@ public enum Envelope: Sendable, Equatable {
     /// Folders of a session whose listing may have changed, pushed to connections subscribed with `files.subscribe`.
     /// Added in 48 (#226).
     case filesChanged(FilesChanged)
+    /// A session's discovered dev servers, pushed to connections subscribed with `ports.subscribe`. Added in 54 (#257).
+    case ports(PortsSnapshot)
 }
 
 extension Envelope: Codable {
@@ -747,6 +758,8 @@ extension Envelope: Codable {
             self = .slots(try container.decode(SlotSnapshot.self, forKey: .payload))
         case "files":
             self = .filesChanged(try container.decode(FilesChanged.self, forKey: .payload))
+        case "ports":
+            self = .ports(try container.decode(PortsSnapshot.self, forKey: .payload))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown envelope type \(type)")
         }
@@ -795,6 +808,9 @@ extension Envelope: Codable {
         case let .filesChanged(change):
             try container.encode("files", forKey: .type)
             try container.encode(change, forKey: .payload)
+        case let .ports(snapshot):
+            try container.encode("ports", forKey: .type)
+            try container.encode(snapshot, forKey: .payload)
         }
     }
 }

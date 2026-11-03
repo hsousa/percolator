@@ -146,7 +146,7 @@ public struct RequestHandler: RequestHandling {
             case .agentHistory(let params):
                 return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
-                .filesUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub,
+                .filesUnsubscribe, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe, .sub, .unsub,
                 .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
@@ -268,7 +268,6 @@ public struct RequestHandler: RequestHandling {
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not a browser request"))
         }
     }
-
 
     /// `project.iconCandidates`: the project's images that could be its icon (`IconCandidateFinder`), on demand.
     /// Project-scoped, no trust, remote connections included.

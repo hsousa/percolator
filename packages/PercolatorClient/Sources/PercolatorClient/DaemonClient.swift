@@ -57,6 +57,8 @@ public actor DaemonClient {
     var slotStream: SlotSubscription?
     /// `files.subscribe` streams by session (`DaemonClient+Files.swift`). Pushes are hints to re-list: nothing to order.
     var filesStreams: [SessionID: FilesSubscription] = [:]
+    /// `ports.subscribe` streams by session (`DaemonClient+Ports.swift`); each snapshot replaces the last.
+    var portsStreams: [SessionID: AsyncStream<PortsSnapshot>.Continuation] = [:]
     private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
@@ -908,6 +910,7 @@ public actor DaemonClient {
         case let .diff(summary): deliverDiff(summary)
         case let .slots(snapshot): deliverSlots(snapshot)
         case let .filesChanged(change): deliverFiles(change)
+        case let .ports(snapshot): deliverPorts(snapshot)
         case .request:
             break
         }
@@ -970,6 +973,7 @@ public actor DaemonClient {
         slotStream?.continuation.finish()
         slotStream = nil
         finishFilesStreams()
+        finishPortsStreams()
         let terminals = terminalStreams.values
         terminalStreams.removeAll()
         currentTerminalStream.removeAll()

@@ -13,6 +13,7 @@ extension DaemonServer {
         let terminals: (any TerminalAttaching)?
         let diffs: (any DiffSubscribing)?
         let files: (any FilesServing)?
+        let ports: (any PortSubscribing)?
         let slots: (any SlotSubscribing)?
         let sessions: (any SessionResolving)?
         let attachments: AttachmentService?

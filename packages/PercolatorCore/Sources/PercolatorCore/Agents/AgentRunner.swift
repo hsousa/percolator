@@ -321,6 +321,11 @@ actor AgentRunner {
     var startSettledWaiterCount: Int { startSettledWaiters.count }
     var isInTurn: Bool { inTurn }
     var isBusy: Bool { inTurn || !pending.isEmpty }
+    /// The live provider process's pid (port attribution, #257); nil when none runs or it has exited.
+    var processID: Int32? {
+        guard let process, process.termination == nil else { return nil }
+        return process.pid
+    }
 
     private func enqueue(_ update: AgentRunnerUpdate) {
         deliveries.push(update)

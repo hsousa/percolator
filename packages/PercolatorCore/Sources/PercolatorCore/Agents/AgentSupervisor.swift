@@ -1102,6 +1102,19 @@ actor AgentSupervisor {
 extension AgentSupervisor: ConversationSubscribing {}
 
 extension AgentSupervisor {
+    /// Process roots of every session's agents with a live provider process, for port attribution (#257); sorted by pid.
+    /// Sessions without one are absent.
+    func processesBySession() async -> [SessionID: [SessionRoot]] {
+        var roots: [SessionID: [SessionRoot]] = [:]
+        for (id, runner) in runners {
+            guard let pid = await runner.processID, let session = await store.session(containingAgent: id)?.id else { continue }
+            roots[session, default: []].append(SessionRoot(pid: pid, source: .agent(id)))
+        }
+        return roots.mapValues { $0.sorted { $0.pid < $1.pid } }
+    }
+}
+
+extension AgentSupervisor {
     /// `AgentSettings.resolved` for `agent` under `config`, checked against its provider's `ProviderInfo` (nil, so
     /// Claude's lists, for an unregistered provider: it can't launch anyway).
     func resolvedSettings(for agent: Agent, config: ResolvedConfig) async -> AgentSettings {

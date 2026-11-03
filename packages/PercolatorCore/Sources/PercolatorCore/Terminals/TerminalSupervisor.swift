@@ -557,6 +557,20 @@ actor TerminalSupervisor: TerminalAttaching {
         return entry.process?.send(bytes) ?? false
     }
 
+    /// Process roots of every session's running terminals for port attribution (#257): the shell (or program) pid, sourced to
+    /// the terminal, or to its agent for a hand-off terminal; sorted by pid. Exited or closing terminals have none (their pid
+    /// may be reused); sessions without a running terminal are absent.
+    func processesBySession() -> [SessionID: [SessionRoot]] {
+        var roots: [SessionID: [SessionRoot]] = [:]
+        for entry in entries.values {
+            guard !entry.closing, entry.info.state == .running, let process = entry.process, process.termination == nil
+            else { continue }
+            let source: ServerSource = entry.info.agentID.map { .agent($0) } ?? .terminal(entry.info.id)
+            roots[entry.sessionID, default: []].append(SessionRoot(pid: process.pid, source: source))
+        }
+        return roots.mapValues { $0.sorted { $0.pid < $1.pid } }
+    }
+
     private static func noSuchTerminal(_ id: TerminalID) -> ProtocolError {
         ProtocolError(code: .notFound, message: "No such terminal \(id)")
     }

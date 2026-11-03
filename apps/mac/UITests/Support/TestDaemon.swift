@@ -183,6 +183,13 @@ final class TestDaemon: @unchecked Sendable {
 
     func logText() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
 
+    /// Replaces the scripted terminal shell (`PERCOLATOR_TERMINAL_SHELL`) for terminals opened from now on: the daemon
+    /// runs the file at each spawn. `script` is the zsh body after `#!/bin/zsh -f` (`BrowserTabTests`' dev server).
+    func scriptTerminalShell(_ script: String) throws {
+        try "#!/bin/zsh -f\n\(script)\n".write(to: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+    }
+
     /// Starts the daemon (again, after `kill`) and waits until it accepts a connection.
     func start() async throws {
         if let process, process.isRunning { throw HarnessError.alreadyStarted }

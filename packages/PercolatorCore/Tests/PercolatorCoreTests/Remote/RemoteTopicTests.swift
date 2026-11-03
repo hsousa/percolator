@@ -50,18 +50,21 @@ actor FakeTerminals: TerminalAttaching {
         let conversations: ScriptedConversations
         let diffs: HeldDiffs
         let files: HeldFiles
+        let ports: HeldPorts
         let terminals: FakeTerminals
 
         static func make(resolver: Bool = true) async throws -> Rig {
             let conversations = ScriptedConversations()
             let diffs = HeldDiffs()
             let files = HeldFiles()
+            let ports = HeldPorts()
             let terminals = FakeTerminals(known: [terminalA])
             let sessions = FakeSessions(agents: [agentA: sessionA, agentB: sessionB], terminals: [terminalA: sessionA])
             let f = try await RemoteFixture(
-                conversations: conversations, terminals: terminals, diffs: diffs, files: files, sessions: resolver ? sessions : nil
+                conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
+                sessions: resolver ? sessions : nil
             )
-            return Rig(f: f, conversations: conversations, diffs: diffs, files: files, terminals: terminals)
+            return Rig(f: f, conversations: conversations, diffs: diffs, files: files, ports: ports, terminals: terminals)
         }
 
         /// A paired remote device that said hello.
@@ -99,10 +102,12 @@ actor FakeTerminals: TerminalAttaching {
         expectRefused(try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1))))
         expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))))
         #expect(await rig.conversations.calls == 0)
         #expect(await rig.terminals.attached == 0)
         #expect(await rig.diffs.calls == 0)
         #expect(await rig.files.calls == 0)
+        #expect(await rig.ports.calls == 0)
         await rig.f.finish()
     }
 
@@ -128,10 +133,14 @@ actor FakeTerminals: TerminalAttaching {
         await rig.files.push(FilesChanged(sessionID: Self.sessionA, dirs: ["Sources"]))
         guard case .filesChanged(let change)? = await peer.next() else { Issue.record("expected a files push"); return }
         #expect(change.dirs == ["Sources"])
+        #expect(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))) == .accepted)
+        guard case .ports(let ports)? = await peer.next() else { Issue.record("expected a ports snapshot"); return }
+        #expect(ports.sessionID == Self.sessionA)
         // Another session stays closed.
         expectRefused(try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentB))))
         expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionB))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionB))))
+        expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionB))))
         await rig.f.finish()
     }
 
@@ -144,14 +153,18 @@ actor FakeTerminals: TerminalAttaching {
         _ = try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1)))
         _ = try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA)))
         _ = try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA)))
+        _ = try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA)))
+        guard case .ports? = await peer.next() else { Issue.record("expected a ports snapshot"); return }
 
         #expect(try await peer.request(.unsub(.session(Self.sessionA))) == .accepted)
         #expect(await pollUntil { await rig.terminals.detached == 1 })
         #expect(await pollUntil { await rig.diffs.ended == 1 })
         #expect(await pollUntil { await rig.files.ended == 1 })
+        #expect(await pollUntil { await rig.ports.allReleased })
         feed.yield(AgentStreamEvent(agentID: Self.agentA, seq: 2, event: .streamDropped(StreamDrop(reason: "late"))))
         await rig.diffs.push(HeldDiffs.summary(Self.sessionA, revision: 5))
         await rig.files.push(FilesChanged(sessionID: Self.sessionA, dirs: [""]))
+        await rig.ports.push(PortsSnapshot(sessionID: Self.sessionA, servers: [HeldPorts.server(port: 3000)]))
         // The next envelope is the answer to a later request: no stream push slipped in after the unsub's answer.
         let id = try await peer.send(.deviceList)
         guard case .response(let answered, _)? = await peer.next() else { Issue.record("expected the next envelope to be the answer"); return }
@@ -159,6 +172,7 @@ actor FakeTerminals: TerminalAttaching {
         // And the topic is gone: subscribing is refused again.
         expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))))
         await rig.f.finish()
     }
 

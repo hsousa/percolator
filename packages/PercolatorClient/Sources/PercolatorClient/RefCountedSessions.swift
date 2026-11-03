@@ -11,6 +11,7 @@ public protocol FollowingSession: AnyObject {
 extension DiffSession: FollowingSession {}
 extension AgentSession: FollowingSession {}
 extension FilesSession: FollowingSession {}
+extension PortsSession: FollowingSession {}
 
 /// One session object per key, shared by every view showing it (two windows on one session): a connection holds one stream
 /// per key, so separate objects would replace each other's subscription. Reference-counted: the first `acquire` starts the
@@ -119,6 +120,15 @@ extension RefCountedSessions where Key == SessionID, Session == FilesSession {
     /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226).
     public convenience init(store: DaemonStore) {
         self.init { FilesSession(session: $0, source: { store.client }, topic: SessionTopic(store, session: $0)) }
+    }
+}
+
+public typealias PortsSessionRegistry = RefCountedSessions<SessionID, PortsSession>
+
+extension RefCountedSessions where Key == SessionID, Session == PortsSession {
+    /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226).
+    public convenience init(store: DaemonStore) {
+        self.init { PortsSession(session: $0, source: { store.client }, topic: SessionTopic(store, session: $0)) }
     }
 }
 

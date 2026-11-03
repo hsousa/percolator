@@ -3,12 +3,15 @@
 # --publish upload them to R2. One-time setup: docs/releasing.md.
 #
 # Usage:
-#   scripts/release.sh 0.2                      build into build/release/0.2/, upload nothing
-#   scripts/release.sh 0.2 --notes notes.md     embed release notes (Markdown) in the appcast
-#   scripts/release.sh 0.2 --notes notes.md --publish
+#   scripts/release.sh                          build the next version (scripts/release-version.sh mac) into
+#                                               build/release/<version>/, upload nothing
+#   scripts/release.sh --version 26.2           build that version instead
+#   scripts/release.sh --publish                also upload, then tag mac/<version> (and offer to push the tag)
+# The version needs committed notes (scripts/release-notes/compile.sh mac <version>) and no pending mac fragments;
+# the public part is embedded in the appcast. The version must be greater than every one in the live appcast.
 #
 # Every tool is overridable by env (XCODEGEN, XCODEBUILD, CODESIGN, XCRUN, DITTO, HDIUTIL, SPCTL, SECURITY, PLISTBUDDY,
-# CURL, WRANGLER, GIT, SPARKLE_BIN), as are PERCOLATOR_RELEASE_ROOT and PERCOLATOR_NOTARY_PROFILE
+# CURL, WRANGLER, GIT, SPARKLE_BIN), as are PERCOLATOR_RELEASE_ROOT, PERCOLATOR_RELEASE_YEAR and PERCOLATOR_NOTARY_PROFILE
 # (scripts/tests/test-release.sh runs it against stubs).
 set -euo pipefail
 export NO_COLOR=1
@@ -38,44 +41,61 @@ SPARKLE_BIN=${SPARKLE_BIN:-$release_root/SourcePackages/artifacts/sparkle/Sparkl
 
 die() { echo "error: $*" >&2; exit 1; }
 step() { echo "==> $*"; }
-usage() { sed -n '2,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,15s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
-version= notes= publish=0
+version= publish=0
 while (($#)); do
   case "$1" in
-    --notes) [[ $# -ge 2 ]] || die "--notes needs a file"; notes=$2; shift ;;
+    --version) [[ $# -ge 2 ]] || die "--version needs a value"; version=$2; shift ;;
     --publish) publish=1 ;;
     -h | --help) usage; exit 0 ;;
     -*) die "unknown option $1" ;;
-    *) [[ -z "$version" ]] || die "one version only"; version=$1 ;;
+    *) die "unexpected argument $1 (the version is --version <v>)" ;;
   esac
   shift
 done
 
+# Helpers (version, notes) come from this script's own directory; the tags and notes they read are root's.
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+export PERCOLATOR_RELEASE_ROOT=$root GIT
+# shellcheck source=release-notes/lib.sh
+source "$here/release-notes/lib.sh"
+
 # 1. Preflight
-[[ -n "$version" ]] || { usage >&2; exit 1; }
-[[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "version must be N.N or N.N.N, got '$version'"
-[[ -z "$notes" || -f "$notes" ]] || die "no notes file at $notes"
+if [[ -z "$version" ]]; then version=$("$here/release-version.sh" mac) || die "can't work out the next version"; fi
+[[ "$version" =~ ^[0-9]+\.[0-9]+$ ]] || die "version must be YY.N, got '$version'"
+echo "Releasing Percolator $version"
 tools=("$XCODEGEN" "$XCODEBUILD" "$XCRUN" "$CODESIGN" "$DITTO" "$HDIUTIL" "$SPCTL" "$SECURITY" "$PLISTBUDDY" "$CURL" "$GIT")
 ((publish)) && tools+=("$WRANGLER")
 for tool in "${tools[@]}"; do
   command -v "$tool" > /dev/null || die "$tool not found"
 done
-# The tree must be clean, except for the notes file itself when it sits in the repo (untracked or edited).
-notes_in_repo=
-if [[ -n "$notes" ]]; then
-  repo_real=$(cd -- "$root" && pwd -P)
-  notes_real="$(cd -- "$(dirname -- "$notes")" && pwd -P)/$(basename -- "$notes")"
-  if [[ "$notes_real" == "$repo_real/"* ]]; then notes_in_repo=${notes_real#"$repo_real/"}; fi
-fi
 tree=$("$GIT" -C "$root" status --porcelain --untracked-files=all)
-dirty=
-while IFS= read -r entry; do
-  [[ -z "$entry" ]] && continue
-  [[ -n "$notes_in_repo" && "${entry:3}" == "$notes_in_repo" ]] && continue
-  dirty+="$entry"$'\n'
-done <<< "$tree"
-[[ -z "$dirty" ]] || die "the git tree isn't clean; commit or stash first:"$'\n'"$dirty"
+[[ -z "$tree" ]] || die "the git tree isn't clean; commit or stash first:"$'\n'"$tree"
+shipped=$("$GIT" -C "$root" rev-parse HEAD)
+tag="mac/$version"
+if "$GIT" -C "$root" rev-parse -q --verify "refs/tags/$tag" > /dev/null; then die "the tag $tag already exists"; fi
+
+# Release notes: compiled and committed, and nothing for mac left pending.
+notes_file="$notes_dir/mac/$version.md"
+[[ -f "$notes_file" ]] ||
+  die "no release notes at $notes_file; run scripts/release-notes/compile.sh mac $version and commit it"
+pending=
+all_platforms=$(platforms | tr '\n' ',' | sed 's/,$//')
+shopt -s nullglob
+for fragment in "$next_dir"/*.txt; do
+  hit=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "${line//[[:space:]]/}" ]] || continue
+    parse_fragment_line "$line" "${fragment#"$root/"}"
+    if list_has "${frag_plist:-$all_platforms}" mac; then hit=1; fi # (no break: every line is validated)
+  done < "$fragment"
+  ((hit == 0)) || pending+="  ${fragment#"$root/"}"$'\n'
+done
+shopt -u nullglob
+[[ -z "$pending" ]] ||
+  die "pending release notes for mac; run scripts/release-notes/compile.sh mac $version and commit:"$'\n'"$pending"
+public_notes=$("$here/release-notes/read.sh" mac "$version") || die "can't read the release notes for mac $version"
 public_key=$(sed -n 's/^[[:space:]]*PERCOLATOR_SU_PUBLIC_KEY:[[:space:]]*//p' "$root/apps/mac/project.yml" | head -1)
 public_key=${public_key%%[[:space:]]#*}
 public_key=$(echo "$public_key" | tr -d "\"' \t\r")
@@ -109,8 +129,20 @@ else
     grep -o -e "<sparkle:$1>[^<]*</sparkle:$1>" -e "sparkle:$1=\"[^\"]*\"" "$live_appcast" |
       sed -e "s/^<sparkle:$1>//" -e "s/<\/sparkle:$1>$//" -e "s/^sparkle:$1=\"//" -e 's/"$//' || true
   }
+  version_gt() { # version_gt <a> <b>: a > b, comparing dotted numbers component by component
+    local -a x y
+    local i n a b
+    IFS=. read -r -a x <<< "$1"; IFS=. read -r -a y <<< "$2"
+    n=${#x[@]}; ((${#y[@]} > n)) && n=${#y[@]}
+    for ((i = 0; i < n; i++)); do
+      a=$((10#${x[i]:-0})); b=$((10#${y[i]:-0}))
+      ((a != b)) && { ((a > b)); return; }
+    done
+    return 1
+  }
   while IFS= read -r existing; do
-    if [[ "$existing" == "$version" ]]; then die "version $version is already in the live appcast"; fi
+    [[ "$existing" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
+    version_gt "$version" "$existing" || die "version $version isn't greater than the live appcast's version $existing"
   done <<< "$(published shortVersionString)"
   while IFS= read -r existing; do
     [[ "$existing" =~ ^[0-9]+$ ]] || continue
@@ -241,8 +273,8 @@ step "Checking Gatekeeper"
 step "Updating the appcast"
 if [[ -f "$live_appcast" ]]; then cp "$live_appcast" "$updates/appcast.xml"; fi
 appcast_args=(--download-url-prefix "$download_prefix")
-if [[ -n "$notes" ]]; then
-  cp "$notes" "$updates/Percolator-$version.md"
+if [[ -n "$public_notes" ]]; then
+  printf '%s\n' "$public_notes" > "$updates/Percolator-$version.md"
   appcast_args+=(--embed-release-notes)
 fi
 "$SPARKLE_BIN/generate_appcast" "${appcast_args[@]}" "$updates"
@@ -270,3 +302,16 @@ echo
 echo "Published Percolator $version ($build):"
 echo "  appcast   $feed"
 echo "  download  ${download_prefix}Percolator.dmg"
+
+# 8. Tag the shipped commit, only now that it is out
+"$GIT" -C "$root" tag -a "$tag" "$shipped" -m "Percolator $version" || die "published, but couldn't create the tag; run: git tag -a $tag $shipped -m 'Percolator $version'"
+echo "  tag       $tag -> $shipped"
+answer=n
+if [[ -t 0 ]]; then
+  read -r -p "Push tag $tag to origin? [y/N] " answer || answer=n
+fi
+if [[ "$answer" == [yY]* ]]; then
+  "$GIT" -C "$root" push origin "$tag" || { echo "error: pushing $tag failed; run: git push origin $tag" >&2; exit 1; }
+else
+  echo "Push the tag with: git push origin $tag"
+fi

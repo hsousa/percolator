@@ -29,7 +29,7 @@ swift build --package-path packages/PercolatorCore && swift run --package-path p
 scripts/build.sh [--release]      # Mac app
 scripts/test.sh --mac             # unit tests hosted by Debug app (Debug only)
 scripts/test.sh --ui              # UI tests, see policy below
-scripts/release.sh <version> [--notes f.md] [--publish]   # sign, notarize, appcast, upload (#114): docs/releasing.md, apps/mac/AGENTS.md
+scripts/release.sh [--version <v>] [--publish]   # sign, notarize, appcast, upload, tag (#114, #264): next YY.N from mac/ tags, needs compiled release-notes/mac/<v>.md (scripts/release-notes/compile.sh mac <v>): docs/releasing.md, apps/mac/AGENTS.md
 ```
 
 Queue: `scripts/test.sh` (per package; `--mac` weight 1, local `--ui` weight 2), `scripts/build.sh`, `scripts/test-vm.sh` run through `scripts/xcslot` (shim: `xcslot` on PATH, else builds `packages/PercolatorSlots`; fails open = runs unqueued) = machine-wide slots shared by all worktrees; `scripts/xcslot status` shows the queue. A queued command may wait: give the Bash call a long timeout or run it in background and wait once; never poll. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. `XCSLOT_DISABLE=1` bypasses. `scripts/install-xcslot.sh` installs to `~/.local/bin`. Details: `packages/PercolatorSlots/AGENTS.md`.

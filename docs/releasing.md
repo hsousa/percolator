@@ -50,10 +50,29 @@ live in Cloudflare R2 behind `percolator.updates.butitworks.com`. Releases are m
    `apps/mac/project.yml` as `PERCOLATOR_SU_PUBLIC_KEY` and commit it (it is public). Until it is set, Release builds
    have no updater and `scripts/release.sh` refuses to run.
 
+## Versions and release notes
+
+- **Version** = `YY.N` per platform (`26.1`, `26.2`, …; the first release of a new year restarts at `.1`). The source of truth is
+  the annotated git tags `mac/26.1` (later `ios/26.1`): `scripts/release-version.sh mac` prints the next one, and
+  `scripts/release.sh` uses it unless `--version` is given. Nothing is bumped after a release; `project.yml`'s
+  `MARKETING_VERSION` is a dev placeholder that the script overrides. The build number stays the commit count.
+- **Notes** are fragments, one file per change: `release-notes/next/<issue>.txt`, each line
+  `TYPE platforms: Sentence. (#N)` (`NEW` / `FIXED` / `INTERNAL`; platforms `mac`, `ios` or `mac,ios`; none = every
+  platform in `release-notes/platforms`). Write one with `/ptr:release-note <issue>` or
+  `scripts/release-notes/create.sh <type> [--platform mac,ios] "<note>" <ref>`. Rules: a sub-issue of a feature is
+  `INTERNAL` and the feature gets one `NEW` when it ships; a `FIXED` for an unshipped feature is folded into its `NEW`;
+  fixes of one kind merge into one line with several refs; one sentence, past tense, under 100 characters.
+- **Compile** before releasing: `scripts/release-notes/compile.sh mac 26.1` writes `release-notes/mac/26.1.md`
+  (NEW / FIXED / INTERNAL) from every line listing `mac`, removes `mac` from those lines and deletes a fragment
+  once no platform is left (a both-platform note survives until iOS has taken it too). Commit the result.
+  `scripts/release-notes/read.sh mac 26.1 [private]` prints the public text (no INTERNAL, no `(#N)`).
+
 ## Making a release
 
 ```bash
-scripts/release.sh 0.2 --notes notes.md
+scripts/release-version.sh mac                    # the version about to ship, e.g. 26.2
+scripts/release-notes/compile.sh mac 26.2         # then commit release-notes/
+scripts/release.sh                                # or: scripts/release.sh --version 26.2
 ```
 
 This builds and checks everything without uploading anything to R2 (it does upload the app and the DMG to Apple's
@@ -61,29 +80,33 @@ notary service, as notarization needs): the archive (signed with Developer ID at
 time, helpers included), the export, `codesign --verify --deep --strict` on the app and both helpers (hardened runtime
 on, no `get-task-allow`), the Info.plist's feed, key and version, notarization and stapling of the app and the DMG,
 `spctl`, and the new `appcast.xml` (the live one fetched, the new item added and signed with the Keychain key). The
-output is in `build/release/<version>/`. `--notes` takes Markdown, embedded in the appcast item.
+output is in `build/release/<version>/`. The appcast item embeds the public notes (`Percolator-<version>.md`).
 
-- **Versions never repeat.** Before building anything, the script fetches the live appcast and refuses a version
-  already in it, or a build number not greater than every build in it. The build number is the commit count on the
-  current branch (`git rev-list --count HEAD`), so it must grow from release to release: release from `main`, after
-  the commits of the previous release.
+- **Notes gate.** It refuses unless `release-notes/mac/<version>.md` exists and no fragment in `release-notes/next/`
+  still lists `mac`. An INTERNAL-only release embeds no notes.
+- **Versions never repeat or go back.** Before building anything, the script fetches the live appcast and refuses a
+  version not greater than every one in it, or a build number not greater than every build in it. The build number is
+  the commit count on the current branch (`git rev-list --count HEAD`), so it must grow from release to release:
+  release from `main`, after the commits of the previous release.
 - **The Keychain key must match.** Right after the archive (which fetches Sparkle), the script reads the public key of
   the Keychain's EdDSA key (`generate_keys -p`) and stops before the export and notarization unless it is
   `project.yml`'s `PERCOLATOR_SU_PUBLIC_KEY`.
-- **Clean tree.** The git tree must be clean; the only exception is the notes file itself, which may sit untracked (or
-  edited) in the repo, e.g. `notes.md` at its root.
+- **Clean tree.** The git tree must be completely clean (the compiled notes are committed first), and the tag
+  `mac/<version>` must not exist yet.
 - **Older items.** `generate_appcast` keeps the newest existing items, up to its `--maximum-versions` default (3 per
   branch), and drops older ones. That is all Sparkle needs: any older install still updates to the newest item.
 
 When the output looks right, publish:
 
 ```bash
-scripts/release.sh 0.2 --notes notes.md --publish
+scripts/release.sh --publish
 ```
 
 It rebuilds and uploads the zip, the DMG, the DMG again as `Percolator.dmg` (no-cache: it changes with every
 release), and finally `appcast.xml` (no-cache), so no client ever sees an appcast naming an archive that isn't uploaded
-yet. The versioned zip and DMG keep the default caching: a version is never published twice.
+yet. The versioned zip and DMG keep the default caching: a version is never published twice. After the upload it
+creates the annotated tag `mac/<version>` on the shipped commit and asks before pushing it (without a terminal it
+prints `git push origin mac/<version>` instead).
 
 ## What an update does
 

@@ -12,6 +12,7 @@ failures=0
 bin="$work/bin"
 sparkle="$work/sparkle"
 repo="$work/repo"
+origin="$work/origin.git"
 mkdir -p "$bin" "$sparkle"
 feed="https://percolator.updates.butitworks.com/appcast.xml"
 
@@ -146,9 +147,31 @@ chmod +x "$bin/"* "$sparkle/"*
 
 git_() { git -C "$repo" -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false "$@"; }
 
+notes_file() { # notes_file <version> [content]: the compiled notes for mac; default has all three sections
+  mkdir -p "$repo/release-notes/mac"
+  if (($# > 1)); then printf '%s\n' "$2" > "$repo/release-notes/mac/$1.md"; return; fi
+  cat > "$repo/release-notes/mac/$1.md" << 'MD'
+## NEW
+- Browser tabs in sessions (#255)
+- Release notes on the update dialog (#264)
+
+## FIXED
+- Crash on launch (#12, #13)
+
+## INTERNAL
+- Rework the sidebar model (#99)
+MD
+}
+commit_all() { git_ add -A; git_ commit -q -m "$1"; }
+fragment() { # fragment <name> <line>: a pending note, committed so the tree stays clean
+  mkdir -p "$repo/release-notes/next"; printf '%s\n' "$2" > "$repo/release-notes/next/$1.txt"; commit_all "note $1"
+}
+untag() { git_ tag -d "mac/$1" > /dev/null 2>&1 || true; git -C "$origin" tag -d "mac/$1" > /dev/null 2>&1 || true; }
+
 make_repo() { # make_repo [public key line value]
-  rm -rf "$repo"; mkdir -p "$repo/apps/mac"
-  git init -q "$repo"
+  rm -rf "$repo" "$origin"; mkdir -p "$repo/apps/mac"
+  git init -q "$repo"; git init -q --bare "$origin"
+  git_ remote add origin "$origin"
   echo 'build/' > "$repo/.gitignore"
   git_ add .gitignore; git_ commit -q -m one
   echo "# readme" > "$repo/README.md"
@@ -161,6 +184,10 @@ targets:
         PERCOLATOR_SU_PUBLIC_KEY: ${1-testPublicKey=}
 YML
   git_ add apps; git_ commit -q -m three
+  mkdir -p "$repo/release-notes"; printf 'mac\nios\n' > "$repo/release-notes/platforms"
+  for v in 26.1 26.2 26.3 27.1; do notes_file "$v"; done
+  notes_file 26.9 "$(printf '## INTERNAL\n- Rework the sidebar model (#99)')"
+  commit_all "release notes"
 }
 
 run() { # run [env assignments...] -- <release.sh args>; sets $status, the calls in $work/log, the output in $work/out
@@ -171,7 +198,7 @@ run() { # run [env assignments...] -- <release.sh args>; sets $status, the calls
   env STUB_LOG="$work/log" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" \
     XCODEGEN="$bin/xcodegen" XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" \
     HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" SECURITY="$bin/security" CURL="$bin/curl" WRANGLER="$bin/wrangler" \
-    ${assignments[@]+"${assignments[@]}"} "$script" "$@" > "$work/out" 2>&1
+    ${assignments[@]+"${assignments[@]}"} "$script" "$@" > "$work/out" 2>&1 < /dev/null
   status=$?
 }
 
@@ -186,34 +213,36 @@ in_order() { # in_order <pattern>... : each pattern's first call comes after the
   done
 }
 no_archive() { ! grep -q '^xcodebuild archive' "$work/log"; }
+known_tags= # tags a test made on purpose
+no_tag() { [[ "$(git_ tag --list "mac/*" | tr '\n' " ")" == "$known_tags" ]]; }
 no_upload() { ! grep -q '^wrangler' "$work/log"; }
 refuses() { # refuses <description> [env...] -- <args>
   local description=$1; shift
   run "$@"
-  ((status != 0)) && no_archive && no_upload; check "refuses $description before building" $?
+  ((status != 0)) && no_archive && no_upload && no_tag; check "refuses $description before building" $?
 }
 stops() { # stops <description> <expected error pattern> [env...] : a --publish run that fails, saying why, before any upload
   local description=$1 reason=$2; shift 2
-  run "$@" -- 1.2.0 --publish
-  ((status != 0)) && no_upload && grep -q -e "$reason" "$work/out"; check "$description stops before any upload" $?
+  run "$@" -- --version 26.2 --publish
+  ((status != 0)) && no_upload && no_tag && grep -q -e "$reason" "$work/out"; check "$description stops before any upload or tag" $?
 }
 
 make_repo
 build=$(git -C "$repo" rev-list --count HEAD)
-dist="$repo/build/release/1.2.0"
-echo "## What's new" > "$work/notes.md"
+dist="$repo/build/release/26.2"
+public() { PERCOLATOR_RELEASE_ROOT="$repo" "$here/../release-notes/read.sh" mac "$1"; }
 
-run -- 1.2.0
+run -- --version 26.2
 check "a dry run exits 0" $((status == 0 ? 0 : 1))
 in_order '^xcodebuild archive' '^xcodebuild -exportArchive' '^codesign --verify' '^xcrun notarytool submit' \
   '^xcrun stapler staple' '^hdiutil create' '^generate_appcast'
 check "archive, export, verify, notarize, staple, dmg, appcast run in order" $?
 in_order '^xcodegen generate' '^xcodebuild archive'; check "xcodegen runs before the archive" $?
 no_upload; check "a dry run uploads nothing" $?
-grep -q 'Percolator-1.2.0.zip' "$work/out"; check "a dry run names what it would upload" $?
+grep -q 'Percolator-26.2.zip' "$work/out"; check "a dry run names what it would upload" $?
 grep -q "^xcodebuild archive.* CURRENT_PROJECT_VERSION=$build\( \|$\)" "$work/log"
 check "the build number is the commit count ($build)" $?
-grep -q '^xcodebuild archive.* MARKETING_VERSION=1.2.0\( \|$\)' "$work/log"; check "the version is MARKETING_VERSION" $?
+grep -q '^xcodebuild archive.* MARKETING_VERSION=26.2\( \|$\)' "$work/log"; check "the version is MARKETING_VERSION" $?
 grep -q '^xcodebuild archive.*-configuration Release' "$work/log" &&
   grep -q '^xcodebuild archive.*CODE_SIGN_STYLE=Manual' "$work/log" &&
   grep -q '^xcodebuild archive.*CODE_SIGN_IDENTITY=Developer ID Application ' "$work/log" &&
@@ -239,18 +268,18 @@ grep -q '^spctl -a -t exec' "$work/log" && grep -q '^spctl -a -t open --context 
 check "Gatekeeper assesses the app and the dmg" $?
 grep -q '^generate_appcast.*--download-url-prefix https://percolator.updates.butitworks.com/' "$work/log"
 check "generate_appcast gets the download prefix" $?
-grep -q '^generate_appcast.*| files: Percolator-1.2.0.zip appcast.xml | existing=yes' "$work/log"
-check "only the zip (and the live appcast) is in the appcast folder" $?
-! grep -q '^generate_appcast.*--embed-release-notes' "$work/log"; check "no notes, no --embed-release-notes" $?
-[[ -f "$dist/Percolator-1.2.0.dmg" && -f "$dist/updates/Percolator-1.2.0.zip" && -f "$dist/updates/appcast.xml" ]]
+grep -q '^generate_appcast.*| files: Percolator-26.2.md Percolator-26.2.zip appcast.xml | existing=yes' "$work/log"
+check "only the zip, its notes and the live appcast are in the appcast folder" $?
+grep -q '^generate_appcast.*--embed-release-notes' "$work/log"; check "public notes are embedded" $?
+[[ -f "$dist/Percolator-26.2.dmg" && -f "$dist/updates/Percolator-26.2.zip" && -f "$dist/updates/appcast.xml" ]]
 check "the dmg, zip and appcast are in build/release/<version>" $?
-unzip -l "$dist/updates/Percolator-1.2.0.zip" | grep -q 'Percolator.app/Contents/Info.plist'
+unzip -l "$dist/updates/Percolator-26.2.zip" | grep -q 'Percolator.app/Contents/Info.plist'
 check "the zip holds Percolator.app" $?
 
-run -- 1.2.0 --notes "$work/notes.md" --publish
+run -- --version 26.2 --publish
 check "a publish run exits 0" $((status == 0 ? 0 : 1))
-in_order '^wrangler r2 object put percolator-releases/Percolator-1.2.0.zip ' \
-  '^wrangler r2 object put percolator-releases/Percolator-1.2.0.dmg ' \
+in_order '^wrangler r2 object put percolator-releases/Percolator-26.2.zip ' \
+  '^wrangler r2 object put percolator-releases/Percolator-26.2.dmg ' \
   '^wrangler r2 object put percolator-releases/Percolator.dmg ' \
   '^wrangler r2 object put percolator-releases/appcast.xml '
 check "uploads zip, dmg, Percolator.dmg, then the appcast" $?
@@ -262,84 +291,213 @@ grep -q '^wrangler r2 object put percolator-releases/appcast.xml .*--cache-contr
 check "the appcast is uploaded with no-cache as XML" $?
 grep -q '^wrangler r2 object put percolator-releases/Percolator.dmg .*--cache-control no-cache' "$work/log"
 check "Percolator.dmg is uploaded with no-cache" $?
-! grep -q '^wrangler r2 object put percolator-releases/Percolator-1.2.0.* --cache-control' "$work/log"
+! grep -q '^wrangler r2 object put percolator-releases/Percolator-26.2.* --cache-control' "$work/log"
 check "the versioned archives keep the default caching" $?
-grep -q "^wrangler r2 object put percolator-releases/Percolator-1.2.0.zip --file $dist/updates/Percolator-1.2.0.zip" "$work/log"
+grep -q "^wrangler r2 object put percolator-releases/Percolator-26.2.zip --file $dist/updates/Percolator-26.2.zip" "$work/log"
 check "the zip upload names its file" $?
-cmp -s "$work/notes.md" "$dist/updates/Percolator-1.2.0.md"; check "--notes copies the notes next to the zip" $?
-grep -q '^generate_appcast.*--embed-release-notes' "$work/log"; check "--notes embeds the release notes" $?
-grep -q '^generate_appcast.*| files: Percolator-1.2.0.md Percolator-1.2.0.zip appcast.xml |' "$work/log"
-check "with notes the folder holds the zip and its notes only" $?
+cmp -s <(public 26.2) "$dist/updates/Percolator-26.2.md"; check "the appcast notes are the public text" $?
+! grep -q -e INTERNAL -e 'sidebar' -e '(#' "$dist/updates/Percolator-26.2.md"; check "no INTERNAL section or issue refs in the appcast notes" $?
+grep -q -e '^## NEW' -e 'Browser tabs' "$dist/updates/Percolator-26.2.md"; check "the appcast notes hold the NEW section" $?
+grep -q '^generate_appcast.*--embed-release-notes' "$work/log"; check "the notes are embedded in the appcast" $?
+[[ $(git_ cat-file -t mac/26.2) == tag ]]; check "--publish makes an annotated tag mac/26.2" $?
+[[ $(git_ rev-parse "mac/26.2^{commit}") == $(git_ rev-parse HEAD) ]]; check "the tag is on the shipped commit" $?
+[[ $(git_ tag -l --format='%(contents:subject)' mac/26.2) == "Percolator 26.2" ]]; check "the tag message names the release" $?
+! git -C "$origin" tag --list | grep -q .; check "without a terminal nothing is pushed" $?
+grep -q 'git push origin mac/26.2' "$work/out"; check "without a terminal the push command is printed" $?
+grep -q 'Releasing Percolator 26.2' "$work/out"; check "the version is announced" $?
+run -- --version 26.2 --publish
+((status != 0)) && no_archive && no_upload; check "an existing tag mac/26.2 is refused before building" $?
+grep -q 'tag mac/26.2 already exists' "$work/out"; check "the existing-tag refusal says why" $?
+untag 26.2
+run -- --version 26.2
+((status == 0)) && no_tag; check "a dry run creates no tag" $?
+! grep -q -e 'Push tag' -e 'git push' "$work/out"; check "a dry run doesn't offer to push" $?
 
-run STUB_CURL=404 -- 1.2.0
-((status == 0)) && grep -q '^generate_appcast.*| files: Percolator-1.2.0.zip | existing=no' "$work/log"
+# Tag push with a terminal (script gives release.sh a pty); skipped where script isn't available
+cat > "$work/tty-run" << SH
+#!/usr/bin/env bash
+export STUB_LOG="$work/log" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" XCODEGEN="$bin/xcodegen" \\
+  XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" \\
+  SECURITY="$bin/security" CURL="$bin/curl" WRANGLER="$bin/wrangler"
+exec "$script" --version 26.2 --publish
+SH
+chmod +x "$work/tty-run"
+tty_run() { # tty_run <answer>: a --publish run whose stdin is a terminal answering the push question
+  : > "$work/log"; : > "$work/out"
+  # The answer is typed once the question is on screen (earlier, the pty would discard it).
+  { for ((i = 0; i < 150; i++)); do grep -q 'Push tag' "$work/out" 2> /dev/null && break; sleep 0.2; done
+    printf '%s\n' "$1"; sleep 1; } | script -q /dev/null "$work/tty-run" > "$work/out" 2>&1
+  status=$?
+}
+if command -v script > /dev/null && printf 'y\n' | script -q /dev/null bash -c '[[ -t 0 ]]' > /dev/null 2>&1; then
+  tty_run y
+  ((status == 0)) && git -C "$origin" tag --list | grep -q '^mac/26.2$'; check "answering y pushes the tag to origin" $?
+  grep -q 'Push tag mac/26.2 to origin' "$work/out"; check "the push question names the tag" $?
+  untag 26.2
+  tty_run n
+  ((status == 0)) && [[ -n "$(git_ tag --list mac/26.2)" ]] && ! git -C "$origin" tag --list | grep -q .; check "answering n keeps the tag local" $?
+  grep -q 'git push origin mac/26.2' "$work/out"; check "answering n prints the push command" $?
+  untag 26.2
+  tty_run ""
+  ((status == 0)) && ! git -C "$origin" tag --list | grep -q .; check "an empty answer doesn't push" $?
+  untag 26.2
+  git_ remote set-url origin "$work/nowhere.git"
+  tty_run y
+  ((status != 0)) && grep -q 'pushing mac/26.2 failed' "$work/out" && grep -q 'git push origin mac/26.2' "$work/out" &&
+    [[ -n "$(git_ tag --list mac/26.2)" ]]
+  check "a failing push exits nonzero, names the command and keeps the tag" $?
+  git_ remote set-url origin "$origin"
+  untag 26.2
+else
+  echo "skip tty push tests: no pty from script(1)"
+fi
+
+run STUB_CURL=404 -- --version 26.2
+((status == 0)) && grep -q '^generate_appcast.*| files: Percolator-26.2.md Percolator-26.2.zip | existing=no' "$work/log"
 check "a missing live appcast is a first release" $?
 stops "a failed appcast fetch" "fetching .* failed" STUB_CURL=fail
-run PERCOLATOR_NOTARY_PROFILE=other-profile -- 1.2.0
+run PERCOLATOR_NOTARY_PROFILE=other-profile -- --version 26.2
 grep -q '^xcrun notarytool history --keychain-profile other-profile' "$work/log" &&
   grep -q '^xcrun notarytool submit .*--keychain-profile other-profile' "$work/log"
 check "PERCOLATOR_NOTARY_PROFILE picks the profile" $?
 
-refuses "the version 1" -- 1
-refuses "the version v1.2" -- v1.2
-refuses "the version 1.2.x" -- 1.2.x
-refuses "the version 1.2.3.4" -- 1.2.3.4
-refuses "no version" --
-run -- 1.2
-check "accepts a two-part version" $((status == 0 ? 0 : 1))
+refuses "the version 1" -- --version 1
+refuses "the version v1.2" -- --version v1.2
+refuses "the version 1.2.x" -- --version 1.2.x
+refuses "the version 1.2.3.4" -- --version 1.2.3.4
+refuses "a three-part version (format)" -- --version 26.2.0
+grep -q "YY.N" "$work/out"; check "the three-part refusal says the format" $?
+refuses "a positional version" -- 26.2
+grep -q -e 'unexpected argument' "$work/out"; check "the positional-version refusal says why" $?
+refuses "--version without a value" -- --version
+refuses "the removed --notes option" -- --version 26.2 --notes "$work/notes.md"
+grep -q 'unknown option --notes' "$work/out"; check "--notes is an unknown option" $?
+
+# Version defaults to the next one from the mac tags
+run PERCOLATOR_RELEASE_YEAR=26 --
+((status == 0)) && grep -q 'Releasing Percolator 26.1' "$work/out" && grep -q 'MARKETING_VERSION=26.1\( \|$\)' "$work/log"
+check "with no tags the version is YY.1" $?
+git_ tag mac/26.1
+run PERCOLATOR_RELEASE_YEAR=26 --
+((status == 0)) && grep -q 'Releasing Percolator 26.2' "$work/out" && grep -q 'MARKETING_VERSION=26.2\( \|$\)' "$work/log"
+check "with mac/26.1 tagged the version is 26.2" $?
+git_ tag ios/26.5
+run PERCOLATOR_RELEASE_YEAR=26 --
+((status == 0)) && grep -q 'Releasing Percolator 26.2' "$work/out"; check "an ios tag doesn't count" $?
+run PERCOLATOR_RELEASE_YEAR=27 --
+((status == 0)) && grep -q 'Releasing Percolator 27.1' "$work/out"; check "a new year starts at YY.1" $?
+run PERCOLATOR_RELEASE_YEAR=26 -- --version 26.3
+((status == 0)) && grep -q 'Releasing Percolator 26.3' "$work/out" && grep -q 'MARKETING_VERSION=26.3\( \|$\)' "$work/log"
+check "--version overrides the computed one" $?
+git_ tag mac/26.3; known_tags="mac/26.1 mac/26.3 "
+refuses "a computed version (26.4) without notes" PERCOLATOR_RELEASE_YEAR=26 --
+grep -q 'release-notes/mac/26.4.md' "$work/out"; check "the computed version's missing notes are named" $?
+refuses "a malformed release year" PERCOLATOR_RELEASE_YEAR=2x --
+git_ tag -d mac/26.1 mac/26.3 ios/26.5 > /dev/null; known_tags=
+
+# Release notes gate
+git_ rm -q release-notes/mac/26.2.md; git_ commit -q -m "drop notes"
+refuses "missing compiled notes" -- --version 26.2
+grep -q 'release-notes/mac/26.2.md' "$work/out" && grep -q 'compile.sh mac 26.2' "$work/out"; check "the missing-notes refusal names the file and compile.sh" $?
+! grep -q '^curl' "$work/log"; check "the notes gate runs before the appcast fetch" $?
+notes_file 26.2; commit_all "notes back"
+fragment a "NEW: Something pending (#300)"
+refuses "a pending fragment with no platform list" -- --version 26.2
+grep -q 'release-notes/next/a.txt' "$work/out" && grep -q 'compile' "$work/out"; check "the pending refusal names the fragment" $?
+git_ rm -q release-notes/next/a.txt; git_ commit -q -m "drop fragment"
+fragment b "FIXED mac: Mac only (#301)"
+refuses "a pending fragment for mac" -- --version 26.2
+grep -q 'release-notes/next/b.txt' "$work/out"; check "the mac fragment is named" $?
+git_ rm -q release-notes/next/b.txt; git_ commit -q -m "drop fragment"
+fragment c "NEW ios: iOS only (#302)"
+run -- --version 26.2
+check "a pending fragment for ios only is allowed" $((status == 0 ? 0 : 1))
+fragment d "INTERNAL ios,mac: shared (#303)"
+refuses "a pending fragment for ios and mac" -- --version 26.2
+git_ rm -q release-notes/next/d.txt; git_ commit -q -m "drop fragment"
+printf 'garbage\nNEW ios: x\n' > "$repo/release-notes/next/e.txt"; git_ add -A; git_ commit -q -m "malformed"
+refuses "a malformed fragment line" -- --version 26.2
+grep -q 'release-notes/next/e.txt' "$work/out" && grep -q 'malformed' "$work/out"; check "the malformed refusal names the file" $?
+printf 'new: x\n' > "$repo/release-notes/next/e.txt"; git_ add -A; git_ commit -q -m "lowercase"
+refuses "a lowercase type" -- --version 26.2
+printf 'Fixed: x\n' > "$repo/release-notes/next/e.txt"; git_ add -A; git_ commit -q -m "Fixed"
+refuses "a Fixed: style line" -- --version 26.2
+printf 'BOGUS ios: x\n' > "$repo/release-notes/next/e.txt"; git_ add -A; git_ commit -q -m "bogus"
+refuses "an unknown type" -- --version 26.2
+grep -q "unknown type 'BOGUS'" "$work/out"; check "the unknown type is named" $?
+printf 'NEW macos: x\n' > "$repo/release-notes/next/e.txt"; git_ add -A; git_ commit -q -m "bad platform"
+refuses "an unknown platform in a fragment" -- --version 26.2
+grep -q "unknown platform 'macos'" "$work/out"; check "the unknown platform is named" $?
+printf 'NEW ios: x\nNEW ios,mac: y\n' > "$repo/release-notes/next/e.txt"; git_ add -A; git_ commit -q -m "later line mac"
+refuses "a mac fragment line after an ios line" -- --version 26.2
+printf 'NEW ios: x\r\n' > "$repo/release-notes/next/e.txt"; git_ add -A; git_ commit -q -m "crlf"
+run -- --version 26.2
+check "a CRLF ios-only fragment is allowed" $((status == 0 ? 0 : 1))
+printf 'NEW mac: x\r\n' > "$repo/release-notes/next/e.txt"; git_ add -A; git_ commit -q -m "crlf mac"
+refuses "a CRLF mac fragment" -- --version 26.2
+git_ rm -q -r release-notes/next; git_ commit -q -m "drop fragments"
+run -- --version 26.2
+check "an empty next folder is fine" $((status == 0 ? 0 : 1))
+rm -rf "$repo/build"
+
+# INTERNAL-only notes have nothing public: no notes file, no --embed-release-notes
+run -- --version 26.9
+((status == 0)) && ! grep -q -e '--embed-release-notes' "$work/log" && [[ ! -e "$repo/build/release/26.9/updates/Percolator-26.9.md" ]]
+check "INTERNAL-only notes embed nothing" $?
+
+# The version must be greater than every one in the live appcast
+build=$(git -C "$repo" rev-list --count HEAD) # the commits above moved it
 item() { # item <build> <version>: an appcast item as generate_appcast writes it
   echo "<item><sparkle:version>$1</sparkle:version><sparkle:shortVersionString>$2</sparkle:shortVersionString></item>"
 }
-refuses "a version already in the live appcast" STUB_APPCAST="<rss><channel>$(item 1 1.1)$(item 2 1.2.0)</channel></rss>" -- 1.2.0
-grep -q 'version 1.2.0 is already in the live appcast' "$work/out"; check "the duplicate-version refusal says why" $?
-refuses "a build equal to the live appcast's" STUB_APPCAST="<rss><channel>$(item "$build" 1.1)</channel></rss>" -- 1.2.0
+refuses "a version equal to the live appcast's" STUB_APPCAST="<rss><channel>$(item 1 26.1)$(item 2 26.2)</channel></rss>" -- --version 26.2
+grep -q "version 26.2 isn't greater than the live appcast's version 26.2" "$work/out"; check "the equal-version refusal says why" $?
+refuses "a version below the live appcast's" STUB_APPCAST="<rss><channel>$(item 1 26.3)</channel></rss>" -- --version 26.2
+grep -q "version 26.2 isn't greater than the live appcast's version 26.3" "$work/out"; check "the lower-version refusal says why" $?
+refuses "26.1 against the live 26.10 (numeric, not textual)" STUB_APPCAST="<rss><channel>$(item 1 26.10)</channel></rss>" -- --version 26.1
+refuses "26.2 against the live 26.2.0 (missing parts are zero)" STUB_APPCAST="<rss><channel>$(item 1 26.2.0)</channel></rss>" -- --version 26.2
+refuses "a version below any one of several live versions" STUB_APPCAST="<rss><channel>$(item 1 26.1)$(item 2 27.1)$(item 3 25.9)</channel></rss>" -- --version 26.2
+run STUB_APPCAST="<rss><channel>$(item 1 26.1)$(item 2 25.12)</channel></rss>" -- --version 26.2
+((status == 0)) && grep -q '^generate_appcast.*| existing=yes' "$work/log"
+check "a greater version than every live one goes ahead" $?
+run STUB_APPCAST="<rss><channel>$(item 1 26.2.9)</channel></rss>" -- --version 26.3
+check "26.3 is greater than the live 26.2.9" $((status == 0 ? 0 : 1))
+run STUB_APPCAST="<rss><channel>$(item 1 beta)$(item 2 26.1)</channel></rss>" -- --version 26.2
+check "a non-numeric live version is skipped" $((status == 0 ? 0 : 1))
+refuses "a version in an enclosure attribute" \
+  STUB_APPCAST='<rss><channel><item><enclosure sparkle:version="1" sparkle:shortVersionString="26.2"/></item></channel></rss>' -- --version 26.2
+refuses "a build equal to the live appcast's" STUB_APPCAST="<rss><channel>$(item "$build" 26.1)</channel></rss>" -- --version 26.2
 grep -q "build $build isn't greater than the live appcast's build $build" "$work/out"
 check "the build refusal says why" $?
-refuses "a build below the live appcast's" STUB_APPCAST="<rss><channel>$(item 99 1.1)$(item 1 1.0)</channel></rss>" -- 1.2.0
-refuses "a version in an enclosure attribute" \
-  STUB_APPCAST='<rss><channel><item><enclosure sparkle:version="1" sparkle:shortVersionString="1.2.0"/></item></channel></rss>' -- 1.2.0
+refuses "a build below the live appcast's" STUB_APPCAST="<rss><channel>$(item 99 26.1)$(item 1 25.1)</channel></rss>" -- --version 26.2
 refuses "a build in an enclosure attribute" \
-  STUB_APPCAST='<rss><channel><item><enclosure sparkle:version="99" sparkle:shortVersionString="1.1"/></item></channel></rss>' -- 1.2.0
-run STUB_APPCAST="<rss><channel>$(item 1 1.1)$(item 2 1.2)</channel></rss>" -- 1.2.0
-((status == 0)) && grep -q '^generate_appcast.*| existing=yes' "$work/log"
-check "a newer version and build than the live appcast's goes ahead" $?
-run STUB_CURL=fail -- 1.2.0
+  STUB_APPCAST='<rss><channel><item><enclosure sparkle:version="99" sparkle:shortVersionString="26.1"/></item></channel></rss>' -- --version 26.2
+run STUB_CURL=fail -- --version 26.2
 ((status != 0)) && no_archive; check "a failed appcast fetch stops before the archive" $?
-run STUB_NOISY=percolatord -- 1.2.0
+run STUB_NOISY=percolatord -- --version 26.2
 check "a helper with long codesign -d output passes" $((status == 0 ? 0 : 1))
 stops "a helper with get-task-allow in long entitlements" "get-task-allow entitlement" \
   STUB_TASK_ALLOW=percolatord STUB_NOISY=1
-refuses "a missing notes file" -- 1.2.0 --notes "$work/nowhere.md"
-refuses "a missing wrangler with --publish" WRANGLER="$work/nowhere" -- 1.2.0 --publish
-run WRANGLER="$work/nowhere" -- 1.2.0
+refuses "a missing wrangler with --publish" WRANGLER="$work/nowhere" -- --version 26.2 --publish
+run WRANGLER="$work/nowhere" -- --version 26.2
 check "a dry run doesn't need wrangler" $((status == 0 ? 0 : 1))
-refuses "no Developer ID identity" STUB_IDENTITY=none -- 1.2.0
-refuses "a Developer ID identity of another team" STUB_IDENTITY=other -- 1.2.0
-refuses "an unusable notary profile" STUB_PROFILE_EXIT=1 -- 1.2.0
-refuses "a missing xcodegen" XCODEGEN="$work/nowhere" -- 1.2.0
+refuses "no Developer ID identity" STUB_IDENTITY=none -- --version 26.2
+refuses "a Developer ID identity of another team" STUB_IDENTITY=other -- --version 26.2
+refuses "an unusable notary profile" STUB_PROFILE_EXIT=1 -- --version 26.2
+refuses "a missing xcodegen" XCODEGEN="$work/nowhere" -- --version 26.2
 echo dirty > "$repo/untracked.txt"
-refuses "a dirty tree" -- 1.2.0
+refuses "a dirty tree" -- --version 26.2
 grep -q -i 'clean' "$work/out" && grep -q 'untracked.txt' "$work/out"; check "the dirty-tree refusal says why" $?
-cp "$work/notes.md" "$repo/notes.md"
-refuses "a dirty tree with the notes file in the repo" -- 1.2.0 --notes "$repo/notes.md"
-grep -q '?? untracked.txt' "$work/out" && ! grep -q '?? notes.md' "$work/out"
-check "only the other file is named" $?
 rm "$repo/untracked.txt"
-run -- 1.2.0 --notes "$repo/notes.md"
-((status == 0)) && cmp -s "$work/notes.md" "$dist/updates/Percolator-1.2.0.md"
-check "an untracked notes file in the repo is allowed" $?
-mkdir -p "$repo/release-notes"; mv "$repo/notes.md" "$repo/release-notes/1.2.0.md"
-run -- 1.2.0 --notes "$repo/release-notes/1.2.0.md"
-check "an untracked notes file in a new folder of the repo is allowed" $((status == 0 ? 0 : 1))
-echo other > "$repo/release-notes/other.md"
-refuses "another untracked file beside the notes" -- 1.2.0 --notes "$repo/release-notes/1.2.0.md"
-rm -rf "$repo/release-notes"
+echo more >> "$repo/release-notes/mac/26.2.md"
+refuses "uncommitted edits to the compiled notes" -- --version 26.2
+git_ checkout -q -- release-notes
 make_repo '""'
-refuses "an empty public key" -- 1.2.0
+refuses "an empty public key" -- --version 26.2
 make_repo ''
-refuses "a missing public key value" -- 1.2.0
+refuses "a missing public key value" -- --version 26.2
 make_repo '"quotedKey="'
-run STUB_KEY=quotedKey= STUB_KEYCHAIN_KEY=quotedKey= -- 1.2.0
+run STUB_KEY=quotedKey= STUB_KEYCHAIN_KEY=quotedKey= -- --version 26.2
 check "accepts a quoted public key" $((status == 0 ? 0 : 1))
 make_repo
 
@@ -363,7 +521,7 @@ stops "a notarization Invalid with exit 0" "notarization of notarize.zip failed"
 grep -q 'notarytool log 0f1e2d3c-4b5a' "$work/out"; check "a notarization failure prints the log command" $?
 ! grep -q '^xcrun stapler staple' "$work/log"; check "a rejected app is not stapled" $?
 stops "a notarization failure exit" "notarization of notarize.zip failed" STUB_NOTARY_FAIL=.zip STUB_NOTARY_EXIT=1
-stops "a dmg notarization failure" "notarization of Percolator-1.2.0.dmg failed" STUB_NOTARY_FAIL=.dmg
+stops "a dmg notarization failure" "notarization of Percolator-26.2.dmg failed" STUB_NOTARY_FAIL=.dmg
 ! grep -q '^generate_appcast' "$work/log"; check "a rejected dmg makes no appcast" $?
 cat > "$work/spctl-fail" << 'STUB'
 #!/usr/bin/env bash

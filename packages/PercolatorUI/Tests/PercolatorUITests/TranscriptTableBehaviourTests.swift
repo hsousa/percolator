@@ -83,7 +83,7 @@ import Testing
     }
 
     private static func previewer() -> LinkPreviewer {
-        LinkPreviewer(hostName: nil, lookup: { _ in .unavailable }, cached: { _ in nil }, open: { _ in })
+        LinkPreviewer(hostName: nil, lookup: { _ in .unavailable }, cached: { _ in nil }, open: { _, _ in })
     }
 
     @Test func aNewLinkPreviewerReachesExistingCells() throws {

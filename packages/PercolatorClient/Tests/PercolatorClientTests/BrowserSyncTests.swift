@@ -11,14 +11,14 @@ import Testing
         var sync = BrowserSync()
         #expect(sync.receive("http://localhost:1/") == true)
         #expect(sync.receive("http://localhost:1/") == false)
-        #expect(sync.committed("http://localhost:1/", fromDaemon: true, daemon: Self.tab("http://localhost:1/")) == nil)
+        #expect(sync.committed("http://localhost:1/", daemon: Self.tab("http://localhost:1/")) == nil)
         #expect(sync.receive("http://localhost:1/") == false)
     }
 
     @Test func aTitleOnlyEventAfterThePersonNavigatedDoesNotReloadTheDaemonURL() {
         var sync = BrowserSync()
         #expect(sync.receive("http://localhost:1/") == true)
-        _ = sync.committed("http://localhost:1/docs", fromDaemon: false, daemon: Self.tab("http://localhost:1/"))
+        _ = sync.committed("http://localhost:1/docs", daemon: Self.tab("http://localhost:1/"))
         // Same daemon URL, only its title changed: the person's page stays.
         #expect(sync.receive("http://localhost:1/") == false)
     }
@@ -31,7 +31,7 @@ import Testing
     @Test func aPersonsNavigationIsReportedAndItsEchoIsNotReloaded() {
         var sync = BrowserSync()
         _ = sync.receive("http://localhost:1/")
-        let update = sync.committed("http://localhost:1/docs", fromDaemon: false, daemon: Self.tab("http://localhost:1/"))
+        let update = sync.committed("http://localhost:1/docs", daemon: Self.tab("http://localhost:1/"))
         #expect(update == BrowserUpdateParams(tabID: Self.id, url: "http://localhost:1/docs"))
         #expect(sync.receive("http://localhost:1/docs") == false)
     }
@@ -40,8 +40,8 @@ import Testing
         var sync = BrowserSync()
         _ = sync.receive("http://localhost:1/a")
         let daemon = Self.tab("http://localhost:1/a")
-        #expect(sync.committed("http://localhost:1/b", fromDaemon: false, daemon: daemon) != nil)
-        #expect(sync.committed("http://localhost:1/c", fromDaemon: false, daemon: daemon) != nil)
+        #expect(sync.committed("http://localhost:1/b", daemon: daemon) != nil)
+        #expect(sync.committed("http://localhost:1/c", daemon: daemon) != nil)
         #expect(sync.receive("http://localhost:1/b") == false)
         #expect(sync.receive("http://localhost:1/c") == false)
         // Both echoes consumed: another client's later move back to b loads.
@@ -52,8 +52,8 @@ import Testing
         var sync = BrowserSync()
         let daemon = Self.tab("")
         // Typed /start; the page replaced itself with /home at once: two commits, two reports.
-        #expect(sync.committed("http://localhost:1/start", fromDaemon: false, daemon: daemon) != nil)
-        #expect(sync.committed("http://localhost:1/home", fromDaemon: false, daemon: daemon) != nil)
+        #expect(sync.committed("http://localhost:1/start", daemon: daemon) != nil)
+        #expect(sync.committed("http://localhost:1/home", daemon: daemon) != nil)
         #expect(sync.receive("http://localhost:1/start") == false)
         #expect(sync.receive("http://localhost:1/home") == false)
     }
@@ -61,7 +61,7 @@ import Testing
     @Test func pendingEchoesAreBounded() {
         var sync = BrowserSync()
         let daemon = Self.tab("")
-        for index in 0..<20 { _ = sync.committed("http://localhost:1/\(index)", fromDaemon: false, daemon: daemon) }
+        for index in 0..<20 { _ = sync.committed("http://localhost:1/\(index)", daemon: daemon) }
         #expect(sync.unechoed.count == BrowserSync.maxUnechoed)
         #expect(sync.unechoed.last == "http://localhost:1/19")
     }
@@ -69,7 +69,7 @@ import Testing
     @Test func aForeignLoadBetweenAReportAndItsEchoStillFollowsTheDaemonsFinalState() {
         var sync = BrowserSync()
         _ = sync.receive("http://localhost:1/a")
-        _ = sync.committed("http://localhost:1/b", fromDaemon: false, daemon: Self.tab("http://localhost:1/a"))
+        _ = sync.committed("http://localhost:1/b", daemon: Self.tab("http://localhost:1/a"))
         // Another client's X reached the daemon first; B (the daemon's final state) comes after.
         #expect(sync.receive("http://localhost:1/x") == true)
         #expect(sync.receive("http://localhost:1/b") == true)
@@ -81,27 +81,76 @@ import Testing
         #expect(sync.receive("http://localhost:1/other") == true)
     }
 
-    @Test func aRedirectOfADaemonLoadIsNeverReportedNorReloaded() {
+    @Test func aRedirectOfADaemonLoadReportsTheFinalURLWithoutATitle() {
+        var sync = BrowserSync()
+        let daemon = Self.tab("http://localhost:1/", "Home")
+        #expect(sync.receive(daemon.url) == true)
+        #expect(sync.committed("http://localhost:1/login", daemon: daemon)
+            == BrowserUpdateParams(tabID: Self.id, url: "http://localhost:1/login"))
+        // The final page's title is reported next (the daemon's title belongs to the old URL).
+        #expect(sync.titleChanged("Log In", url: "http://localhost:1/login", daemon: daemon)
+            == BrowserUpdateParams(tabID: Self.id, url: "http://localhost:1/login", title: "Log In"))
+    }
+
+    @Test func theEchoOfAReportedRedirectLoadsNothing() {
         var sync = BrowserSync()
         let daemon = Self.tab("http://localhost:1/")
-        #expect(sync.receive(daemon.url) == true)
-        #expect(sync.committed("http://localhost:1/login", fromDaemon: true, daemon: daemon) == nil)
-        #expect(sync.titleChanged("Log In", url: "http://localhost:1/login", daemon: daemon) == nil)
-        // The daemon's URL is unchanged: the redirect doesn't make it a new one to load.
-        #expect(sync.receive(daemon.url) == false)
+        _ = sync.receive(daemon.url)
+        _ = sync.committed("http://localhost:1/login", daemon: daemon)
+        #expect(sync.lastSent == "http://localhost:1/login")
+        #expect(sync.receive("http://localhost:1/login") == false)
+        #expect(sync.unechoed.isEmpty)
+    }
+
+    @Test func aDaemonLoadThatCommitsItsOwnURLReportsNothingEvenWithAnImpliedSlash() {
+        var sync = BrowserSync()
+        #expect(sync.committed("http://localhost:1/", daemon: Self.tab("http://localhost:1")) == nil)
+        #expect(sync.committed("http://localhost:1/a", daemon: Self.tab("http://localhost:1/a")) == nil)
+    }
+
+    @Test(arguments: [
+        ("http://h/?x=1", "http://h?x=1"),
+        ("http://h/#f", "http://h#f"),
+        ("http://example.com/", "http://Example.com/"),
+        ("http://h/", "http://h:80"),
+        ("https://h/", "https://h:443/"),
+        ("http://[::1]/", "http://[::1]:80"),
+        ("http://[::1]:80/", "http://[::1]/"),
+    ])
+    func anEquivalentCommittedURLReportsNothing(committed: String, daemon: String) {
+        var sync = BrowserSync()
+        #expect(sync.committed(committed, daemon: Self.tab(daemon)) == nil)
+    }
+
+    @Test(arguments: [
+        ("http://h/a", "http://h"),
+        ("http://h/?x=2", "http://h/?x=1"),
+        ("http://h/#b", "http://h/#a"),
+        ("http://h:81/", "http://h/"),
+        ("https://h/", "http://h/"),
+        ("http://[::1]:81/", "http://[::1]/"),
+    ])
+    func aRealRedirectIsStillReported(committed: String, daemon: String) {
+        var sync = BrowserSync()
+        #expect(sync.committed(committed, daemon: Self.tab(daemon)) == BrowserUpdateParams(tabID: Self.id, url: committed))
+    }
+
+    @Test func aRedirectToANonWebURLIsNotReported() {
+        var sync = BrowserSync()
+        #expect(sync.committed("about:blank", daemon: Self.tab("http://localhost:1/")) == nil)
     }
 
     @Test func aReloadOfTheDaemonURLReportsNothing() {
         var sync = BrowserSync()
         _ = sync.receive("http://localhost:1/")
-        #expect(sync.committed("http://localhost:1/", fromDaemon: false, daemon: Self.tab("http://localhost:1/")) == nil)
+        #expect(sync.committed("http://localhost:1/", daemon: Self.tab("http://localhost:1/")) == nil)
     }
 
     @Test func aFailedLoadThePersonTypedIsReported() {
         var sync = BrowserSync()
-        let update = sync.failed("http://localhost:5174/", fromDaemon: false, daemon: Self.tab(""))
+        let update = sync.failed("http://localhost:5174/", daemon: Self.tab(""))
         #expect(update == BrowserUpdateParams(tabID: Self.id, url: "http://localhost:5174/"))
-        #expect(sync.failed("http://localhost:5174/", fromDaemon: true, daemon: Self.tab("http://localhost:5174/")) == nil)
+        #expect(sync.failed("http://localhost:5174/", daemon: Self.tab("http://localhost:5174/")) == nil)
     }
 
     @Test func aTitleIsReportedForTheDaemonsURLOrTheOneThisClientReported() {
@@ -112,14 +161,58 @@ import Testing
         #expect(sync.titleChanged("Home", url: "http://localhost:1/", daemon: Self.tab("http://localhost:1/", "Home")) == nil)
         #expect(sync.titleChanged("  ", url: "http://localhost:1/", daemon: Self.tab("http://localhost:1/")) == nil)
         // Navigated here; the daemon hasn't echoed the URL yet.
-        _ = sync.committed("http://localhost:1/docs", fromDaemon: false, daemon: Self.tab("http://localhost:1/"))
+        _ = sync.committed("http://localhost:1/docs", daemon: Self.tab("http://localhost:1/"))
         #expect(sync.titleChanged("Docs", url: "http://localhost:1/docs", daemon: Self.tab("http://localhost:1/"))
             == BrowserUpdateParams(tabID: Self.id, url: "http://localhost:1/docs", title: "Docs"))
     }
 
+    @Test(arguments: [
+        ("http://localhost:3000", "http://localhost:3000/"),
+        ("http://localhost:3000?x=1", "http://localhost:3000/?x=1"),
+        ("http://localhost:3000#f", "http://localhost:3000/#f"),
+    ])
+    func aTitleForTheDaemonsPageInAnotherSpellingIsReportedUnderTheDaemonsURL(daemonURL: String, pageURL: String) {
+        var sync = BrowserSync()
+        #expect(sync.receive(daemonURL) == true)
+        #expect(sync.committed(pageURL, daemon: Self.tab(daemonURL)) == nil)
+        // The daemon drops a titled update whose URL text differs from the tab's: report it under the daemon's spelling.
+        #expect(sync.titleChanged("Home", url: pageURL, daemon: Self.tab(daemonURL))
+            == BrowserUpdateParams(tabID: Self.id, url: daemonURL, title: "Home"))
+        #expect(sync.titleChanged("Home", url: pageURL, daemon: Self.tab(daemonURL, "Home")) == nil)
+    }
+
+    @Test func aDaemonURLThatRedirectsAnewOnEachLoadIsReportedOnce() {
+        var sync = BrowserSync()
+        let start = "http://localhost:1/start"
+        #expect(sync.receive(start) == true)
+        #expect(sync.committed("http://localhost:1/r1", daemon: Self.tab(start))
+            == BrowserUpdateParams(tabID: Self.id, url: "http://localhost:1/r1"))
+        // Another client moved the tab elsewhere, then back to the same daemon URL; this load redirects somewhere new.
+        #expect(sync.receive("http://localhost:1/other") == true)
+        #expect(sync.committed("http://localhost:1/other", daemon: Self.tab("http://localhost:1/other")) == nil)
+        #expect(sync.receive(start) == true)
+        #expect(sync.committed("http://localhost:1/r2", daemon: Self.tab(start)) == nil)
+        #expect(sync.known == "http://localhost:1/r2")
+        // A different daemon URL that redirects is reported again.
+        let next = "http://localhost:1/next"
+        #expect(sync.receive(next) == true)
+        #expect(sync.committed("http://localhost:1/r3", daemon: Self.tab(next))
+            == BrowserUpdateParams(tabID: Self.id, url: "http://localhost:1/r3"))
+    }
+
+    @Test func thePersonsNavigationsAreNeverBoundedByTheRedirectRule() {
+        var sync = BrowserSync()
+        let start = "http://localhost:1/start"
+        #expect(sync.receive(start) == true)
+        #expect(sync.committed("http://localhost:1/r1", daemon: Self.tab(start)) != nil)
+        // The echo hasn't arrived: the daemon still says start. The person's own navigations still go out.
+        #expect(sync.committed("http://localhost:1/a", daemon: Self.tab(start)) != nil)
+        #expect(sync.committed("http://localhost:1/b", daemon: Self.tab(start)) != nil)
+    }
+
     @Test func nonWebCommitsAreNotReported() {
         var sync = BrowserSync()
-        #expect(sync.committed("about:blank", fromDaemon: false, daemon: Self.tab("")) == nil)
+        #expect(sync.committed("about:blank", daemon: Self.tab("")) == nil)
     }
 }
 
@@ -155,12 +248,28 @@ import Testing
         #expect(titles.flush() == Self.title("Docs", "http://localhost:1/docs"))
     }
 
+    @Test func aPendingTitleUnderTheDaemonsSpellingSurvivesACommitOfTheSamePage() {
+        var titles = BrowserTitleCoalescer()
+        _ = titles.submit(Self.title("Home", "http://localhost:3000"), now: Date(timeIntervalSince1970: 1000))
+        titles.committed("http://localhost:3000/")
+        #expect(titles.pending == Self.title("Home", "http://localhost:3000"))
+        titles.committed("http://localhost:3000/docs")
+        #expect(titles.pending == nil)
+    }
+
+    @Test func anUnchangedTitleInAnotherSpellingDropsThePendingOne() {
+        var titles = BrowserTitleCoalescer()
+        _ = titles.submit(Self.title("Loading", "http://localhost:3000"), now: Date(timeIntervalSince1970: 1000))
+        titles.titleUnchanged(url: "http://localhost:3000/")
+        #expect(titles.flush() == nil)
+    }
+
     @Test func aTitleBackToTheDaemonsOneDropsTheStalePendingTitle() {
         var sync = BrowserSync()
         var titles = BrowserTitleCoalescer()
         let daemon = BrowserSyncTests.tab("http://localhost:1/", "Home")
         _ = sync.receive("http://localhost:1/")
-        _ = sync.committed("http://localhost:1/", fromDaemon: true, daemon: daemon)
+        _ = sync.committed("http://localhost:1/", daemon: daemon)
         let start = Date(timeIntervalSince1970: 1000)
         for title in ["Loading…", "Home"] {
             if let update = sync.titleChanged(title, url: "http://localhost:1/", daemon: daemon) {

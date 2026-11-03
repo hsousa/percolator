@@ -32,7 +32,6 @@ final class BrowserPage {
     @ObservationIgnored private var sync = BrowserSync()
     @ObservationIgnored private var titles = BrowserTitleCoalescer()
     /// The load `follow` started; its commits (redirects included) and failures are never reported.
-    @ObservationIgnored private var daemonNavigation: WKNavigation?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private let delegate = BrowserPageDelegate()
     @ObservationIgnored private let report: @MainActor (BrowserUpdateParams) -> Void
@@ -78,13 +77,12 @@ final class BrowserPage {
         daemonTab = tab
         guard let tab, sync.receive(tab.url), let target = URL(string: tab.url) else { return }
         failure = nil
-        daemonNavigation = webView.load(URLRequest(url: target))
+        webView.load(URLRequest(url: target))
     }
 
     /// The person's navigation (address field, a recent page): reported once it commits (or fails).
     func open(_ target: URL) {
         failure = nil
-        daemonNavigation = nil
         webView.load(URLRequest(url: target))
     }
 
@@ -162,20 +160,16 @@ final class BrowserPage {
         guard let committed = webView.url?.absoluteString else { return }
         failure = nil
         favicon = nil
-        let fromDaemon = navigation != nil && navigation === daemonNavigation
         titles.committed(committed)
-        if let tab = daemonTab, let update = sync.committed(committed, fromDaemon: fromDaemon, daemon: tab) { report(update) }
+        if let tab = daemonTab, let update = sync.committed(committed, daemon: tab) { report(update) }
         visited(committed, nil)
     }
 
     fileprivate func didFinish(_ navigation: WKNavigation?) {
-        if navigation === daemonNavigation { daemonNavigation = nil }
         Task { await loadFavicon() }
     }
 
     fileprivate func didFail(_ navigation: WKNavigation?, error: any Error) {
-        let fromDaemon = navigation != nil && navigation === daemonNavigation
-        if fromDaemon { daemonNavigation = nil }
         let nsError = error as NSError
         let failed = (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? webView.url?.absoluteString ?? ""
         guard let failure = BrowserLoadFailure.make(url: failed, domain: nsError.domain, code: nsError.code, description: nsError.localizedDescription) else {
@@ -183,7 +177,7 @@ final class BrowserPage {
         }
         self.failure = failure
         titles.committed(failed)
-        if let tab = daemonTab, let update = sync.failed(failed, fromDaemon: fromDaemon, daemon: tab) { report(update) }
+        if let tab = daemonTab, let update = sync.failed(failed, daemon: tab) { report(update) }
     }
 
     private func titleChanged() {

@@ -105,6 +105,47 @@ import AppKit
         #expect(renderer.clipboardRead(source: renderer) == nil)
         #expect(renderer.kittyClipboardCapabilities(source: renderer).isEmpty)
     }
+
+    /// SwiftTerm only activates a link on ⌘-click (`linkHighlightMode` `.hoverWithModifier`), so ⌘ is the terminal's
+    /// activation gesture, not a flip: the handler always gets `commandDown: false` (the setting's primary target).
+    @Test func aClickedWebLinkGoesToTheHandlerAsAPlainClick() {
+        let renderer = SwiftTermRenderer(frame: .zero)
+        var got: [(URL, Bool)] = []
+        renderer.onOpenLink = { got.append(($0, $1)) }
+        renderer.requestOpenLink(source: renderer, link: "https://example.com/a", params: [:])
+        #expect(got.map(\.0) == [URL(string: "https://example.com/a")!])
+        #expect(got.map(\.1) == [false])
+    }
+
+    @Test func linksThatAreNotWebLinksNeverReachTheHandler() {
+        let renderer = SwiftTermRenderer(frame: .zero)
+        var got: [URL] = []
+        renderer.onOpenLink = { url, _ in got.append(url) }
+        for link in ["file:///etc/passwd", "x-apple.systempreferences:", "not a url", ""] {
+            renderer.requestOpenLink(source: renderer, link: link, params: [:])
+        }
+        #expect(got.isEmpty)
+    }
+
+    @Test func aWebLinkWithoutAHandlerGoesToTheSystemOpener() {
+        let renderer = SwiftTermRenderer(frame: .zero)
+        var opened: [URL] = []
+        renderer.openExternally = { opened.append($0) }
+        renderer.requestOpenLink(source: renderer, link: "https://example.com/a", params: [:])
+        renderer.requestOpenLink(source: renderer, link: "file:///etc/passwd", params: [:])
+        #expect(opened == [URL(string: "https://example.com/a")!])
+    }
+
+    @Test func aHandlerReplacesTheSystemOpener() {
+        let renderer = SwiftTermRenderer(frame: .zero)
+        var opened: [URL] = []
+        var handled: [URL] = []
+        renderer.openExternally = { opened.append($0) }
+        renderer.onOpenLink = { url, _ in handled.append(url) }
+        renderer.requestOpenLink(source: renderer, link: "https://example.com/a", params: [:])
+        #expect(opened.isEmpty)
+        #expect(handled == [URL(string: "https://example.com/a")!])
+    }
 }
 #endif
 

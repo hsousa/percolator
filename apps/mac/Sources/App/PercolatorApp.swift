@@ -1,4 +1,5 @@
 import AppKit
+import PercolatorClient
 import PercolatorUI
 import SwiftUI
 
@@ -10,8 +11,11 @@ struct PercolatorApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
     /// Registered at launch. Without `NSQuitAlwaysKeepsWindows`, macOS's default ("Close windows when quitting an app")
-    /// closes the windows before quitting and `@SceneStorage` restores nothing after ⌘Q.
-    static var registeredDefaults: [String: Any] { ["NSQuitAlwaysKeepsWindows": true] }
+    /// closes the windows before quitting and `@SceneStorage` restores nothing after ⌘Q. Link clicks open in the
+    /// session's browser until Settings > General says otherwise (#256).
+    static var registeredDefaults: [String: Any] {
+        ["NSQuitAlwaysKeepsWindows": true, LinkOpenMode.storageKey: LinkOpenMode.default.rawValue]
+    }
 
     init() {
         UserDefaults.standard.register(defaults: Self.registeredDefaults)

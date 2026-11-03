@@ -7,8 +7,8 @@ import Testing
 @testable import PercolatorUI
 
 /// The modifier's `openURL` as a link run below it sees it (a probe calls the environment action, as SwiftUI `Text`
-/// does for a clicked `.link` run): web links never reach the inherited action (plain click previews, ⌘-click goes to
-/// `previewer.open`); other schemes go to the inherited action; nil previewer leaves the inherited action in place.
+/// does for a clicked `.link` run): web links never reach the inherited action (plain and ⌘-click both go to
+/// `previewer.open` with the ⌘ state); other schemes go to the inherited action; nil previewer leaves the inherited action in place.
 @MainActor
 @Suite struct LinkPreviewsModifierTests {
     static let a = URL(string: "https://example.com/a")!
@@ -20,7 +20,7 @@ import Testing
 
     @MainActor final class Log {
         var inherited: [URL] = []
-        var opened: [URL] = []
+        var opened: [(URL, Bool)] = []
         var lookups: [URL] = []
     }
 
@@ -81,7 +81,7 @@ import Testing
         let log = Log()
         let previewer = LinkPreviewer(
             hostName: nil, lookup: { log.lookups.append($0); return await lookup($0) }, cached: { _ in nil },
-            open: { log.opened.append($0) }
+            open: { log.opened.append(($0, $1)) }
         )
         let state = LinkPreviewPresentation()
         let hosted = Hosted(Root(
@@ -91,42 +91,61 @@ import Testing
         return (log, state, hosted)
     }
 
-    @Test func plainClickPreviewsAndLooksUp() async throws {
+    @Test func plainClickOpensThroughThePreviewerWithoutACard() async throws {
         let (log, state, _) = try await run([Self.a])
+        #expect(log.opened.map(\.0) == [Self.a])
+        #expect(log.opened.map(\.1) == [false])
         #expect(log.inherited.isEmpty)
-        #expect(log.opened.isEmpty)
-        #expect(log.lookups == [Self.a])
-        #expect(state.presented == Self.a)
-        #expect(state.outcome == .unavailable)
+        #expect(log.lookups.isEmpty)
+        #expect(state.presented == nil)
+    }
+
+    @Test func commandClickOpensThroughThePreviewerWithCommand() async throws {
+        let (log, state, _) = try await run([Self.a], commandDown: true)
+        #expect(log.opened.map(\.0) == [Self.a])
+        #expect(log.opened.map(\.1) == [true])
+        #expect(log.inherited.isEmpty)
+        #expect(log.lookups.isEmpty)
+        #expect(state.presented == nil)
+    }
+
+    @Test func eachClickOpensAgain() async throws {
+        let (log, _, _) = try await run([Self.a, Self.b])
+        #expect(log.opened.map(\.0) == [Self.a, Self.b])
+    }
+
+    /// Hosts the modifier with no clicks and presents `url` through the shared state, as hover (#244) will.
+    private func presentedHost(_ url: URL, lookup: @escaping @MainActor (URL) async -> LinkPreviewCache.Outcome) async throws
+        -> (Log, LinkPreviewPresentation, Hosted)
+    {
+        let (log, state, hosted) = try await run([], lookup: lookup)
+        state.present(url, cached: nil)
+        try await hosted.settle(100)
+        return (log, state, hosted)
     }
 
     @Test func aLateAnswerForTheReplacedLinkIsDropped() async throws {
-        let (log, state, _) = try await run([Self.a, Self.b]) { url in
+        let (log, state, hosted) = try await presentedHost(Self.a) { url in
             if url == Self.a { try? await Task.sleep(for: .milliseconds(300)) }
             return Self.answer(url == Self.a ? "A" : "B", url)
         }
+        state.present(Self.b, cached: nil)
+        try await hosted.settle(600)
         #expect(log.lookups == [Self.a, Self.b])
         #expect(state.presented == Self.b)
         #expect(state.outcome == Self.answer("B", Self.b))
     }
 
     @Test func anotherItemInTheCellDropsTheCard() async throws {
-        let (log, state, hosted) = try await run([Self.a])
+        let (log, state, hosted) = try await presentedHost(Self.a) { Self.answer("A", $0) }
         try #require(state.presented == Self.a)
-        var root = hosted.host.rootView
-        root = Root(urls: [], item: "row-2", previewer: root.previewer, state: root.state, commandDown: false, log: log)
-        hosted.host.rootView = root
+        let root = hosted.host.rootView
+        hosted.host.rootView = Root(
+            urls: [], item: "row-2", previewer: root.previewer, state: root.state, commandDown: false, log: log
+        )
         try await hosted.settle(100)
         #expect(state.presented == nil)
         #expect(state.outcome == nil)
-    }
-
-    @Test func commandClickOpensThroughThePreviewer() async throws {
-        let (log, state, _) = try await run([Self.a], commandDown: true)
-        #expect(log.opened == [Self.a])
-        #expect(log.inherited.isEmpty)
-        #expect(log.lookups.isEmpty)
-        #expect(state.presented == nil)
     }
 
     @Test func otherSchemesReachTheInheritedAction() async throws {

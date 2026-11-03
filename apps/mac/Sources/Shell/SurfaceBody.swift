@@ -62,8 +62,9 @@ private struct AgentTab: View {
     let session: Session
     let scene: SceneModel
     let host: HostScope
-    @Environment(AppModel.self) private var app
     @State private var lease: SessionLease<AgentSession>?
+    /// Opens the transcript's links for this session's window (`HostScope.linkPreviewer(scene:session:)`); made on appear.
+    @State private var linkPreviewer: LinkPreviewer?
     /// Decided once, when the tab appears: a later focus change must not re-trigger the restore.
     @State private var wantsFocus: Bool?
 
@@ -86,8 +87,8 @@ private struct AgentTab: View {
                     onSwitchAccount: { [scene, store = host.store, sessionID = session.id] id in
                         SessionAccountMenu.setAccount(id, for: sessionID, store: store, scene: scene)
                     },
-                    onOpenURL: { [isUITesting = app.options.isUITesting] url in
-                        // Under UI tests the page belongs to the test: never open a real browser.
+                    // Get more usage's page (claude.ai): always the system browser, where the person is signed in; not the link setting.
+                    onOpenURL: { [isUITesting = host.isUITesting] url in
                         guard AccountLoginFlow.opensInBrowser(url, isUITesting: isUITesting) else { return }
                         NSWorkspace.shared.open(url)
                     },
@@ -123,8 +124,8 @@ private struct AgentTab: View {
                     startError: startErrorSlot.message,
                     onSent: startErrorSlot.onSent,
                     provider: providerInfo,
-                    // One per host scope: the transcript compares it by identity.
-                    linkPreviewer: host.linkPreviewer,
+                    // One per tab, kept while it is shown: the transcript compares it by identity.
+                    linkPreviewer: linkPreviewer,
                     // Fork from Here (#147): the sheet asks for the workspace and name. The surface offers it only for a
                     // provider that can fork, outside terminal mode.
                     onFork: { [scene, store = host.store, sessionID = session.id, agentID] target in
@@ -140,6 +141,7 @@ private struct AgentTab: View {
         .onAppear {
             guard lease == nil else { return }
             if wantsFocus == nil { wantsFocus = scene.hasFocus(.agent(agentID), in: session) }
+            if linkPreviewer == nil { linkPreviewer = host.linkPreviewer(scene: scene, session: session.id) }
             lease = SessionLease.acquire(agentID, from: host.agentSessions)
         }
         .onDisappear {

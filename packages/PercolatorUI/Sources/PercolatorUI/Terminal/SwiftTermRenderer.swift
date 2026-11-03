@@ -13,6 +13,12 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     var wantsFocus = false
     /// Called when the view becomes first responder, however that came about (restore, click, ⌘T).
     var onFocusGained: (() -> Void)?
+    /// A clicked web link; unset: the system browser. SwiftTerm activates links only on ⌘-click (default
+    /// `linkHighlightMode` `.hoverWithModifier`), so ⌘ is the activation gesture here, never a flip: always
+    /// `commandDown: false` (the link setting's primary target).
+    var onOpenLink: ((URL, _ commandDown: Bool) -> Void)?
+    /// Opens a link when `onOpenLink` is unset (a test seam).
+    var openExternally: (URL) -> Void = { NSWorkspace.shared.open($0) }
     private var sizeFilter = TerminalSizeFilter()
     private var bellLimiter = TerminalBell()
     /// True while replayed scrollback is being parsed: SwiftTerm's answers to the queries in it are dropped. Read from
@@ -117,7 +123,8 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     func scrolled(source: TerminalView, position: Double) {}
 
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        if let url = TerminalLinks.url(from: link) { NSWorkspace.shared.open(url) }
+        guard let url = TerminalLinks.url(from: link) else { return }
+        if let onOpenLink { onOpenLink(url, false) } else { openExternally(url) }
     }
 
     func bell(source: TerminalView) {

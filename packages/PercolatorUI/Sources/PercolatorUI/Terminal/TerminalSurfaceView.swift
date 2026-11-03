@@ -9,16 +9,23 @@ public struct TerminalSurfaceView: View {
     let session: TerminalSession
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
+    let onOpenLink: ((URL, _ commandDown: Bool) -> Void)?
 
-    public init(session: TerminalSession, wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil) {
+    /// `onOpenLink`: a ⌘-clicked web link (SwiftTerm's activation gesture), always reported with `commandDown: false`
+    /// so it follows the link setting's primary target; nil opens it in the system browser.
+    public init(
+        session: TerminalSession, wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
+        onOpenLink: ((URL, _ commandDown: Bool) -> Void)? = nil
+    ) {
         self.session = session
         self.wantsFocus = wantsFocus
         self.onFocusGained = onFocusGained
+        self.onOpenLink = onOpenLink
     }
 
     public var body: some View {
         ZStack {
-            SwiftTermHost(session: session, wantsFocus: wantsFocus, onFocusGained: onFocusGained)
+            SwiftTermHost(session: session, wantsFocus: wantsFocus, onFocusGained: onFocusGained, onOpenLink: onOpenLink)
             switch session.phase {
             case .connecting, .reconnecting: DelayedProgressView().controlSize(.small)
             default: EmptyView()
@@ -32,6 +39,7 @@ private struct SwiftTermHost: NSViewRepresentable {
     let session: TerminalSession
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
+    let onOpenLink: ((URL, _ commandDown: Bool) -> Void)?
 
     /// The session the view is bound to, so a different one (the same view reused for another terminal) rebinds it.
     final class Coordinator {
@@ -45,12 +53,14 @@ private struct SwiftTermHost: NSViewRepresentable {
         let view = SwiftTermRenderer(frame: .zero)
         view.wantsFocus = wantsFocus
         view.onFocusGained = onFocusGained
+        view.onOpenLink = onOpenLink
         connect(view, to: session)
         return view
     }
 
     func updateNSView(_ view: SwiftTermRenderer, context: Context) {
         view.onFocusGained = onFocusGained
+        view.onOpenLink = onOpenLink
         guard context.coordinator.session !== session else { return }
         context.coordinator.session.unbind(view)
         context.coordinator.session = session

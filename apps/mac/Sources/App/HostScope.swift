@@ -29,14 +29,16 @@ final class HostScope {
     let notifications: NotificationController
     /// This host's link previews (asked of its daemon, kept for the client TTLs).
     let linkPreviews: LinkPreviewCache
-    /// The transcript's link previewer for this host: one instance per scope (the transcript compares it by identity).
-    let linkPreviewer: LinkPreviewer
+    /// The link card's "via <name>" host for `linkPreviewer(scene:session:)`: nil on This Mac, else the connection's
+    /// name when the scope was built.
+    let previewHostName: String?
     /// The host's machine-wide build/test queue (#192), followed from `start()` while the host is connected (it
     /// resubscribes after a reconnect on its own).
     let slots: SlotQueue
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?
 
-    private let isUITesting: Bool
+    /// Under UI tests no link opens a real browser (`AccountLoginFlow.opensInBrowser`).
+    let isUITesting: Bool
     @ObservationIgnored private var dataStore: WKWebsiteDataStore?
 
     var ref: HostRef { connection.ref }
@@ -53,7 +55,7 @@ final class HostScope {
 
     /// `viewing` is the sessions windows are showing on this host (read by the notification controller; never
     /// another host's, whose session ids may be equal). Notifications stay unposted until the app gives the
-    /// controller a centre (`notifications.useCenter`). `isUITesting`: a link preview's Open never opens a real browser.
+    /// controller a centre (`notifications.useCenter`). `isUITesting`: a clicked link never opens a real browser.
     init(connection: HostConnection, isUITesting: Bool, viewing: @escaping @MainActor () -> Set<SessionID>) {
         self.connection = connection
         self.isUITesting = isUITesting
@@ -77,16 +79,7 @@ final class HostScope {
         )
         let linkPreviews = LinkPreviewCache(fetch: { [store] url in try await store.linkPreview(url) })
         self.linkPreviews = linkPreviews
-        linkPreviewer = LinkPreviewer(
-            hostName: ref == .local ? nil : builtName,
-            lookup: { url in await linkPreviews.outcome(for: url) },
-            cached: { url in linkPreviews.cached(url) },
-            open: { url in
-                // The same guard as the transcript's other links: web links only, never a real browser under UI tests.
-                guard AccountLoginFlow.opensInBrowser(url, isUITesting: isUITesting) else { return }
-                NSWorkspace.shared.open(url)
-            }
-        )
+        previewHostName = ref == .local ? nil : builtName
         slots = SlotQueue(source: { store.client })
     }
 

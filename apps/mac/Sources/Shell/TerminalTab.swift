@@ -49,7 +49,8 @@ struct TerminalTab: View {
                 if let terminalSession {
                     TerminalSurfaceView(
                         session: terminalSession, wantsFocus: wantsFocus ?? false,
-                        onFocusGained: { [scene, session, id = info.id] in scene.setFocus(.terminal(id), in: session) }
+                        onFocusGained: { [scene, session, id = info.id] in scene.setFocus(.terminal(id), in: session) },
+                        onOpenLink: host.linkOpener(scene: scene, session: session.id)
                     )
                 }
             }

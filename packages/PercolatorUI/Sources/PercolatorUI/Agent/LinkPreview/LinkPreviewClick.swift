@@ -5,21 +5,20 @@ import Observation
 import PercolatorClient
 import SwiftUI
 
-/// What a click on a transcript link does: a web link previews (⌘ held: opens at once); anything else, or no previewer,
-/// goes to the inherited `openURL`.
+/// What a click on a transcript link does: a web link goes to the host's open (which decides by the ⌘ state, plain or
+/// flipped); anything else, or no previewer, goes to the inherited `openURL`.
 enum LinkClickRoute: Equatable {
-    case preview(URL)
-    case open(URL)
+    case open(URL, commandDown: Bool)
     case passThrough
 
     static func route(_ url: URL, commandDown: Bool, hasPreviewer: Bool) -> LinkClickRoute {
         guard hasPreviewer, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return .passThrough }
-        return commandDown ? .open(url) : .preview(url)
+        return .open(url, commandDown: commandDown)
     }
 }
 
 extension View {
-    /// Click-to-preview for every link in this subtree (markdown `Text` link runs, `MarkdownTableView` cells): put once on a
+    /// Click handling for every link in this subtree (markdown `Text` link runs, `MarkdownTableView` cells): put once on a
     /// cell's root, keyed by the cell's item (`item`), so a recycled cell drops the card it showed. Nil previewer: no-op,
     /// links open as before.
     func linkPreviews(_ previewer: LinkPreviewer?, item: String) -> some View {
@@ -107,7 +106,7 @@ struct LinkPreviewsModifier: ViewModifier {
                             isLoading: state.outcome == nil,
                             onOpen: {
                                 state.dismiss()
-                                previewer.open(presented)
+                                previewer.open(presented, false)
                             }
                         )
                         #if os(macOS)
@@ -131,11 +130,9 @@ struct LinkPreviewsModifier: ViewModifier {
 
     private func handle(_ url: URL, previewer: LinkPreviewer) -> OpenURLAction.Result {
         switch LinkClickRoute.route(url, commandDown: commandDown(), hasPreviewer: true) {
-        case .preview(let url):
-            state.present(url, cached: previewer.cached(url))
-        case .open(let url):
+        case .open(let url, let commandDown):
             state.dismiss()
-            previewer.open(url)
+            previewer.open(url, commandDown)
         case .passThrough:
             inherited(url)
         }

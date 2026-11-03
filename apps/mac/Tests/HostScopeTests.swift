@@ -142,18 +142,18 @@ import Testing
         #expect(!store.isPersistent)
     }
 
-    @Test func eachScopeKeepsOneLinkPreviewerNamedForItsHost() throws {
+    @Test func linkPreviewersAreNamedForTheirHostAndMadePerSurface() throws {
         let hosts = F.hosts()
         let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
         let model = AppModel(options: F.options(), hosts: hosts)
         let scope = try #require(model.scope(for: remote.ref))
+        let scene = SceneModel()
+        let session = SessionID(host: HostID(rawValue: "h"), local: "s")
         // This Mac's card has no "via" footer; a remote's names its host.
-        #expect(model.local.linkPreviewer.hostName == nil)
-        #expect(scope.linkPreviewer.hostName == "Studio")
-        // The transcript compares the previewer by identity: every lookup of the scope gives the same one.
-        #expect(model.scope(for: remote.ref)?.linkPreviewer === scope.linkPreviewer)
-        #expect(model.scope(for: .local)?.linkPreviewer === model.local.linkPreviewer)
-        #expect(model.local.linkPreviewer !== scope.linkPreviewer)
+        #expect(model.local.linkPreviewer(scene: scene, session: session).hostName == nil)
+        #expect(scope.linkPreviewer(scene: scene, session: session).hostName == "Studio")
+        // Each agent surface keeps its own (it opens links for its session and window); the transcript compares by identity.
+        #expect(scope.linkPreviewer(scene: scene, session: session) !== scope.linkPreviewer(scene: scene, session: session))
     }
 
     @Test func aURLChangeRebuildsTheScopeOnTheNewStore() async throws {

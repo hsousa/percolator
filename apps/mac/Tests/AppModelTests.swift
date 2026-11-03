@@ -790,4 +790,8 @@ import Testing
     @Test func registeredDefaultsKeepWindowsOnQuit() {
         #expect(PercolatorApp.registeredDefaults["NSQuitAlwaysKeepsWindows"] as? Bool == true)
     }
+
+    @Test func registeredDefaultsOpenLinksInTheSessionBrowser() {
+        #expect(PercolatorApp.registeredDefaults[LinkOpenMode.storageKey] as? String == LinkOpenMode.sessionBrowser.rawValue)
+    }
 }

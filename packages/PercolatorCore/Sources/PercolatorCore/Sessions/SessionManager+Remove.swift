@@ -2,9 +2,12 @@ import Foundation
 import PercolatorProtocol
 
 /// Removing a project (#242): its work stops, its state folder and archived history go. The project folder is never
-/// touched; re-adding it makes a fresh project.
+/// touched; its host settings are remembered and restored by a re-add (#250).
 extension SessionManager {
     func setSessionsRemovedHook(_ hook: (@Sendable ([SessionID]) async -> Void)?) { sessionsRemoved = hook }
+    func setAfterProjectRememberedForTesting(_ hook: (@Sendable () async -> Void)?) { afterProjectRemembered = hook }
+    func setCaseInsensitiveOverrideForTesting(_ value: Bool?) { caseInsensitiveOverride = value }
+    func setAfterRestoreAccountCheckForTesting(_ hook: (@Sendable () async -> Void)?) { afterRestoreAccountCheck = hook }
     func setBeforeProjectCommitForTesting(_ hook: (@Sendable () async -> Void)?) { beforeProjectCommit = hook }
 
     /// Test seam: whether a removal of `id` is under way.
@@ -72,9 +75,23 @@ extension SessionManager {
         }
         let kept = removeWorktrees ? await removeOwnedWorktrees(of: sessions, in: project) : []
         if let hook = beforeProjectCommit { await hook() }
+        // Remembered from the project as it is now (trust, name or default may have changed while the removal waited) and
+        // before the commit: an add landing right after the commit finds the entry. A failed commit forgets it again (#250).
+        let current = await store.project(id) ?? project
+        let caseInsensitive = URL(fileURLWithPath: current.path, isDirectory: true).isOnCaseInsensitiveVolume
+        await rememberedProjects.remember(
+            path: current.path,
+            entry: RememberedProjects.Entry(
+                name: current.name, trustedConfigHash: current.trustedConfigHash, defaultAccountID: current.defaultAccountID,
+                defaultProvider: current.defaultProvider, removedAt: now()
+            ),
+            caseInsensitive: caseInsensitive
+        )
+        if let hook = afterProjectRemembered { await hook() }
         do {
             try await store.removeProject(id)
         } catch {
+            await rememberedProjects.forget(path: current.path, caseInsensitive: caseInsensitive)
             throw ProtocolError(code: .internalError, message: "Couldn't remove \(project.name): \(error.localizedDescription)")
         }
         await configWatcher?.unwatch(id)
@@ -112,6 +129,41 @@ extension SessionManager {
             if !FileManager.default.fileExists(atPath: path) { cleanArtifacts(ofRemovedWorktree: worktree.canonicalized.path) }
         }
         return kept
+    }
+
+    /// A folder added anew gets back what its removed project had (#250): name, trust hash, default provider and account,
+    /// in one `projectSettings.update` (settings recomputed, so changed gated content shows trust `changed`). An account
+    /// that no longer exists and a provider that isn't registered are skipped, the rest restores. The entry goes only
+    /// after the update succeeded.
+    func restoreRememberedSettings(for project: Project, root: URL, caseInsensitive: Bool) async {
+        guard let entry = await rememberedProjects.entry(for: root.path, caseInsensitive: caseInsensitive) else { return }
+        var account = entry.defaultAccountID
+        if let id = account, !Account.isSystem(id), await accounts.account(id) == nil { account = nil }
+        var provider = entry.defaultProvider
+        if let id = provider, await agents.registeredProviderInfo(id, project: project) == nil { provider = nil }
+        let name = entry.name
+        let hash = entry.trustedConfigHash
+        let storedAccount = account
+        let storedProvider = provider
+        if let hook = afterRestoreAccountCheck { await hook() }
+        do {
+            _ = try await projectSettings.update(project.id) {
+                $0.name = name
+                $0.trustedConfigHash = hash
+                $0.defaultAccountID = storedAccount
+                $0.defaultProvider = storedProvider
+            }
+        } catch {
+            Self.logger.error("Couldn't restore the settings of \(project.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        // The account may have been removed since the check (its `releaseAccount` ran before the project held it): the
+        // registry hides an account from `beginRemoval` on, so a check after the update either sees it gone (clear it
+        // here) or precedes the removal, whose `releaseAccount` then finds the project holding it.
+        if let id = storedAccount, !Account.isSystem(id), await accounts.account(id) == nil {
+            _ = try? await store.updateProject(project.id) { if $0.defaultAccountID == id { $0.defaultAccountID = nil } }
+        }
+        await rememberedProjects.forget(path: root.path, caseInsensitive: caseInsensitive)
     }
 
     /// `LiveWork`'s definition (running terminals, agents with a turn, in sessions not archived) plus agents waiting on

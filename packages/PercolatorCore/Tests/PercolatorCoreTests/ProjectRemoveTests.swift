@@ -221,7 +221,7 @@ private actor HookRecorder {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func addingTheFolderDuringItsRemovalIsBusyAndAfterwardsMakesAFreshProject() async throws {
+    func addingTheFolderDuringItsRemovalIsBusyAndAfterwardsMakesANewProjectWithItsSettingsRestored() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
@@ -249,7 +249,7 @@ private actor HookRecorder {
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.id != project.id)
         #expect(again.userSettings == nil && again.settings?[.tint].user == .string("#112233")) // fresh project; the repo's local file is never touched
-        #expect(again.trustedConfigHash == nil)
+        #expect(again.trustedConfigHash == "abc") // host settings are remembered and restored (#250)
         #expect(again.homeSessionID != nil)
     }
 

@@ -21,6 +21,8 @@ public actor SessionManager {
     private let terminals: TerminalSupervisor
     let accounts: AccountStore
     let paths: PercolatorPaths
+    /// Settings of removed projects, restored when the folder is added again (#250).
+    nonisolated let rememberedProjects: RememberedProjects
     let hostID: HostID
     let now: @Sendable () -> Date
     private var busySessions: Set<SessionID> = []
@@ -66,6 +68,12 @@ public actor SessionManager {
     var sessionsRemoved: (@Sendable ([SessionID]) async -> Void)?
     /// Test seam: runs in `removeProject` with every guard held and the work stopped, right before the store commit.
     var beforeProjectCommit: (@Sendable () async -> Void)?
+    /// Test seam: runs in `removeProject` after the entry is remembered, right before the store commit.
+    var afterProjectRemembered: (@Sendable () async -> Void)?
+    /// Test seam: replaces the volume's case rule in `addProject`'s path matching.
+    var caseInsensitiveOverride: Bool?
+    /// Test seam: runs in `restoreRememberedSettings` after the account/provider checks, before the update.
+    var afterRestoreAccountCheck: (@Sendable () async -> Void)?
     /// Deletes a removed worktree's DerivedData and simulators, off the archive's answer path.
     private let cleaner: (any WorktreeArtifactCleaning)?
 
@@ -91,6 +99,7 @@ public actor SessionManager {
         self.terminals = terminals
         self.accounts = accounts
         self.paths = paths
+        self.rememberedProjects = RememberedProjects(url: paths.rememberedProjectsFile)
         self.hostID = hostID
         self.now = now
     }
@@ -113,7 +122,7 @@ public actor SessionManager {
         let isGit = await worktrees.isRepository(url)
         let root = isGit ? try await mappingGitErrors { try await worktrees.repositoryRoot(url).canonicalized } : url
         // On a case-insensitive volume `/x/Foo` and `/x/foo` are one folder: reuse the stored project's spelling.
-        let caseInsensitive = root.isOnCaseInsensitiveVolume
+        let caseInsensitive = caseInsensitiveOverride ?? root.isOnCaseInsensitiveVolume
         let key = await store.projects.first { URL.pathsMatch($0.path, root.path, caseInsensitive: caseInsensitive) }?.path ?? root.path
         // Computed up front (one read, which also counts as the project's first refresh), so the first upsert of a new
         // project already carries its settings.
@@ -143,6 +152,7 @@ public actor SessionManager {
         // The stored project of this folder is being removed: handing it back would hand back a project about to vanish.
         let beingRemoved = ProtocolError(code: .sessionBusy, message: "\(project.name) is being removed; add it again once it's gone")
         guard !removingProjects.contains(project.id) else { throw beingRemoved }
+        if project.id == prototype.id { await restoreRememberedSettings(for: project, root: root, caseInsensitive: caseInsensitive) }
         await ensureHomeKeepingProject(project.id)
         // A removal may have been marked, or even committed, while the home step (or the store hop) suspended: re-check
         // both after the last suspension, so a removed or vanishing project is never handed back.

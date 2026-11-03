@@ -60,6 +60,7 @@ extension SessionManager {
     /// stay, dangling, so prompts fail with `accountUnavailable` until the session is re-pinned. Hand-off terminals (the
     /// person's own `claude --resume` TUI) are left alone: closing one would end their terminal under them.
     func releaseAccount(_ id: AccountID) async {
+        await rememberedProjects.clearAccount(id)
         for project in await store.snapshot.projects where project.defaultAccountID == id {
             do {
                 _ = try await store.updateProject(project.id) { if $0.defaultAccountID == id { $0.defaultAccountID = nil } }

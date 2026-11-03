@@ -90,9 +90,12 @@ extension SessionManager {
     /// Sets the provider and account new sessions in the project start with, together: either both are stored or neither
     /// (an unregistered provider is `providerUnavailable`, an account that isn't the provider's `accountUnavailable`;
     /// one whose binary is missing is accepted, as for a project's home). `accountID` nil inherits the provider's global
-    /// default (`validatedProjectDefault`). Existing agents keep the provider they were created with; changing the
-    /// provider clears the agent defaults (model, effort, mode), which reconciles the project's running agents like
-    /// `setProjectAgentDefaults`.
+    /// default (`validatedProjectDefault`). Existing agents keep the provider they were created with. A provider change
+    /// removes the User layer's `agent.model`/`effort`/`permissionMode` (the old provider's values: a model id passes
+    /// `keepingValid`, which checks only its shape): from `.percolator.local.json` (git; never `.percolator.json`, whose
+    /// values `keepingValid` filters) and from `userSettings`, in the same `projectSettings.update` as the default (one
+    /// upsert), then running agents are reconciled. A local file that can't be written (symbolic link, invalid) refuses
+    /// the change before anything is stored.
     public func setProjectDefault(_ params: SetProjectDefaultParams) async throws -> Project {
         guard let before = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
@@ -102,24 +105,51 @@ extension SessionManager {
             throw ProtocolError(code: .providerUnavailable, message: ProviderInfo.unknown(provider).unavailableReason ?? "Unknown provider")
         }
         let account = try await validatedProjectDefault(params.accountID, provider: provider)
-        // The model, effort and mode were picked for the old provider (a model id isn't validated, so a stale one would
-        // survive the switch): a different provider starts from its own defaults.
-        let changesProvider = (before.defaultProvider ?? .claude) != provider
-        let dropsSettings = changesProvider && before.agentDefaults.map { !$0.isEmpty } == true
-        // Read before the write, so each agent's fallback `previous` comes from the same pre-write state as `before`.
-        let sessions = dropsSettings ? await store.sessions(in: params.projectID) : []
-        let stored: Project
-        do {
-            // One write: a racing `setProjectAgentDefaults` can't land between the provider and the reset.
-            stored = try await store.updateProject(params.projectID) {
-                $0.defaultProvider = provider == .claude ? nil : provider
-                $0.defaultAccountID = account
-                if dropsSettings { $0.agentDefaults = nil }
+        let switches = (before.defaultProvider ?? .claude) != provider
+        let defaults: ProjectMutation = {
+            $0.defaultProvider = provider == .claude ? nil : provider
+            $0.defaultAccountID = account
+        }
+        guard switches else {
+            let stored: Project
+            do {
+                stored = try await store.updateProject(params.projectID, defaults)
+            } catch {
+                throw ProtocolError(code: .internalError, message: "Couldn't save the project's default: \(error.localizedDescription)")
             }
+            return await withHome(stored)
+        }
+        let sessions = await store.sessions(in: params.projectID)
+        let snapshot = await configs.config(for: before)
+        let agentKeys: [ProjectSettingKey] = [.model, .effort, .permissionMode]
+        if before.isGitRepository {
+            let local = URL(fileURLWithPath: before.path, isDirectory: true).appending(path: ConfigLoader.localFileName)
+            do {
+                for key in agentKeys { try Self.apply(.remove, key: key, to: local) }
+            } catch {
+                // An earlier key may be gone already: the settings show the file's state.
+                let previous = await projectSettings.refreshReportingPrevious(params.projectID).previous
+                await reconcileAgents(previousConfig: previous ?? snapshot, sessions: sessions)
+                throw error
+            }
+        }
+        let mutation = Self.combine(defaults) { project in
+            guard var settings = project.userSettings else { return }
+            for key in agentKeys { settings[key] = nil }
+            project.userSettings = settings.isEmpty ? nil : settings
+        }
+        let previous: ResolvedConfig?
+        do {
+            previous = try await projectSettings.update(params.projectID, mutation).previous
         } catch {
+            let refreshed = await projectSettings.refreshReportingPrevious(params.projectID).previous
+            await reconcileAgents(previousConfig: refreshed ?? snapshot, sessions: sessions)
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's default: \(error.localizedDescription)")
         }
-        if dropsSettings { await reconcileAgents(of: stored, before: before, sessions: sessions) }
+        await reconcileAgents(previousConfig: previous ?? snapshot, sessions: sessions)
+        guard let stored = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
         return await withHome(stored)
     }
 

@@ -155,7 +155,7 @@ public final class Daemon: Sendable {
     ///   - linkPreviews: Replaces the GitHub/generic providers (tests, no network).
     ///   - knownEnvironment: What the providers' availability reads without waiting (`ShellEnvironment.known()`); nil:
     ///     the shell's, or an injected `environment` taken as current.
-    init( // swiftlint:disable:this function_body_length - the composition root: one line per collaborator it builds and wires.
+    init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         knownEnvironment: (@Sendable () async -> KnownEnvironment)? = nil,
         terminalShell: URL?, registry: ProcessGroupRegistry, ledger: ProcessGroupLedger? = nil,
@@ -482,6 +482,12 @@ public final class Daemon: Sendable {
             try await manager.reconcile()
             // Every project has a home session; this backfills older state and a lost home.
             await manager.ensureHomes()
+            // Before the refresh: an edit of a project's config file from here on reaches its settings.
+            await manager.startConfigWatcher()
+            // Before serving: an older daemon's `Project.tint`/`agentDefaults` move to the User layer (#248).
+            await manager.migrateLegacySettings()
+            // `Project.settings` is derived and never stored: computed for every project before the first Welcome.
+            await manager.refreshAllSettings()
             // Returns at once: the first git scan runs detached, never delaying the first Welcome.
             if gitStatusEnabled { await gitStatus.start() }
             // Usage limits that reset while the daemon was down go; the rest get their reset timers again.
@@ -561,7 +567,8 @@ public final class Daemon: Sendable {
         async let remoteDone: Void = remote.shutdown()
         async let probesDone: Void = probers.shutdown()
         async let namesDone: Void? = namer?.shutdown()
-        _ = await (agentsDone, terminalsDone, diffsDone, filesDone, gitStatusDone, slotsDone, loginsDone, remoteDone, probesDone, namesDone)
+        async let configsDone: Void = manager.stopConfigWatcher()
+        _ = await (agentsDone, terminalsDone, diffsDone, filesDone, gitStatusDone, slotsDone, loginsDone, remoteDone, probesDone, namesDone, configsDone)
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }

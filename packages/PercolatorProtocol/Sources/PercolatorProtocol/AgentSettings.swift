@@ -47,6 +47,16 @@ public struct AgentSettings: Codable, Hashable, Sendable {
         }
         return nil
     }
+
+    /// Field by field: each value `provider` refuses on its own (`validationError(for:)`) becomes nil, the rest kept. How
+    /// the daemon resolves layered project defaults and how clients show them (a Claude-only effort in a Codex project = Default).
+    public func keepingValid(for provider: ProviderInfo? = nil) -> AgentSettings {
+        func accepted(_ field: AgentSettings) -> Bool { field.validationError(for: provider) == nil }
+        return AgentSettings(
+            model: model.flatMap { accepted(AgentSettings(model: $0)) ? $0 : nil },
+            effort: effort.flatMap { accepted(AgentSettings(effort: $0)) ? $0 : nil },
+            permissionMode: permissionMode.flatMap { accepted(AgentSettings(permissionMode: $0)) ? $0 : nil })
+    }
 }
 
 /// How much of the model's context window an agent's last turn used.

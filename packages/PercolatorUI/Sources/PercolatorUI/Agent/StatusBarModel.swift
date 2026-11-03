@@ -8,7 +8,7 @@ import PercolatorProtocol
 public struct StatusBarModel: Equatable, Sendable {
     public struct Input: Equatable, Sendable {
         public var agent: Agent
-        /// The agent's project's `agentDefaults`.
+        /// The agent's project's layered defaults its provider accepts (`SettingsModel.agentDefaults`).
         public var projectDefaults: AgentSettings?
         /// The session's provider catalog (`DaemonStore.modelCatalog(for:)`); empty falls back to the built-in aliases.
         public var catalog: [ModelInfo]

@@ -32,9 +32,16 @@ import PercolatorProtocol
     @Test(.timeLimit(.minutes(1)))
     func aHostileModelReachesClaudeAsOneArgumentAndRunsNothing() async throws {
         let f = try await ManagerFixture.make()
-        defer { f.temp.remove() }
-        let marker = f.temp.url.appending(path: "pwned")
+        // A short absolute marker so the model stays within `AgentSettings.maxModelLength`, past which resolution drops it (#248).
+        let markerDirectory = URL(fileURLWithPath: "/tmp/p" + String(UUID().uuidString.prefix(8)), isDirectory: true)
+        try FileManager.default.createDirectory(at: markerDirectory, withIntermediateDirectories: true)
+        defer {
+            f.temp.remove()
+            try? FileManager.default.removeItem(at: markerDirectory)
+        }
+        let marker = markerDirectory.appending(path: "m")
         let model = #"x\'; touch \#(marker.path); #'; touch \#(marker.path); $(touch \#(marker.path)) #"#
+        #expect(model.utf8.count <= AgentSettings.maxModelLength)
         let json = #"""
         {"claude": {"binaryPath": "\#(f.fake.executable.path)"},
          "env": {"FAKE_CLAUDE_DIR": "\#(f.fake.directory.path)", "CLAUDE_CONFIG_DIR": "\#(f.claudeHome.path)"},

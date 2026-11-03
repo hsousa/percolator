@@ -103,6 +103,8 @@ public actor StateStore {
             var project = projectFile.project
             // A hand-edited list goes out to clients: hold it to what a launch's report would store (#197).
             project.slashCommands = project.slashCommands.flatMap(Self.sanitizedSlashCommands)
+            // Derived: a hand-edited file can't set it (ProjectSettingsService computes it after load).
+            project.settings = nil
             guard PercolatorPaths.isSafeFileName(project.id.local) else {
                 // Its ID would name directories under the root; a hand-edited one could point anywhere.
                 issues.append(StateIssue(file: projectURL.path, message: "Skipped: project id \(project.id) is not a safe file name"))
@@ -251,7 +253,14 @@ public actor StateStore {
     }
 
     private func save(_ project: Project) throws {
-        try write(ProjectFile(version: Self.schemaVersion, project: project), to: projectFile(project.id))
+        // `settings` is derived (ProjectSettingsService recomputes it): never written to disk.
+        var stored = project
+        stored.settings = nil
+        // Legacy tint/agentDefaults stay on disk until migration clears them (#248).
+        try write(
+            ProjectFile(version: Self.schemaVersion, project: stored), to: projectFile(project.id),
+            userInfo: [.persistsLegacyProjectSettings: true]
+        )
         projectsByID[project.id] = project
     }
 
@@ -282,6 +291,17 @@ public actor StateStore {
         return session
     }
 
+    /// Sets the project's derived settings (`ProjectSettingsService`) in memory and publishes the project when they changed
+    /// (true). Never writes a file. Unknown project: false.
+    @discardableResult
+    public func setSettings(_ id: ProjectID, _ settings: ProjectSettings?) -> Bool {
+        guard var project = projectsByID[id], project.settings != settings else { return false }
+        project.settings = settings
+        projectsByID[id] = project
+        hub.publish(.projectUpserted(project))
+        return true
+    }
+
     /// The project already registered at `path`, or the one `make` builds, saved and published.
     /// Check and insert happen in one actor turn, so concurrent adds of a path can't duplicate it.
     @discardableResult
@@ -302,6 +322,8 @@ public actor StateStore {
         guard let current = projectsByID[id] else { throw StateError.unknownProject(id) }
         var updated = current
         mutate(&updated)
+        // Only `setSettings` changes the derived settings.
+        updated.settings = current.settings
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.projectUpserted(updated))
@@ -347,6 +369,25 @@ public actor StateStore {
         } catch {
             Self.logger.error("Couldn't delete \(self.removedProjectsRoot.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Applies `mutate` and sets the derived `settings` together (`ProjectSettingsService.update`): persists when anything
+    /// but `settings` changed (the file never holds `settings`), and publishes one `project.upserted` carrying both when
+    /// anything changed (true).
+    @discardableResult
+    func updateProject(_ id: ProjectID, settings: ProjectSettings?, _ mutate: @Sendable (inout Project) -> Void) throws -> Bool {
+        guard let current = projectsByID[id] else { throw StateError.unknownProject(id) }
+        var updated = current
+        mutate(&updated)
+        updated.settings = current.settings
+        let persisted = updated != current
+        if persisted { try save(updated) }
+        updated.settings = settings
+        guard persisted || settings != current.settings else { return false }
+        projectsByID[id] = updated
+        hub.publish(.projectUpserted(updated))
+        if persisted { publishOrderIfChanged() }
+        return true
     }
 
     public func insert(_ session: Session) throws {
@@ -519,8 +560,10 @@ public actor StateStore {
         paths.projectDirectory(id).appending(path: "sessions.json")
     }
 
-    private func write(_ value: some Encodable, to url: URL) throws {
+    private func write(_ value: some Encodable, to url: URL, userInfo: [CodingUserInfoKey: any Sendable] = [:]) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try PercolatorJSON.encoder().encode(value).write(to: url, options: .atomic)
+        let encoder = PercolatorJSON.encoder()
+        encoder.userInfo.merge(userInfo) { _, new in new }
+        try encoder.encode(value).write(to: url, options: .atomic)
     }
 }

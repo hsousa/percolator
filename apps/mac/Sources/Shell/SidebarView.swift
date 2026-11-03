@@ -57,7 +57,7 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
         let homeSession = section.home.flatMap { store.session($0.id) }
         let project = store.projects.first { $0.id == section.id }
         SidebarProjectHeaderView(
-            projectName: section.name, icon: .default, tint: project?.tint,
+            projectName: section.name, icon: .default, tint: ProjectTint.shown(project?.settings),
             home: section.home.map {
                 SidebarRowInputs.content(
                     for: $0, session: homeSession, account: homeSession.flatMap { sidebarAccount(for: $0, store: store) },

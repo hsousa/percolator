@@ -77,6 +77,8 @@ extension SessionManager {
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't remove \(project.name): \(error.localizedDescription)")
         }
+        await configWatcher?.unwatch(id)
+        await projectSettings.forget(id)
         await sessionsRemoved?(sessions.map(\.id))
         return ProjectRemoval(projectID: id, keptWorktrees: kept)
     }

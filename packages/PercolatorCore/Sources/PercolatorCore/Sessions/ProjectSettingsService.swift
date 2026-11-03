@@ -1,0 +1,158 @@
+import Foundation
+import PercolatorProtocol
+
+/// Computes `Project.settings` (every layer of each `ProjectSettingKey`, #248) and keeps it in `StateStore`, which holds
+/// it in memory only. Refreshes of one project run one at a time, in call order, so a slower older read can't overwrite a
+/// newer one, and each remembers the project's `ResolvedConfig` so a refresh can tell what the agents resolved to before.
+actor ProjectSettingsService {
+    private let configs: ProjectConfigs
+    private let store: StateStore
+    /// The config of each project's last refresh (`lastConfig`).
+    private var configsByProject: [ProjectID: ResolvedConfig] = [:]
+    /// The last refresh queued per project; the next one waits for it.
+    private var tails: [ProjectID: Task<RefreshResult, Never>] = [:]
+
+    struct RefreshResult: Sendable {
+        /// `Project.settings` changed (and was published).
+        var changed: Bool
+        /// The config of the refresh before this one; nil for the first refresh of the project or an unknown project.
+        var previous: ResolvedConfig?
+        /// `update`'s save failed.
+        var error: (any Error)?
+    }
+
+    init(configs: ProjectConfigs, store: StateStore) {
+        self.configs = configs
+        self.store = store
+    }
+
+    /// The settings of a project not stored yet (`project.add`), remembering its config as the project's first refresh
+    /// would, so the add reads the files once. `forget` drops it when the store kept another project instead.
+    func computeForNewProject(_ project: Project) async -> ProjectSettings {
+        let resolved = await resolve(project)
+        configsByProject[project.id] = resolved.config
+        return resolved.settings
+    }
+
+    func forget(_ id: ProjectID) { configsByProject[id] = nil }
+
+    /// Recomputes the project's settings and stores them (`StateStore.setSettings` publishes only a change). True when
+    /// they changed. An unknown project is false.
+    @discardableResult
+    func refresh(_ id: ProjectID) async -> Bool {
+        await refreshReportingPrevious(id).changed
+    }
+
+    /// Like `refresh`, also answering the config the previous refresh saw (for a reconcile of the project's agents after
+    /// a change nobody requested, e.g. an edit of a config file).
+    func refreshReportingPrevious(_ id: ProjectID) async -> RefreshResult {
+        await enqueue(id, mutate: nil)
+    }
+
+    /// Applies `mutate` (nil: none) to the stored project and stores the settings computed for the result in one
+    /// `StateStore` update, so one `project.upserted` carries both (none when nothing changed). Serialized with the
+    /// project's refreshes. Throws the save's error; the project and its settings are then left as they were. `previous`
+    /// is the config of the refresh before this one, so a reconcile from it after a refresh that already reconciled
+    /// (the watcher's, between the caller's write and this update) is a no-op.
+    @discardableResult
+    func update(_ id: ProjectID, _ mutate: (@Sendable (inout Project) -> Void)?) async throws -> RefreshResult {
+        let result = await enqueue(id, mutate: mutate)
+        if let error = result.error { throw error }
+        return result
+    }
+
+    /// The config the project's last refresh read; nil before its first.
+    func lastConfig(_ id: ProjectID) -> ResolvedConfig? { configsByProject[id] }
+
+    /// The projects whose last config is remembered, for tests.
+    var rememberedProjects: Set<ProjectID> { Set(configsByProject.keys) }
+
+    /// Reads of the files (`resolve`), for tests.
+    private(set) var resolveCount = 0
+
+    private func enqueue(_ id: ProjectID, mutate: (@Sendable (inout Project) -> Void)?) async -> RefreshResult {
+        let before = tails[id]
+        let task = Task { () -> RefreshResult in
+            _ = await before?.value
+            return await performRefresh(id, mutate: mutate)
+        }
+        tails[id] = task
+        let result = await task.value
+        if tails[id] == task { tails[id] = nil }
+        return result
+    }
+
+    private func performRefresh(_ id: ProjectID, mutate: (@Sendable (inout Project) -> Void)?) async -> RefreshResult {
+        guard var project = await store.project(id) else {
+            configsByProject[id] = nil
+            return RefreshResult(changed: false)
+        }
+        mutate?(&project)
+        let resolved = await resolve(project)
+        let previous = configsByProject[id]
+        guard let mutate else {
+            configsByProject[id] = resolved.config
+            let changed = await store.setSettings(id, resolved.settings)
+            return RefreshResult(changed: changed, previous: previous)
+        }
+        do {
+            let changed = try await store.updateProject(id, settings: resolved.settings, mutate)
+            configsByProject[id] = resolved.config
+            return RefreshResult(changed: changed, previous: previous)
+        } catch {
+            return RefreshResult(changed: false, previous: previous, error: error)
+        }
+    }
+
+    private func resolve(_ project: Project) async -> (settings: ProjectSettings, config: ResolvedConfig) {
+        resolveCount += 1
+        let read = await configs.layers(for: project)
+        let root = URL(fileURLWithPath: project.path, isDirectory: true)
+        var fallback = project.userSettings ?? ProjectUserSettings()
+        var issues: [ConfigIssue] = []
+        fallback.icon = ConfigLoader.validatedIcon(fallback.icon, repositoryRoot: root, file: ConfigLoader.userSettingsSource, issues: &issues)
+        var entries: [ProjectSettingKey: ProjectSettingEntry] = [:]
+        for key in ProjectSettingKey.allCases {
+            // The local file wins over the fallback (`userSettings`); outside git only the latter exists.
+            let local = project.isGitRepository ? read.layers.local?.settingValue(key) : nil
+            var user = Self.normalized(local ?? fallback[key], key)
+            let shared = project.isGitRepository ? Self.normalized(read.layers.shared?.settingValue(key), key) : nil
+            // Only `agent.permissionMode` is gated among the settings; display-only and model/effort apply untrusted.
+            let applied = shared == nil || key != .permissionMode || read.trust.honoured
+            // A tracked local file is gated like `.percolator.json`; the fallback, when it's the source, always applies.
+            var userApplied = local == nil || key != .permissionMode || !read.localTracked || read.trust.honoured
+            // A stripped local value lets the fallback apply (the merge's next layer): that's the User value shown.
+            if !userApplied, let value = fallback[key] {
+                user = Self.normalized(value, key)
+                userApplied = true
+            }
+            var inherited = Self.normalized(read.layers.global?.settingValue(key), key)
+            if key == .tint, inherited == nil { inherited = .string(TintHex.builtInDefault) }
+            let entry = ProjectSettingEntry(
+                user: user, userApplied: userApplied, shared: shared, sharedApplied: applied, inherited: inherited)
+            if entry != ProjectSettingEntry() { entries[key] = entry }
+        }
+        let settings = ProjectSettings(entries: entries, sharedAvailable: project.isGitRepository, localFileTracked: read.localTracked)
+        return (settings, read.config)
+    }
+
+    /// Tints as `#RRGGBB` uppercased; a tint that isn't one reads as unset (the merged config ignores nothing, but the
+    /// clients can't show it).
+    private static func normalized(_ value: ProjectSettingValue?, _ key: ProjectSettingKey) -> ProjectSettingValue? {
+        guard key == .tint else { return value }
+        return value?.stringValue.flatMap(TintHex.normalized).map { .string($0) }
+    }
+}
+
+extension PercolatorConfig {
+    /// This layer's value of one project setting.
+    func settingValue(_ key: ProjectSettingKey) -> ProjectSettingValue? {
+        switch key {
+        case .tint: appearance?.tint.map { .string($0) }
+        case .icon: appearance?.icon.map { .icon($0) }
+        case .model: agent?.model.map { .string($0) }
+        case .effort: agent?.effort.map { .string($0) }
+        case .permissionMode: agent?.permissionMode.map { .string($0) }
+        }
+    }
+}

@@ -7,7 +7,8 @@ public enum Request: Sendable, Equatable {
     case hostBrowse(HostBrowseParams)
     case projectTrust(ProjectTarget)
     case projectSetTrust(SetTrustParams)
-    case projectSetTint(SetTintParams)
+    /// Added in 49 (#248). Result: .project.
+    case projectUpdateSetting(UpdateProjectSettingParams)
     case projectRename(ProjectRenameParams)
     /// `project.remove`: answered with `.projectRemoved`. Added in 42 (#242).
     case projectRemove(ProjectRemoveParams)
@@ -77,7 +78,6 @@ public enum Request: Sendable, Equatable {
     /// `account.setDefault`: set the host-wide default account (nil is the Default account); answered with `.defaultAccount`. Added in 33.
     case accountSetDefault(SetDefaultAccountParams)
     case agentSetSettings(SetAgentSettingsParams)
-    case projectSetAgentDefaults(SetProjectAgentDefaultsParams)
     case pairingApprove(id: String)
     case pairingDeny(id: String)
     case deviceList
@@ -109,7 +109,7 @@ public enum Request: Sendable, Equatable {
         case .hostBrowse: "host.browse"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
-        case .projectSetTint: "project.setTint"
+        case .projectUpdateSetting: "project.updateSetting"
         case .projectRename: "project.rename"
         case .projectRemove: "project.remove"
         case .projectsSetGrouping: "projects.setGrouping"
@@ -163,7 +163,6 @@ public enum Request: Sendable, Equatable {
         case .projectSetDefault: "project.setDefault"
         case .accountSetDefault: "account.setDefault"
         case .agentSetSettings: "agent.setSettings"
-        case .projectSetAgentDefaults: "project.setAgentDefaults"
         case .pairingApprove: "pairing.approve"
         case .pairingDeny: "pairing.deny"
         case .deviceList: "device.list"
@@ -191,7 +190,7 @@ public enum Request: Sendable, Equatable {
         case .hostBrowse(let params): try container.encode(params, forKey: key)
         case .projectTrust(let params): try container.encode(params, forKey: key)
         case .projectSetTrust(let params): try container.encode(params, forKey: key)
-        case .projectSetTint(let params): try container.encode(params, forKey: key)
+        case .projectUpdateSetting(let params): try container.encode(params, forKey: key)
         case .projectRename(let params): try container.encode(params, forKey: key)
         case .projectRemove(let params): try container.encode(params, forKey: key)
         case .projectsSetGrouping(let grouping): try container.encode(grouping, forKey: key)
@@ -243,7 +242,6 @@ public enum Request: Sendable, Equatable {
         case .projectSetDefault(let params): try container.encode(params, forKey: key)
         case .accountSetDefault(let params): try container.encode(params, forKey: key)
         case .agentSetSettings(let params): try container.encode(params, forKey: key)
-        case .projectSetAgentDefaults(let params): try container.encode(params, forKey: key)
         case .pairingApprove(let id), .pairingDeny(let id), .deviceRevoke(let id), .invitationCancel(let id): try container.encode(id, forKey: key)
         case .daemonShutdown(let params): try container.encode(params, forKey: key)
         case .slotsPrioritize(let params): try container.encode(params, forKey: key)
@@ -261,7 +259,7 @@ public enum Request: Sendable, Equatable {
         case "host.browse": .hostBrowse(try container.decodeIfPresent(HostBrowseParams.self, forKey: key) ?? HostBrowseParams())
         case "project.trust": .projectTrust(try container.decode(ProjectTarget.self, forKey: key))
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
-        case "project.setTint": .projectSetTint(try container.decode(SetTintParams.self, forKey: key))
+        case "project.updateSetting": .projectUpdateSetting(try container.decode(UpdateProjectSettingParams.self, forKey: key))
         case "project.rename": .projectRename(try container.decode(ProjectRenameParams.self, forKey: key))
         case "project.remove": .projectRemove(try container.decode(ProjectRemoveParams.self, forKey: key))
         case "projects.setGrouping": .projectsSetGrouping(try container.decode(ProjectGrouping.self, forKey: key))
@@ -315,7 +313,6 @@ public enum Request: Sendable, Equatable {
         case "project.setDefault": .projectSetDefault(try container.decode(SetProjectDefaultParams.self, forKey: key))
         case "account.setDefault": .accountSetDefault(try container.decode(SetDefaultAccountParams.self, forKey: key))
         case "agent.setSettings": .agentSetSettings(try container.decode(SetAgentSettingsParams.self, forKey: key))
-        case "project.setAgentDefaults": .projectSetAgentDefaults(try container.decode(SetProjectAgentDefaultsParams.self, forKey: key))
         case "pairing.approve": .pairingApprove(id: try container.decode(String.self, forKey: key))
         case "pairing.deny": .pairingDeny(id: try container.decode(String.self, forKey: key))
         case "device.list": .deviceList

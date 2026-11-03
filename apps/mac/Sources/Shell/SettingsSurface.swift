@@ -162,30 +162,30 @@ private struct AgentDefaultsSection: View {
     let host: HostScope
 
     var body: some View {
-        let defaults = project.agentDefaults
+        let defaults = SettingsModel.agentDefaults(project.settings, provider: host.store.settingsProvider(for: project.defaultProvider))
         let catalog = host.store.modelCatalog(for: project.defaultProvider)
         let info = host.store.providerInfo(for: project.defaultProvider)
         let choices = ProviderChoices(provider: info)
-        let models = SettingsModel.modelChoices(choices.models(catalog: catalog), current: defaults?.model)
+        let models = SettingsModel.modelChoices(choices.models(catalog: catalog), current: defaults.model)
         let efforts = choices.efforts
         let modes = choices.defaultModes
         Section {
             ProviderAccountPicker(title: "Provider & Account", id: "settings-default-account", groups: accountGroups, selection: defaultSelection)
-            Picker("Model", selection: selection(.model, defaults?.model)) {
+            Picker("Model", selection: selection(.model, defaults.model)) {
                 Text("Default").tag(String?.none)
                 ForEach(models, id: \.value) { model in Text(verbatim: model.displayName).tag(String?.some(model.value)) }
             }
             .accessibilityIdentifier("settings-default-model")
-            Picker("Effort", selection: selection(.effort, defaults?.effort)) {
+            Picker("Effort", selection: selection(.effort, defaults.effort)) {
                 Text("Default").tag(String?.none)
-                ForEach(SettingsModel.choices(efforts, current: defaults?.effort), id: \.self) { level in
+                ForEach(SettingsModel.choices(efforts, current: defaults.effort), id: \.self) { level in
                     Text(verbatim: StatusBarModel.effortLabel(level)).tag(String?.some(level))
                 }
             }
             .accessibilityIdentifier("settings-default-effort")
-            Picker("Permission Mode", selection: selection(.permissionMode, defaults?.permissionMode)) {
+            Picker("Permission Mode", selection: selection(.permissionMode, defaults.permissionMode)) {
                 Text("Default").tag(String?.none)
-                ForEach(SettingsModel.choices(modes, current: defaults?.permissionMode), id: \.self) { mode in
+                ForEach(SettingsModel.choices(modes, current: defaults.permissionMode), id: \.self) { mode in
                     Text(verbatim: choices.label(forMode: mode)).tag(String?.some(mode))
                 }
             }
@@ -218,9 +218,9 @@ private struct AgentDefaultsSection: View {
     private func selection(_ field: SettingsModel.AgentDefaultField, _ value: String?) -> Binding<String?> {
         Binding(
             get: { value },
-            set: { [scene, store = host.store, id = project.id, current = project.agentDefaults] picked in
-                let settings = SettingsModel.agentDefaults(current, setting: field, to: picked)
-                perform(scene) { try await store.setProjectAgentDefaults(id, settings) }
+            set: { [scene, store = host.store, id = project.id] picked in
+                let (key, change) = SettingsModel.userChange(for: field, to: picked)
+                perform(scene) { try await store.updateProjectSetting(id, key: key, user: change, shared: nil) }
             }
         )
     }

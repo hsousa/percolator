@@ -152,7 +152,7 @@ import Testing
         #expect(try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session)) == session)
         session.agents[0].mode = .rendered
         #expect(session.agents[0].mode == .rendered)
-        let project = Project(id: ProjectID(host: Self.host, local: "p1"), name: "n", path: "/", isGitRepository: false, tint: "#112233")
+        let project = Project(id: ProjectID(host: Self.host, local: "p1"), name: "n", path: "/", isGitRepository: false)
         #expect(try PercolatorJSON.decoder().decode(Project.self, from: PercolatorJSON.encoder().encode(project)) == project)
     }
 

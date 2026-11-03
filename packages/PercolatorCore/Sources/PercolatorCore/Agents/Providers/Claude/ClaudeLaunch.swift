@@ -56,7 +56,7 @@ enum ClaudeLaunch {
 
     /// The flags every Claude launch gets, structured or in a terminal: the resolved settings, then config's own.
     private static func configuredArguments(config: ResolvedConfig, settings: AgentSettings?, projectPath: String) -> [String] {
-        let settings = settings ?? AgentSettings.resolved(agent: nil, project: nil, config: config)
+        let settings = settings ?? AgentSettings.resolved(agent: nil, config: config, provider: nil)
         var arguments: [String] = []
         // One argv element, so a model starting with "-" can't be read as a separate flag.
         if let model = settings.model { arguments += ["--model=\(model)"] }

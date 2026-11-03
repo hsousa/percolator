@@ -133,8 +133,8 @@ import PercolatorProtocol
         let events = hub.subscribe()
         var iterator = events.makeAsyncIterator()
         let a = ProjectID(host: Self.host, local: "a")
-        // A tint keeps the order: upsert only.
-        try await store.updateProject(a) { $0.tint = "#112233" }
+        // A trust change keeps the order: upsert only.
+        try await store.updateProject(a) { $0.trustedConfigHash = "h" }
         #expect(await iterator.next()?.event.name == "project.upserted")
         // Renaming a past the others reorders: one upsert, then one order event.
         try await store.updateProject(a) { $0.name = "Zulu" }

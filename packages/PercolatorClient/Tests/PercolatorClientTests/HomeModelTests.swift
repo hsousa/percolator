@@ -60,7 +60,6 @@ import PercolatorProtocol
 
     @Test func aRootHomeOmitsTheBranchDetail() {
         var project = Self.withHome(Self.alpha, nil)
-        project.tint = "#1C7ED6"
         var home = Fixtures.session("alpha", in: project)
         home.accountID = "work"
         project.homeSessionID = home.id

@@ -38,54 +38,47 @@ public struct ConfigLoader: Sendable {
 
     /// Like `load`, and also applies the repo's committed commands when `approvedHash` is exactly their hash (#37). The
     /// hash is taken from the very files this call merges, so what was approved is what runs. Layers that are the repo's
-    /// (`.percolator.json`, and the local file when git tracks it) are gated together; the global config and an untracked
-    /// local file are always trusted.
+    /// (`.percolator.json`, and the local file when git tracks it) are gated together; the global config, `userSettings`
+    /// and an untracked local file are always trusted. `userSettings` (`Project.userSettings`) sits after `.percolator.json`
+    /// and before `.percolator.local.json`. A `userSettings` image icon must lie inside `userSettingsRoot` (the project folder,
+    /// also for a project without repo layers); `layers` are the raw per-file configs this same read produced.
     public func loadWithTrust(
-        repositoryRoot: URL?, trustsLocalLayer: Bool = false, approvedHash: String?
-    ) -> (config: ResolvedConfig, issues: [ConfigIssue], trust: Trust) {
+        repositoryRoot: URL?, trustsLocalLayer: Bool = false, approvedHash: String?, userSettings: ProjectUserSettings? = nil,
+        userSettingsRoot: URL? = nil
+    ) -> (config: ResolvedConfig, issues: [ConfigIssue], trust: Trust, layers: ConfigLayers) {
         var issues: [ConfigIssue] = []
-        var layers: [(url: URL, isRepository: Bool, isTrusted: Bool)] = [(paths.configFile, false, true)]
+        var fileIssues: [ConfigIssue] = []
+        var userIssues: [ConfigIssue] = []
+        var layers: [Layer] = [readLayer(paths.configFile, repositoryRoot: nil, isTrusted: true, issues: &fileIssues)]
         if let repositoryRoot {
-            layers.append((repositoryRoot.appending(path: Self.repositoryFileName), true, false))
-            layers.append((repositoryRoot.appending(path: Self.localFileName), true, trustsLocalLayer))
+            layers.append(readLayer(
+                repositoryRoot.appending(path: Self.repositoryFileName), repositoryRoot: repositoryRoot, isTrusted: false, issues: &fileIssues
+            ))
         }
-        let configs = layers.map { read($0.url, issues: &issues) }
+        if let userSettings {
+            var config = PercolatorConfig(userSettings: userSettings)
+            let icon = Self.validatedIcon(userSettings.icon, repositoryRoot: userSettingsRoot, file: Self.userSettingsSource, issues: &userIssues)
+            config.appearance?.icon = icon
+            layers.append(Layer(path: Self.userSettingsSource, name: Self.userSettingsSource, isTrusted: true, config: config))
+        }
+        if let repositoryRoot {
+            layers.append(readLayer(
+                repositoryRoot.appending(path: Self.localFileName), repositoryRoot: repositoryRoot, isTrusted: trustsLocalLayer,
+                issues: &fileIssues
+            ))
+        }
+        issues += fileIssues + userIssues
         var items: [TrustItem] = []
-        for (layer, config) in zip(layers, configs) where !layer.isTrusted {
-            var config = config
-            config?.claude = nil
-            config?.codex = nil
-            items += config?.trustGatedItems(file: layer.url.lastPathComponent) ?? []
+        for layer in layers where !layer.isTrusted {
+            items += layer.config?.trustGatedItems(file: layer.name) ?? []
         }
         let hash = items.isEmpty ? nil : Self.hash(of: items)
         let honoured = hash != nil && hash == approvedHash
         var merged = PercolatorConfig()
-        for (layer, config) in zip(layers, configs) {
-            guard var config else { continue }
-            if layer.isRepository, config.claude != nil {
-                issues.append(ConfigIssue(file: layer.url.path, message: #""claude" is only allowed in the global config; ignored"#))
-                config.claude = nil
-            }
-            if layer.isRepository, config.codex != nil {
-                issues.append(ConfigIssue(file: layer.url.path, message: #""codex" is only allowed in the global config; ignored"#))
-                config.codex = nil
-            }
-            if layer.isRepository, config.remote != nil {
-                issues.append(ConfigIssue(file: layer.url.path, message: #""remote" is only allowed in the global config; ignored"#))
-                config.remote = nil
-            }
-            if layer.isRepository, config.linkPreviews != nil {
-                issues.append(ConfigIssue(file: layer.url.path, message: #""linkPreviews" is only allowed in the global config; ignored"#))
-                config.linkPreviews = nil
-            }
-            if layer.isRepository, config.sessions?.autoName?.instructions != nil {
-                issues.append(ConfigIssue(
-                    file: layer.url.path, message: #""sessions.autoName.instructions" is only allowed in the global config; ignored"#
-                ))
-                config.sessions?.autoName?.instructions = nil
-            }
+        for layer in layers {
+            guard var config = layer.config else { continue }
             if !layer.isTrusted && !honoured {
-                config = config.removingTrustedOnlyKeys(file: layer.url.path, issues: &issues)
+                config = config.removingTrustedOnlyKeys(file: layer.path, issues: &issues)
             }
             merged = merged.merging(config)
         }
@@ -98,7 +91,74 @@ public struct ConfigLoader: Sendable {
         if merged.remote?.enabled == true, merged.remote?.bind?.isEmpty ?? true {
             issues.append(ConfigIssue(file: paths.configFile.path, message: Self.remoteWithoutBind))
         }
-        return (ResolvedConfig(merged), issues, Trust(hash: hash, items: items, honoured: honoured))
+        let raw = ConfigLayers(
+            global: layers[0].config, shared: repositoryRoot == nil ? nil : layers[1].config, local: repositoryRoot == nil ? nil : layers[layers.count - 1].config,
+            issues: fileIssues
+        )
+        return (ResolvedConfig(merged), issues, Trust(hash: hash, items: items, honoured: honoured), raw)
+    }
+
+    /// Raw, per-file layers for the settings view: not merged, trust-gated keys kept, global-only keys dropped from the
+    /// repo files, icons validated.
+    public struct ConfigLayers: Sendable {
+        public var global: PercolatorConfig?
+        public var shared: PercolatorConfig?
+        public var local: PercolatorConfig?
+        public var issues: [ConfigIssue]
+    }
+
+    public func readLayers(repositoryRoot: URL?) -> ConfigLayers {
+        loadWithTrust(repositoryRoot: repositoryRoot, approvedHash: nil).layers
+    }
+
+    /// The `ConfigIssue.file` of a problem in `Project.userSettings`.
+    static let userSettingsSource = "project settings"
+
+    /// Image icon types (lowercased extensions) and size limit.
+    static let iconImageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "pdf", "svg"]
+    static let maxIconImageBytes = 1_048_576
+
+    /// `icon`, or nil (with an issue) when it's an image that isn't a regular image file of at most 1 MiB inside
+    /// `repositoryRoot` after symlinks are resolved. Without a root (the global config) an image is never valid.
+    static func validatedIcon(_ icon: ProjectIcon?, repositoryRoot: URL?, file: String, issues: inout [ConfigIssue]) -> ProjectIcon? {
+        guard case .image(let path) = icon else { return icon }
+        func rejected(_ reason: String) -> ProjectIcon? {
+            issues.append(ConfigIssue(file: file, message: #""appearance.icon" image "\#(path)" \#(reason); ignored"#))
+            return nil
+        }
+        guard let repositoryRoot else { return rejected("needs a repository; images are only allowed in a repo's config") }
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~") else { return rejected("must be relative to the repository root") }
+        let root = repositoryRoot.resolvingSymlinksInPath().standardizedFileURL
+        let resolved = repositoryRoot.appending(path: path).resolvingSymlinksInPath().standardizedFileURL
+        guard resolved.pathComponents.count > root.pathComponents.count, resolved.pathComponents.starts(with: root.pathComponents) else {
+            return rejected("is outside the repository")
+        }
+        guard Self.iconImageExtensions.contains(resolved.pathExtension.lowercased()) else {
+            return rejected("isn't a PNG, JPEG, HEIC, PDF or SVG")
+        }
+        let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values?.isRegularFile == true, let size = values?.fileSize else { return rejected("isn't a file") }
+        guard size <= Self.maxIconImageBytes else { return rejected("is larger than 1 MiB") }
+        return icon
+    }
+
+    /// One merged layer: `path` names it in issues, `name` in trust items.
+    private struct Layer {
+        var path: String
+        var name: String
+        var isTrusted: Bool
+        var config: PercolatorConfig?
+    }
+
+    /// Reads one file; a repo file (`repositoryRoot` set) loses its global-only keys. Its icon is validated either way.
+    private func readLayer(_ url: URL, repositoryRoot: URL?, isTrusted: Bool, issues: inout [ConfigIssue]) -> Layer {
+        var config = read(url, issues: &issues)
+        if repositoryRoot != nil {
+            config = config?.removingGlobalOnlyKeys(file: url.path, issues: &issues)
+        }
+        let icon = Self.validatedIcon(config?.appearance?.icon, repositoryRoot: repositoryRoot, file: url.path, issues: &issues)
+        config?.appearance?.icon = icon
+        return Layer(path: url.path, name: url.lastPathComponent, isTrusted: isTrusted, config: config)
     }
 
     /// Remote access is on but nothing would listen (also `RemoteStatus.failure`).

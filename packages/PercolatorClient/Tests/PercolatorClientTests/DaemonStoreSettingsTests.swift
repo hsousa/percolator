@@ -118,18 +118,18 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func setProjectAgentDefaultsSendsTheRequestAndUpsertsTheProject() async throws {
+    func updateProjectSettingOfAnAgentDefaultSendsTheRequestAndUpsertsTheProject() async throws {
         let project = Fixtures.project()
         var updated = project
-        let settings = AgentSettings(permissionMode: "plan")
-        updated.agentDefaults = settings
+        updated.settings = ProjectSettings(entries: [.permissionMode: ProjectSettingEntry(user: .string("plan"))])
         let answer = updated
         let (store, link) = await connected(Fixtures.welcome(projects: [project])) { request in
-            if case .projectSetAgentDefaults = request { .project(answer) } else { .failure(ProtocolError(code: .invalidRequest, message: "unexpected")) }
+            if case .projectUpdateSetting = request { .project(answer) } else { .failure(ProtocolError(code: .invalidRequest, message: "unexpected")) }
         }
-        try await store.setProjectAgentDefaults(project.id, settings)
-        #expect(link.intents == [.projectSetAgentDefaults(SetProjectAgentDefaultsParams(projectID: project.id, settings: settings))])
-        #expect(store.projects.first?.agentDefaults == settings)
+        let (key, change) = SettingsModel.userChange(for: .permissionMode, to: "plan")
+        try await store.updateProjectSetting(project.id, key: key, user: change, shared: nil)
+        #expect(link.intents == [.projectUpdateSetting(UpdateProjectSettingParams(projectID: project.id, key: .permissionMode, user: .set(.string("plan"))))])
+        #expect(store.projects.first?.settings?.agentDefaults == AgentSettings(permissionMode: "plan"))
         await store.stop()
     }
 
@@ -141,7 +141,7 @@ import PercolatorProtocol
             .failure(ProtocolError(code: .invalidRequest, message: "refused"))
         }
         await #expect(throws: (any Error).self) { try await store.setAgentSettings(session.agents[0].id, AgentSettings(model: "x")) }
-        await #expect(throws: (any Error).self) { try await store.setProjectAgentDefaults(project.id, AgentSettings(model: "x")) }
+        await #expect(throws: (any Error).self) { try await store.updateProjectSetting(project.id, key: .model, user: .set(.string("x")), shared: nil) }
         #expect(store.session(session.id) == session)
         #expect(store.projects == [project])
         await store.stop()
@@ -153,7 +153,7 @@ import PercolatorProtocol
         let session = Fixtures.session("main", in: project)
         let (store, _) = await connected(Fixtures.welcome(projects: [project], sessions: [session])) { _ in .accepted }
         await #expect(throws: ClientError.self) { try await store.setAgentSettings(session.agents[0].id, AgentSettings()) }
-        await #expect(throws: ClientError.self) { try await store.setProjectAgentDefaults(project.id, AgentSettings()) }
+        await #expect(throws: ClientError.self) { try await store.updateProjectSetting(project.id, key: .model, user: .remove, shared: nil) }
         await store.stop()
     }
 }

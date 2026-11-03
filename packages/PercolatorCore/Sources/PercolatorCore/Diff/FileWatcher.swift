@@ -30,6 +30,15 @@ struct FileEvents: Sendable, Equatable {
 /// for a rescan (`FileEvents.rescan`); a batch with neither is never delivered.
 protocol FileWatching: Sendable {
     func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle
+    /// Watches `root` alone, reporting only events whose path passes `isRelevant` (replacing the default git-aware filter).
+    func watch(_ root: URL, isRelevant: @escaping @Sendable (String) -> Bool, onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle
+}
+
+extension FileWatching {
+    /// Watchers without per-path events (test fakes) report every change and ignore the filter.
+    func watch(_ root: URL, isRelevant: @escaping @Sendable (String) -> Bool, onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+        watch(root, gitDirs: [], sharedGitDirs: [], onChange: { _ in onChange() })
+    }
 }
 
 struct FSEventsWatching: FileWatching {
@@ -42,6 +51,10 @@ struct FSEventsWatching: FileWatching {
     func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
         FSEventsWatcher(root: root, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs, latency: latency, onChange: onChange)
     }
+
+    func watch(_ root: URL, isRelevant: @escaping @Sendable (String) -> Bool, onChange: @escaping @Sendable () -> Void) -> any FileWatchHandle {
+        FSEventsWatcher(root: root, latency: latency, isRelevant: isRelevant, onChange: { _ in onChange() })
+    }
 }
 
 /// An FSEvents stream over a folder, delivering on its own serial queue.
@@ -50,9 +63,11 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
         let onChange: @Sendable (FileEvents) -> Void
         let gitDirs: [String]
         let sharedGitDirs: [String]
-        init(gitDirs: [String], sharedGitDirs: [String], _ onChange: @escaping @Sendable (FileEvents) -> Void) {
+        let isRelevant: (@Sendable (String) -> Bool)?
+        init(gitDirs: [String], sharedGitDirs: [String], isRelevant: (@Sendable (String) -> Bool)?, _ onChange: @escaping @Sendable (FileEvents) -> Void) {
             self.gitDirs = gitDirs
             self.sharedGitDirs = sharedGitDirs
+            self.isRelevant = isRelevant
             self.onChange = onChange
         }
     }
@@ -61,10 +76,14 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private let queue = DispatchQueue(label: "percolator.file-watcher")
 
-    init(root: URL, gitDirs: [URL] = [], sharedGitDirs: [URL] = [], latency: TimeInterval, onChange: @escaping @Sendable (FileEvents) -> Void) {
+    /// `isRelevant`, when given, replaces the default filter (`isRelevant(_:gitDirs:sharedGitDirs:)`).
+    init(
+        root: URL, gitDirs: [URL] = [], sharedGitDirs: [URL] = [], latency: TimeInterval,
+        isRelevant: (@Sendable (String) -> Bool)? = nil, onChange: @escaping @Sendable (FileEvents) -> Void
+    ) {
         let gitPaths = gitDirs.map { $0.canonicalized.path }
         let sharedPaths = sharedGitDirs.map { $0.canonicalized.path }
-        let box = Box(gitDirs: gitPaths, sharedGitDirs: sharedPaths, onChange)
+        let box = Box(gitDirs: gitPaths, sharedGitDirs: sharedPaths, isRelevant: isRelevant, onChange)
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passRetained(box).toOpaque(), retain: nil,
             release: { info in
@@ -78,7 +97,7 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             let changed = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] ?? []
             let events = FSEventsWatcher.events(
                 Array(changed.prefix(count)), flags: Array(UnsafeBufferPointer(start: flags, count: count)),
-                gitDirs: box.gitDirs, sharedGitDirs: box.sharedGitDirs
+                gitDirs: box.gitDirs, sharedGitDirs: box.sharedGitDirs, isRelevant: box.isRelevant
             )
             if let events { box.onChange(events) }
         }
@@ -91,7 +110,10 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
             nil, callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags
         ) else {
             Unmanaged.passUnretained(box).release() // balances passRetained: no stream owns the context
-            Logger(subsystem: "dev.percolator.daemon", category: "diff").error("Couldn't watch \(root.path, privacy: .public)")
+            // A caller with its own filter (config watches) logs the refusal itself.
+            if isRelevant == nil {
+                Logger(subsystem: "dev.percolator.daemon", category: "diff").error("Couldn't watch \(root.path, privacy: .public)")
+            }
             return
         }
         FSEventStreamSetDispatchQueue(created, queue)
@@ -130,11 +152,15 @@ final class FSEventsWatcher: FileWatchHandle, @unchecked Sendable {
 
     /// One callback's `paths` and `flags` (paired by index) as `FileEvents`: relevant paths kept; a drop or root change
     /// (any path) or a must-scan on a relevant path sets `rescan`. Nil when neither remains.
-    static func events(_ paths: [String], flags: [FSEventStreamEventFlags], gitDirs: [String], sharedGitDirs: [String]) -> FileEvents? {
+    /// `isRelevant`, when given, replaces the git-aware filter.
+    static func events(
+        _ paths: [String], flags: [FSEventStreamEventFlags], gitDirs: [String], sharedGitDirs: [String],
+        isRelevant filter: (@Sendable (String) -> Bool)? = nil
+    ) -> FileEvents? {
         var result = FileEvents(paths: [])
         for (index, path) in paths.enumerated() {
             let flag = index < flags.count ? flags[index] : 0
-            let relevant = isRelevant(path, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs)
+            let relevant = filter?(path) ?? isRelevant(path, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs)
             if relevant { result.paths.append(path) }
             if flag & droppedFlags != 0 || (relevant && flag & mustScanFlag != 0) { result.rescan = true }
         }

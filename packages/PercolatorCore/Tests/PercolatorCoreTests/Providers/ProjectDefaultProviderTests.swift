@@ -4,13 +4,7 @@ import Testing
 @testable import PercolatorCore
 
 /// `project.setDefault` (#231): the provider and account are validated and stored together, and what it does to the
-/// defaults that belong to the old provider.
-enum SetProjectDefaultsFixture {
-    static func params(_ project: Project, _ settings: AgentSettings) -> SetProjectAgentDefaultsParams {
-        SetProjectAgentDefaultsParams(projectID: project.id, settings: settings)
-    }
-}
-
+/// layered agent settings, which outlive it.
 @Suite struct ProjectDefaultProviderTests {
     private static let codex: ProviderID = "codex"
     /// A second provider with no `plan` mode and no `max` effort.
@@ -106,31 +100,63 @@ enum SetProjectDefaultsFixture {
         #expect(home?.agents.first?.resolvedProvider == .claude)
     }
 
-    @Test(.timeLimit(.minutes(1))) func changingTheProviderResetsTheAgentDefaultsEvenWhenTheyWouldStillBeValid() async throws {
+    /// A provider switch removes the User layer's agent keys (the old provider's model id would pass `keepingValid`) from
+    /// the local file, never touching `.percolator.json`; Shared values stay and what the new provider refuses (`max`
+    /// effort) is dropped when an agent of it resolves (#248). An account change on the same provider keeps them.
+    @Test(.timeLimit(.minutes(1))) func changingTheProviderClearsTheUserAgentDefaultsAndKeepsShared() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        // A model id isn't validated against the provider, and "low" is valid for both: they must not outlive the switch.
-        _ = try await f.manager.setProjectAgentDefaults(
-            SetProjectDefaultsFixture.params(project, AgentSettings(model: "gpt-6.1-terra", effort: "low")))
-        #expect(try await set(f, project, Self.codex).agentDefaults == nil)
-        #expect(await f.store.project(project.id)?.agentDefaults == nil)
-
-        _ = try await f.manager.setProjectAgentDefaults(SetProjectDefaultsFixture.params(project, AgentSettings(effort: "low")))
-        #expect(try await set(f, project, .claude).agentDefaults == nil)
-    }
-
-    @Test(.timeLimit(.minutes(1))) func keepingTheProviderKeepsTheAgentDefaultsAndAccountChangesDontTouchThem() async throws {
-        let f = try await fixture(); defer { f.temp.remove() }
+        try GitFixture.write(#"{"agent": {"model": "shared-model", "effort": "max"}}"#, to: ".percolator.json", in: f.repo)
+        let shared = try Data(contentsOf: f.sharedFile)
         let project = try await f.manager.addProject(path: f.repo.path)
         let work = try await f.accounts.create(label: "Work")
-        _ = try await f.manager.setProjectAgentDefaults(SetProjectDefaultsFixture.params(project, AgentSettings(model: "opus", effort: "low")))
-        let updated = try await set(f, project, .claude, work.id)
-        #expect(updated.agentDefaults == AgentSettings(model: "opus", effort: "low"))
-        #expect(updated.defaultAccountID == work.id)
-        // The same non-Claude provider again is no change either.
-        _ = try await set(f, project, Self.codex)
-        _ = try await f.manager.setProjectAgentDefaults(SetProjectDefaultsFixture.params(project, AgentSettings(effort: "high")))
-        #expect(try await set(f, project, Self.codex, "default:codex").agentDefaults == AgentSettings(effort: "high"))
+        try await f.setAgentDefault(project.id, .model, "opus")
+        try await f.setAgentDefault(project.id, .effort, "high")
+        try await f.setAgentDefault(project.id, .permissionMode, "plan")
+        _ = try await f.update(project, .tint, user: .set(.string("#000001")))
+        let same = try await set(f, project, .claude, work.id)
+        #expect(same.settings?.agentDefaults == AgentSettings(model: "opus", effort: "high", permissionMode: "plan"))
+        #expect(ManagerFixture.value(.model, in: f.localFile) == "opus")
+
+        let switched = try await set(f, project, Self.codex)
+        #expect(ManagerFixture.value(.model, in: f.localFile) == nil)
+        #expect(ManagerFixture.value(.effort, in: f.localFile) == nil)
+        #expect(ManagerFixture.value(.permissionMode, in: f.localFile) == nil)
+        #expect(ManagerFixture.value(.tint, in: f.localFile) == "#000001")
+        #expect(try Data(contentsOf: f.sharedFile) == shared)
+        #expect(switched.settings?.agentDefaults == AgentSettings(model: "shared-model", effort: "max"))
+        #expect(switched.defaultProvider == Self.codex)
+
+        let session = try await create(f, switched)
+        let agent = try #require(session.agents.first)
+        #expect(agent.resolvedProvider == Self.codex)
+        let config = await f.manager.configs.config(for: switched)
+        #expect(await f.agents.resolvedSettings(for: agent, config: config) == AgentSettings(model: "shared-model"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func changingTheProviderOfANonGitProjectClearsItsUserAgentDefaults() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let plain = f.temp.url.appending(path: "plain", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        let project = try await f.manager.addProject(path: plain.path)
+        try await f.setAgentDefault(project.id, .model, "opus")
+        try await f.setAgentDefault(project.id, .permissionMode, "plan")
+        _ = try await f.update(project, .tint, user: .set(.string("#000001")))
+        #expect(try await set(f, project, .claude).userSettings == ProjectUserSettings(tint: "#000001", model: "opus", permissionMode: "plan"))
+        var events = f.hub.subscribe().makeAsyncIterator()
+        let switched = try await set(f, project, Self.codex)
+        #expect(switched.userSettings == ProjectUserSettings(tint: "#000001"))
+        #expect(switched.settings?.agentDefaults == AgentSettings())
+        #expect(!FileManager.default.fileExists(atPath: plain.appending(path: ".percolator.local.json").path))
+        // One upsert carries the default and the cleared settings.
+        try await f.store.updateProject(project.id) { $0.name = "marker" }
+        var upserts: [Project] = []
+        while let event = await events.next() {
+            guard case .projectUpserted(let upserted) = event.event, upserted.id == project.id else { continue }
+            if upserted.name == "marker" { break }
+            upserts.append(upserted)
+        }
+        #expect(upserts.count == 1)
+        #expect(upserts.first?.defaultProvider == Self.codex && upserts.first?.settings?.agentDefaults == AgentSettings())
     }
 
     @Test(.timeLimit(.minutes(1))) func theRequestHandlerAnswersTheProject() async throws {
@@ -141,28 +167,5 @@ enum SetProjectDefaultsFixture {
             .projectSetDefault(SetProjectDefaultParams(projectID: project.id, provider: Self.codex)))
         guard case .project(let updated) = response else { Issue.record("answered \(response)"); return }
         #expect(updated.defaultProvider == Self.codex)
-    }
-}
-
-extension ProjectDefaultProviderTests {
-    /// The provider switch and the agent-defaults reset are one write: a project saved with the new provider never still
-    /// carries the old provider's model.
-    @Test(.timeLimit(.minutes(1))) func theResetHappensInTheSameWriteAsTheProvider() async throws {
-        let f = try await ManagerFixture.make(providers: AgentProviders([ClaudeProvider(), AliasProvider("codex")]))
-        defer { f.temp.remove() }
-        let project = try await f.manager.addProject(path: f.repo.path)
-        _ = try await f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: project.id, settings: AgentSettings(model: "opus")))
-        let events = f.hub.subscribe()
-        let answered = try await f.manager.setProjectDefault(SetProjectDefaultParams(projectID: project.id, provider: "codex"))
-        #expect(answered.agentDefaults == nil)
-        // The first published project already has both halves.
-        var iterator = events.makeAsyncIterator()
-        while let event = await iterator.next() {
-            if case let .projectUpserted(published) = event.event {
-                #expect(published.defaultProvider == "codex")
-                #expect(published.agentDefaults == nil)
-                break
-            }
-        }
     }
 }

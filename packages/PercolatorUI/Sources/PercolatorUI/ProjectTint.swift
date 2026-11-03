@@ -45,6 +45,15 @@ public enum ProjectTint {
         hex.flatMap(TintHex.components) == nil
     }
 
+    /// The tint a client shows for a project's settings (`Project.settings`): a repo layer's value (any colour, the
+    /// crimson preset included), else the inherited global one unless it is just `TintHex.builtInDefault`; nil = Default.
+    public static func shown(_ settings: ProjectSettings?) -> String? {
+        guard let entry = settings?[.tint] else { return nil }
+        if let layered = entry.layered?.stringValue { return layered }
+        guard let inherited = entry.inherited?.stringValue, inherited.uppercased() != TintHex.builtInDefault else { return nil }
+        return inherited
+    }
+
     /// `hex` as a plain sRGB colour (no dark variant) for a `ColorPicker` to start from: the colour in effect, so the
     /// default (system accent) colour for nil or anything that isn't `#RRGGBB`. Round-trips through `hex(from:)`.
     public static func pickerColor(hex: String?) -> Color {

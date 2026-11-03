@@ -75,8 +75,8 @@ import Testing
             .diffFile(DiffFileParams(sessionID: Self.session, path: "A.swift")),
             .agentOpenInTerminal(OpenInTerminalParams(agentID: agent, interrupt: true, cols: 100, rows: 30)),
             .agentReturnToRendered(AgentTarget(agentID: agent)),
-            .projectSetTint(SetTintParams(projectID: project, tint: "#112233")),
-            .projectSetTint(SetTintParams(projectID: project, tint: nil)),
+            .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .set(.string("#112233")))),
+            .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .remove)),
         ]
         for request in requests {
             let envelope = Envelope.request(id: 7, request)

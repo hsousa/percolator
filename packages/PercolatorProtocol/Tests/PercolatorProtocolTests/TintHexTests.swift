@@ -2,6 +2,12 @@ import Testing
 @testable import PercolatorProtocol
 
 @Suite struct TintHexTests {
+    /// One built-in default shared by the daemon (`ResolvedConfig`) and clients (`ProjectTint.shown`): normalized crimson.
+    @Test func theBuiltInDefaultIsNormalizedCrimson() {
+        #expect(TintHex.builtInDefault == "#B3122E")
+        #expect(TintHex.normalized(TintHex.builtInDefault) == TintHex.builtInDefault)
+    }
+
     @Test func acceptsExactlyHashAndSixAsciiHexDigitsAndUppercasesThem() {
         #expect(TintHex.normalized("#b3122e") == "#B3122E")
         #expect(TintHex.normalized("#B3122E") == "#B3122E")

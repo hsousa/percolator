@@ -53,6 +53,7 @@ enum UserMessage {
         case .turnActive: String(localized: "The agent is working.")
         case .inTerminal: String(localized: "The agent's conversation is open in a terminal.")
         case .invalidTint: String(localized: "That isn't a valid colour.")
+        case .configFileInvalid: String(localized: "A settings file in this project isn't valid JSON5.")
         case .accountLocked: String(localized: "The session's account can't change once it has a conversation.")
         case .accountUnavailable: String(localized: "The session's Claude account isn't available.")
         case .accountExists: String(localized: "An account with that name already exists.")

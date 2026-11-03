@@ -657,7 +657,7 @@ actor AgentRunner {
     /// Writes one control request to `target` (on the runner, so requests keep their order) and waits for its answer.
     /// A connection that can't apply `change` live (nil request) fails it without writing anything.
     private func send(
-        _ change: SettingChange, to target: ManagedProcess, over channel: ControlChannel
+        _ change: ProviderSettingChange, to target: ManagedProcess, over channel: ControlChannel
     ) async -> Result<JSONValue, ProviderFailure> {
         let id = await channel.newRequestID()
         guard target === process else { return .failure(ProviderFailure(message: "\(name) exited")) }

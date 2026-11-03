@@ -61,18 +61,23 @@ public struct SettingsModel: Equatable, Sendable {
         return trimmed.isEmpty || trimmed == baseline ? .revert : .send(trimmed)
     }
 
-    /// The project's agent defaults with `field` set to `value` (nil = not set) and the other fields kept: the whole
-    /// value `setProjectAgentDefaults` takes (all-nil clears them).
-    public static func agentDefaults(
-        _ current: AgentSettings?, setting field: AgentDefaultField, to value: String?
-    ) -> AgentSettings {
-        var settings = current ?? AgentSettings()
-        switch field {
-        case .model: settings.model = value
-        case .effort: settings.effort = value
-        case .permissionMode: settings.permissionMode = value
+    /// The User-layer write a Settings picker makes for `field`: `value` sets it, nil ("Default") removes it.
+    public static func userChange(for field: AgentDefaultField, to value: String?) -> (ProjectSettingKey, SettingChange) {
+        let key: ProjectSettingKey = switch field {
+        case .model: .model
+        case .effort: .effort
+        case .permissionMode: .permissionMode
         }
-        return settings
+        return (key, value.map { .set(.string($0)) } ?? .remove)
+    }
+
+    /// A project's agent defaults as clients show them (Settings pickers, the status bar's Default): each field's applied
+    /// User value, else applied Shared one (`ProjectSettings.agentDefaults`; an inherited global value is never a pick,
+    /// nil = "Default"), minus a value `provider` refuses (`AgentSettings.keepingValid(for:)`,
+    /// the daemon's resolution rule), so a Claude-only effort in a Codex project shows as Default. `provider` =
+    /// `DaemonStore.settingsProvider(for:)` of the project's default provider (Settings) or the agent's (status bar).
+    public static func agentDefaults(_ settings: ProjectSettings?, provider: ProviderInfo?) -> AgentSettings {
+        (settings ?? ProjectSettings()).agentDefaults.keepingValid(for: provider)
     }
 
     /// The model picker's entries: `models`, plus the current pick when they don't list it (a full model id, or a

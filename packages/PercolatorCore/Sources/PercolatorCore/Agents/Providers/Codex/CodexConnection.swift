@@ -137,7 +137,7 @@ struct CodexConnection: ProviderConnection {
     func stopTask(id: String) -> Data { Data() }
 
     /// Settings ride on the next turn (`settingsPerTurn`), so nothing applies to the running process.
-    func setting(_ change: SettingChange, requestID: String) -> Data? { nil }
+    func setting(_ change: ProviderSettingChange, requestID: String) -> Data? { nil }
 
     private func rawID(_ key: String) -> JSONValue {
         CodexWire.rawID(fromKey: key) ?? .string(key)

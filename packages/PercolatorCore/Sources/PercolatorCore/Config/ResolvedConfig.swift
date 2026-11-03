@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 
 public struct ResolvedRemote: Sendable, Equatable {
     public var enabled: Bool
@@ -29,6 +30,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var baseRef: String
     public var branchPrefix: String
     public var agentModel: String?
+    /// `agent.effort`; nil is the CLI's own default.
+    public var agentEffort: String?
     /// nil leaves Claude's own settings in charge.
     public var permissionMode: String?
     public var appendSystemPrompt: String?
@@ -40,6 +43,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var terminals: [TerminalConfig]
     public var env: [String: String]
     public var tint: String
+    /// No built-in default. An `image` here has passed `ConfigLoader.validatedIcon`.
+    public var icon: ProjectIcon?
     public var claudeBinaryPath: String?
     public var claudeSettings: [String: String]
     public var codexBinaryPath: String?
@@ -59,13 +64,15 @@ public struct ResolvedConfig: Sendable, Equatable {
         baseRef = config.worktrees?.baseRef ?? "HEAD"
         branchPrefix = config.worktrees?.branchPrefix ?? ""
         agentModel = config.agent?.model
+        agentEffort = config.agent?.effort
         permissionMode = config.agent?.permissionMode
         appendSystemPrompt = config.agent?.appendSystemPrompt
         agentEnv = config.agent?.env ?? [:]
         idleTimeoutSeconds = max(Self.minimumIdleTimeoutSeconds, config.agent?.idleTimeoutSeconds ?? 900)
         terminals = config.terminals ?? [TerminalConfig(name: "zsh", command: nil)]
         env = config.env ?? [:]
-        tint = config.appearance?.tint ?? "#B3122E"
+        tint = config.appearance?.tint ?? TintHex.builtInDefault
+        icon = config.appearance?.icon
         claudeBinaryPath = config.claude?.binaryPath
         claudeSettings = config.claude?.settings ?? [:]
         codexBinaryPath = config.codex?.binaryPath

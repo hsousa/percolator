@@ -91,6 +91,22 @@ import Testing
         #expect(AgentSettings(permissionMode: "default").validationError() == nil)
     }
 
+    @Test func keepingValidDropsEachRefusedFieldOnItsOwn() {
+        let codex = ProviderInfo(
+            id: .codex, displayName: "Codex", available: true,
+            permissionModes: [ModeInfo(value: "full-access", label: "Full access", dangerous: true)], effortLevels: ["ultra"])
+        let claudeOnly = AgentSettings(model: "opus", effort: "high", permissionMode: "plan")
+        #expect(claudeOnly.keepingValid(for: codex) == AgentSettings(model: "opus"))
+        #expect(claudeOnly.keepingValid() == claudeOnly)
+        let codexOnly = AgentSettings(effort: "ultra", permissionMode: "full-access")
+        #expect(codexOnly.keepingValid(for: codex) == codexOnly)
+        #expect(codexOnly.keepingValid() == AgentSettings())
+        let long = String(repeating: "m", count: AgentSettings.maxModelLength + 1)
+        #expect(AgentSettings(model: long, effort: "low").keepingValid() == AgentSettings(effort: "low"))
+        #expect(AgentSettings(model: "opus\u{7}", permissionMode: "plan").keepingValid() == AgentSettings(permissionMode: "plan"))
+        #expect(AgentSettings(model: "  ").keepingValid() == AgentSettings())
+    }
+
     // MARK: round trips
 
     @Test func newTypesRoundTrip() throws {
@@ -107,8 +123,6 @@ import Testing
         #expect(try Self.roundTrip(model) == model)
         let params = SetAgentSettingsParams(agentID: Self.agentID, settings: settings)
         #expect(try Self.roundTrip(params) == params)
-        let defaults = SetProjectAgentDefaultsParams(projectID: Self.projectID, settings: settings)
-        #expect(try Self.roundTrip(defaults) == defaults)
     }
 
     @Test func accountUsageRoundTripsWithAPlan() throws {
@@ -171,12 +185,6 @@ import Testing
         #expect(project.agentDefaults == nil)
     }
 
-    @Test func projectWithAgentDefaultsRoundTrips() throws {
-        let project = Project(
-            id: Self.projectID, name: "n", path: "/", isGitRepository: true, agentDefaults: AgentSettings(effort: "low"))
-        #expect(try Self.roundTrip(project) == project)
-    }
-
     @Test func snapshotWithoutUsageOrCatalogDecodesToEmpty() throws {
         let snapshot = try Self.decode(Snapshot.self, #"{"projects":[],"sessions":[]}"#)
         #expect(snapshot.usage.isEmpty)
@@ -209,7 +217,7 @@ import Testing
         let usage: [AccountID: AccountUsage] = ["default": AccountUsage(fiveHour: UsageWindow(utilization: 7, resetsAt: Self.date), updatedAt: Self.date)]
         let envelopes: [Envelope] = [
             .request(id: 1, .agentSetSettings(SetAgentSettingsParams(agentID: Self.agentID, settings: settings))),
-            .request(id: 2, .projectSetAgentDefaults(SetProjectAgentDefaultsParams(projectID: Self.projectID, settings: AgentSettings()))),
+            .request(id: 2, .projectUpdateSetting(UpdateProjectSettingParams(projectID: Self.projectID, key: .effort, user: .set(.string("max"))))),
             .event(SequencedEvent(seq: 3, event: .usageUpdated(usage))),
             .event(SequencedEvent(seq: 4, event: .modelCatalogUpdated(provider: .claude, models: [ModelInfo(value: "opus", displayName: "Opus")]))),
             .event(SequencedEvent(seq: 5, event: .usageUpdated([:]))),
@@ -221,7 +229,6 @@ import Testing
 
     @Test func methodAndEventNames() {
         #expect(Request.agentSetSettings(SetAgentSettingsParams(agentID: Self.agentID, settings: AgentSettings())).method == "agent.setSettings")
-        #expect(Request.projectSetAgentDefaults(SetProjectAgentDefaultsParams(projectID: Self.projectID, settings: AgentSettings())).method == "project.setAgentDefaults")
         #expect(Event.usageUpdated([:]).name == "usage")
         #expect(Event.modelCatalogUpdated(provider: .claude, models: []).name == "modelCatalog")
     }

@@ -126,7 +126,7 @@ struct StubConnection: ProviderConnection {
         #"{"request_id":"\#(id)","stub":"handshake-\#(kind)"}"#
     }
 
-    func setting(_ change: SettingChange, requestID: String) -> Data? {
+    func setting(_ change: ProviderSettingChange, requestID: String) -> Data? {
         calls.record("setting \(change)")
         return capabilities.liveSettings && !encodesNoSetting ? inner.setting(change, requestID: requestID) : nil
     }

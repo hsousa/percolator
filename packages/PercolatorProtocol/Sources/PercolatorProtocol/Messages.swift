@@ -318,6 +318,8 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 48 (#226): a remote connection asked for a session's stream (agent, terminal, diff, files) without
         /// joining its topic (`sub session:<id>`) first. Joining and asking again recovers.
         case notSubscribed
+        /// Added in 49 (#248): a project config file (`.percolator.json` or `.percolator.local.json`) is unreadable or invalid, so a write would clobber it.
+        case configFileInvalid
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {
@@ -777,17 +779,6 @@ public struct SetAgentSettingsParams: Codable, Hashable, Sendable {
 
     public init(agentID: AgentID, settings: AgentSettings) {
         self.agentID = agentID
-        self.settings = settings
-    }
-}
-
-/// `project.setAgentDefaults`: the project's default settings for new agents; an all-nil value clears them. Answers the updated `Project`.
-public struct SetProjectAgentDefaultsParams: Codable, Hashable, Sendable {
-    public var projectID: ProjectID
-    public var settings: AgentSettings
-
-    public init(projectID: ProjectID, settings: AgentSettings) {
-        self.projectID = projectID
         self.settings = settings
     }
 }

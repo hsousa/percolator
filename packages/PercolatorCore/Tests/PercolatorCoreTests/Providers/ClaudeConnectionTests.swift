@@ -79,10 +79,10 @@ struct ClaudeConnectionTests {
     }
 
     @Test func settingKindsNameTheRequestTheyAnswer() {
-        #expect(SettingChange.model("m").kind == .setModel)
-        #expect(SettingChange.effort("e").kind == .setEffort)
-        #expect(SettingChange.permissionMode("p").kind == .setPermissionMode)
-        #expect(SettingChange.getSettings.kind == .getSettings)
+        #expect(ProviderSettingChange.model("m").kind == .setModel)
+        #expect(ProviderSettingChange.effort("e").kind == .setEffort)
+        #expect(ProviderSettingChange.permissionMode("p").kind == .setPermissionMode)
+        #expect(ProviderSettingChange.getSettings.kind == .getSettings)
     }
 
     // MARK: Handshake

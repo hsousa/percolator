@@ -71,6 +71,9 @@ import PercolatorProtocol
         let info = store.providerInfo(for: "gemini")
         #expect(info == ProviderInfo.unknown("gemini"))
         #expect(!info.available)
+        // Settings are checked against Claude's built-in lists for it (nil), as the daemon does.
+        #expect(store.settingsProvider(for: "gemini") == nil)
+        #expect(store.settingsProvider(for: nil) == Self.claudeInfo)
         #expect(store.modelCatalog(for: "gemini").isEmpty)
         await store.stop()
     }

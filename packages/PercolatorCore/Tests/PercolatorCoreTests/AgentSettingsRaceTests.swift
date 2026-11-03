@@ -83,9 +83,9 @@ private actor Started<Value: Sendable> {
         let manager = f.manager
         let store = f.store
         await f.agents.setBeforeLaunchForTesting {
-            let params = SetProjectAgentDefaultsParams(projectID: session.projectID, settings: AgentSettings(model: "sonnet"))
-            await started.add(Task { try await manager.setProjectAgentDefaults(params) })
-            _ = await TerminalProbe.eventually { await store.project(session.projectID)?.agentDefaults?.model == "sonnet" }
+            let params = UpdateProjectSettingParams(projectID: session.projectID, key: .model, user: .set(.string("sonnet")))
+            await started.add(Task { try await manager.updateProjectSetting(params) })
+            _ = await TerminalProbe.eventually { await store.project(session.projectID)?.settings?.agentDefaults.model == "sonnet" }
         }
         try await Self.prompt(f, session)
         _ = try await #require(await started.tasks.first).value
@@ -102,7 +102,7 @@ private actor Started<Value: Sendable> {
         let id = session.agents[0].id
         try await AgentSettingsManagerTests.runTurn(f, session: session, extra: Self.twoChanges)
         async let pick = f.manager.setAgentSettings(SetAgentSettingsParams(agentID: id, settings: AgentSettings(model: "opus")))
-        async let defaults = f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: AgentSettings(model: "sonnet")))
+        async let defaults = f.setAgentDefault(session.projectID, .model, "sonnet")
         _ = try await (pick, defaults)
         #expect(Self.changeRequests(f.fake).last { $0.hasPrefix("set_model") } == "set_model opus")
         await f.agents.stop([id])
@@ -115,10 +115,10 @@ private actor Started<Value: Sendable> {
         let session = try await f.rootSession()
         let id = session.agents[0].id
         try await AgentSettingsManagerTests.runTurn(f, session: session, extra: Self.twoChanges)
-        async let first = f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: AgentSettings(model: "sonnet")))
-        async let second = f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: AgentSettings(model: "haiku")))
+        async let first = f.setAgentDefault(session.projectID, .model, "sonnet")
+        async let second = f.setAgentDefault(session.projectID, .model, "haiku")
         _ = try await (first, second)
-        let stored = try #require(await f.store.project(session.projectID)?.agentDefaults?.model)
+        let stored = try #require(await f.store.project(session.projectID)?.settings?.agentDefaults.model)
         #expect(Self.changeRequests(f.fake).last { $0.hasPrefix("set_model") } == "set_model \(stored)")
         await f.agents.stop([id])
     }
@@ -205,7 +205,7 @@ private actor Started<Value: Sendable> {
         defer { f.temp.remove() }
         let session = try await f.rootSession()
         try await f.store.updateSession(session.id) { $0.agents[0].effective = AgentSettings(model: "claude-sonnet-5-5", permissionMode: "default") }
-        _ = try await f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: AgentSettings(effort: "low")))
+        _ = try await f.setAgentDefault(session.projectID, .effort, "low")
         #expect(await f.store.session(session.id)?.agents[0].effective == AgentSettings(model: "claude-sonnet-5-5", effort: "low", permissionMode: "default"))
     }
 

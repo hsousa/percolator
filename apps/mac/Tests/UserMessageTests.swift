@@ -13,6 +13,12 @@ import Testing
         #expect(UserMessage.text(for: ProtocolError(code: .accountExists, message: "")) == "An account with that name already exists.")
     }
 
+    @Test func anInvalidSettingsFileHasItsOwnText() {
+        #expect(UserMessage.text(for: ProtocolError(code: .configFileInvalid, message: "")) == "A settings file in this project isn't valid JSON5.")
+        let named = UserMessage.text(for: ProtocolError(code: .configFileInvalid, message: ".percolator.json isn't valid JSON5: bad"))
+        #expect(named.hasPrefix("A settings file in this project isn't valid JSON5."))
+    }
+
     @Test func onlyThePinnedRefusalAsksToRemoveAnyway() {
         #expect(UserMessage.pinnedAccountRefusal(ProtocolError(code: .accountInUse, message: "2 sessions use this account")) == "2 sessions use this account")
         #expect(UserMessage.pinnedAccountRefusal(ProtocolError(code: .accountInUse, message: "1 session uses this account")) == "1 session uses this account")

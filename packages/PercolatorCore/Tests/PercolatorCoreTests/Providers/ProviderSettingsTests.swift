@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-/// `agent.setSettings` and `project.setAgentDefaults` check the settings against the provider they are for (#220).
+/// `agent.setSettings` and `project.updateSetting` (agent keys) check the settings against the provider they are for (#220).
 @Suite struct ProviderSettingsTests {
     private static let codex: ProviderID = "codex"
     /// A second provider that has no `plan` mode and no `max` effort.
@@ -85,24 +85,27 @@ import Testing
         let f = try await Self.fixture()
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
-        func setDefaults(_ settings: AgentSettings) async throws -> Project {
-            try await f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: project.id, settings: settings))
+        func setDefaults(_ settings: AgentSettings) async throws -> AgentSettings? {
+            let (key, value) = try #require(ManagerFixture.onlyField(settings))
+            return try await f.setAgentDefault(project.id, key, value).settings?.agentDefaults
         }
+        func stored() async -> AgentSettings? { await f.store.project(project.id)?.settings?.agentDefaults }
         // No default provider: Claude's lists.
-        #expect(try await setDefaults(AgentSettings(permissionMode: "plan")).agentDefaults == AgentSettings(permissionMode: "plan"))
+        #expect(try await setDefaults(AgentSettings(permissionMode: "plan")) == AgentSettings(permissionMode: "plan"))
 
         _ = try await f.store.updateProject(project.id) { $0.defaultProvider = Self.codex }
         let plan = await #expect(throws: ProtocolError.self) { try await setDefaults(AgentSettings(permissionMode: "plan")) }
         #expect(plan?.code == .invalidRequest)
-        #expect(try await setDefaults(AgentSettings(effort: "low")).agentDefaults == AgentSettings(effort: "low"))
+        #expect(try await setDefaults(AgentSettings(effort: "low")) == AgentSettings(effort: "low", permissionMode: "plan"))
 
         _ = try await f.store.updateProject(project.id) { $0.defaultProvider = "nope" }
         let unknown = await #expect(throws: ProtocolError.self) { try await setDefaults(AgentSettings(effort: "low")) }
         #expect(unknown?.code == .providerUnavailable)
-        #expect(await f.store.project(project.id)?.agentDefaults == AgentSettings(effort: "low"))
+        #expect(await stored() == AgentSettings(effort: "low", permissionMode: "plan"))
         // Clearing them needs no provider: the person can always undo a default.
-        #expect(try await setDefaults(AgentSettings()).agentDefaults == nil)
-        #expect(await f.store.project(project.id)?.agentDefaults == nil)
+        _ = try await f.setAgentDefault(project.id, .effort, nil)
+        #expect(try await f.setAgentDefault(project.id, .permissionMode, nil).settings?.agentDefaults == AgentSettings())
+        #expect(await stored() == AgentSettings())
     }
 
     @Test(.timeLimit(.minutes(1))) func anUnregisteredProvidersAgentCanStillClearItsSettings() async throws {

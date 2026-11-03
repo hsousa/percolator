@@ -2,10 +2,14 @@ import Foundation
 import PercolatorProtocol
 
 extension AgentSettings {
-    /// Daemon resolution, per field: the agent's own pick, then the project's defaults, then config (`agent.model`,
-    /// `agent.permissionMode`); a field all of them leave nil is the CLI's own default (no flag).
-    static func resolved(agent: AgentSettings?, project: AgentSettings?, config: ResolvedConfig) -> AgentSettings {
-        (agent ?? AgentSettings()).over(project).over(AgentSettings(model: config.agentModel, permissionMode: config.permissionMode))
+    /// Daemon resolution, per field: the agent's own pick, then the layered config (`agent.model`, `agent.effort`,
+    /// `agent.permissionMode`: global → Shared → User); a field both leave nil is the CLI's own default (no flag).
+    /// A config field `provider` refuses (`keepingValid(for:)`; nil = Claude's lists) is dropped on its own, so a
+    /// Claude-only value in a Codex project's files falls back to the CLI default instead of failing the launch. The
+    /// agent's pick was validated when it was stored.
+    static func resolved(agent: AgentSettings?, config: ResolvedConfig, provider: ProviderInfo?) -> AgentSettings {
+        let layered = AgentSettings(model: config.agentModel, effort: config.agentEffort, permissionMode: config.permissionMode)
+        return (agent ?? AgentSettings()).over(layered.keepingValid(for: provider))
     }
 
     /// What moving a running Claude from `old` to `new` (both resolved) takes.

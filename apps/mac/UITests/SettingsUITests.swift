@@ -99,7 +99,7 @@ final class SettingsUITests: PercolatorUITestCase {
         // The daemon keeps the project's default effort.
         _ = try await daemon.poll("the project's default effort", timeout: .seconds(10)) {
             try await self.daemon.withConnection { _, welcome in
-                welcome.snapshot.projects.first { $0.id == seed.project.id }?.agentDefaults?.effort == "high" ? true : nil
+                welcome.snapshot.projects.first { $0.id == seed.project.id }?.settings?.agentDefaults.effort == "high" ? true : nil
             }
         }
     }

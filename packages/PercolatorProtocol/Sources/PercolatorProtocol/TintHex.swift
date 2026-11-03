@@ -3,6 +3,10 @@ import Foundation
 /// A project tint on the wire: exactly `#RRGGBB`. One definition for the daemon (which refuses anything else) and the
 /// clients (which turn it into a colour).
 public enum TintHex {
+    /// The daemon's built-in tint (Percolator crimson) when no layer sets `appearance.tint`; the daemon reports it as
+    /// `inherited`, and clients show it as Default.
+    public static let builtInDefault = "#B3122E"
+
     /// `text` uppercased when it is `#` and six ASCII hex digits, else nil.
     public static func normalized(_ text: String) -> String? {
         guard text.count == 7, text.first == "#", text.dropFirst().allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }

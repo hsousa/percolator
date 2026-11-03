@@ -9,6 +9,14 @@ public actor SessionManager {
     let store: StateStore
     let worktrees: WorktreeService
     let configs: ProjectConfigs
+    /// Computes `Project.settings` and keeps it in the store (#248).
+    let projectSettings: ProjectSettingsService
+    /// Watches every git project's two config files (`startConfigWatcher`); nil until started and after stopping.
+    var configWatcher: ProjectConfigWatcher?
+    /// Test seam: runs between a config-change refresh and its agent reconcile.
+    var afterConfigRefresh: (@Sendable () async -> Void)?
+    /// Test seam: runs before `flushToLocalFile` writes a key (a throw fails that write).
+    var beforeLocalWrite: (@Sendable (ProjectSettingKey) throws -> Void)?
     let agents: AgentSupervisor
     private let terminals: TerminalSupervisor
     let accounts: AccountStore
@@ -76,7 +84,9 @@ public actor SessionManager {
         self.cleaner = cleaner
         self.store = store
         self.worktrees = worktrees
-        self.configs = ProjectConfigs(loader: configLoader, worktrees: worktrees)
+        let configs = ProjectConfigs(loader: configLoader, worktrees: worktrees)
+        self.configs = configs
+        self.projectSettings = ProjectSettingsService(configs: configs, store: store)
         self.agents = agents
         self.terminals = terminals
         self.accounts = accounts
@@ -105,8 +115,30 @@ public actor SessionManager {
         // On a case-insensitive volume `/x/Foo` and `/x/foo` are one folder: reuse the stored project's spelling.
         let caseInsensitive = root.isOnCaseInsensitiveVolume
         let key = await store.projects.first { URL.pathsMatch($0.path, root.path, caseInsensitive: caseInsensitive) }?.path ?? root.path
-        let project = try await store.addProject(at: key) { [hostID] in
-            Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit)
+        // Computed up front (one read, which also counts as the project's first refresh), so the first upsert of a new
+        // project already carries its settings.
+        let prototype = Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit)
+        // Watched before the read (as at daemon start), so an edit in between triggers a refresh instead of being missed.
+        await configWatcher?.watch(prototype)
+        let settings = await projectSettings.computeForNewProject(prototype)
+        let project: Project
+        do {
+            project = try await store.addProject(at: key) {
+                var project = prototype
+                project.settings = settings
+                return project
+            }
+        } catch {
+            await configWatcher?.unwatch(prototype.id)
+            await projectSettings.forget(prototype.id)
+            throw error
+        }
+        if project.id != prototype.id {
+            // Already registered: its settings are refreshed instead (and its own watch, if any, stays).
+            await configWatcher?.unwatch(prototype.id)
+            await configWatcher?.watch(project)
+            await projectSettings.forget(prototype.id)
+            await projectSettings.refresh(project.id)
         }
         // The stored project of this folder is being removed: handing it back would hand back a project about to vanish.
         let beingRemoved = ProtocolError(code: .sessionBusy, message: "\(project.name) is being removed; add it again once it's gone")
@@ -146,34 +178,22 @@ public actor SessionManager {
             }
         }
         let hash = params.hash
+        // Whether a gated value applies (`sharedApplied`, `userApplied`) follows the trust: one upsert carries both.
+        // Running agents then pick up a gated value (`agent.permissionMode`) now applied or stripped.
+        let sessions = await store.sessions(in: project.id)
+        let previous: ResolvedConfig?
         do {
-            return try await store.updateProject(project.id) { $0.trustedConfigHash = hash }
+            previous = try await projectSettings.update(project.id) { $0.trustedConfigHash = hash }.previous
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's trust: \(error.localizedDescription)")
         }
-    }
-
-    // MARK: Tint
-
-    /// Sets the project's own tint (`#RRGGBB`), or with nil clears it back to the default.
-    public func setProjectTint(_ params: SetTintParams) async throws -> Project {
-        guard await store.project(params.projectID) != nil else {
+        // Without a refresh before this one, the config under the old trust (the stored `project`).
+        let before: ResolvedConfig = if let previous { previous } else { await configs.config(for: project) }
+        await reconcileAgents(previousConfig: before, sessions: sessions)
+        guard let stored = await store.project(project.id) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
-        let tint: String?
-        if let raw = params.tint {
-            guard let normalized = TintHex.normalized(raw) else {
-                throw ProtocolError(code: .invalidTint, message: "A tint is #RRGGBB, not \(raw)")
-            }
-            tint = normalized
-        } else {
-            tint = nil
-        }
-        do {
-            return try await store.updateProject(params.projectID) { $0.tint = tint }
-        } catch {
-            throw ProtocolError(code: .internalError, message: "Couldn't save the project's tint: \(error.localizedDescription)")
-        }
+        return stored
     }
 
     // MARK: Agent settings
@@ -182,7 +202,7 @@ public actor SessionManager {
     /// (`providerUnavailable`). A registered provider whose binary is missing still validates: what it accepts doesn't
     /// depend on it. Empty settings (a clear) always pass, so a pick or default can be cleared for an agent or project
     /// whose provider is no longer registered.
-    private func validateSettings(_ settings: AgentSettings, provider id: ProviderID, project: Project?) async throws {
+    func validateSettings(_ settings: AgentSettings, provider id: ProviderID, project: Project?) async throws {
         guard !settings.isEmpty else { return }
         guard let provider = await agents.registeredProviderInfo(id, project: project) else {
             throw ProtocolError(code: .providerUnavailable, message: ProviderInfo.unknown(id).unavailableReason ?? "Unknown provider")
@@ -227,7 +247,7 @@ public actor SessionManager {
         var previous: AgentSettings?
         if let project = await store.project(current.projectID) {
             let config = await configs.config(for: project)
-            previous = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
+            previous = await agents.resolvedSettings(for: agent, config: config)
         }
         let updated: Session
         do {
@@ -248,39 +268,15 @@ public actor SessionManager {
         return (stored, await agents.scheduleReconcile(agent: params.agentID, session: sessionID, previous: previous))
     }
 
-    /// Replaces the project's default model/effort/mode (all nil clears them; the person's choice, stored by the daemon and
-    /// not trust-gated). Every non-archived, rendered agent of the project is then reconciled with what is stored (its own
-    /// pick leaves the field to the project), as `setAgentSettings` does; each reconcile reads the agent and the project
-    /// when it runs, so a racing pick, launch or other default change can't make it apply a stale value. Answers the
-    /// project once the changes have been applied.
-    public func setProjectAgentDefaults(_ params: SetProjectAgentDefaultsParams) async throws -> Project {
-        guard let before = await store.project(params.projectID) else {
-            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
-        }
-        // Checked against the provider the project's new sessions get.
-        try await validateSettings(params.settings, provider: before.defaultProvider ?? .claude, project: before)
-        let defaults = params.settings.isEmpty ? nil : params.settings
-        // Read before the write, so each agent's fallback `previous` comes from the same pre-write state as `before`.
-        let sessions = await store.sessions(in: params.projectID)
-        let project: Project
-        do {
-            project = try await store.updateProject(params.projectID) { $0.agentDefaults = defaults }
-        } catch {
-            throw ProtocolError(code: .internalError, message: "Couldn't save the project's agent defaults: \(error.localizedDescription)")
-        }
-        await reconcileAgents(of: project, before: before, sessions: sessions)
-        return project
-    }
-
-    /// After the project's agent defaults changed from `before`'s: every non-archived, rendered agent in `sessions` (read
-    /// before the write) is reconciled with what is stored now. Returns once the changes have been applied.
-    func reconcileAgents(of project: Project, before: Project, sessions: [Session]) async {
-        let config = await configs.config(for: project)
+    /// After the project's config (its layered settings) or default provider changed from `previousConfig` (its config
+    /// then): every non-archived, rendered agent in `sessions` (read before the write) is reconciled with what is stored
+    /// now. Returns once the changes have been applied.
+    func reconcileAgents(previousConfig: ResolvedConfig, sessions: [Session]) async {
         var pending: [Task<Void, Never>] = []
         for session in sessions where session.status != .archived {
             for agent in session.agents where agent.mode == .rendered {
                 // Only consulted when nothing records what the agent last resolved to (after a restart).
-                let previous = AgentSettings.resolved(agent: agent.settings, project: before.agentDefaults, config: config)
+                let previous = await agents.resolvedSettings(for: agent, config: previousConfig)
                 pending.append(await agents.scheduleReconcile(agent: agent.id, session: session.id, previous: previous))
             }
         }
@@ -560,6 +556,10 @@ public actor SessionManager {
         guard let current = await store.session(id) else { return }
         await terminals.stop(current.terminals.map(\.id))
     }
+
+    func setAfterConfigRefreshForTesting(_ hook: (@Sendable () async -> Void)?) { afterConfigRefresh = hook }
+
+    func setBeforeLocalWriteForTesting(_ hook: (@Sendable (ProjectSettingKey) throws -> Void)?) { beforeLocalWrite = hook }
 
     func setAfterStopForTesting(_ hook: (@Sendable () async -> Void)?) { afterStop = hook }
 
@@ -851,7 +851,7 @@ public actor SessionManager {
         // A pick made during the hand-off was only stored: `effective` now follows what the next launch will use. With
         // nothing recorded about before, nothing counts as changed, so what Claude (or the transcript) reported is kept.
         let config = await configs.config(for: project)
-        let resolved = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
+        let resolved = await agents.resolvedSettings(for: agent, config: config)
         await agents.scheduleReconcile(agent: agentID, session: sessionID, previous: resolved).value
     }
 

@@ -22,6 +22,19 @@ struct ProjectTileStyleTests {
         #expect(fallback.glyph == .symbol(ProjectTileStyle.defaultSymbol))
     }
 
+    /// The shown tint (#248): a repo layer's colour (even the crimson preset), else a global one, never the daemon's
+    /// built-in default (that is Default).
+    @Test func theShownTintSkipsOnlyTheInheritedBuiltInDefault() {
+        func settings(_ entry: ProjectSettingEntry) -> ProjectSettings { ProjectSettings(entries: [.tint: entry]) }
+        #expect(ProjectTint.shown(nil) == nil)
+        #expect(ProjectTint.shown(ProjectSettings()) == nil)
+        #expect(ProjectTint.shown(settings(ProjectSettingEntry(inherited: .string(TintHex.builtInDefault)))) == nil)
+        #expect(ProjectTint.shown(settings(ProjectSettingEntry(inherited: .string("#2F9E44")))) == "#2F9E44")
+        let crimson = settings(ProjectSettingEntry(user: .string("#B3122E"), inherited: .string(TintHex.builtInDefault)))
+        #expect(ProjectTint.shown(crimson) == "#B3122E")
+        #expect(ProjectTint.shown(settings(ProjectSettingEntry(shared: .string("#1C7ED6"), inherited: .string("#2F9E44")))) == "#1C7ED6")
+    }
+
     @Test func aDefaultIconStillTakesTheProjectsTint() {
         #expect(ProjectTileStyle(icon: .default, tint: "#2F9E44", selected: false).fill == .tint("#2F9E44"))
     }

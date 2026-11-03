@@ -1,6 +1,7 @@
 # Git (daemon): runner, worktrees, live git summary
 
 - `Git.run` = only git entry (`GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`); read-only callers prefix `DiffComputer.readOnly` (never take `index.lock`); stdin via `Git.run(_:in:input:timeout:)` (`CommandRunning.run(…input:)`: `ProcessRunner` writes on a GCD thread, `F_SETNOSIGPIPE`, read end closed so an early exit is EPIPE; runners without it throw `CommandInputUnsupported`; `GatedRunner` forwards).
+- `GitExclude.ensureLocalFileExcluded(root:)` (#248): `check-ignore -q` exit 0 → done; else appends `/.percolator.local.json` to `rev-parse --git-path info/exclude` (relative → against root; worktree → common dir), creating dir/file, newline-separated, never twice (duplicate check splits on LF and CR, so CRLF files match). Non-repo → `GitError`.
 
 ## GitStatusService (#196)
 - `Session.git: GitSummary?` derived, never persisted: `StateStore.save` strips `git` from every session it writes; `StateStore.setGit` updates memory only and publishes `.sessionUpserted` only on change (nil = unchanged). Only path that sets `git`.

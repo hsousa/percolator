@@ -68,6 +68,13 @@ public final class DaemonStore {
         return providers.first { $0.id == id } ?? .unknown(id)
     }
 
+    /// The entry agent settings are checked against (`AgentSettings.keepingValid(for:)`), as the daemon checks them: the
+    /// reported one, nil (Claude's built-in lists) while the provider isn't listed.
+    public func settingsProvider(for id: ProviderID?) -> ProviderInfo? {
+        let id = id ?? .claude
+        return providers.first { $0.id == id }
+    }
+
     /// The models a provider offers on this host (nil is Claude); empty until known.
     public func modelCatalog(for id: ProviderID?) -> [ModelInfo] { modelCatalogs[id ?? .claude] ?? [] }
     /// The host's slash commands for a provider (nil = Claude); empty until that provider's list arrives.
@@ -810,10 +817,14 @@ public final class DaemonStore {
         return project
     }
 
-    /// Sets the project's own tint (`#RRGGBB`), or nil to go back to the default.
+    /// Changes one layered project setting (`project.updateSetting`): `user`/`shared` nil leaves that layer alone. The
+    /// answer is upserted.
     @discardableResult
-    public func setProjectTint(_ id: ProjectID, tint: String?) async throws -> Project {
-        guard case .project(let project) = try await send(.projectSetTint(SetTintParams(projectID: id, tint: tint))) else { throw ClientError.unexpectedResponse }
+    public func updateProjectSetting(
+        _ id: ProjectID, key: ProjectSettingKey, user: SettingChange?, shared: SettingChange?
+    ) async throws -> Project {
+        let params = UpdateProjectSettingParams(projectID: id, key: key, user: user, shared: shared)
+        guard case .project(let project) = try await send(.projectUpdateSetting(params)) else { throw ClientError.unexpectedResponse }
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
         return project
     }
@@ -966,12 +977,5 @@ public final class DaemonStore {
             setSession(session)
             break
         }
-    }
-
-    /// Sets the project's default settings for new agents (all-nil clears them).
-    public func setProjectAgentDefaults(_ projectID: ProjectID, _ settings: AgentSettings) async throws {
-        let params = SetProjectAgentDefaultsParams(projectID: projectID, settings: settings)
-        guard case .project(let project) = try await send(.projectSetAgentDefaults(params)) else { throw ClientError.unexpectedResponse }
-        if projects.contains(where: { $0.id == project.id }) { upsert(project) }
     }
 }

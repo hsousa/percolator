@@ -19,7 +19,7 @@ final class TintUITests: PercolatorUITestCase {
         // The daemon holds it, so another client sees it too.
         let (client, welcome) = try await daemon.connect()
         await client.close()
-        XCTAssertEqual(welcome.snapshot.projects.first?.tint, "#1C7ED6")
+        XCTAssertEqual(welcome.snapshot.projects.first?.settings?.effectiveTint, "#1C7ED6")
 
         element("tint-reset").click()
         let reset = NSPredicate(format: "value == 'default'")

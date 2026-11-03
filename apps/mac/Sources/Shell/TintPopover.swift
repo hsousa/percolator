@@ -36,6 +36,9 @@ struct TintPicker: View {
     /// Swatches per row: Default and the ten presets in two rows.
     private static let columns = 6
 
+    /// The tint in effect as the picker shows it; nil = Default (`ProjectTint.shown`).
+    private var current: String? { ProjectTint.shown(project.settings) }
+
     var body: some View {
         VStack(alignment: alignment, spacing: Spacing.l) {
             Grid(horizontalSpacing: Spacing.m, verticalSpacing: Spacing.m) {
@@ -49,7 +52,7 @@ struct TintPicker: View {
                 .accessibilityIdentifier("tint-custom")
                 // A drag sends one change per step: only the colour it rests on for a moment goes to the daemon.
                 .task(id: picked) {
-                    guard let picked, picked != project.tint else { return }
+                    guard let picked, picked != current else { return }
                     try? await Task.sleep(for: .milliseconds(250))
                     guard !Task.isCancelled else { return }
                     sent = picked
@@ -57,7 +60,7 @@ struct TintPicker: View {
                 }
                 .onDisappear {
                     // Closed (or the tab left) before the picker settled.
-                    if let picked, picked != sent, picked != project.tint { set(picked) }
+                    if let picked, picked != sent, picked != current { set(picked) }
                 }
         }
     }
@@ -70,7 +73,7 @@ struct TintPicker: View {
 
     /// One swatch: a preset, or Default (nil: the system accent colour, `tint-reset`, which clears the tint).
     private func swatch(_ hex: String?) -> some View {
-        let isCurrent = hex.map { project.tint == $0 } ?? ProjectTint.isDefault(project.tint)
+        let isCurrent = hex.map { current == $0 } ?? ProjectTint.isDefault(current)
         let name = hex.flatMap { hex in ProjectTint.presets.first { $0.hex == hex }?.name } ?? "Default"
         return Button { choose(hex) } label: {
             ZStack {
@@ -90,7 +93,7 @@ struct TintPicker: View {
 
     private var customColor: Binding<Color> {
         Binding(
-            get: { ProjectTint.pickerColor(hex: picked ?? project.tint) },
+            get: { ProjectTint.pickerColor(hex: picked ?? current) },
             set: { picked = ProjectTint.hex(from: $0) }
         )
     }
@@ -104,7 +107,8 @@ struct TintPicker: View {
 
     private func set(_ hex: String?) {
         Task {
-            do { try await host.store.setProjectTint(project.id, tint: hex) } catch {
+            let change: SettingChange = hex.map { .set(.string($0)) } ?? .remove
+            do { try await host.store.updateProjectSetting(project.id, key: .tint, user: change, shared: nil) } catch {
                 scene.errorMessage = UserMessage.text(for: error)
             }
         }

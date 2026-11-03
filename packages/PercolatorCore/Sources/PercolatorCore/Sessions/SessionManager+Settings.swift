@@ -1,0 +1,303 @@
+import Foundation
+import PercolatorProtocol
+
+/// `project.updateSetting` (#248): writes one setting to the User (`.percolator.local.json`, or `Project.userSettings`
+/// outside git) and/or Shared (`.percolator.json`) layer, then refreshes `Project.settings` and reconciles agents.
+extension SessionManager {
+    /// The longest SF Symbol name accepted, in UTF-8 bytes.
+    static let maxSymbolBytes = 128
+
+    /// A change to the stored project, applied with the settings computed for it (`ProjectSettingsService.update`).
+    typealias ProjectMutation = @Sendable (inout Project) -> Void
+
+    /// Validates every `.set` first (nothing is written when one fails), then writes Shared before User. A failure after
+    /// the Shared write still refreshes the settings (they show both files' true state) and reconciles, then throws.
+    /// Writing `agent.permissionMode` to a gated file (`.percolator.json`, a tracked local file) re-pins the trust hash
+    /// only when the project was `trusted` or `noCommands` before and nothing else gated changed (`repinAllowed`).
+    /// Publishes at most one `project.upserted`, carrying the final settings.
+    public func updateProjectSetting(_ params: UpdateProjectSettingParams) async throws -> Project {
+        guard let before = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        guard params.user != nil || params.shared != nil else {
+            throw ProtocolError(code: .invalidRequest, message: "Nothing to change for \(params.key.rawValue)")
+        }
+        if params.shared != nil, !before.isGitRepository {
+            throw ProtocolError(code: .invalidRequest, message: "\(before.name) isn't a git repository, so it has no shared settings")
+        }
+        let user = try await validated(params.user, key: params.key, project: before)
+        let shared = try await validated(params.shared, key: params.key, project: before)
+
+        let snapshot = await configs.layers(for: before)
+        let trustBefore = ProjectConfigs.status(of: snapshot.trust, project: before)
+        let sessions = await store.sessions(in: params.projectID)
+
+        var failure: (any Error)?
+        var mutation: ProjectMutation?
+        do {
+            mutation = try await writeLayers(
+                user: user, shared: shared, key: params.key, project: before, localTracked: snapshot.localTracked)
+        } catch {
+            failure = error
+        }
+        // The gated files this request wrote: `.percolator.json`, and a local file git tracks.
+        var gatedFiles: Set<String> = []
+        if shared != nil { gatedFiles.insert(ConfigLoader.repositoryFileName) }
+        if user != nil, before.isGitRepository, snapshot.localTracked { gatedFiles.insert(ConfigLoader.localFileName) }
+        if params.key == .permissionMode, !gatedFiles.isEmpty, trustBefore.state == .trusted || trustBefore.state == .noCommands {
+            let after = await configs.trustStatus(for: before)
+            if Self.repinAllowed(before: trustBefore.items, after: after.items, writtenFiles: gatedFiles) {
+                let hash = after.hash
+                mutation = Self.combine(mutation) { $0.trustedConfigHash = hash }
+            }
+        }
+        // One `project.upserted` with the stored changes and the settings computed for them.
+        // Reconciled from the config the refresh before this one recorded: a refresh after the write (the watcher's)
+        // already reconciled from the snapshot, so this one is then a no-op.
+        let previous: ResolvedConfig?
+        do {
+            previous = try await projectSettings.update(params.projectID, mutation).previous
+        } catch {
+            previous = await projectSettings.refreshReportingPrevious(params.projectID).previous
+            failure = failure ?? ProtocolError(code: .internalError, message: "Couldn't save the project's settings: \(error.localizedDescription)")
+        }
+        await reconcileAgents(previousConfig: previous ?? snapshot.config, sessions: sessions)
+        if let failure { throw failure }
+        guard let stored = await store.project(params.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
+        }
+        return stored
+    }
+
+    /// Recomputes every project's settings (daemon start, before serving).
+    func refreshAllSettings() async {
+        for project in await store.projects {
+            await projectSettings.refresh(project.id)
+        }
+    }
+
+    // MARK: Config file watcher
+
+    /// Watches every stored git project's config files (daemon start, before the first settings refresh, so no edit in
+    /// between is missed); `addProject` adds later ones. A second call does nothing.
+    func startConfigWatcher(watching: any FileWatching = FSEventsWatching()) async {
+        guard configWatcher == nil else { return }
+        let watcher = ProjectConfigWatcher(watching: watching) { [weak self] id in await self?.configFilesChanged(id) }
+        configWatcher = watcher
+        for project in await store.projects { await watcher.watch(project) }
+    }
+
+    func stopConfigWatcher() async {
+        guard let watcher = configWatcher else { return }
+        configWatcher = nil
+        await watcher.stopAll()
+    }
+
+    /// A config file of the project changed outside a request (editor, `git pull`, branch switch, or the daemon's own
+    /// write, which then refreshes to no change): refresh, and reconcile its running agents when the settings moved.
+    func configFilesChanged(_ id: ProjectID) async {
+        guard !shuttingDown, await store.project(id) != nil else { return }
+        let sessions = await store.sessions(in: id)
+        let result = await projectSettings.refreshReportingPrevious(id)
+        guard result.changed, let previous = result.previous else { return }
+        await afterConfigRefresh?()
+        // Shutdown may have begun while the refresh ran.
+        guard !shuttingDown else { return }
+        await reconcileAgents(previousConfig: previous, sessions: sessions)
+    }
+
+    // MARK: Validation
+
+    /// The change with its value normalized (tint uppercased), or the refusal.
+    private func validated(_ change: SettingChange?, key: ProjectSettingKey, project: Project) async throws -> SettingChange? {
+        guard case .set(let value) = change else { return change }
+        func wrongKind() -> ProtocolError {
+            ProtocolError(code: .invalidRequest, message: "\(key.rawValue) doesn't take that kind of value")
+        }
+        switch key {
+        case .tint:
+            guard let raw = value.stringValue else { throw wrongKind() }
+            guard let tint = TintHex.normalized(raw) else {
+                throw ProtocolError(code: .invalidTint, message: "A tint is #RRGGBB, not \(raw)")
+            }
+            return .set(.string(tint))
+        case .icon:
+            guard let icon = value.iconValue else { throw wrongKind() }
+            try validate(icon, project: project)
+            return change
+        case .model, .effort, .permissionMode:
+            guard let raw = value.stringValue else { throw wrongKind() }
+            let settings = switch key {
+            case .model: AgentSettings(model: raw)
+            case .effort: AgentSettings(effort: raw)
+            default: AgentSettings(permissionMode: raw)
+            }
+            // Checked against the provider the project's new sessions get.
+            try await validateSettings(settings, provider: project.defaultProvider ?? .claude, project: project)
+            return change
+        }
+    }
+
+    private func validate(_ icon: ProjectIcon, project: Project) throws {
+        switch icon {
+        case .symbol(let name):
+            guard !name.isEmpty, name.utf8.count <= Self.maxSymbolBytes,
+                  !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+                throw ProtocolError(code: .invalidRequest, message: "An icon symbol is a non-empty SF Symbol name of at most \(Self.maxSymbolBytes) bytes")
+            }
+        case .image:
+            var issues: [ConfigIssue] = []
+            let root = URL(fileURLWithPath: project.path, isDirectory: true)
+            guard ConfigLoader.validatedIcon(icon, repositoryRoot: root, file: "", issues: &issues) != nil else {
+                throw ProtocolError(code: .invalidRequest, message: issues.first?.message ?? "Invalid icon image")
+            }
+        }
+    }
+
+    // MARK: Writes
+
+    /// Whether the trust may be re-pinned to `after` (the repo's gated items once the request wrote): only when they
+    /// differ from `before` (what the trust was evaluated against) solely in `agent.permissionMode` of the files the
+    /// request wrote. Anything else gated that changed in between (another edit of the repo) was never shown to the
+    /// person, so the hash stays.
+    static func repinAllowed(before: [TrustItem], after: [TrustItem], writtenFiles: Set<String>) -> Bool {
+        func others(_ items: [TrustItem]) -> [TrustItem] {
+            items.filter { !(writtenFiles.contains($0.file) && $0.key == "agent.permissionMode") }
+        }
+        return others(before) == others(after)
+    }
+
+    static func combine(_ first: ProjectMutation?, _ second: @escaping ProjectMutation) -> ProjectMutation {
+        guard let first else { return second }
+        return { project in
+            first(&project)
+            second(&project)
+        }
+    }
+
+    /// Writes the files (git) and answers the change the stored project still needs (`userSettings`; nil: none), which
+    /// the caller applies together with the settings. A User write in git moves the migration fallback into the local
+    /// file: the fallback is read from the store right before the file writes (no suspension in between), and the
+    /// answered change clears only the keys still holding the values flushed (compare-and-clear), so a fallback edited
+    /// meanwhile is neither resurrected nor lost. With a tracked local file (`localTracked`) `agent.permissionMode` isn't
+    /// flushed: it would be gated there.
+    func writeLayers(
+        user: SettingChange?, shared: SettingChange?, key: ProjectSettingKey, project: Project, localTracked: Bool
+    ) async throws -> ProjectMutation? {
+        guard project.isGitRepository else {
+            guard let user else { return nil }
+            let value = Self.value(of: user)
+            return { project in
+                var settings = project.userSettings ?? ProjectUserSettings()
+                settings[key] = value
+                project.userSettings = settings.isEmpty ? nil : settings
+            }
+        }
+        let root = URL(fileURLWithPath: project.path, isDirectory: true)
+        if let shared {
+            try Self.apply(shared, key: key, to: root.appending(path: ConfigLoader.repositoryFileName))
+        }
+        guard let user else { return nil }
+        // A removal with no fallback to flush writes nothing new: `.git/info/exclude` is left alone.
+        let pending = await store.project(project.id)?.userSettings ?? ProjectUserSettings()
+        let excludes = Self.value(of: user) != nil || !pending.isEmpty
+        if excludes {
+            do {
+                try await GitExclude.ensureLocalFileExcluded(root: root)
+            } catch {
+                Self.logger.warning("Couldn't exclude \(ConfigLoader.localFileName, privacy: .public) in \(project.path, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
+        }
+        let local = root.appending(path: ConfigLoader.localFileName)
+        // From here to the last write: no suspension, so the fallback read is the one flushed. Without the exclude step
+        // (a removal) a fallback set meanwhile isn't flushed: it stays in `userSettings`.
+        let fallback: ProjectUserSettings = if excludes {
+            await store.project(project.id)?.userSettings ?? ProjectUserSettings()
+        } else {
+            ProjectUserSettings()
+        }
+        // A gated key a tracked local file would gate (an unapproved item, the trust `changed`) stays in the fallback.
+        var flush = LocalFlush()
+        if !fallback.isEmpty {
+            // Each key the file doesn't set (the one being written aside) moves into it.
+            try flushToLocalFile(fallback, root: root, except: key, localTracked: localTracked, into: &flush)
+        }
+        try Self.apply(user, key: key, to: local)
+        guard !fallback.isEmpty else { return nil }
+        return { [kept = flush.kept] project in
+            guard var current = project.userSettings else { return }
+            for other in ProjectSettingKey.allCases where !kept.contains(other) && current[other] == fallback[other] {
+                current[other] = nil
+            }
+            project.userSettings = current.isEmpty ? nil : current
+        }
+    }
+
+    /// What `flushToLocalFile` did: the keys it wrote to the local file, and the keys it left out because a tracked
+    /// local file would gate them.
+    struct LocalFlush {
+        var written: Set<ProjectSettingKey> = []
+        var kept: Set<ProjectSettingKey> = []
+    }
+
+    /// Writes each key of `values` that `.percolator.local.json` doesn't set (read now; `skip` aside) into it. With a
+    /// tracked local file (`localTracked`) `agent.permissionMode` isn't written (it would be gated there) but recorded in
+    /// `kept`. `flush` records each key as it is written, so after a throw the caller knows what reached the file. No
+    /// suspension. Shared by a User write's flush of the migration fallback and the startup migration.
+    func flushToLocalFile(
+        _ values: ProjectUserSettings, root: URL, except skip: ProjectSettingKey? = nil, localTracked: Bool, into flush: inout LocalFlush
+    ) throws {
+        let local = root.appending(path: ConfigLoader.localFileName)
+        try Self.checkWritable(local)
+        let file = configs.loader.readLayers(repositoryRoot: root).local
+        for key in ProjectSettingKey.allCases where key != skip && file?.settingValue(key) == nil {
+            guard let value = values[key] else { continue }
+            if localTracked, key == .permissionMode {
+                flush.kept.insert(key)
+                continue
+            }
+            try beforeLocalWrite?(key)
+            try Self.apply(.set(value), key: key, to: local)
+            flush.written.insert(key)
+        }
+    }
+
+    private static func value(of change: SettingChange) -> ProjectSettingValue? {
+        if case .set(let value) = change { value } else { nil }
+    }
+
+    static func apply(_ change: SettingChange, key: ProjectSettingKey, to file: URL) throws {
+        let json: ConfigFileEditor.JSONValue? = switch value(of: change) {
+        case .string(let string)?: .string(string)
+        case .icon(.symbol(let name))?: .object([("symbol", .string(name))])
+        case .icon(.image(let path))?: .object([("image", .string(path))])
+        case nil: nil
+        }
+        do {
+            try ConfigFileEditor.apply(file: file, keyPath: key.rawValue.split(separator: ".").map(String.init), value: json)
+        } catch {
+            throw protocolError(error, file: file)
+        }
+    }
+
+    /// Refuses a config file the daemon won't write (a symbolic link, dangling or not, or not a regular file) even when
+    /// no key needs writing, so a flush never counts a linked file's values as already there.
+    static func checkWritable(_ file: URL) throws {
+        do {
+            _ = try ConfigFileEditor.regularFileExists(file, name: file.lastPathComponent)
+        } catch {
+            throw protocolError(error, file: file)
+        }
+    }
+
+    private static func protocolError(_ error: ConfigFileEditor.EditError, file: URL) -> ProtocolError {
+        switch error {
+        case .invalid(let name, let reason):
+            ProtocolError(code: .configFileInvalid, message: "\(name) isn't valid JSON5: \(reason)")
+        case .notRegularFile(let name, let reason):
+            ProtocolError(code: .configFileInvalid, message: "\(name) \(reason)")
+        case .io(let reason):
+            ProtocolError(code: .internalError, message: "Couldn't write \(file.lastPathComponent): \(reason)")
+        }
+    }
+}

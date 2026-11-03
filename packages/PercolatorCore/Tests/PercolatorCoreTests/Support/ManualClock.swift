@@ -21,7 +21,8 @@ final class ManualClock: Clock, @unchecked Sendable {
     private var nextID = 0
     private var sleepers: [Sleeper] = []
     private var cancelledEarly = Set<Int>()
-    private var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var waiters: [(id: Int, count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var cancelledWaiters = Set<Int>()
 
     var now: Instant { lock.withLock { current } }
     var minimumResolution: Duration { .zero }
@@ -68,15 +69,26 @@ final class ManualClock: Clock, @unchecked Sendable {
         due.forEach { $0.continuation.resume() }
     }
 
-    /// Returns once at least `count` tasks are sleeping on this clock.
+    /// Returns once at least `count` tasks are sleeping on this clock, or as soon as the calling task is cancelled (a
+    /// timed-out test then fails on its next expectation instead of hanging).
     func waitForSleepers(_ count: Int = 1) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let ready = lock.withLock { () -> Bool in
-                if sleepers.count >= count { return true }
-                waiters.append((count, continuation))
-                return false
+        let id = lock.withLock { () -> Int in nextID += 1; return nextID }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let ready = lock.withLock { () -> Bool in
+                    if sleepers.count >= count || cancelledWaiters.remove(id) != nil { return true }
+                    waiters.append((id, count, continuation))
+                    return false
+                }
+                if ready { continuation.resume() }
             }
-            if ready { continuation.resume() }
+        } onCancel: {
+            let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                if let index = waiters.firstIndex(where: { $0.id == id }) { return waiters.remove(at: index).continuation }
+                cancelledWaiters.insert(id)
+                return nil
+            }
+            waiter?.resume()
         }
     }
 

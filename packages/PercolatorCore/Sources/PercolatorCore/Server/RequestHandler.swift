@@ -102,15 +102,11 @@ public struct RequestHandler: RequestHandling {
                 if let fullDiskAccess { await store.setFullDiskAccess(fullDiskAccess.check()) }
                 let state = await store.welcomeState()
                 return .welcome(Welcome(
-                    protocolVersion: gate.protocolVersion,
-                    daemonVersion: gate.daemonVersion,
-                    hostID: hostID,
-                    snapshot: state.snapshot,
-                    seq: state.seq,
-                    epoch: state.epoch
+                    protocolVersion: gate.protocolVersion, daemonVersion: gate.daemonVersion, hostID: hostID, snapshot: state.snapshot,
+                    seq: state.seq, epoch: state.epoch
                 ))
             case .projectAdd, .projectsSetGrouping, .projectTrust, .projectSetTrust, .projectBranches, .projectRename, .projectRemove,
-                .projectSetTint, .projectSetDefaultAccount, .projectSetDefault, .projectSetAgentDefaults:
+                .projectUpdateSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
             case .hostBrowse(let params):
                 return .hostDirectory(try await browseHost(params))
@@ -238,14 +234,12 @@ public struct RequestHandler: RequestHandling {
             return .project(try await manager.renameProject(params))
         case .projectRemove(let params):
             return .projectRemoved(try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force))
-        case .projectSetTint(let params):
-            return .project(try await manager.setProjectTint(params))
+        case .projectUpdateSetting(let params):
+            return .project(try await manager.updateProjectSetting(params))
         case .projectSetDefaultAccount(let params):
             return .project(try await manager.setProjectDefaultAccount(params))
         case .projectSetDefault(let params):
             return .project(try await manager.setProjectDefault(params))
-        case .projectSetAgentDefaults(let params):
-            return .project(try await manager.setProjectAgentDefaults(params))
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a project request"))
         }

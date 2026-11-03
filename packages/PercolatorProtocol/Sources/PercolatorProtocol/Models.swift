@@ -1,5 +1,10 @@
 import Foundation
 
+extension CodingUserInfoKey {
+    /// `true` makes `Project.encode` write the legacy `tint`/`agentDefaults` (persistence only, never the wire; #248).
+    public static let persistsLegacyProjectSettings = CodingUserInfoKey(rawValue: "persistsLegacyProjectSettings")!
+}
+
 public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var id: ProjectID
     public var name: String
@@ -9,11 +14,11 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// Hash (see `ProjectTrustStatus.hash`) of the repo-committed commands the person has approved; nil when none are.
     /// Trust holds only while the repo's current commands still hash to this.
     public var trustedConfigHash: String?
-    /// The person's chosen tint (`#RRGGBB`); nil means Percolator crimson (config `appearance.tint` is reserved and unread).
+    /// Legacy, migration only (#248): a pre-44 `project.json` tint; decoded, never encoded. Clients read `settings?.effectiveTint`.
     public var tint: String?
     /// The account new sessions in this project start with; nil means the default account.
     public var defaultAccountID: AccountID?
-    /// Default model/effort/mode for new agents in this project; nil when none. Added in 24.
+    /// Legacy, migration only (#248): pre-44 project agent defaults; decoded, never encoded. Clients read `settings?.agentDefaults`.
     public var agentDefaults: AgentSettings?
     /// The slash commands each provider last listed for an agent of this project (Claude's `initialize` answer or init
     /// line); nil until one ran. Added in 35; per provider since 39 (a stored array is Claude's).
@@ -22,11 +27,16 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var homeSessionID: SessionID?
     /// The provider new sessions in this project start with; nil means `claude`. Added in 39.
     public var defaultProvider: ProviderID?
+    /// The layered settings (tint, icon, agent defaults) as the daemon computed them; sent on every upsert, never persisted. Added in 49 (#248).
+    public var settings: ProjectSettings?
+    /// The User layer when it cannot live in `.percolator.local.json` (non-git project, or a migration fallback). Added in 49 (#248).
+    public var userSettings: ProjectUserSettings?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
         defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil,
-        slashCommands: [ProviderID: [String]]? = nil, homeSessionID: SessionID? = nil, defaultProvider: ProviderID? = nil
+        slashCommands: [ProviderID: [String]]? = nil, homeSessionID: SessionID? = nil, defaultProvider: ProviderID? = nil,
+        settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil
     ) {
         self.id = id
         self.name = name
@@ -39,11 +49,13 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.slashCommands = slashCommands
         self.homeSessionID = homeSessionID
         self.defaultProvider = defaultProvider
+        self.settings = settings
+        self.userSettings = userSettings
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands, homeSessionID
-        case defaultProvider
+        case defaultProvider, settings, userSettings
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
@@ -64,6 +76,29 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         }
         homeSessionID = try container.decodeIfPresent(SessionID.self, forKey: .homeSessionID)
         defaultProvider = try container.decodeIfPresent(ProviderID.self, forKey: .defaultProvider)
+        settings = try container.decodeIfPresent(ProjectSettings.self, forKey: .settings)
+        userSettings = try container.decodeIfPresent(ProjectUserSettings.self, forKey: .userSettings)
+    }
+
+    /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) unless the encoder's userInfo sets
+    /// `persistsLegacyProjectSettings` (the daemon's `project.json` writer), so they stay on disk until migrated.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool == true {
+            try container.encodeIfPresent(tint, forKey: .tint)
+            try container.encodeIfPresent(agentDefaults, forKey: .agentDefaults)
+        }
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(path, forKey: .path)
+        try container.encode(isGitRepository, forKey: .isGitRepository)
+        try container.encodeIfPresent(trustedConfigHash, forKey: .trustedConfigHash)
+        try container.encodeIfPresent(defaultAccountID, forKey: .defaultAccountID)
+        try container.encodeIfPresent(slashCommands, forKey: .slashCommands)
+        try container.encodeIfPresent(homeSessionID, forKey: .homeSessionID)
+        try container.encodeIfPresent(defaultProvider, forKey: .defaultProvider)
+        try container.encodeIfPresent(settings, forKey: .settings)
+        try container.encodeIfPresent(userSettings, forKey: .userSettings)
     }
 
     /// The folder holding the project: the path without its last component (`/` for a root-level path; trailing slashes ignored). Paths are absolute (validated when a project is added); an empty or relative path is read as rooted, so `""` maps to `/`. Added in 26.

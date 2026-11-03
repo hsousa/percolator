@@ -24,6 +24,20 @@ private actor HookRecorder {
 }
 
 @Suite struct ProjectRemoveTests {
+    @Test(.timeLimit(.minutes(1)))
+    func removingAProjectStopsItsConfigWatchAndForgetsItsSettings() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let fake = FakeWatching()
+        await f.manager.startConfigWatcher(watching: fake)
+        let project = try await f.manager.addProject(path: f.repo.path)
+        #expect(await f.manager.configWatcher?.watchedProjects == [project.id])
+        _ = try await remove(f, project.id)
+        #expect(await f.manager.configWatcher?.watchedProjects.isEmpty == true)
+        #expect(await f.manager.projectSettings.rememberedProjects.isEmpty)
+        await f.manager.stopConfigWatcher()
+    }
+
     private func remove(_ f: ManagerFixture, _ id: ProjectID, force: Bool = false) async throws -> ProjectRemoval {
         try await f.manager.removeProject(id, removeWorktrees: false, force: force)
     }
@@ -154,11 +168,11 @@ private actor HookRecorder {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let first = try await f.manager.addProject(path: f.repo.path)
-        _ = try await f.manager.setProjectTint(SetTintParams(projectID: first.id, tint: "#112233"))
+        _ = try await f.manager.updateProjectSetting(UpdateProjectSettingParams(projectID: first.id, key: .tint, user: .set(.string("#112233"))))
         _ = try await remove(f, first.id)
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.id != first.id)
-        #expect(again.tint == nil)
+        #expect(again.userSettings == nil && again.settings?[.tint].user == .string("#112233")) // fresh project; the repo's local file is never touched
         #expect(again.homeSessionID != nil)
     }
 
@@ -212,7 +226,7 @@ private actor HookRecorder {
         defer { f.temp.remove() }
         let project = try await f.manager.addProject(path: f.repo.path)
         try await f.store.updateProject(project.id) { $0.trustedConfigHash = "abc" }
-        _ = try await f.manager.setProjectTint(SetTintParams(projectID: project.id, tint: "#112233"))
+        _ = try await f.manager.updateProjectSetting(UpdateProjectSettingParams(projectID: project.id, key: .tint, user: .set(.string("#112233"))))
         // A create held before its worktree keeps the (forced) removal waiting while it is marked.
         let arrived = Latch(), release = Latch()
         await f.manager.setBeforeWorktreeAddForTesting { _ in
@@ -234,7 +248,7 @@ private actor HookRecorder {
         _ = try await removing.value
         let again = try await f.manager.addProject(path: f.repo.path)
         #expect(again.id != project.id)
-        #expect(again.tint == nil)
+        #expect(again.userSettings == nil && again.settings?[.tint].user == .string("#112233")) // fresh project; the repo's local file is never touched
         #expect(again.trustedConfigHash == nil)
         #expect(again.homeSessionID != nil)
     }

@@ -145,7 +145,7 @@ struct TurnRequest: Sendable, Equatable {
 }
 
 /// A settings request to a running process: a change, or reading back what it applies.
-enum SettingChange: Sendable, Equatable {
+enum ProviderSettingChange: Sendable, Equatable {
     case model(String)
     case effort(String)
     case permissionMode(String)
@@ -210,7 +210,7 @@ protocol ProviderConnection: Sendable {
     func handshake(_ context: HandshakeContext, newRequestID: () async -> String) async -> [HandshakeStep]
     /// The request for `change` under `requestID`, or nil when the provider can't apply it to a running process (the
     /// runner then applies it at the next launch).
-    func setting(_ change: SettingChange, requestID: String) -> Data?
+    func setting(_ change: ProviderSettingChange, requestID: String) -> Data?
     /// What a successful answer to a request of `kind` says.
     func parse(_ response: ProviderResponse, for kind: ProviderRequestKind) -> ParsedResponse
 

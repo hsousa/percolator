@@ -54,7 +54,7 @@ struct ClaudeConnection: ProviderConnection {
     }
 
     /// Every change applies live, so never nil.
-    func setting(_ change: SettingChange, requestID: String) -> Data? {
+    func setting(_ change: ProviderSettingChange, requestID: String) -> Data? {
         switch change {
         case .model(let model): ClaudeAdapter.setModel(model, requestID: requestID)
         case .effort(let effort): ClaudeAdapter.setEffort(effort, requestID: requestID)

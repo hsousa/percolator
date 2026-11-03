@@ -3,7 +3,7 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
 
-/// Launch flags from the resolved settings: the agent's pick over the project's defaults over config, per field (#139).
+/// Launch flags from the resolved settings: the agent's pick over the layered config, per field (#139, #248).
 @Suite struct AgentSettingsLaunchTests {
     static let id = "00000000-0000-4000-8000-000000000001"
 
@@ -24,23 +24,48 @@ import PercolatorProtocol
             "--session-id", Self.id, "--model=opus", "--permission-mode", "acceptEdits", "--append-system-prompt", "be brief",
         ]
         #expect(arguments(config, nil) == today)
-        #expect(arguments(config, AgentSettings.resolved(agent: nil, project: nil, config: config)) == today)
+        #expect(arguments(config, AgentSettings.resolved(agent: nil, config: config, provider: nil)) == today)
         let empty = try self.config("{}")
-        #expect(arguments(empty, AgentSettings.resolved(agent: AgentSettings(), project: AgentSettings(), config: empty))
+        #expect(arguments(empty, AgentSettings.resolved(agent: AgentSettings(), config: empty, provider: nil))
             == ClaudeLaunch.baseArguments + ["--session-id", Self.id])
     }
 
-    @Test func resolutionIsAgentThenProjectThenConfigPerField() throws {
+    @Test func resolutionIsAgentThenConfigPerField() throws {
         let config = try config(#"{"agent": {"model": "haiku", "permissionMode": "plan"}}"#)
-        #expect(AgentSettings.resolved(agent: nil, project: nil, config: config) == AgentSettings(model: "haiku", permissionMode: "plan"))
-        let project = AgentSettings(model: "sonnet", effort: "high")
-        #expect(AgentSettings.resolved(agent: nil, project: project, config: config)
-            == AgentSettings(model: "sonnet", effort: "high", permissionMode: "plan"))
-        let agent = AgentSettings(model: "opus")
-        #expect(AgentSettings.resolved(agent: agent, project: project, config: config)
+        #expect(AgentSettings.resolved(agent: nil, config: config, provider: nil) == AgentSettings(model: "haiku", permissionMode: "plan"))
+        let agent = AgentSettings(model: "opus", effort: "high")
+        #expect(AgentSettings.resolved(agent: agent, config: config, provider: nil)
             == AgentSettings(model: "opus", effort: "high", permissionMode: "plan"))
-        #expect(AgentSettings.resolved(agent: AgentSettings(permissionMode: "auto"), project: nil, config: try self.config("{}"))
+        #expect(AgentSettings.resolved(agent: AgentSettings(permissionMode: "auto"), config: try self.config("{}"), provider: nil)
             == AgentSettings(permissionMode: "auto"))
+    }
+
+    /// A config value the agent's provider doesn't accept is dropped per field (the CLI default instead of a failed
+    /// launch); the valid fields still apply (#248).
+    @Test func configFieldsTheProviderRefusesAreDropped() throws {
+        let codex = ProviderInfo(
+            id: .codex, displayName: "Codex", available: true, permissionModes: CodexProvider.modes, effortLevels: CodexProvider.efforts)
+        let claudeOnly = try config(#"{"agent": {"model": "gpt", "effort": "high", "permissionMode": "plan"}}"#)
+        #expect(AgentSettings.resolved(agent: nil, config: claudeOnly, provider: codex) == AgentSettings(model: "gpt", effort: "high"))
+        let codexOnly = try config(#"{"agent": {"effort": "ultra", "permissionMode": "full-access"}}"#)
+        #expect(AgentSettings.resolved(agent: nil, config: codexOnly, provider: nil) == AgentSettings())
+        #expect(AgentSettings.resolved(agent: nil, config: codexOnly, provider: codex) == AgentSettings(effort: "ultra", permissionMode: "full-access"))
+        #expect(AgentSettings.resolved(agent: AgentSettings(effort: "low"), config: codexOnly, provider: nil) == AgentSettings(effort: "low"))
+    }
+
+    /// A config model the protocol refuses for any provider (over `maxModelLength` bytes, or with a control character)
+    /// is dropped at resolution; the other fields still apply (#248).
+    @Test func aConfigModelTooLongOrWithAControlCharacterIsDropped() throws {
+        let long = String(repeating: "m", count: AgentSettings.maxModelLength + 1)
+        let tooLong = try config(#"{"agent": {"model": "\#(long)", "effort": "high"}}"#)
+        #expect(tooLong.agentModel == long)
+        #expect(AgentSettings.resolved(agent: nil, config: tooLong, provider: nil) == AgentSettings(effort: "high"))
+        let control = try config(#"{"agent": {"model": "opus\u0007", "permissionMode": "plan"}}"#)
+        #expect(control.agentModel == "opus\u{7}")
+        #expect(AgentSettings.resolved(agent: nil, config: control, provider: nil) == AgentSettings(permissionMode: "plan"))
+        let exact = String(repeating: "m", count: AgentSettings.maxModelLength)
+        let atLimit = try config(#"{"agent": {"model": "\#(exact)"}}"#)
+        #expect(AgentSettings.resolved(agent: nil, config: atLimit, provider: nil) == AgentSettings(model: exact))
     }
 
     @Test func effortIsTwoArgumentsLikeThePermissionMode() throws {

@@ -24,7 +24,7 @@ import Testing
         case .hostBrowse: "host.browse"
         case .projectTrust: "project.trust"
         case .projectSetTrust: "project.setTrust"
-        case .projectSetTint: "project.setTint"
+        case .projectUpdateSetting: "project.updateSetting"
         case .projectBranches: "project.branches"
         case .linkPreview: "link.preview"
         case .projectRename: "project.rename"
@@ -78,7 +78,6 @@ import Testing
         case .projectSetDefault: "project.setDefault"
         case .accountSetDefault: "account.setDefault"
         case .agentSetSettings: "agent.setSettings"
-        case .projectSetAgentDefaults: "project.setAgentDefaults"
         case .pairingApprove: "pairing.approve"
         case .pairingDeny: "pairing.deny"
         case .deviceList: "device.list"
@@ -313,6 +312,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
         48: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        49: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -350,6 +351,7 @@ import Testing
     static let conversationItemSurfaces: [Int: [String]] = [
         47: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         48: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        49: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -369,7 +371,7 @@ import Testing
             .hostBrowse(HostBrowseParams(path: "/")),
             .projectTrust(ProjectTarget(projectID: project.id)),
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
-            .projectSetTint(SetTintParams(projectID: project.id, tint: nil)),
+            .projectUpdateSetting(UpdateProjectSettingParams(projectID: project.id, key: .tint, user: .remove)),
             .projectBranches(ProjectBranchesParams(projectID: project.id)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project.id, name: "n")),
@@ -423,7 +425,6 @@ import Testing
             .projectSetDefault(SetProjectDefaultParams(projectID: project.id)),
             .accountSetDefault(SetDefaultAccountParams(accountID: nil)),
             .agentSetSettings(SetAgentSettingsParams(agentID: agent, settings: AgentSettings())),
-            .projectSetAgentDefaults(SetProjectAgentDefaultsParams(projectID: project.id, settings: AgentSettings())),
             .pairingApprove(id: "p"),
             .pairingDeny(id: "p"),
             .deviceList,
@@ -580,6 +581,9 @@ import Testing
         48: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "hostDirectory", "linkPreview",
              "accepted", "conversation", "history", "taskOutput", "queueTaken", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        49: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "hostDirectory", "linkPreview",
+             "accepted", "conversation", "history", "taskOutput", "queueTaken", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -630,6 +634,7 @@ import Testing
         46: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         47: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         48: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
+        49: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -680,9 +685,10 @@ import Testing
         46: ["req", "res", "evt", "stream", "tnote", "diff", "slots"],
         47: ["req", "res", "evt", "stream", "tnote", "diff", "slots"],
         48: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
+        49: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
     ]
     /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = Dictionary(uniqueKeysWithValues: (2...48).map { ($0, 12) })
+    static let dataHeaderLengths: [Int: Int] = Dictionary(uniqueKeysWithValues: (2...49).map { ($0, 12) })
     /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
     /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
     static let dataHeaderGolden: [Int: [UInt8]] = [
@@ -733,6 +739,7 @@ import Testing
         46: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         47: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
         48: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        49: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
     ]
 
     /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
@@ -774,6 +781,7 @@ import Testing
         46: [64, 96, 96],
         47: [64, 96, 96],
         48: [64, 96, 96],
+        49: [64, 96, 96],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -808,6 +816,7 @@ import Testing
         46: [96, 96, 96],
         47: [96, 96, 96],
         48: [96, 96, 96],
+        49: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -841,6 +850,7 @@ import Testing
         46: ["expired": 1, "used": 2, "invalid": 3],
         47: ["expired": 1, "used": 2, "invalid": 3],
         48: ["expired": 1, "used": 2, "invalid": 3],
+        49: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -942,6 +952,7 @@ import Testing
         46: ["agent", "diff", "terminal", "tasks", "settings", "home"],
         47: ["agent", "diff", "terminal", "tasks", "settings", "home"],
         48: ["agent", "diff", "terminal", "tasks", "settings", "home", "files"],
+        49: ["agent", "diff", "terminal", "tasks", "settings", "home", "files"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {

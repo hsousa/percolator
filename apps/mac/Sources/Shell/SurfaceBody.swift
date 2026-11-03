@@ -156,7 +156,8 @@ private struct AgentTab: View {
         let store = host.store
         return StatusBarModel.Input(
             agent: agent,
-            projectDefaults: store.projects.first { $0.id == session.projectID }?.agentDefaults,
+            projectDefaults: SettingsModel.agentDefaults(
+                store.projects.first { $0.id == session.projectID }?.settings, provider: store.settingsProvider(for: agent.resolvedProvider)),
             catalog: store.modelCatalog(for: agent.provider),
             usage: store.usage[Account.usageKey(pin: session.accountID, provider: agent.resolvedProvider)],
             accountName: AccountDisplay.label(for: session.accountID, in: store.accounts),

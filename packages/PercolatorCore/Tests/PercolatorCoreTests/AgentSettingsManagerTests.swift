@@ -64,7 +64,23 @@ actor RecordingHostCache: HostCaching {
     }
 }
 
-/// `agent.setSettings` and `project.setAgentDefaults`: validation, storage, and the live, launch and terminal paths.
+extension ManagerFixture {
+    /// One project agent default in the User layer (`project.updateSetting`); nil removes it.
+    @discardableResult
+    func setAgentDefault(_ project: ProjectID, _ key: ProjectSettingKey, _ value: String?) async throws -> Project {
+        try await manager.updateProjectSetting(UpdateProjectSettingParams(projectID: project, key: key, user: value.map { .set(.string($0)) } ?? .remove))
+    }
+
+    /// The one field `settings` sets, as a setting key and value; nil unless exactly one is set.
+    static func onlyField(_ settings: AgentSettings) -> (ProjectSettingKey, String)? {
+        let fields: [(ProjectSettingKey, String?)] = [(.model, settings.model), (.effort, settings.effort), (.permissionMode, settings.permissionMode)]
+        let set = fields.compactMap { key, value in value.map { (key, $0) } }
+        return set.count == 1 ? set[0] : nil
+    }
+}
+
+/// `agent.setSettings` and project agent defaults (`project.updateSetting`, User layer): validation, storage, and the
+/// live, launch and terminal paths.
 @Suite struct AgentSettingsManagerTests {
     static let claudeID = "00000000-0000-4000-8000-0000000000cc"
 
@@ -117,13 +133,14 @@ actor RecordingHostCache: HostCaching {
             let agentResponse = await handler(f).handle(.agentSetSettings(SetAgentSettingsParams(agentID: session.agents[0].id, settings: settings)))
             guard case .failure(let error) = agentResponse else { Issue.record("accepted \(settings)"); continue }
             #expect(error.code == .invalidRequest, "\(settings)")
-            let projectResponse = await handler(f).handle(.projectSetAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: settings)))
-            guard case .failure(let projectError) = projectResponse else { Issue.record("accepted \(settings)"); continue }
+            let (key, value) = try #require(ManagerFixture.onlyField(settings))
+            let params = UpdateProjectSettingParams(projectID: session.projectID, key: key, user: .set(.string(value)))
+            guard case .failure(let projectError) = await handler(f).handle(.projectUpdateSetting(params)) else { Issue.record("accepted \(settings)"); continue }
             #expect(projectError.code == .invalidRequest, "\(settings)")
         }
         let stored = try #require(await f.store.session(session.id))
         #expect(stored.agents[0].settings == nil)
-        #expect(await f.store.project(session.projectID)?.agentDefaults == nil)
+        #expect(await f.store.project(session.projectID)?.settings?.agentDefaults.isEmpty == true)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -135,7 +152,7 @@ actor RecordingHostCache: HostCaching {
             try await f.manager.setAgentSettings(SetAgentSettingsParams(agentID: AgentID(host: ManagerFixture.host, local: "ghost"), settings: AgentSettings(model: "opus")))
         }
         await expectAccountError(.notFound) {
-            try await f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: ProjectID(host: ManagerFixture.host, local: "ghost"), settings: AgentSettings()))
+            try await f.setAgentDefault(ProjectID(host: ManagerFixture.host, local: "ghost"), .model, nil)
         }
         _ = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
         await expectAccountError(.invalidRequest) {
@@ -143,7 +160,7 @@ actor RecordingHostCache: HostCaching {
         }
         #expect(await f.store.session(session.id)?.agents[0].settings == nil)
         // The project's defaults still change; the archived agent is left as it was.
-        _ = try await f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: AgentSettings(model: "sonnet")))
+        _ = try await f.setAgentDefault(session.projectID, .model, "sonnet")
         #expect(await f.store.session(session.id)?.agents[0].effective == nil)
     }
 
@@ -157,10 +174,10 @@ actor RecordingHostCache: HostCaching {
         else { Issue.record("not an agent"); return }
         #expect(agent.id == session.agents[0].id)
         #expect(agent.settings == pick)
-        let defaults = AgentSettings(effort: "low")
-        guard case .project(let project) = await handler(f).handle(.projectSetAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: defaults)))
+        let params = UpdateProjectSettingParams(projectID: session.projectID, key: .effort, user: .set(.string("low")))
+        guard case .project(let project) = await handler(f).handle(.projectUpdateSetting(params))
         else { Issue.record("not a project"); return }
-        #expect(project.agentDefaults == defaults)
+        #expect(project.settings?.agentDefaults == AgentSettings(effort: "low"))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -170,19 +187,20 @@ actor RecordingHostCache: HostCaching {
         let session = try await f.rootSession()
         let pick = AgentSettings(model: "opus", permissionMode: "default")
         _ = try await f.manager.setAgentSettings(SetAgentSettingsParams(agentID: session.agents[0].id, settings: pick))
-        _ = try await f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: AgentSettings(effort: "max")))
+        _ = try await f.setAgentDefault(session.projectID, .effort, "max")
 
         let reloaded = StateStore(paths: f.paths, hub: EventHub())
         _ = try await reloaded.load()
         let agent = try #require(await reloaded.session(session.id)?.agents[0])
         #expect(agent.settings == pick)
         #expect(agent.effective == AgentSettings(model: "opus", effort: "max", permissionMode: "default"))
-        #expect(await reloaded.project(session.projectID)?.agentDefaults == AgentSettings(effort: "max"))
+        // The project default lives in the User layer file, not in project.json.
+        #expect(ManagerFixture.value(.effort, in: f.repo.appending(path: ".percolator.local.json")) == "max")
 
         let cleared = try await f.manager.setAgentSettings(SetAgentSettingsParams(agentID: session.agents[0].id, settings: AgentSettings()))
         #expect(cleared.settings == nil)
-        let project = try await f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: AgentSettings()))
-        #expect(project.agentDefaults == nil)
+        let project = try await f.setAgentDefault(session.projectID, .effort, nil)
+        #expect(project.settings?.agentDefaults.isEmpty == true)
     }
 
     // MARK: Live, launch and terminal paths
@@ -295,8 +313,8 @@ actor RecordingHostCache: HostCaching {
         try await Self.runTurn(f, session: a, extra: ["#control {}", "#control " + FakeLine.settingsResponse(model: "claude-sonnet-5", effort: nil)])
         try await Self.runTurn(f, session: b)
 
-        let project = try await f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: a.projectID, settings: AgentSettings(model: "sonnet")))
-        #expect(project.agentDefaults == AgentSettings(model: "sonnet"))
+        let project = try await f.setAgentDefault(a.projectID, .model, "sonnet")
+        #expect(project.settings?.agentDefaults == AgentSettings(model: "sonnet"))
         // Only a (running, no pick of its own) is told; b keeps its own model; c isn't running, so it just resolves.
         #expect(Self.changeRequests(f.fake) == ["set_model sonnet", "get_settings"])
         #expect(await f.store.session(a.id)?.agents[0].effective?.model == "claude-sonnet-5")
@@ -312,7 +330,7 @@ actor RecordingHostCache: HostCaching {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let session = try await f.rootSession()
-        _ = try await f.manager.setProjectAgentDefaults(SetProjectAgentDefaultsParams(projectID: session.projectID, settings: AgentSettings(model: "sonnet")))
+        _ = try await f.setAgentDefault(session.projectID, .model, "sonnet")
         _ = try await f.manager.setAgentSettings(SetAgentSettingsParams(agentID: session.agents[0].id, settings: AgentSettings(model: "opus")))
         try await Self.runTurn(f, session: session, extra: ["#control {}", "#control " + FakeLine.settingsResponse(model: "claude-sonnet-5", effort: nil)])
         #expect(f.fake.launches().first?.contains("--model=opus") == true)

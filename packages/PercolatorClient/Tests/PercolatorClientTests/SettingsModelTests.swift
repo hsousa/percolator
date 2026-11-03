@@ -100,21 +100,31 @@ import PercolatorProtocol
         #expect(SettingsModel.projectNameCommit("renamed", baseline: "renamed") == .revert)
     }
 
-    @Test func anAgentDefaultPickKeepsTheOtherFields() {
-        let current = AgentSettings(model: "opus", effort: "high", permissionMode: "plan")
-        #expect(
-            SettingsModel.agentDefaults(current, setting: .effort, to: "low")
-                == AgentSettings(model: "opus", effort: "low", permissionMode: "plan")
-        )
-        #expect(
-            SettingsModel.agentDefaults(current, setting: .model, to: nil)
-                == AgentSettings(model: nil, effort: "high", permissionMode: "plan")
-        )
-        #expect(
-            SettingsModel.agentDefaults(nil, setting: .permissionMode, to: "auto") == AgentSettings(permissionMode: "auto")
-        )
-        // Clearing the last field sends all-nil, which clears the defaults.
-        #expect(SettingsModel.agentDefaults(AgentSettings(effort: "max"), setting: .effort, to: nil).isEmpty)
+    @Test func anAgentDefaultPickWritesOnlyItsKeyInTheUserLayer() {
+        #expect(SettingsModel.userChange(for: .effort, to: "low") == (.effort, .set(.string("low"))))
+        #expect(SettingsModel.userChange(for: .model, to: "opus") == (.model, .set(.string("opus"))))
+        #expect(SettingsModel.userChange(for: .permissionMode, to: "auto") == (.permissionMode, .set(.string("auto"))))
+        // "Default" removes the User value (a Shared one then applies).
+        #expect(SettingsModel.userChange(for: .model, to: nil) == (.model, .remove))
+    }
+
+    @Test func agentDefaultsTheProviderRefusesShowAsDefault() {
+        let settings = ProjectSettings(entries: [
+            .model: ProjectSettingEntry(user: .string("gpt-5")),
+            .effort: ProjectSettingEntry(shared: .string("high")),
+            .permissionMode: ProjectSettingEntry(user: .string("plan"), inherited: .string("auto")),
+        ])
+        let codex = ProviderInfo(
+            id: .codex, displayName: "Codex", available: true,
+            permissionModes: [ModeInfo(value: "full-access", label: "Full access")], effortLevels: ["ultra"])
+        // Claude-only effort and mode in a Codex project: Default (nil), field by field.
+        #expect(SettingsModel.agentDefaults(settings, provider: codex) == AgentSettings(model: "gpt-5"))
+        // Unlisted provider (nil) = Claude's lists, as the daemon resolves it.
+        #expect(SettingsModel.agentDefaults(settings, provider: nil) == AgentSettings(model: "gpt-5", effort: "high", permissionMode: "plan"))
+        let codexValues = ProjectSettings(entries: [.effort: ProjectSettingEntry(user: .string("ultra"))])
+        #expect(SettingsModel.agentDefaults(codexValues, provider: codex) == AgentSettings(effort: "ultra"))
+        #expect(SettingsModel.agentDefaults(codexValues, provider: nil) == AgentSettings())
+        #expect(SettingsModel.agentDefaults(nil, provider: nil) == AgentSettings())
     }
 
     @Test func theModelChoicesKeepAPickTheListDoesNotName() {

@@ -69,5 +69,5 @@ Design tokens + components iOS will reuse: `Agent/` (`TranscriptBuilder`, `ToolS
 - `DiffSurfaceView(selection:)`: optional binding (the window's, for Open in Diff); nil = own `@State`. `keptSelection`: a selection among the changed files is kept, else the first file (`DiffLayoutTests`).
 
 ## Misc
-- `TintPicker` (shared by Settings and `tint-popover`): Default swatch first (system accent colour, `tint-reset`, checked while no tint: `ProjectTint.isDefault`); custom well shows colour in effect (`ProjectTint.pickerColor`).
+- `TintPicker` (shared by Settings and `tint-popover`): Default swatch first (system accent colour, `tint-reset`, checked while `ProjectTint.shown(project.settings)` is nil: `ProjectTint.isDefault`); custom well shows colour in effect (`ProjectTint.pickerColor`).
 - `QRCode` (PairDeviceSheet) here. SwiftTerm only here.

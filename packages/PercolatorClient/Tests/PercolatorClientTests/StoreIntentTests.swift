@@ -53,13 +53,14 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func setProjectTintSendsTheRequestAndUpsertsTheAnswer() async throws {
+    func updateProjectSettingSendsTheRequestAndUpsertsTheAnswer() async throws {
         let project = Fixtures.project()
         var tinted = project
-        tinted.tint = "#1C7ED6"
+        tinted.settings = ProjectSettings(entries: [.tint: ProjectSettingEntry(user: .string("#1C7ED6"))])
         let answer = tinted
+        let expected = UpdateProjectSettingParams(projectID: project.id, key: .tint, user: .set(.string("#1C7ED6")))
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [])) { request in
-            if case .projectSetTint(let params) = request, params.projectID == project.id, params.tint == "#1C7ED6" { return .project(answer) }
+            if case .projectUpdateSetting(let params) = request, params == expected { return .project(answer) }
             return .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
         }
         let connector = ScriptedConnector()
@@ -68,9 +69,9 @@ import PercolatorProtocol
         store.start()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }
 
-        let result = try await store.setProjectTint(project.id, tint: "#1C7ED6")
-        #expect(result.tint == "#1C7ED6")
-        #expect(store.projects.first?.tint == "#1C7ED6")
+        let result = try await store.updateProjectSetting(project.id, key: .tint, user: .set(.string("#1C7ED6")), shared: nil)
+        #expect(result.settings?.effectiveTint == "#1C7ED6")
+        #expect(store.projects.first?.settings?.effectiveTint == "#1C7ED6")
         await store.stop()
     }
 

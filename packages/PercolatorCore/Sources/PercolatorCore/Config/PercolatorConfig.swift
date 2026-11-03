@@ -35,6 +35,8 @@ public struct WorktreesConfig: Codable, Sendable, Equatable {
 
 public struct AgentConfig: Codable, Sendable, Equatable {
     public var model: String?
+    /// Not checked at load; validated against the agent's provider when it spawns.
+    public var effort: String?
     public var permissionMode: String?
     public var appendSystemPrompt: String?
     public var env: [String: String]?
@@ -48,6 +50,8 @@ public struct TerminalConfig: Codable, Sendable, Equatable {
 
 public struct AppearanceConfig: Codable, Sendable, Equatable {
     public var tint: String?
+    /// Display-only, so read without trust. An `image` is validated by `ConfigLoader.validatedIcon`.
+    public var icon: ProjectIcon?
 }
 
 /// Global-only settings (ignored in repo layers).
@@ -195,6 +199,7 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             agent: AgentConfig(
                 model: overlay.agent?.model ?? agent?.model,
+                effort: overlay.agent?.effort ?? agent?.effort,
                 permissionMode: overlay.agent?.permissionMode ?? agent?.permissionMode,
                 appendSystemPrompt: overlay.agent?.appendSystemPrompt ?? agent?.appendSystemPrompt,
                 env: (agent?.env ?? [:]).merging(overlay.agent?.env ?? [:]) { _, new in new },
@@ -202,7 +207,9 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             terminals: overlay.terminals ?? terminals,
             env: (env ?? [:]).merging(overlay.env ?? [:]) { _, new in new },
-            appearance: AppearanceConfig(tint: overlay.appearance?.tint ?? appearance?.tint),
+            appearance: AppearanceConfig(
+                tint: overlay.appearance?.tint ?? appearance?.tint, icon: overlay.appearance?.icon ?? appearance?.icon
+            ),
             claude: ClaudeConfig(
                 binaryPath: overlay.claude?.binaryPath ?? claude?.binaryPath,
                 settings: overlay.claude?.settings ?? claude?.settings
@@ -222,5 +229,45 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 ghBinaryPath: overlay.linkPreviews?.ghBinaryPath ?? linkPreviews?.ghBinaryPath
             )
         )
+    }
+}
+
+extension PercolatorConfig {
+    /// `Project.userSettings` as a config layer (`appearance.tint`/`icon`, `agent.model`/`effort`/`permissionMode`).
+    init(userSettings: ProjectUserSettings) {
+        self.init(
+            agent: AgentConfig(model: userSettings.model, effort: userSettings.effort, permissionMode: userSettings.permissionMode),
+            appearance: AppearanceConfig(tint: userSettings.tint, icon: userSettings.icon)
+        )
+    }
+
+    /// Drops what only the global config may set (a repo file's `claude`, `codex`, `remote`, `linkPreviews`,
+    /// `sessions.autoName.instructions`), reporting each.
+    func removingGlobalOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
+        var copy = self
+        func report(_ key: String) {
+            issues.append(ConfigIssue(file: file, message: #""\#(key)" is only allowed in the global config; ignored"#))
+        }
+        if claude != nil {
+            report("claude")
+            copy.claude = nil
+        }
+        if codex != nil {
+            report("codex")
+            copy.codex = nil
+        }
+        if remote != nil {
+            report("remote")
+            copy.remote = nil
+        }
+        if linkPreviews != nil {
+            report("linkPreviews")
+            copy.linkPreviews = nil
+        }
+        if sessions?.autoName?.instructions != nil {
+            report("sessions.autoName.instructions")
+            copy.sessions?.autoName?.instructions = nil
+        }
+        return copy
     }
 }

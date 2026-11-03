@@ -148,11 +148,13 @@ actor AgentSupervisor {
                 session.agents[index].conversationID = mintedID
             }
         }
+        // Before the shutdown check below: nothing may suspend between it and `runner(for:in:)`.
+        let launchInfo = await provider.info(config: config, environment: agentEnvironment)
         do {
             // Shutdown may have run during the awaits above; it only stops runners that exist by now, so no
             // runner may be created after this check (nothing suspends between it and `runner(for:in:)`).
             try ensureRunning()
-            let fallback = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
+            let fallback = AgentSettings.resolved(agent: agent.settings, config: config, provider: launchInfo)
             let sessionID = session.id
             let launch: AgentRunner.SettingsLauncher = {
                 guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
@@ -237,7 +239,8 @@ actor AgentSupervisor {
         guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
             throw ProtocolError(code: .launchFailed, message: provider.missingBinaryMessage)
         }
-        let settings = AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: config)
+        let settings = AgentSettings.resolved(
+            agent: agent.settings, config: config, provider: await provider.info(config: config, environment: agentEnvironment))
         // A provider may refuse an id it can't resume (the id was checked above, so this is its second opinion).
         guard let program = provider.terminalProgram(
             binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: project.path, accountOverlay: accountOverlay
@@ -768,7 +771,7 @@ actor AgentSupervisor {
               let project = await store.project(session.projectID) else { return nil }
         let resolvedConfig: ResolvedConfig
         if let config { resolvedConfig = config } else { resolvedConfig = await configs.config(for: project) }
-        return AgentSettings.resolved(agent: agent.settings, project: project.agentDefaults, config: resolvedConfig)
+        return await resolvedSettings(for: agent, config: resolvedConfig)
     }
 
     /// A running Claude is moved to the stored settings by its runner (control requests for what changed since its launch
@@ -1096,6 +1099,19 @@ actor AgentSupervisor {
 }
 
 extension AgentSupervisor: ConversationSubscribing {}
+
+extension AgentSupervisor {
+    /// `AgentSettings.resolved` for `agent` under `config`, checked against its provider's `ProviderInfo` (nil, so
+    /// Claude's lists, for an unregistered provider: it can't launch anyway).
+    func resolvedSettings(for agent: Agent, config: ResolvedConfig) async -> AgentSettings {
+        var info: ProviderInfo?
+        if let provider = provider(for: agent) {
+            let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: [:])
+            info = await provider.info(config: config, environment: agentEnvironment)
+        }
+        return AgentSettings.resolved(agent: agent.settings, config: config, provider: info)
+    }
+}
 
 extension AgentSupervisor {
     var bookCountForTesting: Int { books.count }

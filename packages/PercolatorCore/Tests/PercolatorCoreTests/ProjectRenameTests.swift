@@ -105,7 +105,7 @@ import PercolatorProtocol
         // "0" -> "00" keeps the order: an upsert, no order event; the next event is the tint's.
         let again = try await rename(f, b.id, "00")
         #expect(await events.next()?.event == .projectUpserted(again))
-        _ = try await f.manager.setProjectTint(SetTintParams(projectID: a.id, tint: "#112233"))
+        _ = try await f.update(a, .tint, user: .set(.string("#112233")))
         #expect(await events.next()?.event.name == "project.upserted")
     }
 
@@ -117,9 +117,9 @@ import PercolatorProtocol
         var events = f.hub.subscribe().makeAsyncIterator()
         let same = try await rename(f, project.id, " \(project.name) ")
         #expect(same.name == project.name)
-        _ = try await f.manager.setProjectTint(SetTintParams(projectID: project.id, tint: "#112233"))
+        _ = try await f.update(project, .tint, user: .set(.string("#112233")))
         // The first event is the tint's: the rename published nothing.
         guard case .projectUpserted(let upserted)? = await events.next()?.event else { Issue.record("expected an upsert"); return }
-        #expect(upserted.tint == "#112233")
+        #expect(upserted.settings?.effectiveTint == "#112233")
     }
 }

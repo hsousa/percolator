@@ -1,0 +1,124 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+@Suite struct BrowserTabsTests {
+    static let host = HostID(rawValue: "h")
+    static let agent = AgentID(host: host, local: "a")
+    static let first = BrowserTabID(host: host, local: "b1")
+    static let fresh = BrowserTabID(host: host, local: "b2")
+
+    static func session(tabs: [BrowserTab]? = nil, layout: SessionLayout? = nil) -> Session {
+        Session(
+            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "n", workspace: .root, status: .idle,
+            agents: [Agent(id: agent, conversationID: nil, previousConversationIDs: [])],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0), layout: layout, browserTabs: tabs
+        )
+    }
+
+    private func code(_ body: () throws -> Void) -> ProtocolError.Code? {
+        do { try body(); return nil } catch let error as ProtocolError { return error.code } catch { return .internalError }
+    }
+
+    @Test func openingAddsATabAtTheEndOfTheSideRegionAndShowsIt() throws {
+        let (session, id) = try BrowserTabs.open(url: "http://localhost:5173/", region: .side, in: Self.session(), newID: Self.fresh, isHome: false)
+        #expect(id == Self.fresh)
+        #expect(session.browserTabs == [BrowserTab(id: Self.fresh, url: "http://localhost:5173/")])
+        #expect(session.layout?.side == [.browser(Self.fresh)])
+        #expect(session.layout?.sideCollapsed == false)
+        #expect(session.layout?.main == [.agent(Self.agent)])
+    }
+
+    @Test func openingIntoACollapsedBottomShowsIt() throws {
+        let (session, _) = try BrowserTabs.open(url: "", region: .bottom, in: Self.session(), newID: Self.fresh, isHome: false)
+        #expect(session.layout?.bottom == [.browser(Self.fresh)])
+        #expect(session.layout?.bottomCollapsed == false)
+    }
+
+    @Test func theURLOfAPlacedTabReusesItWhereItIs() throws {
+        let tab = BrowserTab(id: Self.first, url: "http://localhost:5173/", title: "Vite")
+        let layout = SessionLayout(main: [.agent(Self.agent), .browser(Self.first)])
+        let before = Self.session(tabs: [tab], layout: layout)
+        let (session, id) = try BrowserTabs.open(url: tab.url, region: .side, in: before, newID: Self.fresh, isHome: false)
+        #expect(id == Self.first)
+        #expect(session == before)
+    }
+
+    @Test func aReusedTabThatIsNotPlacedGoesToTheRegion() throws {
+        let tab = BrowserTab(id: Self.first, url: "http://localhost:5173/")
+        let (session, id) = try BrowserTabs.open(url: tab.url, region: .main, in: Self.session(tabs: [tab]), newID: Self.fresh, isHome: false)
+        #expect(id == Self.first)
+        #expect(session.browserTabs == [tab])
+        #expect(session.layout?.main == [.agent(Self.agent), .browser(Self.first)])
+    }
+
+    @Test func aNewTabIsNeverReused() throws {
+        let (once, _) = try BrowserTabs.open(url: "", region: .side, in: Self.session(), newID: Self.first, isHome: false)
+        let (twice, id) = try BrowserTabs.open(url: "", region: .side, in: once, newID: Self.fresh, isHome: false)
+        #expect(id == Self.fresh)
+        #expect(twice.browserTabs?.map(\.id) == [Self.first, Self.fresh])
+        #expect(twice.layout?.side == [.browser(Self.first), .browser(Self.fresh)])
+    }
+
+    @Test func onlyWebAddressesOpen() {
+        let long = "https://example.com/" + String(repeating: "a", count: BrowserTabs.maxURLBytes)
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "ftp://example.com", "localhost:5173", "http://", "about:blank", long] {
+            #expect(code { _ = try BrowserTabs.open(url: url, region: .side, in: Self.session(), newID: Self.fresh, isHome: false) } == .invalidRequest, "\(url)")
+        }
+    }
+
+    @Test func aSessionHoldsAtMostMaxTabs() {
+        let tabs = (0..<BrowserTabs.maxTabs).map { BrowserTab(id: BrowserTabID(host: Self.host, local: "t\($0)"), url: "") }
+        #expect(code { _ = try BrowserTabs.open(url: "", region: .side, in: Self.session(tabs: tabs), newID: Self.fresh, isHome: false) } == .invalidRequest)
+    }
+
+    @Test func updateStoresTheURLAndATrimmedCappedTitle() throws {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/a", title: "old")])
+        let updated = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/a", title: "  Docs \n"), in: session)
+        #expect(updated.browserTabs == [BrowserTab(id: Self.first, url: "https://example.com/a", title: "Docs")])
+        let long = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/a", title: String(repeating: "x", count: 600)), in: session)
+        #expect(long.browserTabs?.first?.title?.count == BrowserTabs.maxTitleCharacters)
+        let shown = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/b", title: "old")])
+        let cleared = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/b", title: "   "), in: shown)
+        #expect(cleared.browserTabs?.first?.title == nil)
+    }
+
+    @Test func aCommitMovesTheTabAndClearsItsTitle() throws {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/a", title: "A")])
+        let moved = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/b"), in: session)
+        #expect(moved.browserTabs == [BrowserTab(id: Self.first, url: "https://example.com/b")])
+    }
+
+    @Test func aTitleForAnotherURLThanTheTabsIsIgnored() throws {
+        // Window 1 reported /a's title after window 2's commit of /b reached the daemon: the tab stays on /b.
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/b", title: "B")])
+        let stale = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: "https://example.com/a", title: "A"), in: session)
+        #expect(stale == session)
+    }
+
+    @Test func updateRefusesAnUnknownTabAndAnEmptyURL() {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "")])
+        #expect(code { _ = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.fresh, url: "https://example.com"), in: session) } == .notFound)
+        #expect(code { _ = try BrowserTabs.update(BrowserUpdateParams(tabID: Self.first, url: ""), in: session) } == .invalidRequest)
+    }
+
+    @Test func closingRemovesTheTabUnlessTheBatchShowsItAgain() {
+        let other = BrowserTabID(host: Self.host, local: "b3")
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: ""), BrowserTab(id: other, url: "")])
+        let closedLayout = SessionLayout(side: [.browser(other)])
+        #expect(BrowserTabs.removingClosed(by: [.closeTab(.browser(Self.first))], from: session, layout: closedLayout) == [BrowserTab(id: other, url: "")])
+        let reopened = SessionLayout(main: [.browser(Self.first)], side: [.browser(other)])
+        let ops: [LayoutOp] = [.closeTab(.browser(Self.first)), .openTab(.browser(Self.first), in: .main, at: nil)]
+        #expect(BrowserTabs.removingClosed(by: ops, from: session, layout: reopened) == session.browserTabs)
+        let last = Self.session(tabs: [BrowserTab(id: Self.first, url: "")])
+        #expect(BrowserTabs.removingClosed(by: [.closeTab(.browser(Self.first))], from: last, layout: SessionLayout()) == nil)
+    }
+
+    @Test func theLayoutEngineOpensOnlyAnExistingBrowserTab() throws {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "")])
+        let layout = try LayoutEngine.apply(.openTab(.browser(Self.first), in: .side, at: nil), to: SessionLayout(), in: session)
+        #expect(layout.side == [.browser(Self.first)])
+        #expect(code { _ = try LayoutEngine.apply(.openTab(.browser(Self.fresh), in: .side, at: nil), to: SessionLayout(), in: session) } == .notFound)
+    }
+}

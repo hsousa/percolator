@@ -254,6 +254,15 @@ private struct SceneSideEffects: View {
         ).quickSwitch
     }
 
+    /// Every browser tab on the shown host.
+    private var browserTabIDs: Set<BrowserTabID> {
+        var ids: Set<BrowserTabID> = []
+        for session in host.store.sessions {
+            for tab in session.browserTabs ?? [] { ids.insert(tab.id) }
+        }
+        return ids
+    }
+
     /// The selected session once its project is known: changes when the selection does or when it first resolves
     /// (a restored selection before the connect), never when a group is collapsed by hand.
     private struct SelectionAnchor: Equatable {
@@ -297,6 +306,10 @@ private struct SceneSideEffects: View {
                 guard membership.isConnected else { return }
                 scene.projectsChanged(host.store.projects, sessions: host.store.sessions)
             }
+            // A browser tab closed here or elsewhere: this window's page for it (web view, history) goes.
+            .onChange(of: browserTabIDs) { _, tabs in
+                scene.keepBrowserPages(tabs)
+            }
             .onChange(of: scene.selectedSessionID) { _, id in
                 // The connection change covers the first read; here only the newly selected session's project.
                 if let project = id.flatMap({ host.store.session($0)?.projectID }) {
@@ -324,6 +337,8 @@ private struct SceneSideEffects: View {
                 if !app.isTerminating, let id = scene.windowID { app.windows.remove(id) }
                 app.setViewing(scene.id, nil)
                 app.pairingWindowClosed(scene.id)
+                // The window closed: its browser pages (web views, their web content) go now.
+                scene.keepBrowserPages([])
             }
     }
 

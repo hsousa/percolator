@@ -34,6 +34,8 @@ struct SurfaceBody: View {
             TasksTab(agentID: id, scene: scene, host: host).id(id)
         case .files?:
             FilesTab(session: session, scene: scene, host: host).id(session.id)
+        case .browser(let id)?:
+            BrowserTabView(tabID: id, session: session, scene: scene, host: host).id(id)
         case .unknown(let kind, _, _)?:
             ContentUnavailableView(
                 "Unsupported Tab", systemImage: "questionmark.square.dashed",

@@ -11,6 +11,7 @@ enum HarnessError: Error, CustomStringConvertible {
     case alreadyStarted
     case timedOut(String)
     case noHome(String)
+    case listenerFailed(String)
 
     var description: String {
         switch self {
@@ -21,6 +22,7 @@ enum HarnessError: Error, CustomStringConvertible {
         case .alreadyStarted: "TestDaemon.start() called while the daemon is already running"
         case .timedOut(let what): "timed out waiting for \(what)"
         case .noHome(let project): "project.add made no home session for \(project)"
+        case .listenerFailed(let what): "\(what) failed to listen"
         }
     }
 }

@@ -14,7 +14,7 @@ struct BottomPanel: View {
             HStack {
                 EditorTabStrip(
                     session: session, region: .bottom, surfaces: surfaces, selected: selected,
-                    style: .compact, scene: scene, host: host
+                    scene: scene, host: host
                 )
                 Button("New Terminal", systemImage: "plus") {
                     Task { await WorkspaceActions(store: host.store, scene: scene).openTerminal(in: session) }

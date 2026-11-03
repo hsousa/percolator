@@ -418,6 +418,8 @@ public actor StateStore {
         let isHome = projectsByID[current.projectID]?.homeSessionID == id
         for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current, isHome: isHome) }
         updated.layout = layout
+        // Closing a browser tab's surface removes the tab itself, in this same write (#255).
+        updated.browserTabs = BrowserTabs.removingClosed(by: ops, from: current, layout: layout)
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.sessionUpserted(updated))
@@ -427,6 +429,35 @@ public actor StateStore {
     @discardableResult
     public func applyLayout(_ op: LayoutOp, to id: SessionID) throws -> Session {
         try applyLayout([op], to: id)
+    }
+
+    /// `browser.open` (#255): adds the tab (or reuses the session's tab already on `url`), places and shows it, then
+    /// persists and publishes the session once. Unknown session `notFound`; archived `invalidRequest`.
+    public func openBrowserTab(url: String, region: LayoutRegion, in id: SessionID, newID: BrowserTabID) throws -> BrowserTabID {
+        guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let isHome = projectsByID[current.projectID]?.homeSessionID == id
+        let (updated, tab) = try BrowserTabs.open(url: url, region: region, in: current, newID: newID, isHome: isHome)
+        if updated != current {
+            try save(updated)
+            hub.publish(.sessionUpserted(updated))
+        }
+        return tab
+    }
+
+    /// `browser.update` (#255): stores a client's committed URL and title on the session holding the tab; nothing is
+    /// published when nothing changed. Unknown tab `notFound`; archived session `invalidRequest`.
+    @discardableResult
+    public func updateBrowserTab(_ params: BrowserUpdateParams) throws -> Session {
+        guard let current = sessionsByID.values.first(where: { $0.browserTabs?.contains { $0.id == params.tabID } == true }) else {
+            throw ProtocolError(code: .notFound, message: "No such browser tab \(params.tabID)")
+        }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let updated = try BrowserTabs.update(params, in: current)
+        guard updated != current else { return current }
+        try save(updated)
+        hub.publish(.sessionUpserted(updated))
+        return updated
     }
 
     /// Replaces the account list and the host-wide defaults mirrored for clients (`AccountStore` owns them), publishing

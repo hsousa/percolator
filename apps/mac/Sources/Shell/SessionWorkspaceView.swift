@@ -10,6 +10,8 @@ struct SessionWorkspaceView: View {
     let scene: SceneModel
     let host: HostScope
     @State private var dragFraction: Double?
+    @State private var sideDragFraction: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Whether a dragged size still overrides the daemon's: until the daemon's value catches up with it.
     static func localFraction(drag: Double?, daemon: Double) -> Double? {
@@ -20,39 +22,51 @@ struct SessionWorkspaceView: View {
     var body: some View {
         let layout = session.effectiveLayout
         let selection = scene.state.selection(in: session)
-        GeometryReader { proxy in
-            VStack(spacing: 0) {
-                EditorTabStrip(
-                    session: session, region: .main, surfaces: layout.main, selected: selection.main,
-                    style: .editor, scene: scene, host: host
-                )
-                Divider()
-                SurfaceBody(surface: selection.main, session: session, scene: scene, host: host)
-                if !layout.bottomCollapsed {
-                    divider(height: proxy.size.height)
-                    BottomPanel(
-                        session: session, surfaces: layout.bottom, selected: selection.bottom, scene: scene, host: host
-                    )
-                        .frame(height: bottomHeight(layout: layout, total: proxy.size.height))
+        GeometryReader { row in
+            HStack(spacing: 0) {
+                GeometryReader { proxy in
+                    VStack(spacing: 0) {
+                        EditorTabStrip(
+                            session: session, region: .main, surfaces: layout.main, selected: selection.main,
+                            scene: scene, host: host
+                        )
+                        Divider()
+                        SurfaceBody(surface: selection.main, session: session, scene: scene, host: host)
+                        if !layout.bottomCollapsed {
+                            divider(height: proxy.size.height)
+                            BottomPanel(
+                                session: session, surfaces: layout.bottom, selected: selection.bottom, scene: scene, host: host
+                            )
+                                .frame(height: bottomHeight(layout: layout, total: proxy.size.height))
+                        }
+                    }
+                    .coordinateSpace(.named("workspace"))
+                }
+                if !layout.sideCollapsed {
+                    sideDivider(width: row.size.width)
+                    SidePanel(session: session, surfaces: layout.side, selected: selection.side, scene: scene, host: host)
+                        .frame(width: sideWidth(layout: layout, total: row.size.width))
+                        .transition(.move(edge: .trailing))
                 }
             }
-            .coordinateSpace(.named("workspace"))
+            .coordinateSpace(.named("workspace-row"))
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: layout.sideCollapsed)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             TrustBanner(projectID: session.projectID, scene: scene, host: host)
         }
-        .onChange(of: session.id) { dragFraction = nil } // the view is reused across sessions: a drag is per session
+        .onChange(of: session.id) { // the view is reused across sessions: a drag is per session
+            dragFraction = nil
+            sideDragFraction = nil
+        }
         .onChange(of: layout.bottomFraction) { _, daemon in
             dragFraction = Self.localFraction(drag: dragFraction, daemon: daemon)
         }
+        .onChange(of: layout.sideFraction) { _, daemon in
+            sideDragFraction = Self.localFraction(drag: sideDragFraction, daemon: daemon)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace")
-        .modifier(
-            InspectorHost(
-                session: session, surfaces: layout.side, sideCollapsed: layout.sideCollapsed, sideFraction: layout.sideFraction,
-                selected: selection.side, scene: scene, host: host
-            )
-        )
         .navigationTitle(titles.title)
         .navigationSubtitle(titles.subtitle)
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
@@ -71,6 +85,10 @@ struct SessionWorkspaceView: View {
                         Task { await actions.openFiles(in: session) }
                     }
                     .accessibilityIdentifier("add-files")
+                    Button("New Browser Tab", systemImage: "globe") {
+                        Task { await actions.openBrowser(in: session) }
+                    }
+                    .accessibilityIdentifier("add-browser")
                     if tasksSupported {
                         Button(tasksTitle, systemImage: "list.bullet.rectangle") {
                             guard let agent = tasksAgent else { return }
@@ -80,7 +98,7 @@ struct SessionWorkspaceView: View {
                         .accessibilityIdentifier("add-tasks")
                     }
                 }
-                .help("Add a tab (⌘T for a terminal, ⌘D for the diff, ⇧⌘E for files)")
+                .help("Add a tab (⌘T for a terminal, or a browser tab while one has focus; ⌘D for the diff; ⇧⌘E for files)")
                 .accessibilityIdentifier("toolbar-add")
             }
             SlotQueueToolbarItem(slots: host.slots, scene: scene)
@@ -159,6 +177,42 @@ struct SessionWorkspaceView: View {
                             }
                     )
                     .accessibilityIdentifier("bottom-divider")
+            }
+    }
+
+    private func sideWidth(layout: SessionLayout, total: CGFloat) -> CGFloat {
+        let daemon = layout.sideFraction
+        return SidePanelWidth.width(fraction: Self.localFraction(drag: sideDragFraction, daemon: daemon) ?? daemon, total: total)
+    }
+
+    /// The drag handle between the main column and the side panel; as `divider(height:)`, sent once the drag ends.
+    private func sideDivider(width: CGFloat) -> some View {
+        Divider()
+            .overlay {
+                Rectangle()
+                    .fill(.clear)
+                    .frame(width: 8)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.columnResize)
+                    .gesture(
+                        DragGesture(coordinateSpace: .named("workspace-row"))
+                            .onChanged { value in
+                                sideDragFraction = SidePanelWidth.fraction(forDragX: value.location.x, total: width)
+                            }
+                            .onEnded { value in
+                                let fraction = SidePanelWidth.fraction(forDragX: value.location.x, total: width)
+                                sideDragFraction = fraction
+                                Task { [id = session.id] in
+                                    let updated = await actions.setFraction(.side, fraction, in: session)
+                                    guard id == scene.selectedSessionID else { return }
+                                    sideDragFraction = Self.localFraction(
+                                        drag: updated == nil ? nil : fraction,
+                                        daemon: updated?.effectiveLayout.sideFraction ?? fraction
+                                    )
+                                }
+                            }
+                    )
+                    .accessibilityIdentifier("side-divider")
             }
     }
 

@@ -532,7 +532,8 @@ public final class DaemonStore {
 
     // MARK: Intents
 
-    private func send(_ request: Request) async throws -> Response {
+    /// Internal so the store's extensions in other files send requests too.
+    func send(_ request: Request) async throws -> Response {
         guard let link else { throw ClientError.connectionClosed }
         let response = try await link.request(request)
         if case .failure(let error) = response { throw error }

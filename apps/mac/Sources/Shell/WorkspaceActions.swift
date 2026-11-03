@@ -56,6 +56,22 @@ struct WorkspaceActions {
         await openSingleton(.files, in: session)
     }
 
+    /// Opens a browser tab (`browser.open`; empty `url`: a new tab), or the session's tab already on `url`, in `region`
+    /// (nil: the daemon's default, side), and selects and focuses it. A refusal shows in the window's alert.
+    @discardableResult
+    func openBrowser(url: String = "", region: LayoutRegion? = nil, in session: Session) async -> BrowserTabID? {
+        do {
+            let id = try await store.openBrowser(session: session.id, url: url, region: region)
+            // The session event may not be here yet: remember the tab as selected and focused where it lands.
+            let placed = store.session(session.id)?.effectiveLayout.region(of: .browser(id)) ?? region ?? .side
+            scene.willOpen(.browser(id), in: placed, session: session.id)
+            return id
+        } catch {
+            scene.errorMessage = UserMessage.text(for: error)
+            return nil
+        }
+    }
+
     /// True when the daemon accepted the change.
     @discardableResult
     func setCollapsed(_ region: LayoutRegion, _ collapsed: Bool, in session: Session) async -> Bool {
@@ -216,5 +232,14 @@ struct WorkspaceActions {
             scene.errorMessage = UserMessage.text(for: error)
             return nil
         }
+    }
+}
+
+/// Where a new browser tab opens. Pure, so it is tested.
+enum BrowserOpening {
+    /// Beside the focused browser tab (its region), else nil: the daemon's default (side).
+    static func region(beside focused: Surface?, in layout: SessionLayout) -> LayoutRegion? {
+        guard let focused, case .browser = focused else { return nil }
+        return layout.region(of: focused)
     }
 }

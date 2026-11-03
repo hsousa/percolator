@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 
 /// A tab's title and symbol, derived from the surface and its session. Pure, so naming is tested.
@@ -6,6 +7,14 @@ public struct TabPresentation: Equatable, Sendable {
     public let title: String
     public let symbol: String
     public let isExited: Bool
+
+    /// A browser tab's title: the page's, else the URL's host:port, else "New Tab" (nothing loaded yet). The favicon,
+    /// when the app has one, replaces `symbol` in the strip.
+    public static func browserTitle(_ tab: BrowserTab?) -> String {
+        if let title = tab?.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
+        if let url = tab?.url, let place = BrowserURL.hostAndPort(url) { return place }
+        return String(localized: "New Tab", bundle: #bundle)
+    }
 
     public init(surface: Surface, session: Session) {
         switch surface {
@@ -37,6 +46,10 @@ public struct TabPresentation: Equatable, Sendable {
         case .tasks:
             title = String(localized: "Tasks", bundle: #bundle)
             symbol = "list.bullet.rectangle"
+            isExited = false
+        case .browser(let id):
+            title = Self.browserTitle(session.browserTabs?.first { $0.id == id })
+            symbol = "globe"
             isExited = false
         case .unknown(let kind, _, _):
             title = kind

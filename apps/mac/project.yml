@@ -80,6 +80,9 @@ targets:
         # Sparkle (`UpdatePolicy`): no updater without an https feed and a key, so Debug never runs one.
         SUFeedURL: $(PERCOLATOR_FEED_URL)
         SUPublicEDKey: $(PERCOLATOR_SU_PUBLIC_KEY)
+        # Browser tabs (#255) load whatever dev server or site the person opens, plain http included.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

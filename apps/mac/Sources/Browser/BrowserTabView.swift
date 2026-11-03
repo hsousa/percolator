@@ -1,0 +1,204 @@
+import AppKit
+import os
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+import SwiftUI
+
+/// A browser tab (#255): back, forward, reload, the address field, Open in Default Browser and ⋯ over this window's page.
+/// Nothing loaded: the empty state (address focused, this project's recent pages). A failed load: `BrowserFailureView`.
+struct BrowserTabView: View {
+    let tabID: BrowserTabID
+    let session: Session
+    let scene: SceneModel
+    let host: HostScope
+    @Environment(AppModel.self) private var app
+    @State private var page: BrowserPage?
+    @State private var address = ""
+    @State private var confirmingClear = false
+    @State private var needsAddressFocus = false
+    @FocusState private var addressFocused: Bool
+    private static let log = Logger(subsystem: "com.butitworks.percolator", category: "browser")
+
+    private var tab: BrowserTab? { session.browserTabs?.first { $0.id == tabID } }
+    private var siteHost: String? { page?.url?.host() }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let page {
+                toolbar(page)
+                Divider()
+                content(page)
+            } else {
+                Color.clear
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("browser-surface")
+        .onAppear(perform: attach)
+        .onChange(of: tab) { _, new in page?.follow(new) }
+        .onChange(of: page?.url) { _, url in
+            if !addressFocused { address = url?.absoluteString ?? tab?.url ?? "" }
+        }
+        .onChange(of: page?.addressFocusRequests) { addressFocused = true }
+        .onChange(of: addressFocused) { _, focused in
+            if focused { focusSurface() }
+        }
+        .confirmationDialog("Clear site data for \(siteHost ?? "this site")?", isPresented: $confirmingClear) {
+            Button("Clear Site Data", role: .destructive) { Task { await page?.clearSiteData() } }
+        } message: {
+            Text("The cookies, storage and caches this site keeps in this host's browser data are removed, and the page reloads.")
+        }
+    }
+
+    /// Pure: an empty tab (nothing loaded, no URL on the daemon's tab) asks for the address field's focus.
+    nonisolated static func shouldFocusAddress(pageURL: URL?, tabURL: String?) -> Bool {
+        pageURL == nil && (tabURL?.isEmpty ?? true)
+    }
+
+    /// Makes this tab the window's focused surface.
+    private func focusSurface() {
+        if let current = host.store.session(session.id) { scene.setFocus(.browser(tabID), in: current) }
+    }
+
+    /// Runs on appear, not in `body`: the scene's page cache is observed, and making a page writes to it.
+    /// SurfaceBody keys this view by `.id(tabID)`, so showing the tab again (a tab switch, the region hidden then shown)
+    /// makes a new view: the page and its history stay (the scene keeps them), but the address restarts from the page's
+    /// URL (text typed and not submitted is lost) and an empty tab asks for focus again. `page` is already set only on a
+    /// repeated appear of the same view, which then just re-follows the tab.
+    private func attach() {
+        let isFirstAttach = self.page == nil
+        let page = scene.browserPage(for: tabID, make: makePage)
+        // Never a closure over this view: it holds the scene, which holds the page, its web view and so the handler.
+        let store = host.store
+        let sessionID = session.id
+        page.webView.onFocus = scene.browserFocusHandler(tabID) { [weak store] in store?.session(sessionID) }
+        page.follow(tab)
+        self.page = page
+        guard isFirstAttach else { return }
+        address = page.url?.absoluteString ?? tab?.url ?? ""
+        // A new tab (⌘T, New Browser Tab, the side region's button): type straight away. The field isn't in the
+        // hierarchy yet (page was nil), so it consumes the request itself when it appears.
+        needsAddressFocus = Self.shouldFocusAddress(pageURL: page.url, tabURL: tab?.url)
+    }
+
+    private func makePage() -> BrowserPage {
+        let store = host.store
+        let recents = app.browserRecents
+        let ref = host.ref
+        let projectID = session.projectID
+        let isUITesting = app.options.isUITesting
+        return BrowserPage(
+            tabID: tabID,
+            dataStore: host.browserDataStore,
+            report: { update in
+                Task {
+                    do {
+                        try await store.updateBrowser(update)
+                    } catch let error as ProtocolError where error.code == .notFound {
+                        // The tab closed meanwhile: the next session event wins.
+                    } catch {
+                        Self.log.error("browser update failed: \(error)")
+                    }
+                }
+            },
+            visited: { url, title in recents.record(url: url, title: title, host: ref, project: projectID) },
+            openExternally: { url in
+                // Open in Default Browser (http(s) only, `BrowserPage`) or a clicked link to another app's scheme
+                // (`BrowserNavigation`). Under UI tests the page belongs to the test: never open a real browser or app.
+                guard !isUITesting else { return }
+                NSWorkspace.shared.open(url)
+            }
+        )
+    }
+
+    private func toolbar(_ page: BrowserPage) -> some View {
+        HStack(spacing: Spacing.s) {
+            Button("Back", systemImage: "chevron.backward") { page.goBack() }
+                .disabled(!page.canGoBack)
+                .accessibilityIdentifier("browser-back")
+            Button("Forward", systemImage: "chevron.forward") { page.goForward() }
+                .disabled(!page.canGoForward)
+                .accessibilityIdentifier("browser-forward")
+            Button(page.isLoading ? "Stop" : "Reload", systemImage: page.isLoading ? "xmark" : "arrow.clockwise") {
+                if page.isLoading { page.stop() } else { page.reload() }
+            }
+            .accessibilityIdentifier("browser-reload")
+            TextField("Search or enter URL", text: $address)
+                .textFieldStyle(.roundedBorder)
+                .focused($addressFocused)
+                .task {
+                    guard needsAddressFocus else { return }
+                    needsAddressFocus = false
+                    // One turn later, as the composer does: set while the field is first being attached, the focus
+                    // is dropped (the text field isn't in the window yet). A page loaded meanwhile keeps its focus.
+                    guard (try? await Task.sleep(for: .milliseconds(100))) != nil, page.url == nil else { return }
+                    addressFocused = true
+                }
+                .onSubmit { submitAddress(page) }
+                .accessibilityIdentifier("browser-url-field")
+            Button("Open in Default Browser", systemImage: "arrow.up.forward.square") { page.openInDefaultBrowser() }
+                .disabled(page.url == nil)
+                .accessibilityIdentifier("browser-open-external")
+            Menu("More", systemImage: "ellipsis") { menuItems(page) }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityIdentifier("browser-menu")
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.xs)
+    }
+
+    /// Shortcuts live on the Session menu's items (a key equivalent here would fire twice).
+    @ViewBuilder
+    private func menuItems(_ page: BrowserPage) -> some View {
+        Button("Copy URL") { page.copyURL() }
+            .disabled(page.url == nil)
+            .accessibilityIdentifier("browser-menu-copy")
+        Button("Open in Default Browser") { page.openInDefaultBrowser() }
+            .disabled(page.url == nil)
+            .accessibilityIdentifier("browser-menu-open")
+        Divider()
+        Button("Reload") { page.reload() }
+            .accessibilityIdentifier("browser-menu-reload")
+        Toggle("Web Inspector", isOn: Binding(get: { page.isInspectorShown }, set: { _ in page.toggleInspector() }))
+            .accessibilityIdentifier("browser-menu-inspector")
+        Divider()
+        Button("Clear Site Data for \(siteHost ?? "This Site")…") { confirmingClear = true }
+            .disabled(siteHost == nil)
+            .accessibilityIdentifier("browser-menu-clear")
+        Divider()
+        Button("Close Tab") {
+            Task { await WorkspaceActions(store: host.store, scene: scene).close(.browser(tabID), in: session) }
+        }
+        .accessibilityIdentifier("browser-menu-close")
+    }
+
+    @ViewBuilder
+    private func content(_ page: BrowserPage) -> some View {
+        let isEmpty = page.url == nil && (tab?.url.isEmpty ?? true) && page.failure == nil
+        ZStack {
+            BrowserWebViewHost(container: page.container)
+                .opacity(isEmpty || page.failure != nil ? 0 : 1)
+            if let failure = page.failure {
+                BrowserFailureView(failure: failure) { page.reload() }
+            } else if isEmpty {
+                BrowserEmptyState(entries: app.browserRecents.entries(host: host.ref, project: session.projectID)) { url in
+                    address = url.absoluteString
+                    page.open(url)
+                }
+            }
+        }
+    }
+
+    private func submitAddress(_ page: BrowserPage) {
+        guard let url = BrowserURL.normalize(address) else {
+            NSSound.beep()
+            return
+        }
+        address = url.absoluteString
+        page.open(url)
+    }
+}

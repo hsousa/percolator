@@ -11,6 +11,9 @@ struct SessionCommands: Commands {
         scene.map { SceneActions(scene: $0, store: app.shownScope(for: $0.selectedHost).store) }
     }
 
+    /// A browser tab has keyboard focus in the focused window.
+    private var browserFocused: Bool { actions?.focusedBrowser != nil }
+
     /// The menu bar is built at launch whether or not a window is restored: it gives the app a way to open a window
     /// and starts it (daemon, hosts, opened links) once launching finishes, with no window needed. Both are safe to
     /// repeat from a body (the opener isn't observed, `whenLaunched` runs its first work only, outside the body).
@@ -39,7 +42,10 @@ struct SessionCommands: Commands {
         }
         CommandMenu("Session") {
             Button("New Terminal") { actions?.newTerminal() }
-                .keyboardShortcut("t")
+                .keyboardShortcut(browserFocused ? nil : KeyboardShortcut("t"))
+                .disabled(actions?.hasSession != true)
+            Button("New Browser Tab") { actions?.newBrowserTab() }
+                .keyboardShortcut(browserFocused ? KeyboardShortcut("t") : nil)
                 .disabled(actions?.hasSession != true)
             Button("Open Agent in Terminal") { actions?.openAgentInTerminal() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
@@ -50,6 +56,24 @@ struct SessionCommands: Commands {
             Button("Show Files") { actions?.openFiles() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(actions?.hasSession != true)
+            Divider()
+            Button("Open Location") { actions?.focusedPage?.focusAddress() }
+                .keyboardShortcut("l")
+                .disabled(!browserFocused)
+            Button("Reload Page") { actions?.focusedPage?.reload() }
+                .keyboardShortcut("r")
+                .disabled(!browserFocused)
+            Button("Copy Page URL") { actions?.focusedPage?.copyURL() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(!browserFocused)
+            Button("Open Page in Default Browser") { actions?.focusedPage?.openInDefaultBrowser() }
+                .keyboardShortcut("o", modifiers: [.command, .option])
+                .disabled(!browserFocused)
+            Toggle("Web Inspector", isOn: Binding(
+                get: { actions?.focusedPage?.isInspectorShown ?? false }, set: { _ in actions?.focusedPage?.toggleInspector() }
+            ))
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                .disabled(!browserFocused)
             Divider()
             Button("Toggle Bottom Panel") { actions?.toggleBottom() }
                 .keyboardShortcut("j")

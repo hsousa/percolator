@@ -437,6 +437,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var namePending: Bool?
     /// The workspace's git state; nil until the daemon has read it. Added in 40.
     public var git: GitSummary?
+    /// The session's browser tabs; nil when it has none. Added in 46 (#255).
+    public var browserTabs: [BrowserTab]?
 
     public init(
         id: SessionID,
@@ -452,7 +454,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         unread: Bool = false,
         accountID: AccountID? = nil,
         namePending: Bool? = nil,
-        git: GitSummary? = nil
+        git: GitSummary? = nil,
+        browserTabs: [BrowserTab]? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -468,10 +471,11 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.accountID = accountID
         self.namePending = namePending
         self.git = git
+        self.browserTabs = browserTabs
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, git
+        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, git, browserTabs
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -491,6 +495,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
         namePending = try container.decodeIfPresent(Bool.self, forKey: .namePending)
         git = (try? container.decodeIfPresent(GitSummary.self, forKey: .git)) ?? nil
+        browserTabs = (try? container.decodeIfPresent([BrowserTab].self, forKey: .browserTabs)) ?? nil
     }
 }
 

@@ -27,6 +27,10 @@ public enum Request: Sendable, Equatable {
     case linkPreview(LinkPreviewParams)
     case layoutApply(LayoutApplyParams)
     case sessionMarkSeen(SessionTarget)
+    /// `browser.open`: open (or reuse) a browser tab in a session; answered `.browserTab`. Added in 46 (#255).
+    case browserOpen(BrowserOpenParams)
+    /// `browser.update`: a client reports a committed main-frame navigation or the page's title; answered `.accepted`. Added in 46.
+    case browserUpdate(BrowserUpdateParams)
     case agentPrompt(AgentPromptParams)
     case agentInterrupt(AgentTarget)
     case agentRespond(AgentRespondParams)
@@ -122,6 +126,8 @@ public enum Request: Sendable, Equatable {
         case .linkPreview: "link.preview"
         case .layoutApply: "layout.apply"
         case .sessionMarkSeen: "session.markSeen"
+        case .browserOpen: "browser.open"
+        case .browserUpdate: "browser.update"
         case .agentPrompt: "agent.prompt"
         case .agentInterrupt: "agent.interrupt"
         case .agentRespond: "agent.respond"
@@ -203,6 +209,8 @@ public enum Request: Sendable, Equatable {
         case .linkPreview(let params): try container.encode(params, forKey: key)
         case .layoutApply(let params): try container.encode(params, forKey: key)
         case .sessionMarkSeen(let params): try container.encode(params, forKey: key)
+        case .browserOpen(let params): try container.encode(params, forKey: key)
+        case .browserUpdate(let params): try container.encode(params, forKey: key)
         case .agentPrompt(let params): try container.encode(params, forKey: key)
         case .agentInterrupt(let params): try container.encode(params, forKey: key)
         case .agentRespond(let params): try container.encode(params, forKey: key)
@@ -272,6 +280,8 @@ public enum Request: Sendable, Equatable {
         case "link.preview": .linkPreview(try container.decode(LinkPreviewParams.self, forKey: key))
         case "layout.apply": .layoutApply(try container.decode(LayoutApplyParams.self, forKey: key))
         case "session.markSeen": .sessionMarkSeen(try container.decode(SessionTarget.self, forKey: key))
+        case "browser.open": .browserOpen(try container.decode(BrowserOpenParams.self, forKey: key))
+        case "browser.update": .browserUpdate(try container.decode(BrowserUpdateParams.self, forKey: key))
         case "agent.prompt": .agentPrompt(try container.decode(AgentPromptParams.self, forKey: key))
         case "agent.interrupt": .agentInterrupt(try container.decode(AgentTarget.self, forKey: key))
         case "agent.respond": .agentRespond(try container.decode(AgentRespondParams.self, forKey: key))
@@ -357,6 +367,8 @@ public enum Response: Sendable, Equatable {
     case hostDirectory(HostDirectory)
     /// `link.preview`'s answer. Added in 43 (#228).
     case linkPreview(LinkPreview)
+    /// `browser.open`'s answer: the tab opened or reused. Added in 46 (#255).
+    case browserTab(BrowserTabID)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -431,6 +443,9 @@ public enum Response: Sendable, Equatable {
             try container.encode(value, forKey: valueKey)
         case .linkPreview(let value):
             try container.encode("linkPreview", forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        case .browserTab(let value):
+            try container.encode("browserTab", forKey: kindKey)
             try container.encode(value, forKey: valueKey)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
@@ -517,6 +532,7 @@ public enum Response: Sendable, Equatable {
         case "branches": .branches(try container.decode(ProjectBranches.self, forKey: key))
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
+        case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))

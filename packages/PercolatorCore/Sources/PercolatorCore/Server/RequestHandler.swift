@@ -124,6 +124,8 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.unarchiveSession(target))
             case .layoutApply(let params):
                 return .session(try await manager.applyLayout(params))
+            case .browserOpen, .browserUpdate:
+                return try await handleBrowser(request)
             case .agentPrompt(let params):
                 try await manager.prompt(params)
                 return .accepted
@@ -242,6 +244,19 @@ public struct RequestHandler: RequestHandling {
             return .project(try await manager.setProjectDefault(params))
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a project request"))
+        }
+    }
+
+    /// `browser.*` requests (`route` hands over only those). Paired remote devices may send them.
+    private func handleBrowser(_ request: Request) async throws -> Response {
+        switch request {
+        case .browserOpen(let params):
+            return .browserTab(try await manager.openBrowser(params))
+        case .browserUpdate(let params):
+            try await manager.updateBrowser(params)
+            return .accepted
+        default:
+            return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is not a browser request"))
         }
     }
 

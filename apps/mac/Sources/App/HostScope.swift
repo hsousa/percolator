@@ -4,6 +4,7 @@ import Observation
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
+import WebKit
 
 /// Everything the app keeps per host: that host's `DaemonStore` and what follows it (trust, the shared agent, diff, files and
 /// terminal sessions, the notification controller). Views get the scope of the host their window shows as an explicit
@@ -35,13 +36,27 @@ final class HostScope {
     let slots: SlotQueue
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?
 
+    private let isUITesting: Bool
+    @ObservationIgnored private var dataStore: WKWebsiteDataStore?
+
     var ref: HostRef { connection.ref }
+
+    /// This host's website data (cookies, storage, caches) for browser tabs (#255): one persistent store per host
+    /// (`BrowserStoreIdentifier`), made on first use; an ephemeral one under UI tests. Debug and Release apps never share
+    /// it (WebKit keeps it per bundle id).
+    var browserDataStore: WKWebsiteDataStore {
+        if let dataStore { return dataStore }
+        let made = isUITesting ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: BrowserStoreIdentifier.uuid(for: ref))
+        dataStore = made
+        return made
+    }
 
     /// `viewing` is the sessions windows are showing on this host (read by the notification controller; never
     /// another host's, whose session ids may be equal). Notifications stay unposted until the app gives the
     /// controller a centre (`notifications.useCenter`). `isUITesting`: a link preview's Open never opens a real browser.
     init(connection: HostConnection, isUITesting: Bool, viewing: @escaping @MainActor () -> Set<SessionID>) {
         self.connection = connection
+        self.isUITesting = isUITesting
         let store = connection.store
         self.store = store
         trust = TrustCenter(store: store)

@@ -51,6 +51,10 @@ enum LayoutEngine {
             guard session.terminals.contains(where: { $0.id == id }) else {
                 throw ProtocolError(code: .notFound, message: "No such terminal \(id) in this session")
             }
+        case .browser(let id):
+            guard session.browserTabs?.contains(where: { $0.id == id }) == true else {
+                throw ProtocolError(code: .notFound, message: "No such browser tab \(id) in this session")
+            }
         case .diff, .files, .settings, .home:
             break
         case .unknown(let kind, _, _):

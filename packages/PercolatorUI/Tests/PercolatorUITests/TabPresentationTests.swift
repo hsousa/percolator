@@ -61,4 +61,20 @@ import Testing
         #expect(presentation.title == "Files")
         #expect(presentation.symbol == "folder")
     }
+
+    @Test func aBrowserTabShowsThePageTitleElseHostAndPortElseNewTab() {
+        let id = BrowserTabID(host: Self.host, local: "b")
+        var session = Self.session()
+        session.browserTabs = [BrowserTab(id: id, url: "http://localhost:5173/docs", title: "Docs")]
+        let titled = TabPresentation(surface: .browser(id), session: session)
+        #expect(titled.title == "Docs")
+        #expect(titled.symbol == "globe")
+        #expect(!titled.isExited)
+        session.browserTabs = [BrowserTab(id: id, url: "http://localhost:5173/docs", title: "  ")]
+        #expect(TabPresentation(surface: .browser(id), session: session).title == "localhost:5173")
+        session.browserTabs = [BrowserTab(id: id, url: "")]
+        #expect(TabPresentation(surface: .browser(id), session: session).title == "New Tab")
+        session.browserTabs = nil
+        #expect(TabPresentation(surface: .browser(id), session: session).title == "New Tab")
+    }
 }

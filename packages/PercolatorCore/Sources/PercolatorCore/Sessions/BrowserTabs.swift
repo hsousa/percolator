@@ -1,0 +1,93 @@
+import Foundation
+import PercolatorProtocol
+
+/// A session's browser tabs (#255): what `browser.open` and `browser.update` do, and which tabs a layout `closeTab`
+/// removes. Pure: `StateStore` persists the result and publishes it once.
+enum BrowserTabs {
+    static let maxTabs = 32
+    static let maxURLBytes = 8192
+    static let maxTitleCharacters = 512
+
+    /// An http(s) URL with a host, at most `maxURLBytes`; empty only for a new tab (`allowEmpty`). Clients normalise
+    /// what the person typed before sending it.
+    static func validate(url: String, allowEmpty: Bool) throws {
+        if url.isEmpty {
+            guard allowEmpty else { throw ProtocolError(code: .invalidRequest, message: "A browser tab needs an address") }
+            return
+        }
+        guard url.utf8.count <= maxURLBytes, let parsed = URL(string: url),
+              let scheme = parsed.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = parsed.host(), !host.isEmpty else {
+            throw ProtocolError(code: .invalidRequest, message: "Only http and https addresses open in a browser tab")
+        }
+    }
+
+    /// Trimmed, at most `maxTitleCharacters`; blank is nil.
+    static func cleanTitle(_ title: String?) -> String? {
+        guard let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(maxTitleCharacters))
+    }
+
+    /// A new tab `newID` (always for an empty `url`), or the session's tab already showing `url`. A tab the layout
+    /// doesn't show yet is opened at the end of `region`; the region the tab is in is un-collapsed.
+    static func open(
+        url: String, region: LayoutRegion, in session: Session, newID: BrowserTabID, isHome: Bool
+    ) throws -> (session: Session, tab: BrowserTabID) {
+        try validate(url: url, allowEmpty: true)
+        var result = session
+        var tabs = session.browserTabs ?? []
+        let id: BrowserTabID
+        if !url.isEmpty, let existing = tabs.first(where: { $0.url == url }) {
+            id = existing.id
+        } else {
+            guard tabs.count < maxTabs else {
+                throw ProtocolError(code: .invalidRequest, message: "A session holds at most \(maxTabs) browser tabs")
+            }
+            id = newID
+            tabs.append(BrowserTab(id: newID, url: url))
+            result.browserTabs = tabs
+        }
+        let surface = Surface.browser(id)
+        var layout = session.effectiveLayout
+        let target: LayoutRegion
+        if let placed = layout.region(of: surface) {
+            target = placed
+        } else {
+            target = region
+            layout = try LayoutEngine.apply(.openTab(surface, in: region, at: nil), to: layout, in: result, isHome: isHome)
+        }
+        if layout.isCollapsed(target) {
+            layout = try LayoutEngine.apply(.setCollapsed(target, false), to: layout, in: result, isHome: isHome)
+        }
+        if layout != session.effectiveLayout { result.layout = layout }
+        return (result, id)
+    }
+
+    /// A commit (no `title`: clients send commits and failed loads without one) stores the URL (never empty) and clears
+    /// the title. A title (`title` set) is for the URL the tab shows; one naming another URL is stale (sent before
+    /// another client's commit landed) and changes nothing, so it never moves the tab back.
+    static func update(_ params: BrowserUpdateParams, in session: Session) throws -> Session {
+        try validate(url: params.url, allowEmpty: false)
+        guard var tabs = session.browserTabs, let index = tabs.firstIndex(where: { $0.id == params.tabID }) else {
+            throw ProtocolError(code: .notFound, message: "No such browser tab \(params.tabID)")
+        }
+        if params.title != nil, tabs[index].url != params.url { return session }
+        tabs[index].url = params.url
+        tabs[index].title = cleanTitle(params.title)
+        var result = session
+        result.browserTabs = tabs
+        return result
+    }
+
+    /// The tabs left after `ops`: one a `closeTab` closed is removed unless the batch's resulting `layout` shows it
+    /// again. Nil when none is left.
+    static func removingClosed(by ops: [LayoutOp], from session: Session, layout: SessionLayout) -> [BrowserTab]? {
+        let closed = Set(ops.compactMap { op -> BrowserTabID? in
+            if case .closeTab(.browser(let id)) = op { return id }
+            return nil
+        })
+        guard !closed.isEmpty, let tabs = session.browserTabs else { return session.browserTabs }
+        let kept = tabs.filter { !closed.contains($0.id) || layout.region(of: .browser($0.id)) != nil }
+        return kept.isEmpty ? nil : kept
+    }
+}

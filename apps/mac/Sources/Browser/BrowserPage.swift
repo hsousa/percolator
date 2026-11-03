@@ -1,0 +1,315 @@
+import AppKit
+import ImageIO
+import Observation
+import PercolatorClient
+import PercolatorProtocol
+import WebKit
+
+/// One window's page for one browser tab (#255): the web view (its back/forward history is this window's) and what the
+/// toolbar shows. `SceneModel` keeps it while the tab exists. The daemon owns the tab's URL: `follow` loads it when
+/// `BrowserSync` says so; this window's own navigations and titles go to `report`, its visits to `visited`.
+@MainActor @Observable
+final class BrowserPage {
+    let tabID: BrowserTabID
+    @ObservationIgnored let webView: BrowserWebView
+    /// What a tab shows: the web view plus, while docked, WebKit's inspector, which splits the web view's superview
+    /// between the two. The page owns it so the inspector moves with the page between tab and session switches (in a
+    /// per-view container it stayed behind and left its share of the page blank).
+    @ObservationIgnored let container: BrowserContainerView
+    /// Whether WebKit's inspector is open for this page (docked or in its own window).
+    private(set) var isInspectorShown = false
+    private(set) var title: String?
+    private(set) var url: URL?
+    private(set) var canGoBack = false
+    private(set) var canGoForward = false
+    private(set) var isLoading = false
+    private(set) var favicon: NSImage?
+    private(set) var failure: BrowserLoadFailure?
+    /// Bumped to ask the view to focus its address field (⌘L).
+    private(set) var addressFocusRequests = 0
+
+    @ObservationIgnored private var daemonTab: BrowserTab?
+    @ObservationIgnored private var sync = BrowserSync()
+    @ObservationIgnored private var titles = BrowserTitleCoalescer()
+    /// The load `follow` started; its commits (redirects included) and failures are never reported.
+    @ObservationIgnored private var daemonNavigation: WKNavigation?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private let delegate = BrowserPageDelegate()
+    @ObservationIgnored private let report: @MainActor (BrowserUpdateParams) -> Void
+    @ObservationIgnored private let visited: @MainActor (_ url: String, _ title: String?) -> Void
+    @ObservationIgnored private let openExternally: @MainActor (URL) -> Void
+
+    init(
+        tabID: BrowserTabID, dataStore: WKWebsiteDataStore,
+        report: @escaping @MainActor (BrowserUpdateParams) -> Void,
+        visited: @escaping @MainActor (_ url: String, _ title: String?) -> Void,
+        openExternally: @escaping @MainActor (URL) -> Void
+    ) {
+        self.tabID = tabID
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = dataStore
+        // `_inspector.show` does nothing unless WebKit's developer extras are on (no public key; KVC finds the
+        // private `_setDeveloperExtrasEnabled:`, guarded so a WebKit without it never raises).
+        if configuration.preferences.responds(to: NSSelectorFromString("_setDeveloperExtrasEnabled:")) {
+            configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        }
+        webView = BrowserWebView(frame: .zero, configuration: configuration)
+        container = BrowserContainerView(webView: webView)
+        // Safari's Develop menu and the page's Inspect Element attach to it.
+        webView.isInspectable = true
+        webView.allowsBackForwardNavigationGestures = true
+        self.report = report
+        self.visited = visited
+        self.openExternally = openExternally
+        delegate.page = self
+        webView.navigationDelegate = delegate
+        webView.uiDelegate = delegate
+        observations = [
+            webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.titleChanged() } },
+            webView.observe(\.url) { [weak self] view, _ in MainActor.assumeIsolated { self?.url = view.url } },
+            webView.observe(\.canGoBack) { [weak self] view, _ in MainActor.assumeIsolated { self?.canGoBack = view.canGoBack } },
+            webView.observe(\.canGoForward) { [weak self] view, _ in MainActor.assumeIsolated { self?.canGoForward = view.canGoForward } },
+            webView.observe(\.isLoading) { [weak self] view, _ in MainActor.assumeIsolated { self?.isLoading = view.isLoading } },
+        ]
+    }
+
+    /// The daemon's tab arrived or changed: load its URL when `BrowserSync` says this window must.
+    func follow(_ tab: BrowserTab?) {
+        daemonTab = tab
+        guard let tab, sync.receive(tab.url), let target = URL(string: tab.url) else { return }
+        failure = nil
+        daemonNavigation = webView.load(URLRequest(url: target))
+    }
+
+    /// The person's navigation (address field, a recent page): reported once it commits (or fails).
+    func open(_ target: URL) {
+        failure = nil
+        daemonNavigation = nil
+        webView.load(URLRequest(url: target))
+    }
+
+    /// Reload; after a failure, the failed URL again (Try Again).
+    func reload() {
+        if let failure, let target = URL(string: failure.url) {
+            open(target)
+        } else {
+            webView.reload()
+        }
+    }
+
+    func stop() { webView.stopLoading() }
+    func goBack() { webView.goBack() }
+    func goForward() { webView.goForward() }
+    func focusAddress() { addressFocusRequests += 1 }
+
+    func copyURL() {
+        guard let current = webView.url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(current.absoluteString, forType: .string)
+    }
+
+    func openInDefaultBrowser() {
+        guard let current = webView.url, BrowserURL.isWeb(current.absoluteString) else { return }
+        openExternally(current)
+    }
+
+    /// Opens WebKit's inspector for this page, or closes it when open. No public API does (`isInspectable` lets Safari's
+    /// Develop menu and the page's Inspect Element attach); WebKit's `_inspector.show`/`close` do, guarded so a WebKit
+    /// without them only beeps. It opens docked or in its own window, as the person last left it (WebKit remembers).
+    func toggleInspector() {
+        let show = !isInspectorShown
+        let selector = NSSelectorFromString(show ? "show" : "close")
+        guard let inspector = inspector, inspector.responds(to: selector) else {
+            NSSound.beep()
+            return
+        }
+        inspector.perform(selector)
+        // Set, never toggled: `close` calls `willCloseLocalInspector` synchronously, so a toggle undid its update.
+        isInspectorShown = show
+    }
+
+    /// Closes the page's inspector, if open: a page whose tab is gone must not leave its inspector window behind.
+    func closeInspector() {
+        guard isInspectorShown, let inspector = inspector, inspector.responds(to: NSSelectorFromString("close")) else { return }
+        inspector.perform(NSSelectorFromString("close"))
+        isInspectorShown = false
+    }
+
+    /// WebKit opened (Inspect Element, the menu) or is closing (its own close button) the inspector.
+    fileprivate func inspectorChanged(shown: Bool) { isInspectorShown = shown }
+
+    /// WebKit's private `_WKInspector` for this page, if this WebKit has one.
+    private var inspector: NSObject? {
+        let getter = NSSelectorFromString("_inspector")
+        guard webView.responds(to: getter) else { return nil }
+        return webView.perform(getter)?.takeUnretainedValue() as? NSObject
+    }
+
+    /// Removes what the current site saved in this host's data store (cookies, storage, caches), then reloads.
+    func clearSiteData() async {
+        guard let host = webView.url?.host() else { return }
+        let store = webView.configuration.websiteDataStore
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        let records = await store.dataRecords(ofTypes: types)
+        await store.removeData(ofTypes: types, for: records.filter { BrowserSiteData.matches(recordName: $0.displayName, host: host) })
+        webView.reload()
+    }
+
+    /// A link activation to `mailto:`/`tel:`.
+    fileprivate func openOutside(_ url: URL) { openExternally(url) }
+
+    fileprivate func didCommit(_ navigation: WKNavigation?) {
+        guard let committed = webView.url?.absoluteString else { return }
+        failure = nil
+        favicon = nil
+        let fromDaemon = navigation != nil && navigation === daemonNavigation
+        titles.committed(committed)
+        if let tab = daemonTab, let update = sync.committed(committed, fromDaemon: fromDaemon, daemon: tab) { report(update) }
+        visited(committed, nil)
+    }
+
+    fileprivate func didFinish(_ navigation: WKNavigation?) {
+        if navigation === daemonNavigation { daemonNavigation = nil }
+        Task { await loadFavicon() }
+    }
+
+    fileprivate func didFail(_ navigation: WKNavigation?, error: any Error) {
+        let fromDaemon = navigation != nil && navigation === daemonNavigation
+        if fromDaemon { daemonNavigation = nil }
+        let nsError = error as NSError
+        let failed = (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? webView.url?.absoluteString ?? ""
+        guard let failure = BrowserLoadFailure.make(url: failed, domain: nsError.domain, code: nsError.code, description: nsError.localizedDescription) else {
+            return
+        }
+        self.failure = failure
+        titles.committed(failed)
+        if let tab = daemonTab, let update = sync.failed(failed, fromDaemon: fromDaemon, daemon: tab) { report(update) }
+    }
+
+    private func titleChanged() {
+        title = webView.title
+        guard let current = webView.url?.absoluteString else { return }
+        if let tab = daemonTab, let update = sync.titleChanged(webView.title, url: current, daemon: tab) {
+            submitTitle(update)
+        } else {
+            // Nothing to report (the daemon already has this title): an earlier pending title for this URL is stale.
+            titles.titleUnchanged(url: current)
+        }
+        if let title = webView.title, !title.isEmpty { visited(current, title) }
+    }
+
+    /// Titles go out at most once per `BrowserTitleCoalescer.interval`, the latest one (commits never wait).
+    private func submitTitle(_ update: BrowserUpdateParams) {
+        guard let due = titles.submit(update, now: Date()) else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow)))
+            guard let self, let update = titles.flush() else { return }
+            report(update)
+        }
+    }
+
+    /// Gives up after `BrowserFavicon.timeoutMilliseconds` (the fetch is aborted), so a hanging server never keeps the
+    /// call, and with it this page, alive.
+    private static let faviconScript = """
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), \(BrowserFavicon.timeoutMilliseconds));
+    const load = async () => {
+        const link = document.querySelector('link[rel~="icon"]');
+        const href = link ? link.href : new URL('/favicon.ico', location.href).href;
+        const response = await fetch(href, { signal: controller.signal });
+        if (!response.ok) { return null; }
+        const blob = await response.blob();
+        if (blob.size > \(BrowserFavicon.maxBytes) || !blob.type.startsWith('image/')) { return null; }
+        return await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => resolve(null);
+            controller.signal.addEventListener('abort', () => resolve(null));
+            reader.readAsDataURL(blob);
+        });
+    };
+    try { return await load(); } catch { return null; } finally { clearTimeout(timer); }
+    """
+
+    /// The page's icon, read by the page itself (same origin, through the page's own network path) in an isolated world.
+    private func loadFavicon() async {
+        let page = webView.url
+        let result = (try? await webView.callAsyncJavaScript(Self.faviconScript, contentWorld: .defaultClient)) ?? nil
+        guard webView.url == page else { return }
+        // Raster types only (ImageIO checks the bytes): never an svg/pdf decoder over page-supplied data.
+        guard let data = (result as? String).flatMap(BrowserFavicon.data(fromDataURL:)), BrowserFavicon.isAllowedImage(data) else {
+            favicon = nil
+            return
+        }
+        // Built from the source ImageIO just type-checked, never re-sniffed by `NSImage(data:)`.
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            favicon = nil
+            return
+        }
+        favicon = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+}
+
+/// Forwards WebKit's callbacks to the page (the page itself is `@Observable`, not an `NSObject`).
+@MainActor
+final class BrowserPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
+    weak var page: BrowserPage?
+
+    // WebKit's private `WKUIDelegatePrivate` callbacks, the only word of the inspector opening or closing on its own.
+    @objc(_webView:didAttachLocalInspector:)
+    func webViewDidAttachLocalInspector(_ webView: WKWebView, inspector: NSObject) { page?.inspectorChanged(shown: true) }
+
+    @objc(_webView:willCloseLocalInspector:)
+    func webViewWillCloseLocalInspector(_ webView: WKWebView, inspector: NSObject) { page?.inspectorChanged(shown: false) }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { page?.didCommit(navigation) }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { page?.didFinish(navigation) }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        page?.didFail(navigation, error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        page?.didFail(navigation, error: error)
+    }
+
+    /// The main frame shows only http(s) and `about:` pages; a link activation to `mailto:`/`tel:` opens the system's app,
+    /// every other scheme is cancelled (`BrowserNavigation.decide`).
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        let decision = BrowserNavigation.decide(
+            url: navigationAction.request.url?.absoluteString ?? "", isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+            isLinkActivated: navigationAction.navigationType == .linkActivated
+        )
+        decisionHandler(apply(decision, to: navigationAction) ? .allow : .cancel)
+    }
+
+    /// `target=_blank` links and `window.open` load in this tab, only for an http(s) page (`BrowserNavigation.popup`).
+    func webView(
+        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard navigationAction.targetFrame == nil else { return nil }
+        let decision = BrowserNavigation.popup(
+            url: navigationAction.request.url?.absoluteString ?? "", isLinkActivated: navigationAction.navigationType == .linkActivated
+        )
+        if apply(decision, to: navigationAction) { webView.load(navigationAction.request) }
+        return nil
+    }
+
+    /// True when the navigation may load; an external one is handed to the page's opener (never under UI tests).
+    private func apply(_ decision: BrowserNavigation.Decision, to navigationAction: WKNavigationAction) -> Bool {
+        switch decision {
+        case .allow:
+            return true
+        case .cancel:
+            return false
+        case .openExternally:
+            if let url = navigationAction.request.url { page?.openOutside(url) }
+            return false
+        }
+    }
+}

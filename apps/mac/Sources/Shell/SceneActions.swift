@@ -57,6 +57,22 @@ struct SceneActions {
         Task { await workspace.openFiles(in: session) }
     }
 
+    /// The browser tab with keyboard focus in this window's session, if any: ⌘T then opens a browser tab and the browser
+    /// commands are enabled.
+    var focusedBrowser: BrowserTabID? {
+        guard let session = current, case .browser(let id)? = scene.focusedSurface(in: session) else { return nil }
+        return id
+    }
+
+    /// That tab's page in this window.
+    var focusedPage: BrowserPage? { focusedBrowser.flatMap { scene.existingBrowserPage($0) } }
+
+    func newBrowserTab() {
+        guard let session = current else { return }
+        let region = BrowserOpening.region(beside: scene.focusedSurface(in: session), in: session.effectiveLayout)
+        Task { await workspace.openBrowser(region: region, in: session) }
+    }
+
     func cycleTab(_ step: Int) {
         guard let session = current else { return }
         scene.cycleMainTab(step, in: session)

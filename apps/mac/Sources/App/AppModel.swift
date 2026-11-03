@@ -72,6 +72,8 @@ final class AppModel {
     var isReplacing = false
     /// Each window's state copy, restored from after a force-kill (`WindowStateStore`).
     let windows: WindowStateStore
+    /// Recently visited browser pages per host and project (#255), client-local (`browser-recents.json`).
+    let browserRecents: BrowserRecents
     /// The app is quitting: a window disappearing then was not closed by the person, so its state copy stays.
     private(set) var isTerminating = false
     @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
@@ -104,6 +106,7 @@ final class AppModel {
         let replacer = replacer ?? Self.makeReplacer(launcher: launcher, options: options)
         self.replacer = replacer
         windows = WindowStateStore(file: Self.windowsFile(options: options))
+        browserRecents = BrowserRecents(file: Self.browserRecentsFile(options: options))
         self.hosts = hosts ?? Self.makeHosts(
             options: options,
             local: connector ?? SocketConnector(socket: PercolatorHome.socket()),
@@ -251,6 +254,11 @@ final class AppModel {
     /// `<home>/windows.json`; a hosted unit-test run gets a fresh temporary path, like `registryFile`.
     static func windowsFile(options: LaunchOptions, home: URL = PercolatorHome.root()) -> URL {
         registryFile(options: options, home: home).deletingLastPathComponent().appending(path: "windows.json")
+    }
+
+    /// `<home>/browser-recents.json`, next to `windows.json`.
+    static func browserRecentsFile(options: LaunchOptions, home: URL = PercolatorHome.root()) -> URL {
+        registryFile(options: options, home: home).deletingLastPathComponent().appending(path: "browser-recents.json")
     }
 
     /// A notification's Allow / Deny: answered on that host's store (an unknown host is a no-op).

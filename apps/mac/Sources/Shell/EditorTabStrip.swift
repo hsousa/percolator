@@ -1,19 +1,17 @@
+import AppKit
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A region's tab strip: reorderable tabs with a close button. `.editor` is the main region's Xcode-style strip,
-/// `.compact` the smaller one the bottom panel and inspector use. A drop only sends layout ops; the order changes
-/// when the daemon's `session.upserted` arrives.
+/// A region's tab strip: reorderable tabs with a close button, the same in every region (main, bottom, side). A drop
+/// only sends layout ops; the order changes when the daemon's `session.upserted` arrives.
 struct EditorTabStrip: View {
-    enum Style { case editor, compact }
 
     let session: Session
     let region: LayoutRegion
     let surfaces: [Surface]
     let selected: Surface?
-    let style: Style
     let scene: SceneModel
     let host: HostScope
 
@@ -37,17 +35,23 @@ struct EditorTabStrip: View {
                 Task { await actions.reorder(ops, in: session) }
             }
         }
-        .frame(height: style == .editor ? 32 : 26)
+        .frame(height: 32)
         .scrollBounceBehavior(.basedOnSize)
     }
 
     private func tab(_ surface: Surface, isHome: Bool) -> some View {
         TabItem(
-            surface: surface, presentation: TabPresentation(surface: surface, session: session),
-            isSelected: surface == selected, style: style, isCloseable: session.canClose(surface, isHome: isHome),
+            surface: surface, presentation: TabPresentation(surface: surface, session: session), favicon: favicon(for: surface),
+            isSelected: surface == selected, isCloseable: session.canClose(surface, isHome: isHome),
             select: { scene.select(surface, in: session) },
             close: { requestClose(surface) }
         )
+    }
+
+    /// A browser tab's favicon from this window's page; nil keeps the symbol (globe).
+    private func favicon(for surface: Surface) -> NSImage? {
+        guard case .browser(let id) = surface else { return nil }
+        return scene.existingBrowserPage(id)?.favicon
     }
 
     /// The session is its project's home.
@@ -70,18 +74,25 @@ struct EditorTabStrip: View {
 private struct TabItem: View {
     let surface: Surface
     let presentation: TabPresentation
+    let favicon: NSImage?
     let isSelected: Bool
-    let style: EditorTabStrip.Style
     let isCloseable: Bool
     let select: () -> Void
     let close: () -> Void
 
     var body: some View {
         HStack(spacing: Spacing.s) {
-            Image(systemName: presentation.symbol)
-                .foregroundStyle(presentation.isExited ? .secondary : .primary)
+            if let favicon {
+                Image(nsImage: favicon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: presentation.symbol)
+                    .foregroundStyle(presentation.isExited ? .secondary : .primary)
+            }
             Text(presentation.title)
-                .font(style == .editor ? .callout : .caption)
+                .font(.callout)
                 .lineLimit(1)
             if isCloseable {
                 Button("Close Tab", systemImage: "xmark", action: close)
@@ -96,6 +107,7 @@ private struct TabItem: View {
         .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
+        .onMiddleClick { if isCloseable { close() } }
         .contextMenu { if isCloseable { Button("Close Tab", action: close) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tab-\(surface.id)")

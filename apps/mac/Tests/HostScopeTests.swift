@@ -135,6 +135,13 @@ import Testing
         #expect(model.scopes.first === model.local)
     }
 
+    @Test func aHostsBrowserDataStoreIsMadeOnceAndIsEphemeralUnderUITests() {
+        let model = AppModel(options: F.options(started: true), hosts: F.hosts())
+        let store = model.local.browserDataStore
+        #expect(model.local.browserDataStore === store)
+        #expect(!store.isPersistent)
+    }
+
     @Test func eachScopeKeepsOneLinkPreviewerNamedForItsHost() throws {
         let hosts = F.hosts()
         let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))

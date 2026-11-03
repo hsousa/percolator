@@ -60,6 +60,8 @@ final class SceneModel {
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
     /// The Diff tab's selected file per session in this window (transient). Open in Diff sets it before showing the tab.
     var diffSelections: [SessionID: String] = [:]
+    /// This window's browser pages (#255); observed, since the tab strip reads a page's favicon.
+    private var browserPages: [BrowserTabID: BrowserPage] = [:]
 
     /// This window's Tasks tab state for `agent` (selection, cleared rows, polled output); transient, never persisted.
     func tasksModel(for agent: AgentID) -> TasksModel {
@@ -404,16 +406,22 @@ final class SceneModel {
         state.setFocus(surface, in: session)
     }
 
-    /// Whether `surface` should take keyboard focus when it appears: the session's remembered focus if that surface is
-    /// visible (the selected tab of a region that isn't collapsed), else the main region's selected surface. A visible
-    /// terminal that was never focused and isn't the main selection does not steal focus.
-    func hasFocus(_ surface: Surface, in session: Session) -> Bool {
+    /// The surface keyboard focus belongs to in `session`: the remembered focus while it is visible (the selected tab of
+    /// a region that isn't collapsed), else the main region's selection.
+    func focusedSurface(in session: Session) -> Surface? {
         let layout = session.effectiveLayout
         let selection = state.selection(in: session)
-        if let remembered = state.focus(in: session), let region = layout.region(of: remembered) {
-            if !layout.isCollapsed(region), selection[region] == remembered { return remembered == surface }
+        if let remembered = state.focus(in: session), let region = layout.region(of: remembered),
+           !layout.isCollapsed(region), selection[region] == remembered {
+            return remembered
         }
-        return selection.main == surface
+        return selection.main
+    }
+
+    /// Whether `surface` should take keyboard focus when it appears (`focusedSurface`). A visible terminal that was never
+    /// focused and isn't the main selection does not steal focus.
+    func hasFocus(_ surface: Surface, in session: Session) -> Bool {
+        focusedSurface(in: session) == surface
     }
 
     /// Records that `surface` gained focus (only gains are recorded, never losses).
@@ -433,5 +441,39 @@ final class SceneModel {
     func didOpenTerminal(_ id: TerminalID, in session: Session) {
         state.select(.terminal(id), in: session)
         state.setFocus(.terminal(id), in: session)
+    }
+
+    /// A tab the daemon is about to add (its session event hasn't arrived): selected in `region` and focused, both
+    /// validated on read.
+    func willOpen(_ surface: Surface, in region: LayoutRegion, session: SessionID) {
+        state.rememberSelection(surface, in: region, session: session)
+        state.rememberFocus(surface, in: session)
+    }
+
+    /// This window's page for a browser tab (#255), made once and kept while the tab exists, so a tab switch or a move
+    /// to another region keeps the page and its history.
+    func browserPage(for tab: BrowserTabID, make: () -> BrowserPage) -> BrowserPage {
+        if let page = browserPages[tab] { return page }
+        let page = make()
+        browserPages[tab] = page
+        return page
+    }
+
+    func existingBrowserPage(_ tab: BrowserTabID) -> BrowserPage? { browserPages[tab] }
+
+    /// What a tab's web view runs when it takes keyboard focus: makes the tab this window's focused surface in the
+    /// session `current` returns. Holds this scene weakly: the scene keeps the page, which keeps its web view and
+    /// so this handler (a strong capture leaked every closed window's scene and web views).
+    func browserFocusHandler(_ tab: BrowserTabID, current: @escaping @MainActor () -> Session?) -> @MainActor () -> Void {
+        { [weak self] in
+            if let self, let session = current() { setFocus(.browser(tab), in: session) }
+        }
+    }
+
+    /// Drops the pages of tabs no longer in the shown host's sessions (closed here or elsewhere).
+    func keepBrowserPages(_ tabs: Set<BrowserTabID>) {
+        guard browserPages.keys.contains(where: { !tabs.contains($0) }) else { return }
+        for (id, page) in browserPages where !tabs.contains(id) { page.closeInspector() }
+        browserPages = browserPages.filter { tabs.contains($0.key) }
     }
 }

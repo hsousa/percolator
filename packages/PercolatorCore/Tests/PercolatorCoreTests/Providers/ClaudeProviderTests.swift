@@ -33,6 +33,10 @@ import Testing
         #expect(info.icon == "claude")
     }
 
+    @Test func claudeCanFork() async throws {
+        #expect(await provider.info(config: try config("{}"), environment: [:]).fork)
+    }
+
     // MARK: Launch
 
     @Test func theBinaryResolvesLikeClaudeLaunch() throws {

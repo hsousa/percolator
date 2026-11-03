@@ -31,6 +31,10 @@ import Testing
         return codex
     }
 
+    @Test func codexCantForkYet() async throws {
+        #expect(try await info(binary: nil).fork == false)
+    }
+
     private func info(binary: URL?, allowUntested: Bool = false, provider: CodexProvider = CodexProvider()) async throws -> ProviderInfo {
         var config = try config()
         config.codexBinaryPath = binary?.path ?? "/nope/codex"

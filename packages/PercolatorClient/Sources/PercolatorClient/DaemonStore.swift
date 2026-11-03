@@ -577,6 +577,16 @@ public final class DaemonStore {
         return CreatedSession(session: created.session, promptError: created.promptError)
     }
 
+    /// Forks a session from a finished turn's reply (`session.fork`, #147). The answer's session is inserted only if its
+    /// event hasn't arrived (same rule as `createSession`). Refusals (`forkPointNotFound`, `branchExists`, ...) throw and
+    /// leave the mirror untouched.
+    @discardableResult
+    public func forkSession(_ params: SessionForkParams) async throws -> CreatedSession {
+        guard case .sessionCreated(let created) = try await send(.sessionFork(params)) else { throw ClientError.unexpectedResponse }
+        if sessionStore[created.session.id] == nil { setSession(created.session) }
+        return CreatedSession(session: created.session, promptError: created.promptError)
+    }
+
     /// Renames a session and/or (worktree sessions) its branch; nil leaves a field alone. The answer is upserted into a
     /// session the mirror knows, like `setSessionAccount`'s; the daemon's `sessionUpserted` event carries the same value.
     /// A refusal (`invalidRequest`, `invalidBranchName`, `branchExists`, ...) throws and leaves the mirror untouched.

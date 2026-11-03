@@ -52,6 +52,8 @@ public actor SessionManager {
     /// Touched only by `beginCreate`/`endCreate`.
     private var creatingIn: Set<ProjectID> = []
     private var createWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
+    /// Test seam: runs in `forkSession` after the transcript is written, right before the source is re-checked and the fork inserted.
+    var beforeForkInsert: (@Sendable () async -> Void)?
     /// Test seam: runs with the planned directory after a create planned its worktree, right before git makes it.
     var beforeWorktreeAdd: (@Sendable (URL) async -> Void)?
     /// One in-flight `ensureHome` per project, so concurrent callers share one result instead of making two homes.
@@ -297,6 +299,7 @@ public actor SessionManager {
 
     func setNamer(_ namer: (any SessionNaming)?) { self.namer = namer }
 
+    func setBeforeForkInsertForTesting(_ hook: (@Sendable () async -> Void)?) { beforeForkInsert = hook }
     func setBeforeWorktreeAddForTesting(_ hook: (@Sendable (URL) async -> Void)?) { beforeWorktreeAdd = hook }
 
     /// Waits for the project's create slot (FIFO-ish; a waiter re-checks once woken). Pair with `endCreate(in:)` in a `defer`.

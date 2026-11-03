@@ -232,6 +232,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             || input.messageActionContext.reader !== messageActionContext.reader
             || input.linkPreviewer !== linkPreviewer
             || input.messageActionContext.queue?.revision != messageActionContext.queue?.revision
+            || input.messageActionContext.fork?.revision != messageActionContext.fork?.revision
         retry = input.retry
         loadOlder = input.loadOlder
         openTask = input.openTask
@@ -960,7 +961,7 @@ extension TranscriptRow {
     /// Text still arriving: its view fills in only once shown, so it is measured from its cell, never off screen.
     var isStreaming: Bool {
         switch self {
-        case .text(_, _, let streaming, _), .thinking(_, _, let streaming): streaming
+        case .text(_, _, let streaming, _, _), .thinking(_, _, let streaming): streaming
         default: false
         }
     }

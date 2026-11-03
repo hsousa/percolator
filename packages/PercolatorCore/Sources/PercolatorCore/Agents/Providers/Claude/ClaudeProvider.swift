@@ -20,7 +20,7 @@ struct ClaudeProvider: AgentProvider {
             effortLevels: AgentSettings.effortLevels,
             terminalHandoff: true, liveSettings: capabilities.liveSettings, backgroundTasks: capabilities.backgroundTasks,
             slashCommands: true, askQuestion: capabilities.askQuestion, cost: true, loginNeedsCode: true, usageWindows: true,
-            usageURL: URL(string: "https://claude.ai/settings/usage"), icon: "claude"
+            usageURL: URL(string: "https://claude.ai/settings/usage"), icon: "claude", fork: true
         )
     }
 
@@ -123,6 +123,35 @@ struct ClaudeProvider: AgentProvider {
         ClaudeTranscripts.find(
             sessionID: conversationID, workspace: context.workspace, environment: context.environment, searchAllFolders: searchAllFolders
         ) != nil
+    }
+
+    // MARK: Fork
+
+    /// `ClaudeTranscriptFork` on the first source whose transcript (`ClaudeTranscripts.find`) holds the reply, written
+    /// under the same account's config dir.
+    func forkConversation(
+        from sources: [ConversationForkSource], messageID: String, into destination: ConversationForkDestination, context: HistoryContext
+    ) async throws -> ConversationFork {
+        let target = ClaudeTranscriptFork.Destination(
+            sessionID: destination.conversationID, cwd: destination.workspace, branch: destination.branch,
+            configDirectory: ClaudeTranscripts.configDirectory(environment: context.environment)
+        )
+        for source in sources {
+            guard let url = ClaudeTranscripts.find(sessionID: source.conversationID, workspace: context.workspace, environment: context.environment) else {
+                continue
+            }
+            do {
+                let written = try ClaudeTranscriptFork.forked(source: url, messageID: messageID, turnOpen: source.turnOpen, destination: target)
+                return ConversationFork(file: written.url, sourceConversationID: source.conversationID, turnResults: written.turnResults)
+            } catch ClaudeTranscriptFork.Failure.messageNotFound, ClaudeTranscriptFork.Failure.unreadable {
+                continue
+            } catch ClaudeTranscriptFork.Failure.turnOpen {
+                throw ProtocolError(code: .forkPointNotFound, message: "That reply's turn is still running")
+            } catch {
+                throw ProtocolError(code: .internalError, message: "Couldn't write the forked conversation: \(error.localizedDescription)")
+            }
+        }
+        throw ProtocolError(code: .forkPointNotFound, message: "None of this agent's conversations holds that reply")
     }
 
     // MARK: Catalog probe

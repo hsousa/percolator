@@ -37,11 +37,30 @@ public struct MessageActionContext: Sendable {
     public var reader: MessageReader?
     /// A queued message's Edit, Cancel and Send now; nil hides them.
     public var queue: QueueActions?
+    /// Fork from Here on a finished turn's last reply; nil hides it (the provider can't fork, or the host offers none).
+    public var fork: ForkAction?
 
-    public init(pasteboard: MessagePasteboard = .system, reader: MessageReader? = nil, queue: QueueActions? = nil) {
+    public init(
+        pasteboard: MessagePasteboard = .system, reader: MessageReader? = nil, queue: QueueActions? = nil, fork: ForkAction? = nil
+    ) {
         self.pasteboard = pasteboard
         self.reader = reader
         self.queue = queue
+        self.fork = fork
+    }
+}
+
+/// What the host does for Fork from Here (#147): `perform` gets the reply's target (its `messageID`). Closures can't be
+/// compared, so the host bumps `revision` whenever what Fork means changes (the agent's turn starts or ends): the
+/// transcript table refreshes its cells when it does. The action appearing or disappearing (terminal mode, provider
+/// capability) is covered by the context's nil vs non-nil `fork`; `revision` bumps when a turn starts or ends.
+public struct ForkAction: Sendable {
+    public var perform: @MainActor @Sendable (MessageTarget) -> Void
+    public var revision: Int
+
+    public init(perform: @escaping @MainActor @Sendable (MessageTarget) -> Void, revision: Int) {
+        self.perform = perform
+        self.revision = revision
     }
 }
 

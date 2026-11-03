@@ -4,8 +4,9 @@ import PercolatorProtocol
 /// One line of the transcript, ready to render. Ids are stable while a message streams, so SwiftUI keeps view state.
 public enum TranscriptRow: Identifiable, Equatable, Sendable {
     case prompt(UserMessage)
-    /// `sentAt` is when the daemon recorded the message (nil for old transcripts); the toolbar shows it.
-    case text(id: String, text: String, isStreaming: Bool, sentAt: Date? = nil)
+    /// `sentAt` is when the daemon recorded the message (nil for old transcripts); the toolbar shows it. `forkable`: the
+    /// last reply of a finished turn (`TranscriptBuilder.markingForkPoints`), where Fork appears.
+    case text(id: String, text: String, isStreaming: Bool, sentAt: Date? = nil, forkable: Bool = false)
     case thinking(id: String, text: String, isStreaming: Bool)
     case tool(ToolRow)
     /// A turn's end; `limit` is set on the last turn while the agent waits on the usage limit it hit.
@@ -24,7 +25,7 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     public var id: String {
         switch self {
         case .prompt(let message): message.id
-        case .text(let id, _, _, _), .thinking(let id, _, _), .turn(let id, _, _), .exit(let id, _), .notice(let id, _),
+        case .text(let id, _, _, _, _), .thinking(let id, _, _), .turn(let id, _, _), .exit(let id, _), .notice(let id, _),
              .agentNotice(let id, _): id
         case .tool(let tool): tool.id
         case .agentExit: "agent-exit"

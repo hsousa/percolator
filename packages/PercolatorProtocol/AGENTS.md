@@ -8,3 +8,4 @@ Wire models, envelopes, frame codec, transport, Noise. No deps. Version/bump rul
 - `PromptExcerpt.make` (placeholder session names; shared so sheet agrees). `LiveWork` shared with daemon version-mismatch counting. `PercolatorHome`, `TintHex`.
 - `WireSurfaceTests` also pins `ConversationItem` `type` strings (`conversationItemSurfaces`, from 47: user, assistant, turnResult, processExit, notice, unrecognized).
 - `AgentNotice` (#246, v47): `AgentNoticeLevel` decodes unknown string → `.info`, non-string level fails decode → enclosing `AgentEvent`/`ConversationItem` becomes `.unrecognized`; `AgentNoticeLevel(provider:)` maps provider strings (`warn`/`warning`, `error`, else info).
+- `session.fork` (51, #147): `SessionForkParams{sessionID, agentID, messageID (API msg id), workspace: ForkWorkspace(.same|.newWorktree(branch)), name}` → `.sessionCreated`; `ProviderInfo.fork` (missing = false); `forkPointNotFound`.

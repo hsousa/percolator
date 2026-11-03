@@ -143,17 +143,9 @@ extension SessionManager {
             // The directory is named after the branch (not the session), suffixed while taken; the branch is never renamed
             // for it. A path git still has registered (a stale worktree whose folder is gone) is taken too, so a failed
             // checkout's cleanup can never remove or prune someone else's registration.
-            let registeredPaths = Set(registered.map { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path })
             let worktreeRoot = config.worktreeDirectory(projectName: project.name, paths: paths)
-            let base = Slug.make(branch)
-            for suffix in 1 ... max(maxBranchSuffix, 1) {
-                let directory = worktreeRoot.appending(path: suffix == 1 ? base : "\(base)-\(suffix)", directoryHint: .isDirectory)
-                if !FileManager.default.fileExists(atPath: directory.path), !registeredPaths.contains(directory.canonicalized.path) {
-                    return .existingBranch(directory: directory, branch: branch)
-                }
-            }
-            let last = maxBranchSuffix > 1 ? "\(base)-\(maxBranchSuffix)" : base
-            throw ProtocolError(code: .invalidRequest, message: "Worktree directories \(base) to \(last) all exist in \(worktreeRoot.path)")
+            let directory = try freeWorktreeDirectory(in: worktreeRoot, base: Slug.make(branch), registered: registered)
+            return .existingBranch(directory: directory, branch: branch)
 
         case let .existingWorktree(path):
             guard project.isGitRepository else {
@@ -279,7 +271,7 @@ extension SessionManager {
 
     /// Plans and makes the workspace, one create per project at a time (so concurrent creates pick distinct slugs).
     /// A failed checkout of an existing branch leaves no worktree behind (and never touches the branch).
-    private func makeWorkspace(project: Project, slug: String, request: WorkspaceRequest?, config: ResolvedConfig) async throws -> Workspace {
+    func makeWorkspace(project: Project, slug: String, request: WorkspaceRequest?, config: ResolvedConfig) async throws -> Workspace {
         await beginCreate(in: project.id)
         defer { endCreate(in: project.id) }
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
@@ -313,10 +305,25 @@ extension SessionManager {
         }
     }
 
+    /// The first of `<root>/<base>`, `<base>-2`, … up to `maxBranchSuffix` that neither exists nor is a path git still has
+    /// registered (`registered`: a stale worktree whose folder is gone), so a failed add's cleanup can never remove or
+    /// prune someone else's registration. Shared by `.existingBranch` creates and `.newWorktree` forks.
+    func freeWorktreeDirectory(in root: URL, base: String, registered: [WorktreeInfo]) throws -> URL {
+        let registeredPaths = Set(registered.map { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path })
+        for suffix in 1 ... max(maxBranchSuffix, 1) {
+            let directory = root.appending(path: suffix == 1 ? base : "\(base)-\(suffix)", directoryHint: .isDirectory)
+            if !FileManager.default.fileExists(atPath: directory.path), !registeredPaths.contains(directory.canonicalized.path) {
+                return directory
+            }
+        }
+        let last = maxBranchSuffix > 1 ? "\(base)-\(maxBranchSuffix)" : base
+        throw ProtocolError(code: .invalidRequest, message: "Worktree directories \(base) to \(last) all exist in \(root.path)")
+    }
+
     /// Best effort: the caller is already failing, and a leftover worktree is no worse than before. `branch` is deleted
     /// only when Percolator made it (nil for an existing branch's worktree). A directory git left without registering it
     /// is removed only while empty.
-    private func removeOrphanedWorktree(repository: URL, path: URL, branch: String?) async {
+    func removeOrphanedWorktree(repository: URL, path: URL, branch: String?) async {
         try? await worktrees.remove(repository: repository, path: path, force: true)
         // Only for a worktree Percolator branched: prune is repository-wide, and an existing branch's failed checkout
         // registered nothing, so it must not prune other stale registrations (`remove` deregistered an inserted one).

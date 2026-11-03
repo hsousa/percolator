@@ -12,6 +12,38 @@ struct HistoryContext: Sendable {
     var binary: URL?
 }
 
+/// One conversation a fork may copy from, in search order (#147); `turnOpen` when it is the agent's live conversation
+/// and a turn is in flight (its last turn can't be forked).
+struct ConversationForkSource: Hashable, Sendable {
+    var conversationID: String
+    var turnOpen: Bool
+}
+
+/// Where a fork's copy goes: the new conversation id, the new session's working directory and its branch (nil: none or
+/// unknown).
+struct ConversationForkDestination: Hashable, Sendable {
+    var conversationID: String
+    var workspace: URL
+    var branch: String?
+}
+
+/// A written fork: its file (removed again if the fork fails later), the source conversation it was cut from, and which of
+/// the source's `TurnLog` results belong to the kept turns (joined by time, as `rebuild` does).
+struct ConversationFork: Hashable, Sendable {
+    enum KeptTurnResults: Hashable, Sendable {
+        /// Cut at the end: every turn is kept.
+        case all
+        /// The results logged before the first dropped prompt's time.
+        case before(Date)
+        /// The dropped prompt has no time: which results are kept can't be told.
+        case none
+    }
+
+    var file: URL
+    var sourceConversationID: String
+    var turnResults: KeptTurnResults
+}
+
 /// One unit of a conversation's history (a transcript line, say): the agent events it holds and when it was written (nil
 /// when it doesn't say; the rebuild then counts it as the previous record's time).
 struct HistoryRecord: Hashable, Sendable {
@@ -106,6 +138,13 @@ protocol AgentProvider: Sendable {
     /// Whether `conversationID` has history a launch can continue. `searchAllFolders` false looks only where the
     /// context's workspace keeps its own (for an id that never ran).
     func hasConversation(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) async -> Bool
+    /// Writes `destination`'s conversation: the first of `sources` holding reply `messageID`, cut after that reply's turn,
+    /// read and written where `context` (the source session's) says. `forkPointNotFound` when none holds it or its turn is
+    /// open; `providerUnavailable` (the default) when the provider can't fork. Only providers with `ProviderInfo.fork`.
+    /// Returns what it wrote (`ConversationFork`), so a failed fork can remove it again and the kept turn results follow.
+    func forkConversation(
+        from sources: [ConversationForkSource], messageID: String, into destination: ConversationForkDestination, context: HistoryContext
+    ) async throws -> ConversationFork
 
     // MARK: Catalog probe
 
@@ -160,4 +199,10 @@ extension AgentProvider {
 
     /// One conversation window, unless the provider keeps more history than a client is ever sent.
     var historyByteBudget: Int { ConversationWindow.byteBudget }
+
+    func forkConversation(
+        from sources: [ConversationForkSource], messageID: String, into destination: ConversationForkDestination, context: HistoryContext
+    ) async throws -> ConversationFork {
+        throw ProtocolError(code: .providerUnavailable, message: "This agent can't fork a conversation")
+    }
 }

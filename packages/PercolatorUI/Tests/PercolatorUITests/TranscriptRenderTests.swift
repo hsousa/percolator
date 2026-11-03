@@ -207,6 +207,7 @@ import Testing
         var offersRetry = true
         var reader: MessageReader?
         var queue: QueueActions?
+        var fork: ForkAction?
         var providerInfo: ProviderInfo?
         var linkPreviewer: LinkPreviewer?
         var showsTranscript = true
@@ -234,7 +235,7 @@ import Testing
                     )
                 }
             }
-                .environment(\.messageActionContext, MessageActionContext(reader: model.reader, queue: model.queue))
+                .environment(\.messageActionContext, MessageActionContext(reader: model.reader, queue: model.queue, fork: model.fork))
                 .environment(\.providerInfo, model.providerInfo)
                 .environment(\.linkPreviewer, model.linkPreviewer)
                 .frame(width: model.width, height: model.height)

@@ -20,27 +20,44 @@ public struct MessageTarget: Hashable, Sendable {
     public var sentAt: Date?
     /// A queued message's `QueuedPrompt` id, which the queue's actions act on (not the row id); nil for other kinds.
     public var queuedID: String?
+    /// A reply's provider message id (`<message id>#<index>` row ids), what `session.fork` names; nil for other kinds.
+    public var messageID: String?
+    /// A reply that ends a finished turn (`TranscriptRow.text`'s `forkable`): Fork is offered on it.
+    public var forkable: Bool
 
-    public init(rowID: String, kind: MessageKind, text: String, isStreaming: Bool, sentAt: Date? = nil, queuedID: String? = nil) {
+    public init(
+        rowID: String, kind: MessageKind, text: String, isStreaming: Bool, sentAt: Date? = nil, queuedID: String? = nil,
+        messageID: String? = nil, forkable: Bool = false
+    ) {
         self.rowID = rowID
         self.kind = kind
         self.text = text
         self.isStreaming = isStreaming
         self.sentAt = sentAt
         self.queuedID = queuedID
+        self.messageID = messageID
+        self.forkable = forkable
     }
 
     /// Nil for rows that aren't a prompt, a reply or a queued prompt.
     public init?(row: TranscriptRow) {
         switch row {
         case .prompt(let message): self.init(rowID: message.id, kind: .prompt, text: message.text, isStreaming: false, sentAt: message.sentAt)
-        case .text(let id, let text, let streaming, let sentAt):
-            self.init(rowID: id, kind: .reply, text: text, isStreaming: streaming, sentAt: sentAt)
+        case .text(let id, let text, let streaming, let sentAt, let forkable):
+            self.init(
+                rowID: id, kind: .reply, text: text, isStreaming: streaming, sentAt: sentAt,
+                messageID: Self.messageID(fromRowID: id), forkable: forkable
+            )
         case .queued(let prompt, _):
             // Not sent yet, so no send time (the caption says it's queued).
             self.init(rowID: row.id, kind: .queued, text: prompt.text, isStreaming: false, queuedID: prompt.id)
         case .thinking, .tool, .turn, .exit, .agentExit, .notice, .agentNotice: return nil
         }
+    }
+
+    /// The message id in a reply row id (`<message id>#<block index>`); nil without a `#`.
+    public static func messageID(fromRowID id: String) -> String? {
+        id.lastIndex(of: "#").map { String(id[..<$0]) }
     }
 }
 
@@ -101,6 +118,15 @@ public enum MessageActions {
                 perform: { pasteboard.setString(text) }
             )
         ]
+        if target.kind == .reply, target.forkable, target.messageID?.isEmpty == false, let fork = context.fork {
+            actions.append(MessageAction(
+                id: "fork",
+                title: String(localized: "Fork from Here", bundle: #bundle),
+                detail: String(localized: "Starts a new session from this point. This one stays as it is.", bundle: #bundle),
+                symbol: "arrow.triangle.branch",
+                perform: { fork.perform(target) }
+            ))
+        }
         if target.kind == .reply, let reader = context.reader {
             actions.append(readAloud(for: target, reader: reader))
         }

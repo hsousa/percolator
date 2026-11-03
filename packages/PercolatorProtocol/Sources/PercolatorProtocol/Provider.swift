@@ -109,13 +109,15 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
     /// (the client then draws a letter mark). A value that isn't a non-empty string decodes as nil. Added to 39 before
     /// release, so no version bump.
     public var icon: String?
+    /// A conversation can be forked from a finished turn's reply (`session.fork`). Added in 50 (#147).
+    public var fork: Bool
 
     public init(
         id: ProviderID, displayName: String, available: Bool, unavailableReason: String? = nil, version: String? = nil,
         permissionModes: [ModeInfo] = [], effortLevels: [String] = [],
         terminalHandoff: Bool = false, liveSettings: Bool = false, backgroundTasks: Bool = false, slashCommands: Bool = false,
         askQuestion: Bool = false, cost: Bool = false, loginNeedsCode: Bool = false, usageWindows: Bool = false,
-        usageURL: URL? = nil, icon: String? = nil
+        usageURL: URL? = nil, icon: String? = nil, fork: Bool = false
     ) {
         self.id = id
         self.displayName = displayName
@@ -134,6 +136,7 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
         self.usageWindows = usageWindows
         self.usageURL = usageURL
         self.icon = icon
+        self.fork = fork
     }
 
     /// A provider id this host doesn't know: unavailable, offering nothing.
@@ -143,7 +146,7 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, displayName, available, unavailableReason, version, permissionModes, effortLevels
-        case terminalHandoff, liveSettings, backgroundTasks, slashCommands, askQuestion, cost, loginNeedsCode, usageWindows, usageURL, icon
+        case terminalHandoff, liveSettings, backgroundTasks, slashCommands, askQuestion, cost, loginNeedsCode, usageWindows, usageURL, icon, fork
     }
 
     /// Tolerant: every field but `id` may be missing (a flag reads as off, a list as empty, the name as the id).
@@ -165,6 +168,7 @@ public struct ProviderInfo: Codable, Hashable, Sendable, Identifiable {
         cost = try flag(.cost)
         loginNeedsCode = try flag(.loginNeedsCode)
         usageWindows = try flag(.usageWindows)
+        fork = try flag(.fork)
         // Lenient: a wrong type or a string that isn't an http(s) URL with a host is nil, never a failed decode.
         usageURL = (try? container.decodeIfPresent(String.self, forKey: .usageURL)).flatMap { text in
             guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",

@@ -8,7 +8,7 @@ extension ProviderInfo {
         id: .claude, displayName: "Claude", available: true,
         terminalHandoff: true, liveSettings: true, backgroundTasks: true, slashCommands: true, askQuestion: true,
         cost: true, loginNeedsCode: true, usageWindows: true, usageURL: URL(string: "https://claude.ai/settings/usage"),
-        icon: "claude"
+        icon: "claude", fork: true
     )
 
     /// The one rule for what a provider supports on screen: nil, or Claude's entry while it is unreported or

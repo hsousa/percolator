@@ -112,6 +112,8 @@ public struct RequestHandler: RequestHandling {
                 return .hostDirectory(try await browseHost(params))
             case .sessionCreate(let params):
                 return .sessionCreated(try await manager.createSession(params))
+            case .sessionFork(let params):
+                return .sessionCreated(try await manager.forkSession(params))
             case .sessionRename(let params):
                 return .session(try await manager.renameSession(params))
             case .linkPreview(let params):

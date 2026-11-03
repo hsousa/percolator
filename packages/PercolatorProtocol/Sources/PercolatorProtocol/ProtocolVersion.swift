@@ -47,6 +47,7 @@
 /// 48: files.list/files.read/files.search/files.subscribe/files.unsubscribe (FilePathParams, FileSearchParams), results fileListing/fileContent/fileSearch (FileListing, FileEntry, FileContent, FileSearchResult), the files envelope (FilesChanged), Surface.files, ProtocolError.Code.outsideWorkspace, ProtocolError.Code.notSubscribed (#226)
 /// 49: project settings layers, project.updateSetting, configFileInvalid; removed project.setTint/setAgentDefaults (#248)
 /// 50: Surface.browser, BrowserTab + Session.browserTabs, browser.open + BrowserOpenParams (the browserTab result), browser.update + BrowserUpdateParams (#255)
+/// 51: session.fork + SessionForkParams/ForkWorkspace (answered by sessionCreated), ProviderInfo.fork, ProtocolError.Code.forkPointNotFound (#147)
 public enum ProtocolVersion {
-    public static let current = 50
+    public static let current = 51
 }

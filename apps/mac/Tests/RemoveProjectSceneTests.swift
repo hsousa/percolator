@@ -291,6 +291,29 @@ import Testing
         #expect(model.confirmingRemoveProject != nil)
     }
 
+    /// The fork sheet (#147) goes once its source session or agent is gone (removed here or by another client).
+    @Test func aForkSheetGoesWithItsSourceSessionOrAgent() throws {
+        let agent = AgentID(host: Self.host, local: "a1")
+        var source = Self.session
+        source.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
+        let target = MessageTarget(rowID: "m#0", kind: .reply, text: "t", isStreaming: false, messageID: "m", forkable: true)
+        let model = SceneModel()
+        let request = try #require(ForkRequest(session: source, agentID: agent, target: target))
+        model.forkingSession = request
+
+        model.projectsChanged([Self.project], sessions: [source])
+        #expect(model.forkingSession != nil)
+
+        var withoutAgent = source
+        withoutAgent.agents = []
+        model.projectsChanged([Self.project], sessions: [withoutAgent])
+        #expect(model.forkingSession == nil)
+
+        model.forkingSession = request
+        model.projectsChanged([Self.project], sessions: [])
+        #expect(model.forkingSession == nil)
+    }
+
     @Test func removeProjectPresentationsCountAndAHostSwitchClearsThem() {
         let model = SceneModel()
         #expect(model.hasOtherPresentation == false)

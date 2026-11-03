@@ -74,6 +74,7 @@ enum UserMessage {
         case .previewUnavailable: String(localized: "No preview is available for that link.")
         case .outsideWorkspace: String(localized: "That path is outside the session's folder.")
         case .notSubscribed: String(localized: "This session isn't connected yet. Try again.")
+        case .forkPointNotFound: String(localized: "That reply can't be forked: its turn isn't finished or it isn't in the saved conversation.")
         }
     }
 

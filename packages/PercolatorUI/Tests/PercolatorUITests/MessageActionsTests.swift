@@ -20,7 +20,7 @@ import Testing
         let prompt = TranscriptRow.prompt(UserMessage(id: "p1", text: "hello", parentToolUseID: nil))
         #expect(MessageTarget(row: prompt) == MessageTarget(rowID: "p1", kind: .prompt, text: "hello", isStreaming: false))
         let text = TranscriptRow.text(id: "m#0", text: reply, isStreaming: true)
-        #expect(MessageTarget(row: text) == MessageTarget(rowID: "m#0", kind: .reply, text: reply, isStreaming: true))
+        #expect(MessageTarget(row: text) == MessageTarget(rowID: "m#0", kind: .reply, text: reply, isStreaming: true, messageID: "m"))
     }
 
     @Test func theSendTimeReachesTheTarget() {
@@ -320,4 +320,63 @@ import Testing
         #expect(board.string(forType: .html) == nil)
     }
     #endif
+
+    // MARK: Fork (#147)
+
+    final class ForkRecorder: @unchecked Sendable { var targets: [MessageTarget] = [] }
+
+    static func fork(_ recorder: ForkRecorder, revision: Int = 0) -> ForkAction {
+        ForkAction(perform: { recorder.targets.append($0) }, revision: revision)
+    }
+
+    static let forkableReply = MessageTarget(
+        rowID: "msg_1#2", kind: .reply, text: "t", isStreaming: false, messageID: "msg_1", forkable: true
+    )
+
+    @Test func forkFollowsCopyOnAForkableReplyAndCallsTheHost() {
+        let recorder = ForkRecorder()
+        var context = self.context(Recorder())
+        context.fork = Self.fork(recorder)
+        let actions = MessageActions.actions(for: Self.forkableReply, context: context)
+        #expect(actions.map(\.id) == ["copy", "fork"])
+        let fork = actions[1]
+        #expect(fork.title == "Fork from Here")
+        #expect(fork.detail == "Starts a new session from this point. This one stays as it is.")
+        #expect(fork.symbol == "arrow.triangle.branch")
+        fork.perform()
+        #expect(recorder.targets == [Self.forkableReply])
+    }
+
+    @Test func forkComesBeforeReadAloud() {
+        var context = readerContext(MessageReader(synthesizer: SilentSpeechSynthesizer()))
+        context.fork = Self.fork(ForkRecorder())
+        #expect(MessageActions.actions(for: Self.forkableReply, context: context).map(\.id) == ["copy", "fork", "read-aloud"])
+    }
+
+    @Test func forkNeedsTheContextAForkableReplyAndAMessageID() {
+        var withFork = self.context(Recorder())
+        withFork.fork = Self.fork(ForkRecorder())
+        #expect(!MessageActions.actions(for: Self.forkableReply, context: self.context(Recorder())).map(\.id).contains("fork"))
+        var notForkable = Self.forkableReply
+        notForkable.forkable = false
+        var noID = Self.forkableReply
+        noID.messageID = nil
+        var emptyID = Self.forkableReply
+        emptyID.messageID = ""
+        var streaming = Self.forkableReply
+        streaming.isStreaming = true
+        let prompt = MessageTarget(rowID: "u", kind: .prompt, text: "t", isStreaming: false, messageID: "msg_1", forkable: true)
+        let queued = MessageTarget(rowID: "queued-q", kind: .queued, text: "t", isStreaming: false, queuedID: "q", messageID: "msg_1", forkable: true)
+        for target in [notForkable, noID, emptyID, streaming, prompt, queued] {
+            #expect(!MessageActions.actions(for: target, context: withFork).map(\.id).contains("fork"))
+        }
+    }
+
+    @Test func aReplyRowCarriesItsMessageIDAndForkFlag() throws {
+        let target = try #require(MessageTarget(row: .text(id: "msg_9#3", text: "x", isStreaming: false, forkable: true)))
+        #expect(target.messageID == "msg_9")
+        #expect(target.forkable)
+        #expect(MessageTarget.messageID(fromRowID: "no-hash") == nil)
+        #expect(MessageTarget(row: .prompt(UserMessage(id: "u", text: "p", parentToolUseID: nil)))?.messageID == nil)
+    }
 }

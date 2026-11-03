@@ -259,6 +259,34 @@ public struct SessionCreated: Codable, Hashable, Sendable {
     public init(session: Session, promptError: ProtocolError? = nil) { self.session = session; self.promptError = promptError }
 }
 
+/// Where `session.fork` puts the new session. Added in 50 (#147).
+public enum ForkWorkspace: Codable, Hashable, Sendable {
+    /// The source's workspace: the project root, or the source's worktree (which the fork never owns).
+    case same
+    /// A new worktree on the new local `branch`, from the source's current HEAD with its uncommitted state copied in.
+    case newWorktree(branch: String)
+}
+
+/// `session.fork`: a new session in the source's project whose agent continues `agentID`'s conversation up to and
+/// including the finished turn holding reply `messageID`; answered with `.sessionCreated` (never a `promptError`).
+/// The source is never changed. Added in 50 (#147).
+public struct SessionForkParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var agentID: AgentID
+    /// The reply's provider message id (Claude's `msg_…`; `AssistantMessage.id`), the same in live and rebuilt rows.
+    public var messageID: String
+    public var workspace: ForkWorkspace
+    public var name: String
+
+    public init(sessionID: SessionID, agentID: AgentID, messageID: String, workspace: ForkWorkspace, name: String) {
+        self.sessionID = sessionID
+        self.agentID = agentID
+        self.messageID = messageID
+        self.workspace = workspace
+        self.name = name
+    }
+}
+
 /// `session.rename` (37): only the present fields change. `branch` is for worktree sessions only.
 public struct SessionRenameParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
@@ -320,6 +348,8 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case notSubscribed
         /// Added in 49 (#248): a project config file (`.percolator.json` or `.percolator.local.json`) is unreadable or invalid, so a write would clobber it.
         case configFileInvalid
+        /// Added in 50 (#147): `session.fork`'s reply id is in none of the agent's transcripts, or its turn hasn't finished.
+        case forkPointNotFound
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

@@ -8,6 +8,10 @@ import Testing
     static func assistant(_ id: String, parent: String? = nil, _ blocks: [ContentBlock]) -> ConversationItem {
         .assistant(AssistantMessage(id: id, parentToolUseID: parent, blocks: blocks))
     }
+    /// A message whose final line arrived (`sentAt` set): only such a reply is in the agent's saved conversation.
+    static func finished(_ id: String, parent: String? = nil, _ blocks: [ContentBlock]) -> ConversationItem {
+        .assistant(AssistantMessage(id: id, parentToolUseID: parent, blocks: blocks, sentAt: Date(timeIntervalSince1970: 1_800_000_000)))
+    }
     static func user(_ id: String, _ text: String, parent: String? = nil) -> ConversationItem {
         .user(UserMessage(id: id, text: text, parentToolUseID: parent))
     }
@@ -186,7 +190,7 @@ import Testing
         ])
         let rows = TranscriptBuilder.subagentRows(from: conversation, toolUseID: "toolu_sub")
         #expect(rows.count == 1)
-        guard case let .text(_, text, _, _)? = rows.first else { Issue.record("expected the subagent's text"); return }
+        guard case let .text(_, text, _, _, _)? = rows.first else { Issue.record("expected the subagent's text"); return }
         #expect(text == "Looking at the diff.")
         #expect(TranscriptBuilder.subagentRows(from: conversation, toolUseID: "toolu_unknown").isEmpty)
     }
@@ -213,5 +217,127 @@ import Testing
         ])
         _ = TranscriptBuilder.subagentRows(from: conversation, toolUseID: "a")
         _ = TranscriptBuilder.subagentRows(from: conversation, toolUseID: "missing")
+    }
+
+    // MARK: Fork points (#147)
+
+    static func forkable(_ rows: [TranscriptRow]) -> [String] {
+        rows.compactMap { if case let .text(id, _, _, _, true) = $0 { id } else { nil } }
+    }
+
+    @Test func onlyTheLastReplyOfEachFinishedTurnIsAForkPoint() {
+        let use = ToolUse(id: "tu", name: "Bash", input: .object([:]))
+        let conversation = Conversation(items: [
+            Self.user("u1", "one"),
+            Self.finished("m1", [.text("a"), .toolUse(use), .text("b")]),
+            Self.done,
+            Self.user("u2", "two"),
+            Self.finished("m2", [.thinking("t"), .text("c")]),
+            Self.finished("m3", [.text("d")]),
+            Self.done,
+        ])
+        let rows = TranscriptBuilder.rows(from: conversation, markingForkPoints: true)
+        #expect(Self.forkable(rows) == ["m1#2", "m3#0"])
+    }
+
+    @Test func aReplyFollowedByToolRowsAndALaterReplyForksOnlyAtTheLaterOne() {
+        let use = ToolUse(id: "tu", name: "Bash", input: .object([:]))
+        let conversation = Conversation(items: [
+            Self.user("u1", "one"),
+            Self.finished("m1", [.text("looking"), .toolUse(use)]),
+            Self.finished("m2", [.toolUse(ToolUse(id: "tu2", name: "Read", input: .object([:])))]),
+            Self.finished("m3", [.text("found it")]),
+            Self.done,
+        ])
+        #expect(Self.forkable(TranscriptBuilder.rows(from: conversation, markingForkPoints: true)) == ["m3#0"])
+    }
+
+    @Test func aRunningTurnHasNoForkPointButEarlierTurnsKeepTheirs() {
+        let conversation = Conversation(items: [
+            Self.user("u1", "one"), Self.finished("m1", [.text("a")]), Self.done,
+            Self.user("u2", "two"), Self.finished("m2", [.text("b")]),
+        ])
+        let running = TranscriptBuilder.rows(from: conversation, activity: AgentActivity(isTurnActive: true), markingForkPoints: true)
+        #expect(Self.forkable(running) == ["m1#0"])
+        let idle = TranscriptBuilder.rows(from: conversation, markingForkPoints: true)
+        #expect(Self.forkable(idle) == ["m1#0", "m2#0"])
+    }
+
+    @Test func queuedPromptsDontEndARunningTurn() {
+        let conversation = Conversation(
+            items: [Self.user("u1", "one"), Self.finished("m1", [.text("a")])],
+            queue: PromptQueue(items: [QueuedPrompt(id: "q", text: "next", queuedAt: Date(timeIntervalSince1970: 0))])
+        )
+        let rows = TranscriptBuilder.rows(from: conversation, activity: AgentActivity(isTurnActive: true), markingForkPoints: true)
+        #expect(Self.forkable(rows).isEmpty)
+    }
+
+    @Test func subagentRowsAreNeverForkPoints() {
+        let task = ToolUse(id: "t1", name: "Agent", input: .object([:]))
+        let conversation = Conversation(items: [
+            Self.user("u1", "one"),
+            Self.finished("m1", [.toolUse(task)]),
+            Self.finished("s1", parent: "t1", [.text("inside")]),
+            Self.finished("m2", [.text("done")]),
+            Self.done,
+        ])
+        let rows = TranscriptBuilder.rows(from: conversation, markingForkPoints: true)
+        #expect(Self.forkable(rows) == ["m2#0"])
+        let children = rows.compactMap { if case let .tool(tool) = $0 { tool.children } else { nil } }.flatMap { $0 }
+        #expect(Self.forkable(children).isEmpty)
+    }
+
+    @Test func withoutMarkingNoRowIsForkable() {
+        let conversation = Conversation(items: [Self.user("u1", "one"), Self.finished("m1", [.text("a")]), Self.done])
+        #expect(Self.forkable(TranscriptBuilder.rows(from: conversation)).isEmpty)
+    }
+
+    @Test func liveAndRebuiltForkPointsCarryTheirMessageID() throws {
+        // Live: the turn ended with a result. Rebuilt after a daemon restart: no turn results, no running turn.
+        let live = Conversation(items: [Self.user("u1", "one"), Self.finished("msg_live", [.thinking("t"), .text("a")]), Self.done])
+        let rebuilt = Conversation(items: [Self.user("u1", "one"), Self.finished("msg_old", [.text("a")])])
+        for (conversation, id) in [(live, "msg_live"), (rebuilt, "msg_old")] {
+            let rows = TranscriptBuilder.rows(from: conversation, markingForkPoints: true)
+            let row = try #require(rows.first { if case .text(_, _, _, _, true) = $0 { true } else { false } })
+            let target = try #require(MessageTarget(row: row))
+            #expect(target.messageID == id)
+            #expect(target.forkable)
+        }
+    }
+
+    @Test func anInterruptedTurnsStreamedOnlyReplyIsNotAForkPointButItsLastFinalOneIs() {
+        // The turn was interrupted mid-stream: m2's text came only from deltas (no final line, so no `sentAt`); the
+        // daemon may not have it on disk. The turn's last finalized reply (m1) is the fork point instead.
+        let conversation = Conversation(items: [
+            Self.user("u1", "one"),
+            Self.finished("m1", [.text("first")]),
+            Self.assistant("m2", [.text("stream…")]),
+            Self.user("u2", "two"),
+            Self.assistant("m3", [.text("only streamed")]),
+        ])
+        #expect(Self.forkable(TranscriptBuilder.rows(from: conversation, markingForkPoints: true)) == ["m1#0"])
+    }
+
+    @Test func aPromptRowFromABareSlashCommandEndsTheTurnBeforeIt() {
+        // The daemon shows an unavailable `/command` (Claude's `system`/`local_command` line) as a prompt and cuts a fork
+        // there too, so the reply before it is a fork point.
+        let conversation = Conversation(items: [
+            Self.user("u1", "one"), Self.finished("m1", [.text("a")]),
+            Self.user("cmd", "/plugin"),
+            Self.user("u2", "two"), Self.finished("m2", [.text("b")]),
+        ])
+        #expect(Self.forkable(TranscriptBuilder.rows(from: conversation, markingForkPoints: true)) == ["m1#0", "m2#0"])
+    }
+
+    @Test func promptsQueuedRowsAndNoticesAreNeverForkTargets() throws {
+        let conversation = Conversation(
+            items: [Self.user("u1", "one"), Self.finished("m1", [.text("a")]), .notice(AgentNotice(id: "n1", level: .info, text: "n")), Self.done],
+            queue: PromptQueue(items: [QueuedPrompt(id: "q", text: "next", queuedAt: Date(timeIntervalSince1970: 0))])
+        )
+        let rows = TranscriptBuilder.rows(from: conversation, markingForkPoints: true)
+        #expect(Self.forkable(rows) == ["m1#0"])
+        let others = rows.filter { if case .text = $0 { false } else { true } }.compactMap { MessageTarget(row: $0) }
+        #expect(!others.isEmpty)
+        #expect(others.allSatisfy { !$0.forkable && $0.messageID == nil })
     }
 }

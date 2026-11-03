@@ -20,6 +20,8 @@ final class SceneModel {
     /// A tab close that asks first (`TabCloseConfirmation`): an agent tab, or a hand-off's terminal.
     var closeConfirmation: TabCloseConfirmation?
     var newSessionProject: ProjectID?
+    /// Fork from Here was chosen on a reply (#147): the fork sheet.
+    var forkingSession: ForkRequest?
     /// Archive… was chosen (the sidebar or the Settings tab): asks first, then whether to remove an owned worktree.
     var confirmingArchive: Session?
     /// The archive the daemon refused because the worktree has uncommitted changes: asks before forcing it.
@@ -134,11 +136,12 @@ final class SceneModel {
         return nil
     }
 
-    /// Anything window-modal up besides the window's own sheet: an alert, a dialog, New Session, the folder panel.
+    /// Anything window-modal up besides the window's own sheet: an alert, a dialog, New Session, Fork, the folder panel.
     var hasOtherPresentation: Bool {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
             || closeConfirmation != nil || newSessionProject != nil || confirmingArchive != nil || dirtyArchive != nil
             || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
+            || forkingSession != nil
     }
 
     /// Whether this window can present the pairing prompt (`showingPairing`: it has it now): it shows it already, or
@@ -199,8 +202,8 @@ final class SceneModel {
     }
 
     /// Drops the transient state that names the previous host's ids (Diff selections, its trust review, New Session and tint
-    /// projects, hand-off, return, close, archive, account-switch and remove-project confirmations, the kept-worktrees
-    /// alert): never leave it up over another host.
+    /// projects, the fork sheet, hand-off, return, close, archive, account-switch and remove-project confirmations, the
+    /// kept-worktrees alert): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
         diffSelections.removeAll()
@@ -211,6 +214,7 @@ final class SceneModel {
         dirtyArchive = nil
         trustReview = nil
         newSessionProject = nil
+        forkingSession = nil
         tintProject = nil
         handoffConfirmation = nil
         returnConfirmation = nil
@@ -330,6 +334,14 @@ final class SceneModel {
         startErrors[agent] = UserMessage.text(for: error)
     }
 
+    /// The fork sheet for `request` made `created`: opened like a created session only while that sheet is still the one
+    /// up. A host switch (or the source going away) drops `forkingSession`, so a late answer never selects another host's
+    /// session in this window.
+    func didFork(_ created: CreatedSession, request: ForkRequest) {
+        guard forkingSession == request else { return }
+        didCreate(created, prompt: nil)
+    }
+
     enum Detail: Equatable {
         case session, none, notFound, connecting
         /// The selected remote host isn't connected: `HostStateView` instead of any session.
@@ -379,6 +391,9 @@ final class SceneModel {
         if let pending = dirtyArchive, !sessionIDs.contains(pending.id) { dirtyArchive = nil }
         if let pending = confirmingAccountSwitch, !sessionIDs.contains(pending.sessionID) { confirmingAccountSwitch = nil }
         if let pending = closeConfirmation, !sessionIDs.contains(pending.sessionID) { closeConfirmation = nil }
+        if let fork = forkingSession, !sessionIDs.contains(fork.sessionID) || !agentIDs.contains(fork.agentID) {
+            forkingSession = nil
+        }
         if let agent = handoffConfirmation, !agentIDs.contains(agent) { handoffConfirmation = nil }
         if let agent = returnConfirmation, !agentIDs.contains(agent) { returnConfirmation = nil }
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }

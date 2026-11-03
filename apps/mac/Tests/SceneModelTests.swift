@@ -661,6 +661,10 @@ import Testing
         model.confirmingArchive = session
         model.dirtyArchive = SceneModel.PendingArchive(session: session, removeWorktree: false)
         model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: session.id, accountID: "work", accountName: "Work")
+        model.forkingSession = ForkRequest(
+            session: session, agentID: agent,
+            target: MessageTarget(rowID: "m#0", kind: .reply, text: "t", isStreaming: false, messageID: "m", forkable: true)
+        )
         return model
     }
 
@@ -669,7 +673,40 @@ import Testing
             model.trustReview != nil, model.newSessionProject != nil, model.tintProject != nil,
             model.handoffConfirmation != nil, model.returnConfirmation != nil, model.closeConfirmation != nil,
             model.confirmingArchive != nil, model.dirtyArchive != nil, model.confirmingAccountSwitch != nil,
+            model.forkingSession != nil,
         ]
+    }
+
+    @Test func theForkSheetIsWindowModal() throws {
+        let model = SceneModel()
+        let request = try #require(ForkRequest(
+            session: Self.session, agentID: AgentID(host: Self.host, local: "a"),
+            target: MessageTarget(rowID: "m#0", kind: .reply, text: "t", isStreaming: false, messageID: "m", forkable: true)
+        ))
+        model.forkingSession = request
+        #expect(model.hasOtherPresentation)
+        model.forkingSession = nil
+        #expect(!model.hasOtherPresentation)
+    }
+
+    @Test func aForkOpensOnlyWhileItsSheetIsStillUp() throws {
+        let request = try #require(ForkRequest(
+            session: Self.session, agentID: AgentID(host: Self.host, local: "a"),
+            target: MessageTarget(rowID: "m#0", kind: .reply, text: "t", isStreaming: false, messageID: "m", forkable: true)
+        ))
+        let (created, _) = Self.created(promptError: nil)
+        let model = SceneModel()
+        model.forkingSession = request
+        model.didFork(created, request: request)
+        #expect(model.selectedSessionID == created.session.id)
+
+        // A late success after the window switched host (the sheet was dropped): the other host's session isn't selected.
+        let late = Self.modelHoldingHostState()
+        let pending = try #require(late.forkingSession)
+        late.selectHost(.local)
+        let selected = late.selectedSessionID
+        late.didFork(created, request: pending)
+        #expect(late.selectedSessionID == selected && late.selectedSessionID != created.session.id)
     }
 
     @Test func switchingHostClearsTheOldHostsTransientStateButReselectingTheSameKeepsIt() {

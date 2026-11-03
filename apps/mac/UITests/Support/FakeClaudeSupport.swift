@@ -230,12 +230,13 @@ extension PercolatorUITestCase {
 
     /// A fake `claude` that records every launch's arguments, one line each, in `<home>/launches.log` and answers its prompt
     /// with `First turn.` when started with `--session-id` and with `Resumed turn.` when started with `--resume`. Its
-    /// transcript goes under `claudeConfigDirectory`.
+    /// transcript goes under `claudeConfigDirectory`. The reply line carries a `timestamp` like the real CLI's (a reply
+    /// without one never got its final line, so the transcript offers no Fork on it).
     func installResumeFakeClaude() throws {
         for (name, text) in [("first", "First turn."), ("resumed", "Resumed turn.")] {
             try """
             {"type":"system","subtype":"init","cwd":"/work/project","session_id":"@ID@","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
-            {"type":"assistant","message":{"id":"msg_\(name)","role":"assistant","content":[{"type":"text","text":"\(text)"}]},"parent_tool_use_id":null}
+            {"type":"assistant","message":{"id":"msg_\(name)","role":"assistant","content":[{"type":"text","text":"\(text)"}]},"parent_tool_use_id":null,"timestamp":"2026-11-03T10:00:00.000Z"}
             {"type":"result","subtype":"success","is_error":false,"result":"\(text)","duration_ms":1,"total_cost_usd":0}
 
             """.write(to: daemon.home.appending(path: "\(name)-turn.jsonl"), atomically: true, encoding: .utf8)

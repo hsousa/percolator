@@ -108,6 +108,15 @@ struct RootView: View {
         } message: { session in
             Text("\(session.name) stops its agent and terminals.")
         }
+        // Fork from Here (#147) on a reply of the host the window shows; the new session opens like a created one.
+        .sheet(item: $scene.forkingSession) { request in
+            ForkSessionSheet(
+                request: request, host: host,
+                isGitRepository: host.store.projects.first { $0.id == request.projectID }?.isGitRepository ?? false
+            ) { created in
+                scene.didFork(created, request: request)
+            }
+        }
         .alert("The worktree has uncommitted changes", item: $scene.dirtyArchive) { pending in
             Button("Archive Anyway", role: .destructive) {
                 archive(pending.session, removeWorktree: pending.removeWorktree, force: true)

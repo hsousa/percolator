@@ -29,6 +29,7 @@ public struct AgentSurfaceView: View {
     let onSent: () -> Void
     let provider: ProviderInfo?
     let linkPreviewer: LinkPreviewer?
+    let onFork: (@MainActor @Sendable (MessageTarget) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
@@ -53,7 +54,8 @@ public struct AgentSurfaceView: View {
     /// `startError` (why the session's first prompt couldn't start) shows above the composer; `onSent` runs on every
     /// prompt sent from the composer (the host clears the error then). `provider` is what gates the tasks chip, the turn
     /// cost and the usage link (`ProviderInfo.effective`: nil is Claude's capabilities). `linkPreviewer` gives transcript links
-    /// a preview card on click (nil: links only open).
+    /// a preview card on click (nil: links only open). `onFork` opens the fork sheet for a reply; nil hides Fork (the
+    /// provider can't fork).
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
@@ -66,8 +68,9 @@ public struct AgentSurfaceView: View {
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil,
-        linkPreviewer: LinkPreviewer? = nil
+        linkPreviewer: LinkPreviewer? = nil, onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil
     ) {
+        self.onFork = onFork
         self.provider = provider
         self.linkPreviewer = linkPreviewer
         self.projectCommands = projectCommands
@@ -105,7 +108,7 @@ public struct AgentSurfaceView: View {
                 AgentEmptyState()
             } else {
                 TranscriptView(
-                    rows: TranscriptBuilder.rows(from: conversation, activity: activity),
+                    rows: TranscriptBuilder.rows(from: conversation, activity: activity, markingForkPoints: true),
                     isTurnActive: activity.isTurnActive,
                     retry: AgentSurfaceRules.canRetry(mode: activity.mode) ? retry(for: conversation) : nil,
                     hasMore: session.hasMore,
@@ -113,7 +116,10 @@ public struct AgentSurfaceView: View {
                     loadOlder: { [session] in await session.loadOlder() },
                     followRequest: followRequest
                 )
-                .transformEnvironment(\.messageActionContext) { [queue = queueActions] context in context.queue = queue }
+                .transformEnvironment(\.messageActionContext) { [queue = queueActions, fork = forkAction] context in
+                    context.queue = queue
+                    context.fork = fork
+                }
             }
             TodoStrip(
                 items: TodoState.current(in: conversation), chip: TasksGating.gated(TasksChipModel(tasks: conversation.tasks), provider: provider),
@@ -199,6 +205,13 @@ public struct AgentSurfaceView: View {
         .accessibilityIdentifier("agent-surface")
     }
 
+    /// Fork from Here on this surface's agent; none while the conversation is in a terminal (read-only), the provider can't
+    /// fork, or the host offers none. The revision follows the running turn, so cells refresh when a turn starts or ends.
+    private var forkAction: ForkAction? {
+        guard let onFork, AgentSurfaceRules.offersFork(mode: activity.mode, provider: provider) else { return nil }
+        return ForkAction(perform: onFork, revision: AgentSurfaceRules.forkRevision(isTurnActive: activity.isTurnActive))
+    }
+
     /// A queued message's Edit, Cancel and Send now, on this surface's agent. Edit puts the taken text in the composer
     /// (after anything typed while it was answered) and focuses it; a message already dispatched is taken as nil and
     /// changes nothing.
@@ -246,6 +259,15 @@ enum AgentSurfaceRules {
 
     /// A terminal-mode conversation is read-only: no Retry on its transcript.
     static func canRetry(mode: AgentMode) -> Bool { mode != .terminal }
+
+    /// Fork is offered only on a rendered conversation (in a terminal hand-off the transcript is read-only and its turns
+    /// aren't tracked: the daemon refuses the fork, `inTerminal`) and when the provider can fork (`effective` capability).
+    static func offersFork(mode: AgentMode, provider: ProviderInfo?) -> Bool {
+        mode != .terminal && ProviderInfo.effective(provider).fork
+    }
+
+    /// What Fork's revision follows: whether a turn is running (the last reply only becomes a fork point when it ends).
+    static func forkRevision(isTurnActive: Bool) -> Int { isTurnActive ? 1 : 0 }
 
     /// A queued message's Edit is offered only on an empty composer (it would overwrite a draft otherwise) and never while
     /// the conversation is in a terminal (nor is Send now). The revision follows both inputs, so the transcript refreshes its

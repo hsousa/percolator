@@ -29,4 +29,20 @@ import Testing
         #expect(LimitBanner.horizontalPadding == AgentSurfaceRules.blockInset)
         #expect(AgentSurfaceRules.blockInset == Spacing.xxl)
     }
+
+    @Test func theForkRevisionFollowsTheRunningTurnAndForkHidesInATerminal() {
+        #expect(AgentSurfaceRules.forkRevision(isTurnActive: false) != AgentSurfaceRules.forkRevision(isTurnActive: true))
+        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: nil))
+        #expect(!AgentSurfaceRules.offersFork(mode: .terminal, provider: nil))
+    }
+
+    @Test func forkFollowsTheProviderCapability() {
+        let noFork = ProviderInfo(id: ProviderID("codex"), displayName: "Codex", available: true, fork: false)
+        let canFork = ProviderInfo(id: ProviderID("codex"), displayName: "Codex", available: true, fork: true)
+        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: nil))  // effective(nil) = Claude built-in, fork true
+        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: .claudeBuiltIn))
+        #expect(!AgentSurfaceRules.offersFork(mode: .rendered, provider: noFork))
+        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: canFork))
+        #expect(!AgentSurfaceRules.offersFork(mode: .terminal, provider: canFork))
+    }
 }

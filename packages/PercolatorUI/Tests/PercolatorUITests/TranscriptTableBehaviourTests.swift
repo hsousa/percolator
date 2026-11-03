@@ -136,6 +136,19 @@ import Testing
         #expect(Self.firstCell(probe)?.rootView.messageActionContext.queue == nil)
     }
 
+    @Test func changingTheForkActionRevisionRefreshesExistingCells() throws {
+        let model = Model(Self.rows(), hasMore: false)
+        model.fork = ForkAction(perform: { _ in }, revision: 0)
+        let probe = Probe(model)
+        try #require(Self.firstCell(probe)?.rootView.messageActionContext.fork?.revision == 0)
+        model.fork = ForkAction(perform: { _ in }, revision: 1)
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.messageActionContext.fork?.revision == 1)
+        model.fork = nil
+        probe.settle()
+        #expect(Self.firstCell(probe)?.rootView.messageActionContext.fork == nil)
+    }
+
     @Test func removingTheSpeakingRowStopsReading() throws {
         let reader = MessageReader(synthesizer: SilentSpeechSynthesizer())
         let rows = Self.rows()

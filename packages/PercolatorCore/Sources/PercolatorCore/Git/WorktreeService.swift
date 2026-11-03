@@ -137,6 +137,38 @@ public struct WorktreeService: Sendable {
         !(try await git.run(["status", "--porcelain"], in: worktree)).isEmpty
     }
 
+    /// The commit `worktree`'s HEAD points at (full sha).
+    public func headCommit(of worktree: URL) async throws -> String {
+        try await git.run(["rev-parse", "--verify", "HEAD"], in: worktree).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Copies `source`'s uncommitted state into `destination` (a worktree at the same HEAD): the tracked diff against HEAD
+    /// (staged and unstaged, binary included) applied to the working tree only (staged changes arrive unstaged), then every
+    /// untracked file that isn't ignored, parent folders created, modes kept. Ignored files never. The diff goes through a
+    /// temp file (in `patchDirectory`), never a `String`, so non-UTF-8 text survives. Throws on the first failure; the
+    /// caller removes the destination worktree and branch.
+    public func copyWorkingState(
+        from source: URL, to destination: URL, patchDirectory: URL = FileManager.default.temporaryDirectory
+    ) async throws {
+        let fileManager = FileManager.default
+        let patch = patchDirectory.appending(path: "percolator-copystate-\(UUID().uuidString).patch")
+        defer { try? fileManager.removeItem(at: patch) }
+        try await git.run(
+            DiffComputer.readOnly + ["diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--output=\(patch.path)"], in: source
+        )
+        let size = (try fileManager.attributesOfItem(atPath: patch.path)[.size] as? Int) ?? 0
+        if size > 0 {
+            try await git.run(["apply", "--whitespace=nowarn", "--", patch.path], in: destination)
+        }
+        let listing = try await git.run(DiffComputer.readOnly + ["ls-files", "--others", "--exclude-standard", "-z"], in: source)
+        // A trailing "/" is a nested repository git won't descend into: left alone.
+        for path in listing.split(separator: "\0").map(String.init) where !path.hasSuffix("/") {
+            let target = destination.appending(path: path)
+            try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fileManager.copyItem(at: source.appending(path: path), to: target)
+        }
+    }
+
     /// True when git tracks `file`. Fails closed: any error other than "not tracked" counts as tracked,
     /// because the answer decides whether the file is trusted.
     public func isTracked(_ file: URL, repository: URL) async -> Bool {

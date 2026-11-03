@@ -15,6 +15,8 @@ public enum Request: Sendable, Equatable {
     /// `projects.setGrouping`: set the host-wide project grouping; answered with `.projectGrouping`. Added in 26.
     case projectsSetGrouping(ProjectGrouping)
     case sessionCreate(SessionCreateParams)
+    /// `session.fork`: answered with `.sessionCreated`. Added in 50 (#147).
+    case sessionFork(SessionForkParams)
     case sessionPreviewWorkspace(SessionPreviewParams)
     case sessionArchive(SessionArchiveParams)
     /// Added in 39 (#216). Result: `.session`.
@@ -118,6 +120,7 @@ public enum Request: Sendable, Equatable {
         case .projectRemove: "project.remove"
         case .projectsSetGrouping: "projects.setGrouping"
         case .sessionCreate: "session.create"
+        case .sessionFork: "session.fork"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
         case .sessionArchive: "session.archive"
         case .sessionUnarchive: "session.unarchive"
@@ -201,6 +204,7 @@ public enum Request: Sendable, Equatable {
         case .projectRemove(let params): try container.encode(params, forKey: key)
         case .projectsSetGrouping(let grouping): try container.encode(grouping, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
+        case .sessionFork(let params): try container.encode(params, forKey: key)
         case .sessionPreviewWorkspace(let params): try container.encode(params, forKey: key)
         case .sessionArchive(let params): try container.encode(params, forKey: key)
         case .sessionUnarchive(let target): try container.encode(target, forKey: key)
@@ -272,6 +276,7 @@ public enum Request: Sendable, Equatable {
         case "project.remove": .projectRemove(try container.decode(ProjectRemoveParams.self, forKey: key))
         case "projects.setGrouping": .projectsSetGrouping(try container.decode(ProjectGrouping.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
+        case "session.fork": .sessionFork(try container.decode(SessionForkParams.self, forKey: key))
         case "session.previewWorkspace": .sessionPreviewWorkspace(try container.decode(SessionPreviewParams.self, forKey: key))
         case "session.archive": .sessionArchive(try container.decode(SessionArchiveParams.self, forKey: key))
         case "session.unarchive": .sessionUnarchive(try container.decode(SessionTarget.self, forKey: key))

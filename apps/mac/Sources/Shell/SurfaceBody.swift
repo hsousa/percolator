@@ -124,7 +124,15 @@ private struct AgentTab: View {
                     onSent: startErrorSlot.onSent,
                     provider: providerInfo,
                     // One per host scope: the transcript compares it by identity.
-                    linkPreviewer: host.linkPreviewer
+                    linkPreviewer: host.linkPreviewer,
+                    // Fork from Here (#147): the sheet asks for the workspace and name. The surface offers it only for a
+                    // provider that can fork, outside terminal mode.
+                    onFork: { [scene, store = host.store, sessionID = session.id, agentID] target in
+                        // The session as it is when clicked (its current name pre-fills the sheet).
+                        guard let current = store.session(sessionID),
+                              let request = ForkRequest(session: current, agentID: agentID, target: target) else { return }
+                        scene.forkingSession = request
+                    }
                 )
                 .id(agentID)
             }

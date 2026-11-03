@@ -67,7 +67,7 @@ enum RowHeightEstimator {
             return rowInsets + promptBubble(message.text, contentWidth: contentWidth) + messageStrip
         case .queued(let prompt, _):
             return rowInsets + promptBubble(prompt.text, contentWidth: contentWidth) + queuedCaptionHeight + messageStrip
-        case .text(_, let text, _, _):
+        case .text(_, let text, _, _, _):
             return rowInsets + markdown(text, width: contentWidth) + messageStrip
         case .thinking:
             return thinkingLineHeight

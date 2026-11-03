@@ -17,6 +17,8 @@ struct AliasProvider: AgentProvider {
     var reason = "alias isn't installed"
     var modes: [ModeInfo] = []
     var efforts: [String] = []
+    /// Reports `ProviderInfo.fork` without overriding `forkConversation` (the protocol default refuses).
+    var fork = false
     /// Reports itself unavailable from its n-th `info` call on (nil: never): availability that changes mid-create.
     var unavailableFromInfoCall: Int?
     private let infoCalls = InfoCallCounter()
@@ -34,7 +36,7 @@ struct AliasProvider: AgentProvider {
         let available = available && (unavailableFromInfoCall.map { call < $0 } ?? true)
         return ProviderInfo(
             id: id, displayName: id.rawValue, available: available, unavailableReason: available ? nil : reason,
-            permissionModes: modes, effortLevels: efforts
+            permissionModes: modes, effortLevels: efforts, fork: fork
         )
     }
 
@@ -157,7 +159,7 @@ struct AliasProvider: AgentProvider {
             effortLevels: ["low", "medium", "high", "xhigh", "max"],
             terminalHandoff: true, liveSettings: true, backgroundTasks: true, slashCommands: true, askQuestion: true, cost: true,
             loginNeedsCode: true, usageWindows: true, usageURL: URL(string: "https://claude.ai/settings/usage"),
-            icon: "claude"
+            icon: "claude", fork: true
         ))
         // The same lists the settings validation uses.
         #expect(info.permissionModes.map(\.value) == AgentSettings.permissionModes)

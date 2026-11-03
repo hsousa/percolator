@@ -1281,3 +1281,47 @@ extension AgentSupervisor {
         return error
     }
 }
+
+// MARK: - Fork (#147)
+
+// In this file for the actor's private provider lookup and history context.
+extension AgentSupervisor {
+    /// Writes `destination`'s conversation from `agent`'s (#147): its current conversation first, then its earlier ones
+    /// newest first (turns before a `/clear` stay forkable), read in `session`'s workspace and account environment. Only
+    /// the current conversation's last turn can be open (`Agent.turn` set). The kept turns' results in `agent`'s
+    /// `TurnLog` are copied to `forkedAgent`'s (same project) when the cut came from the current conversation (a `/clear`
+    /// drops the log, so it holds only that one's), so the fork's rebuilt history keeps their footers.
+    func forkConversation(
+        of agent: Agent, in session: Session, project: Project, messageID: String, into destination: ConversationForkDestination,
+        forkedAgent: AgentID
+    ) async throws -> ConversationFork {
+        guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
+        let config = await configs.config(for: project)
+        let history = await historyContext(for: session, in: project, config: config, provider: provider)
+        let ids = (agent.conversationID.map { [$0] } ?? []) + agent.previousConversationIDs.reversed()
+        let sources = ids.map { ConversationForkSource(conversationID: $0, turnOpen: $0 == agent.conversationID && agent.turn != nil) }
+        let fork = try await provider.forkConversation(from: sources, messageID: messageID, into: destination, context: history)
+        if fork.sourceConversationID == agent.conversationID, let log = turnLog(for: session) {
+            let entries = log.read(agent.id).filter { entry in
+                switch fork.turnResults {
+                case .all: true
+                case .before(let cut): entry.at < cut
+                case .none: false
+                }
+            }
+            do {
+                for entry in entries { try log.append(entry.result, at: entry.at, for: forkedAgent) }
+            } catch {
+                // Footers only: a fork without them is still the conversation.
+                log.remove(forkedAgent)
+                Self.logger.error("fork turn log copy failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return fork
+    }
+
+    /// Removes what `forkConversation` copied into `forkedAgent`'s `TurnLog`, for a fork that failed after it.
+    func discardForkTurnLog(_ forkedAgent: AgentID, in session: Session) {
+        turnLog(for: session)?.remove(forkedAgent)
+    }
+}

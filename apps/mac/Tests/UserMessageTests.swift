@@ -87,4 +87,9 @@ import Testing
         #expect(UserMessage.text(for: ProtocolError(code: .previewUnavailable, message: "gh exited 1"))
             == "No preview is available for that link. (gh exited 1)")
     }
+
+    @Test func forkPointNotFoundHasItsOwnText() {
+        #expect(UserMessage.text(for: ProtocolError(code: .forkPointNotFound, message: ""))
+            == "That reply can't be forked: its turn isn't finished or it isn't in the saved conversation.")
+    }
 }

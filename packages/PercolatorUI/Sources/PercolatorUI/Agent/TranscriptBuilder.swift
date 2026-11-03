@@ -9,8 +9,11 @@ public enum TranscriptBuilder {
     /// Item rows are keyed by absolute index (`Conversation.baseIndex` + offset), so prepending an older page keeps every row's id.
     /// An idle agent's usage limit still in force at `now` labels the latest turn's error result (the turn that hit it;
     /// the daemon clears the limit when the next turn starts), never an older one.
+    /// `markingForkPoints` marks each finished turn's last reply (`markingForkPoints(_:isTurnActive:)`); the agent surface
+    /// passes true.
     public static func rows(
-        from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now
+        from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now,
+        markingForkPoints: Bool = false
     ) -> [TranscriptRow] {
         var toolIDs = Set<String>()
         for case let .assistant(message) in conversation.items {
@@ -35,6 +38,7 @@ public enum TranscriptBuilder {
         )
         var visited = Set<String>()
         var rows = build(top, context, visited: &visited)
+        if markingForkPoints { rows = Self.markingForkPoints(rows, isTurnActive: activity.isTurnActive) }
         if let queue = conversation.queue {
             rows.append(contentsOf: queue.items.map { .queued($0, paused: queue.paused) })
         }
@@ -42,6 +46,30 @@ public enum TranscriptBuilder {
             // A crash already ends the transcript with its process exit row; don't show it twice.
             if let last, case .processExit = last.item {} else { rows.append(.agentExit(exit)) }
         }
+        return rows
+    }
+
+    /// Each finished turn's last finalized reply row made `forkable` (#147): the last `.text` with a `sentAt` before each
+    /// `.prompt`, and the last one overall unless a turn is running. A reply without `sentAt` got no final line (an
+    /// interrupted turn's streamed-only text), so the daemon may not have saved it: the turn's earlier finalized reply, if
+    /// any, is its fork point instead. Top-level rows only: a subagent's rows live in `ToolRow.children`.
+    static func markingForkPoints(_ rows: [TranscriptRow], isTurnActive: Bool) -> [TranscriptRow] {
+        var rows = rows
+        var lastReply: Int?
+        func markLastReply() {
+            if let index = lastReply, case let .text(id, text, isStreaming, sentAt, _) = rows[index] {
+                rows[index] = .text(id: id, text: text, isStreaming: isStreaming, sentAt: sentAt, forkable: true)
+            }
+            lastReply = nil
+        }
+        for index in rows.indices {
+            switch rows[index] {
+            case .prompt: markLastReply()
+            case .text(_, _, _, .some, _): lastReply = index
+            default: break
+            }
+        }
+        if !isTurnActive { markLastReply() }
         return rows
     }
 

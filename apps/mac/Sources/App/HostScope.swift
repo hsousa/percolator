@@ -37,7 +37,12 @@ final class HostScope {
     /// The host's machine-wide build/test queue (#192), followed from `start()` while the host is connected (it
     /// resubscribes after a reconnect on its own).
     let slots: SlotQueue
+    /// Stored attachments' bytes (composer and transcript thumbnails, Quick Look), asked of this host's daemon (#130).
+    let attachmentPreviews: AttachmentPreviews
+    /// One `AttachmentUploads` per agent, outliving the composer; an agent's go when it leaves the host's sessions.
+    let attachmentUploads: AttachmentUploadsRegistry
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?
+    @ObservationIgnored private var attachmentPruneWatch: Task<Void, Never>?
 
     /// Under UI tests no link opens a real browser (`AccountLoginFlow.opensInBrowser`).
     let isUITesting: Bool
@@ -86,6 +91,10 @@ final class HostScope {
             fetch: { [store] id, pixels in try await store.projectIconImage(id, pixels: pixels) },
             preview: { [store] id, path, pixels in try await store.projectIconImage(id, path: path, pixels: pixels) })
         slots = SlotQueue(source: { store.client })
+        let previews = AttachmentPreviews(store: store)
+        attachmentPreviews = previews
+        // With the previews: an upload becoming ready clears a cached `.missing` for it.
+        attachmentUploads = AttachmentUploadsRegistry(store: store, previews: previews)
     }
 
     /// Follows the host: its sessions for notifications and its build/test queue. Once the app has started.
@@ -93,6 +102,17 @@ final class HostScope {
         notifications.observe(store)
         slots.start()
         notifications.observe(slots: slots)
+        if attachmentPruneWatch == nil {
+            // Uploads of agents gone from the host (session or agent removed) are cancelled and dropped. Only while
+            // connected: a dropped link empties nothing, and a failed upload keeps its source for a retry.
+            let agents = Observations { [weak store = self.store] in store.map { Self.agentsToKeep(sessions: $0.sessions, connection: $0.connection) } }
+            attachmentPruneWatch = Task { [weak uploads = self.attachmentUploads] in
+                for await kept in agents {
+                    guard let uploads, let kept else { return }
+                    if let kept { uploads.retain(kept) }
+                }
+            }
+        }
         guard connectionWatch == nil else { return }
         // A daemon that is back is followed at once, not after the queue's back-off. Weak: a scope dropped without
         // `stop()` must not be kept alive (its queue still following) by this loop.
@@ -110,8 +130,16 @@ final class HostScope {
         notifications.stop()
         connectionWatch?.cancel()
         connectionWatch = nil
+        attachmentPruneWatch?.cancel()
+        attachmentPruneWatch = nil
         let slots = slots
         Task { await slots.stop() }
+    }
+
+    /// The agents whose uploads stay: every agent of the host's sessions while connected; nil (keep everything) otherwise.
+    static func agentsToKeep(sessions: [Session], connection: DaemonStore.Connection) -> Set<AgentID>? {
+        guard case .connected = connection else { return nil }
+        return Set(sessions.flatMap(\.agents).map(\.id))
     }
 
     /// Whether this scope still follows its connection's current store (false once the host's URL changed).

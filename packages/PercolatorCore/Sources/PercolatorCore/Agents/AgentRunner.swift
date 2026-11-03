@@ -334,8 +334,8 @@ actor AgentRunner {
     /// Sends `text` as a new turn, launching the process with `launch` first if none is running.
     /// Returns once the prompt is written; the turn's progress arrives as hub events and updates.
     /// Fails if `stop()` is called while it is launching; a `startTurn` after `stop()` returns starts afresh.
-    func startTurn(_ text: String, idleTimeout: Duration, launch: Launcher) async throws {
-        try await startTurn(text, idleTimeout: idleTimeout, launchWithSettings: {
+    func startTurn(_ text: String, attachments: [ResolvedAttachment] = [], idleTimeout: Duration, launch: Launcher) async throws {
+        try await startTurn(text, attachments: attachments, idleTimeout: idleTimeout, launchWithSettings: {
             LaunchPlan(configuration: try await launch(), settings: AgentSettings(), conversation: .new(id: nil))
         })
     }
@@ -343,7 +343,7 @@ actor AgentRunner {
     /// `startTurn` for a launch whose flags carry resolved settings, which `reconcile` then diffs against. With
     /// `checksAccount` (the agent runs on a stored account) the provider's `accountCheck` is asked on the running process
     /// first: a signed-out answer fails the turn once (`.authFailed`, one failed result) without sending the prompt.
-    func startTurn(_ text: String, idleTimeout: Duration, checksAccount: Bool = false, launchWithSettings launch: SettingsLauncher) async throws {
+    func startTurn(_ text: String, attachments: [ResolvedAttachment] = [], idleTimeout: Duration, checksAccount: Bool = false, launchWithSettings launch: SettingsLauncher) async throws {
         guard !inTurn else {
             throw ProtocolError(code: .sessionBusy, message: "The agent is still working on the previous prompt")
         }
@@ -382,7 +382,10 @@ actor AgentRunner {
             throw ProtocolError(code: .launchFailed, message: "Interrupted before \(name) got the prompt")
         }
         // Queued, and delivered, before writing, so nothing the provider says in reply can be reported ahead of it.
-        hub.publish(.userMessage(UserMessage(id: UUID().uuidString.lowercased(), text: text, parentToolUseID: nil, sentAt: now())), for: agentID)
+        let placed = PromptSegments.placed(text, attachments: attachments)
+        hub.publish(.userMessage(UserMessage(
+            id: UUID().uuidString.lowercased(), text: PromptSegments.displayText(text, attachments: attachments), parentToolUseID: nil, sentAt: now(), attachments: placed.isEmpty ? nil : placed
+        )), for: agentID)
         promptPublished = true
         enqueue(.turnStarted)
         await flushReports()
@@ -412,7 +415,7 @@ actor AgentRunner {
         } else {
             requestID = "percolator-\(UUID().uuidString.lowercased())"
         }
-        let turn = TurnRequest(text: text, settings: processSettings, requestID: requestID)
+        let turn = TurnRequest(text: text, settings: processSettings, requestID: requestID, attachments: attachments)
         do {
             try process.write(connection.prompt(turn))
         } catch {

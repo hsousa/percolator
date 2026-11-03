@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorProtocol
 import Testing
+import UniformTypeIdentifiers
 @testable import PercolatorCore
 
 @Suite struct CodexProviderTests {
@@ -143,6 +144,31 @@ import Testing
         try "#!/bin/zsh\nprint -r -- 'Usage: codex app-server [OPTIONS]'\nprint -r -- '--listen <URL>'\n".write(to: binary, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: binary.path)
         #expect(await CodexProvider.hasAppServer(binary, environment: [:]))
+    }
+
+    private static func resolved(_ path: URL, _ number: Int, kind: AttachmentKind = .image) -> ResolvedAttachment {
+        ResolvedAttachment(number: number, info: AttachmentInfo(id: AttachmentID(hashing: Data(path.path.utf8)), name: path.lastPathComponent, kind: kind, mimeType: "image/x", size: 1), path: path)
+    }
+
+    @Test(arguments: [UTType.heic, UTType.tiff])
+    func preparationConvertsNonNativeImagesToACachedPNGSibling(_ type: UTType) async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let sha = temp.url.appending(path: AttachmentID(hashing: Data("i".utf8)).rawValue)
+        try FileManager.default.createDirectory(at: sha, withIntermediateDirectories: true)
+        let url = sha.appending(path: "photo.\(type.preferredFilenameExtension ?? "img")")
+        try ImageNormalizerTests.write(ImageNormalizerTests.image(width: 6, height: 6, alpha: false, noise: false), as: type, to: url)
+        let png = sha.appending(path: "shot.png")
+        try ImageNormalizerTests.write(ImageNormalizerTests.image(width: 6, height: 6, alpha: true, noise: false), as: .png, to: png)
+        let first = await provider.prepareAttachments([Self.resolved(url, 1), Self.resolved(png, 2), Self.resolved(sha.appending(path: "gone.heic"), 3)])
+        #expect(first.map(\.image) == [.file(sha.appending(path: ImageNormalizer.convertedName)), .file(png), .unavailable])
+        let again = await provider.prepareAttachments([Self.resolved(url, 1)])
+        #expect(again.first?.image == first.first?.image)
+    }
+
+    @Test func preparationLeavesFilesAlone() async throws {
+        let file = Self.resolved(URL(fileURLWithPath: "/s/a.log"), 1, kind: .file)
+        #expect(await provider.prepareAttachments([file]) == [file])
     }
 
     @Test func aMissingBinaryIsUnavailableWithTheConfigHint() async throws {

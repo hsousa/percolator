@@ -28,6 +28,7 @@ let package = Package(
             exclude: [
                 "Accounts/AGENTS.md", "Accounts/CLAUDE.md",
                 "Agents/AGENTS.md", "Agents/CLAUDE.md",
+                "Agents/Attachments/AGENTS.md", "Agents/Attachments/CLAUDE.md",
                 "Config/AGENTS.md", "Config/CLAUDE.md",
                 "Agents/Providers/Codex/AGENTS.md", "Agents/Providers/Codex/CLAUDE.md",
                 "Files/AGENTS.md", "Files/CLAUDE.md",

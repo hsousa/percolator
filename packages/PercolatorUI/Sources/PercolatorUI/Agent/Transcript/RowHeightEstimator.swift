@@ -64,9 +64,11 @@ enum RowHeightEstimator {
     private static func height(for row: TranscriptRow, contentWidth: Double) -> Double {
         switch row {
         case .prompt(let message):
-            return rowInsets + promptBubble(message.text, contentWidth: contentWidth) + messageStrip
+            return rowInsets + promptContent(message.text, attachments: PromptAttachmentRow.items(message.attachments).count, contentWidth: contentWidth)
+                + messageStrip
         case .queued(let prompt, _):
-            return rowInsets + promptBubble(prompt.text, contentWidth: contentWidth) + queuedCaptionHeight + messageStrip
+            return rowInsets + promptContent(prompt.text, attachments: PromptAttachmentRow.items(prompt.attachments).count, contentWidth: contentWidth)
+                + queuedCaptionHeight + messageStrip
         case .text(_, let text, _, _, _):
             return rowInsets + markdown(text, width: contentWidth) + messageStrip
         case .thinking:
@@ -88,6 +90,14 @@ enum RowHeightEstimator {
             // measures itself; too tall settles without a jump back up).
             return rowInsets + plainText(notice.text, width: contentWidth - agentNoticeGlyphWidth)
         }
+    }
+
+    /// A prompt row's content: the attachment row (if any), the spacing, and the bubble (only when there is text).
+    private static func promptContent(_ text: String, attachments: Int, contentWidth: Double) -> Double {
+        typealias Metrics = PromptBubbleMetrics
+        let bubble = text.isEmpty ? 0 : promptBubble(text, contentWidth: contentWidth)
+        let row = attachments > 0 ? Metrics.attachmentRowHeight : 0
+        return bubble + row + (bubble > 0 && row > 0 ? Metrics.attachmentRowSpacing : 0)
     }
 
     /// A prompt's bubble (`PromptBlock`): its text at the bubble's width, clamped with the Show more row past the clamp.

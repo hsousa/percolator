@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         didFinishLaunching = true
+        // Quick Look files an earlier launch left (a crash skips the quit cleanup).
+        AttachmentPreviewFiles.removeStale()
         let work = launchWork
         launchWork = nil
         work?()
@@ -37,6 +39,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let waiting = early
         early = []
         for url in waiting { handler(url) }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AttachmentPreviewFiles.shared.removeAll()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

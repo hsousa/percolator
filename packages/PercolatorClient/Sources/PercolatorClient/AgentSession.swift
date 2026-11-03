@@ -5,7 +5,7 @@ import PercolatorProtocol
 /// What `AgentSession` needs from a daemon connection. `DaemonClient` is the real one; tests script their own.
 public protocol AgentConversationSource: Sendable {
     func follow(agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
-    func prompt(_ text: String, to agent: AgentID) async throws
+    func prompt(_ text: String, attachments: [PromptAttachment], to agent: AgentID) async throws
     func interrupt(_ agent: AgentID) async throws
     func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws
     func unsubscribe(agent: AgentID) async throws
@@ -14,7 +14,7 @@ public protocol AgentConversationSource: Sendable {
     func taskOutput(agent: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput
     func queueSendNow(agent: AgentID, id: String) async throws
     func queueCancel(agent: AgentID, id: String) async throws
-    func queueTake(agent: AgentID, id: String) async throws -> String
+    func queueTake(agent: AgentID, id: String) async throws -> QueueTaken
 }
 
 extension DaemonClient: AgentConversationSource {
@@ -118,10 +118,15 @@ public final class AgentSession {
 
     // MARK: Intents
 
+    /// The daemon's refusal of the last request made through this model (any intent: `perform` sets it), nil after `send`
+    /// starts and after a success; the composer reads `attachmentNotFound` from it right after a refused `send`.
+    public private(set) var lastSendError: ProtocolError?
+
     /// Sends a prompt. False (with `failure` set) if the daemon refused it or there is no connection.
     @discardableResult
-    public func send(_ text: String) async -> Bool {
-        await perform { try await $0.prompt(text, to: self.agentID) }
+    public func send(_ text: String, attachments: [PromptAttachment] = []) async -> Bool {
+        lastSendError = nil
+        return await perform { try await $0.prompt(text, attachments: attachments, to: self.agentID) }
     }
 
     public func interrupt() async {
@@ -140,12 +145,12 @@ public final class AgentSession {
         _ = await perform(ignoring: .notFound) { try await $0.queueCancel(agent: self.agentID, id: id) }
     }
 
-    /// Removes a queued prompt and returns its text for the composer. Nil if it already left the queue (silent) or the
-    /// call failed (`failure` set).
-    public func takeQueued(_ id: String) async -> String? {
-        var text: String?
-        _ = await perform(ignoring: .notFound) { text = try await $0.queueTake(agent: self.agentID, id: id) }
-        return text
+    /// Removes a queued prompt and returns its text and attachments for the composer. Nil if it already left the queue
+    /// (silent) or the call failed (`failure` set).
+    public func takeQueued(_ id: String) async -> QueueTaken? {
+        var taken: QueueTaken?
+        _ = await perform(ignoring: .notFound) { taken = try await $0.queueTake(agent: self.agentID, id: id) }
+        return taken
     }
 
     /// Answers a pending request. A second call while one is in flight is dropped, and `notFound` (the request was
@@ -224,6 +229,7 @@ public final class AgentSession {
             failure = nil
             return false
         } catch {
+            lastSendError = error as? ProtocolError
             failure = (error as? ProtocolError)?.message ?? String(describing: error)
             return false
         }

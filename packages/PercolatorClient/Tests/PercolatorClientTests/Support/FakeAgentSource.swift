@@ -11,6 +11,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     }
     struct Recorded: Equatable, Sendable {
         var prompts: [String] = []
+        var promptAttachments: [[PromptAttachment]] = []
         var interrupts = 0
         var responses: [String] = []
         /// `follow` and `unsubscribe` calls in order.
@@ -33,7 +34,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     private let stopError = Mutex<(any Error)?>(nil)
     private let holdStops = Mutex(false)
     private let queueError = Mutex<(any Error)?>(nil)
-    private let takenText = Mutex("")
+    private let taken = Mutex(QueueTaken(text: ""))
 
     var recorded: Recorded { state.withLock { $0 } }
     var follows: Int { followCount.withLock { $0 } }
@@ -54,7 +55,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     func holdStops(_ hold: Bool) { holdStops.withLock { $0 = hold } }
 
     func failQueueCalls(with error: (any Error)?) { queueError.withLock { $0 = error } }
-    func takes(_ text: String) { takenText.withLock { $0 = text } }
+    func takes(_ text: String, attachments: [PromptAttachment]? = nil) { taken.withLock { $0 = QueueTaken(text: text, attachments: attachments) } }
 
     /// A stream the test feeds by hand.
     static func makeStream() -> (AsyncStream<AgentStreamEvent>, AsyncStream<AgentStreamEvent>.Continuation) {
@@ -74,9 +75,9 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         }
     }
 
-    func prompt(_ text: String, to agent: AgentID) async throws {
+    func prompt(_ text: String, attachments: [PromptAttachment], to agent: AgentID) async throws {
         if let error = sendError.withLock({ $0 }) { throw error }
-        state.withLock { $0.prompts.append(text) }
+        state.withLock { $0.prompts.append(text); $0.promptAttachments.append(attachments) }
     }
 
     func interrupt(_ agent: AgentID) async throws {
@@ -123,9 +124,9 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         if let error = queueError.withLock({ $0 }) { throw error }
     }
 
-    func queueTake(agent: AgentID, id: String) async throws -> String {
+    func queueTake(agent: AgentID, id: String) async throws -> QueueTaken {
         state.withLock { $0.queueCalls.append("take:\(id)") }
         if let error = queueError.withLock({ $0 }) { throw error }
-        return takenText.withLock { $0 }
+        return taken.withLock { $0 }
     }
 }

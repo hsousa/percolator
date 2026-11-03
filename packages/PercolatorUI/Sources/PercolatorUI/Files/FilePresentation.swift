@@ -169,13 +169,13 @@ public enum FilePresentation {
     /// The longest side, in pixels, an image preview is decoded at (a pane never needs more).
     static let maxImagePixels = 4096
 
-    /// `data` decoded and downsampled to `maxImagePixels` (ImageIO; SVG and PDF, which ImageIO doesn't draw, through the
-    /// platform image); nil when the platform can't decode it. Slow: call off the main actor.
-    nonisolated static func decodeImage(_ data: Data) -> CGImage? {
+    /// `data` decoded and downsampled to `maxPixels` on its longest side (ImageIO; SVG and PDF, which ImageIO doesn't draw,
+    /// through the platform image); nil when the platform can't decode it. Slow: call off the main actor.
+    nonisolated static func decodeImage(_ data: Data, maxPixels: Int = maxImagePixels) -> CGImage? {
         if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 {
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxImagePixels, kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels, kCGImageSourceShouldCacheImmediately: true,
             ]
             if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) { return image }
         }

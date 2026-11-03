@@ -281,6 +281,60 @@ import Testing
     // MARK: Resume and settings
 
     @Test(.timeLimit(.minutes(1)))
+    func aHEICPromptReachesCodexAsAConvertedLocalImage() async throws {
+        let f = try await Fixture.make()
+        defer { f.base.temp.remove() }
+        let session = try await f.codexSession()
+        let agent = session.agents[0].id
+        let source = f.base.temp.url.appending(path: "photo.heic")
+        try ImageNormalizerTests.write(ImageNormalizerTests.image(width: 12, height: 8, alpha: false, noise: false), as: .heic, to: source)
+        let data = try Data(contentsOf: source)
+        let location = try f.base.attachmentStore.location(project: session.projectID, agent: agent)
+        let upload = try f.base.attachmentStore.makeUploadFile(in: location)
+        try data.write(to: upload)
+        let info = try await f.base.attachmentStore.commit(
+            upload: upload, in: location, id: AttachmentID(hashing: data), name: "photo.heic", mimeType: "image/heic", kind: .image, size: Int64(data.count)
+        )
+        try f.codex.enqueue(fixture: "resume", launch: 0)
+        try f.codex.enqueue(fixture: "resume", launch: 1, dropping: ["thread/items/list", "thread/turns/list"])
+        var events = f.base.hub.subscribe().makeAsyncIterator()
+        let params = AgentPromptParams(agentID: agent, text: "[Image #1]", attachments: [PromptAttachment(number: 1, id: info.id)])
+
+        try await f.manager.prompt(params)
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        let stored = try #require(await f.base.attachmentStore.fileURL(info.id, in: location))
+        let sibling = stored.deletingLastPathComponent().appending(path: ImageNormalizer.convertedName)
+        let first = try #require(f.turnStarts().last?["input"]?.arrayValue)
+        #expect(first == [
+            .object(["type": .string("text"), "text": .string("[Image #1]")]),
+            .object(["type": .string("localImage"), "path": .string(sibling.path)]),
+        ])
+        #expect(FileManager.default.fileExists(atPath: sibling.path))
+
+        // A second prompt with the same attachment reuses the converted file: same path, not rewritten.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: sibling.path)
+        await f.agents.stop([agent])
+        #expect(await f.eventually { await !f.agents.isBusy([agent]) })
+        try await f.manager.prompt(params)
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        #expect(f.turnStarts().count == 2)
+        #expect(f.turnStarts().last?["input"]?.arrayValue == first)
+        #expect((try FileManager.default.attributesOfItem(atPath: sibling.path)[.modificationDate] as? Date) == Date(timeIntervalSince1970: 1))
+
+        // Codex's history of that prompt (the `input` it got as the user message's content) rebuilds, through the daemon's
+        // own directory and resolver, to the stored attachment with its number: the path it received passes containment.
+        let directory = try #require(await f.agents.attachmentDirectory(of: agent, in: session))
+        #expect(directory == location.directory)
+        let item = CodexRecorded.with(try CodexRecorded.item("userMessage"), ["id": .string("u9"), "content": .array(first)])
+        let (rebuilt, _) = CodexHistory.events(for: .object(["item": item, "startedAtMs": .number(1)]), turnStatus: "completed", attachmentDirectory: directory)
+        let resolver = try #require(await f.agents.attachmentResolver(for: agent, in: session))
+        guard case .userMessage(let message)? = rebuilt.first.map(resolver.resolve) else { Issue.record("no user message"); return }
+        #expect(message.text == "[Image #1]")
+        #expect(message.attachments == [PromptAttachment(number: 1, id: info.id, info: info)])
+        await f.agents.stop([agent])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func theNextLaunchResumesTheStoredThread() async throws {
         let f = try await Fixture.make()
         defer { f.base.temp.remove() }

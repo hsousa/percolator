@@ -7,6 +7,16 @@ import PercolatorProtocol
 struct ClaudeProvider: AgentProvider {
     var id: ProviderID { .claude }
 
+    @concurrent func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] {
+        let limits = ImageNormalizer.Limits.claude(imageCount: attachments.filter { $0.info.kind == .image }.count)
+        return attachments.map { attachment in
+            guard attachment.info.kind == .image else { return attachment }
+            var prepared = attachment
+            prepared.image = ImageNormalizer.encode(attachment.path, limits: limits).map { .inline(mediaType: $0.mediaType, data: $0.data) } ?? .unavailable
+            return prepared
+        }
+    }
+
     /// Claude's modes (labels as the status bar words them) and effort levels, the `AgentSettings` lists the daemon
     /// validates against; what it supports is fixed, only `available` depends on the binary.
     func info(config: ResolvedConfig, environment: [String: String]) async -> ProviderInfo {

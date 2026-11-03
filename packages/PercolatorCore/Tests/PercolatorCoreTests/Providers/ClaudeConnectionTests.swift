@@ -18,7 +18,8 @@ struct ClaudeConnectionTests {
     @Test func promptEqualsUserMessage() {
         let connection = ClaudeConnection()
         for text in ["hello", "", "multi\nline \"quoted\" / slash", "émoji 🎉"] {
-            #expect(connection.prompt(TurnRequest(text: text, settings: AgentSettings(model: "opus"), requestID: "percolator-ctl-9")) == ClaudeAdapter.userMessage(text))
+            let turn = TurnRequest(text: text, settings: AgentSettings(model: "opus"), requestID: "percolator-ctl-9")
+            #expect(connection.prompt(turn) == ClaudeAdapter.userMessage(turn))
         }
     }
 

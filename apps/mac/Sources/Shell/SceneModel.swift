@@ -159,6 +159,18 @@ final class SceneModel {
         return false
     }
 
+    /// This window's composer drafts (#130): attachments, kept press and sends, per agent, outliving the composer view.
+    /// Transient (what persists goes through `setDraft`/`setDraftAttachments`); dropped with the agent or a host switch.
+    @ObservationIgnored private var composerDrafts: [AgentID: ComposerDraft] = [:]
+
+    /// The window's draft for `agent`, made by `make` the first time.
+    func composerDraft(for agent: AgentID, make: () -> ComposerDraft) -> ComposerDraft {
+        if let draft = composerDrafts[agent] { return draft }
+        let draft = make()
+        composerDrafts[agent] = draft
+        return draft
+    }
+
     /// This window's Tasks tab state for `agent` (selection, cleared rows, polled output); transient, never persisted.
     func tasksModel(for agent: AgentID) -> TasksModel {
         if let model = tasksModels[agent] { return model }
@@ -300,6 +312,7 @@ final class SceneModel {
     /// kept-worktrees alert): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
+        composerDrafts.removeAll()
         diffSelections.removeAll()
         confirmingRemoveProject = nil
         removeProjectKept = nil
@@ -387,6 +400,12 @@ final class SceneModel {
     func setDraft(_ text: String, for agent: AgentID) {
         guard state.draft(for: agent) != text else { return }
         state.setDraft(text, for: agent)
+    }
+
+    /// Keeps the agent's composer attachments (#130) beside its draft text; only ready ones are written out.
+    func setDraftAttachments(_ value: ComposerAttachments, for agent: AgentID) {
+        guard state.draftAttachments(for: agent) != value else { return }
+        state.setDraftAttachments(value, for: agent)
     }
 
     /// Puts `text` in the agent's composer draft (the composer takes it when its tab appears): a first prompt that
@@ -492,6 +511,7 @@ final class SceneModel {
         if let agent = handoffConfirmation, !agentIDs.contains(agent) { handoffConfirmation = nil }
         if let agent = returnConfirmation, !agentIDs.contains(agent) { returnConfirmation = nil }
         tasksModels = tasksModels.filter { agentIDs.contains($0.key) }
+        composerDrafts = composerDrafts.filter { agentIDs.contains($0.key) }
         let terminalIDs = Set(sessions.flatMap(\.terminals).map(\.id))
         dismissedRestoreNotices = dismissedRestoreNotices.filter { terminalIDs.contains($0.key) }
         reconcile(with: sessions)

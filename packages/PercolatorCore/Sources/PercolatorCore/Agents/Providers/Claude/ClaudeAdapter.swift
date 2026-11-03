@@ -302,10 +302,20 @@ struct ClaudeAdapter {
         case .array(let blocks):
             var events: [AgentEvent] = []
             var texts: [String] = []
+            var images: [PromptAttachment] = []
+            var previousText = ""
             for block in blocks {
                 switch block["type"]?.stringValue {
                 case "text":
                     if let text = userText(block["text"]?.stringValue ?? "") { texts.append(text) }
+                    previousText = block["text"]?.stringValue ?? ""
+                case "image":
+                    // Rebuilt transcripts only: the hash finds the agent's stored attachment and the token the text before it
+                    // ends with gives its number (`AttachmentResolution`); live stream records never carry the person's prompt.
+                    guard mode == .transcript, block["source"]?["type"]?.stringValue == "base64",
+                          let base64 = block["source"]?["data"]?.stringValue, let bytes = Data(base64Encoded: base64) else { continue }
+                    images.append(AttachmentResolution.placeholder(AttachmentID(hashing: bytes), number: AttachmentResolution.trailingTokenNumber(previousText)))
+                    previousText = ""
                 case "tool_result":
                     guard let toolUseID = block["tool_use_id"]?.stringValue else { continue }
                     let (content, truncated) = Self.truncated(Self.text(of: block["content"] ?? .null))
@@ -316,8 +326,12 @@ struct ClaudeAdapter {
                     continue
                 }
             }
-            if !texts.isEmpty {
-                events.insert(.userMessage(UserMessage(id: id, text: texts.joined(separator: "\n"), parentToolUseID: parent, sentAt: sentAt)), at: 0)
+            if !texts.isEmpty || !images.isEmpty {
+                // With images, the text blocks are fragments of one prompt around them: joined as typed.
+                let text = texts.joined(separator: images.isEmpty ? "\n" : "")
+                events.insert(.userMessage(UserMessage(
+                    id: id, text: text, parentToolUseID: parent, sentAt: sentAt, attachments: images.isEmpty ? nil : images
+                )), at: 0)
             }
             return events
         default:
@@ -521,8 +535,37 @@ struct ClaudeAdapter {
 
     // MARK: Messages to Claude (each one NDJSON line, newline included)
 
-    static func userMessage(_ text: String) -> Data {
-        line(.object(["type": .string("user"), "message": .object(["role": .string("user"), "content": .string(text)])]))
+    static func userMessage(_ turn: TurnRequest) -> Data {
+        guard !turn.attachments.isEmpty else {
+            return line(.object(["type": .string("user"), "message": .object(["role": .string("user"), "content": .string(turn.text)])]))
+        }
+        var blocks: [JSONValue] = []
+        func appendText(_ text: String) {
+            guard !text.isEmpty else { return }
+            if case .object(var last)? = blocks.last, last["type"] == .string("text"), case .string(let previous)? = last["text"] {
+                last["text"] = .string(previous + text)
+                blocks[blocks.count - 1] = .object(last)
+            } else {
+                blocks.append(.object(["type": .string("text"), "text": .string(text)]))
+            }
+        }
+        // Prepared before the runner got the turn: only bytes already encoded are sent as images, any other is named by path.
+        let parts = PromptSegments.namingUnsent(turn.parts) {
+            if case .inline? = $0.image { true } else { false }
+        }
+        for part in parts {
+            switch part {
+            case .text(let text):
+                appendText(text)
+            case .image(let attachment):
+                guard case .inline(let mediaType, let data)? = attachment.image else { continue }
+                blocks.append(.object([
+                    "type": .string("image"),
+                    "source": .object(["type": .string("base64"), "media_type": .string(mediaType), "data": .string(data.base64EncodedString())]),
+                ]))
+            }
+        }
+        return line(.object(["type": .string("user"), "message": .object(["role": .string("user"), "content": .array(blocks)])]))
     }
 
     /// The answer to a `can_use_tool` request. `input` is the request's original tool input.

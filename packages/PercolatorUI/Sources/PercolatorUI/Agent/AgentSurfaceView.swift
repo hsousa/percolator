@@ -30,6 +30,7 @@ public struct AgentSurfaceView: View {
     let provider: ProviderInfo?
     let linkPreviewer: LinkPreviewer?
     let onFork: (@MainActor @Sendable (MessageTarget) -> Void)?
+    let attachments: ComposerAttachmentsInput?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composerFocused: Bool
     /// Bumped on every send from here so the transcript re-pins to the bottom.
@@ -38,6 +39,8 @@ public struct AgentSurfaceView: View {
     @State private var composerEmpty = true
     /// A queued message's text taken back by Edit, for the composer to put in.
     @State private var composerInsertion: ComposerInsertion?
+    /// The transcript's attachment thumbnails and Quick Look for this agent (one per surface: the table compares identity).
+    @State private var transcriptAttachmentsHolder = TranscriptAttachmentsHolder()
 
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
     /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
@@ -55,7 +58,8 @@ public struct AgentSurfaceView: View {
     /// prompt sent from the composer (the host clears the error then). `provider` is what gates the tasks chip, the turn
     /// cost and the usage link (`ProviderInfo.effective`: nil is Claude's capabilities). `linkPreviewer` gives transcript links
     /// a preview card on click (nil: links only open). `onFork` opens the fork sheet for a reply; nil hides Fork (the
-    /// provider can't fork).
+    /// provider can't fork). `attachments` gives the composer its + menu, paste, drop and strip and the transcript its
+    /// thumbnails (`\.attachmentPreviews`); nil: none (#130).
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
@@ -68,9 +72,11 @@ public struct AgentSurfaceView: View {
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
         startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil,
-        linkPreviewer: LinkPreviewer? = nil, onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil
+        linkPreviewer: LinkPreviewer? = nil, onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil,
+        attachments: ComposerAttachmentsInput? = nil
     ) {
         self.onFork = onFork
+        self.attachments = attachments
         self.provider = provider
         self.linkPreviewer = linkPreviewer
         self.projectCommands = projectCommands
@@ -162,7 +168,7 @@ public struct AgentSurfaceView: View {
                 statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
                 insertion: composerInsertion, onEmptyChange: { composerEmpty = $0 },
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
-                providerSlashCommands: ProviderInfo.effective(provider).slashCommands
+                providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments
             )
             // A click in the composer chooses it even when SwiftUI's focus state never left it (another surface took
             // first responder behind its back, e.g. the terminal opened by ⌘T), so `composerFocused` doesn't change.
@@ -197,6 +203,8 @@ public struct AgentSurfaceView: View {
         }
         .environment(\.providerInfo, provider)
         .environment(\.linkPreviewer, linkPreviewer)
+        .environment(\.attachmentPreviews, attachments?.previews)
+        .environment(\.transcriptAttachments, transcriptAttachmentsHolder.resolve(agent: session.agentID, input: attachments))
         .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))
         .environment(\.taskKeysByToolUse, Dictionary(
             conversation.tasks.compactMap { task in task.toolUseID.map { ($0, task.key) } }, uniquingKeysWith: { _, newer in newer }
@@ -239,10 +247,10 @@ public struct AgentSurfaceView: View {
     }
 
     private func retry(for conversation: Conversation) -> (() -> Void)? {
-        guard let prompt = conversation.lastPrompt else { return nil }
+        guard let prompt = AgentSurfaceRules.retryPrompt(in: conversation) else { return nil }
         return {
             followRequest += 1
-            Task { await session.send(prompt) }
+            Task { await session.send(prompt.text, attachments: prompt.attachments) }
         }
     }
 }
@@ -255,6 +263,12 @@ enum AgentSurfaceRules {
     /// A live agent that has never said or been told anything: invite the first prompt instead of a blank transcript.
     static func showsEmptyState(phase: AgentSession.Phase, hasItems: Bool, isTurnActive: Bool, mode: AgentMode) -> Bool {
         phase == .live && !hasItems && !isTurnActive && mode != .terminal
+    }
+
+    /// What Retry sends: the last top-level prompt's text with its attachments (number and id; the daemon fills `info`).
+    static func retryPrompt(in conversation: Conversation) -> (text: String, attachments: [PromptAttachment])? {
+        guard let message = conversation.lastPromptMessage else { return nil }
+        return (message.text, (message.attachments ?? []).map { PromptAttachment(number: $0.number, id: $0.id) })
     }
 
     /// A terminal-mode conversation is read-only: no Retry on its transcript.
@@ -278,10 +292,11 @@ enum AgentSurfaceRules {
 
     /// What a queued message's Edit hands the composer once the daemon answers the take: nil (nothing changes, no focus)
     /// when the message was already dispatched or gone; otherwise the taken text with the next serial, so the same text
-    /// taken twice still applies (the composer puts it after anything typed meanwhile, `ComposerState.text(afterTaking:)`).
-    static func insertion(taking taken: String?, after previous: ComposerInsertion?) -> ComposerInsertion? {
+    /// taken twice still applies (the composer puts it after anything typed meanwhile, `ComposerState.text(afterTaking:)`,
+    /// and its attachments back in the strip, `ComposerAttachmentFlow.restore`).
+    static func insertion(taking taken: QueueTaken?, after previous: ComposerInsertion?) -> ComposerInsertion? {
         guard let taken else { return nil }
-        return ComposerInsertion(serial: (previous?.serial ?? 0) + 1, text: taken)
+        return ComposerInsertion(serial: (previous?.serial ?? 0) + 1, text: taken.text, attachments: taken.attachments ?? [])
     }
 }
 

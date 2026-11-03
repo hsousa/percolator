@@ -350,6 +350,10 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case configFileInvalid
         /// Added in 50 (#147): `session.fork`'s reply id is in none of the agent's transcripts, or its turn hasn't finished.
         case forkPointNotFound
+        /// Added in 53 (#130): an upload's `size` is over `AttachmentLimits.maxFileBytes`, or `attachment.read` of a file over `maxReadBytes`.
+        case attachmentTooLarge
+        /// Added in 53 (#130): the agent's attachment store has no such id (swept, agent removed, never uploaded).
+        case attachmentNotFound
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {
@@ -423,10 +427,13 @@ public struct VersionMismatch: Codable, Hashable, Sendable {
 public struct AgentPromptParams: Codable, Hashable, Sendable {
     public var agentID: AgentID
     public var text: String
+    /// Added in 53 (#130). ≤ `AttachmentLimits.maxPerPrompt`, numbers unique; `text` may be empty when present.
+    public var attachments: [PromptAttachment]?
 
-    public init(agentID: AgentID, text: String) {
+    public init(agentID: AgentID, text: String, attachments: [PromptAttachment]? = nil) {
         self.agentID = agentID
         self.text = text
+        self.attachments = attachments
     }
 }
 

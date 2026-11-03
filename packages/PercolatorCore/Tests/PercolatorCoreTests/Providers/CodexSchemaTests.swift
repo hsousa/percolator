@@ -146,6 +146,9 @@ import Testing
         _ = connection.decode(line: Data(#"{"id":"percolator-ctl-2","result":{"thread":{"id":"th"}}}"#.utf8))
         _ = connection.decode(line: Data(#"{"method":"turn/started","params":{"threadId":"th","turn":{"id":"tu","items":[],"status":"inProgress"}}}"#.utf8))
         messages.append(connection.prompt(TurnRequest(text: "hi", settings: settings, requestID: "percolator-ctl-9")))
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data()), name: "a.png", kind: .image, mimeType: "image/png", size: 0)
+        let image = ResolvedAttachment(number: 1, info: info, path: URL(fileURLWithPath: "/s/a.png"), image: .file(URL(fileURLWithPath: "/s/a.png")))
+        messages.append(connection.prompt(TurnRequest(text: "[Image #1]", settings: settings, requestID: "percolator-ctl-10", attachments: [image])))
         messages.append(connection.interrupt())
         // The short-lived app-server's requests (`CodexHistory`), every optional field set.
         let thread = "01a193b7-e60f-78a3-8e1e-4affa8ca2d6e"
@@ -207,6 +210,7 @@ import Testing
         #expect(schema.enumValues(try schema.definition("ReasoningSummary")).contains("auto"))
         #expect(schema.enumValues(try schema.definition("ApprovalsReviewer")).contains(CodexWire.approvalsReviewer))
         #expect(schema.fieldValues(try schema.definition("UserInput"), "type").contains("text"))
+        #expect(schema.fieldValues(try schema.definition("UserInput"), "type").contains("localImage"))
         // Sign-in: the login type sent, the account types read.
         #expect(schema.fieldValues(try schema.definition("LoginAccountParams"), "type").contains(CodexAccountClient.chatGPTLoginType))
         #expect(schema.fieldValues(try schema.definition("LoginAccountResponse"), "type").contains(CodexAccountClient.chatGPTLoginType))

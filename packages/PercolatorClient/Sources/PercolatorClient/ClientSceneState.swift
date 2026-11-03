@@ -77,6 +77,13 @@ private struct TolerantFilesViewState: Decodable {
     init(from decoder: any Decoder) throws { state = try? FilesViewState(from: decoder) }
 }
 
+/// One `draftAttachments` entry decoded on its own, so an unreadable one drops alone.
+private struct TolerantComposerAttachments: Decodable {
+    let value: ComposerAttachments?
+
+    init(from decoder: any Decoder) { value = try? ComposerAttachments(from: decoder) }
+}
+
 /// What one window restores on relaunch: selected host and session, per-session tab selection, composer drafts, sidebar filter
 /// and collapsed groups. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
 public struct ClientSceneState: Codable, Equatable, Sendable {
@@ -93,6 +100,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var focus: [String: Surface]
     /// Unsent composer text per agent, keyed by `AgentID.description`. Client state: a draft is not the daemon's.
     public var drafts: [String: String]
+    /// Unsent composer attachments per agent, keyed like `drafts` (#130). Encoded with only ready items (`ComposerAttachments`).
+    public var draftAttachments: [String: ComposerAttachments]
     /// The sidebar's collapsed project groups, one `<host>\n<parent folder path>` key per group (the path is the raw
     /// `Project.parentPath`), so a folder shared by two hosts collapses on one only. Use `isCollapsed(group:)`.
     public var collapsedGroups: Set<String>
@@ -102,7 +111,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
         sidebarFilter: String = "",
-        focus: [String: Surface] = [:], drafts: [String: String] = [:], collapsedGroups: Set<String> = [],
+        focus: [String: Surface] = [:], drafts: [String: String] = [:],
+        draftAttachments: [String: ComposerAttachments] = [:], collapsedGroups: Set<String> = [],
         files: [String: FilesViewState] = [:]
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
@@ -111,11 +121,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.sidebarFilter = sidebarFilter
         self.focus = focus
         self.drafts = drafts
+        self.draftAttachments = draftAttachments.filter { !$0.value.isEmpty }
         self.collapsedGroups = collapsedGroups
         self.files = files.filter { !$0.value.isEmpty }
     }
 
-    private enum CodingKeys: String, CodingKey { case selectedHost, selectedSession, selections, sidebarFilter, focus, drafts, collapsedGroups, files }
+    private enum CodingKeys: String, CodingKey {
+        case selectedHost, selectedSession, selections, sidebarFilter, focus, drafts, draftAttachments, collapsedGroups, files
+    }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
     /// `showArchived`, `collapsedProjects`) are ignored and not written back.
@@ -129,6 +142,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         sidebarFilter = try container.decodeIfPresent(String.self, forKey: .sidebarFilter) ?? ""
         focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
+        let attachments = (try? container.decodeIfPresent([String: TolerantComposerAttachments].self, forKey: .draftAttachments)) ?? nil
+        draftAttachments = (attachments ?? [:]).compactMapValues { $0.value.flatMap { $0.isEmpty ? nil : $0 } }
         collapsedGroups = (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedGroups)) ?? []
         let files = (try? container.decodeIfPresent([String: TolerantFilesViewState].self, forKey: .files)) ?? nil
         self.files = (files ?? [:]).compactMapValues { entry in entry.state.flatMap { $0.isEmpty ? nil : $0 } }
@@ -179,6 +194,14 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         if text.isEmpty { drafts[agent.description] = nil } else { drafts[agent.description] = text }
     }
 
+    /// The agent's unsent attachments (empty when there are none).
+    public func draftAttachments(for agent: AgentID) -> ComposerAttachments { draftAttachments[agent.description] ?? ComposerAttachments() }
+
+    /// An empty draft is removed rather than kept.
+    public mutating func setDraftAttachments(_ value: ComposerAttachments, for agent: AgentID) {
+        draftAttachments[agent.description] = value.isEmpty ? nil : value
+    }
+
     // MARK: Files (#226)
 
     public func filesState(for session: SessionID) -> FilesViewState { files[session.description] ?? FilesViewState() }
@@ -199,6 +222,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         result.focus = result.focus.filter { keptKeys.contains($0.key) }
         let keptAgents = Set(sessions.flatMap(\.agents).map(\.id.description))
         result.drafts = result.drafts.filter { keptAgents.contains($0.key) }
+        result.draftAttachments = result.draftAttachments.filter { keptAgents.contains($0.key) }
         result.files = result.files.filter { keptKeys.contains($0.key) }
         return result
     }

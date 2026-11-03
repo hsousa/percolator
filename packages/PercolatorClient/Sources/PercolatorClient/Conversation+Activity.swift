@@ -51,9 +51,16 @@ extension Conversation {
     public var isWaiting: Bool { !pendingRequests.isEmpty }
 
     /// The text of the most recent top-level prompt, for Retry.
-    public var lastPrompt: String? {
+    public var lastPrompt: String? { lastPromptMessage?.text }
+
+    /// The most recent top-level prompt (text and attachments), for Retry. A bracketed text without attachments is a
+    /// synthetic line ("[Request interrupted by user]"); one with attachments may start with its token (#130).
+    public var lastPromptMessage: UserMessage? {
         for item in items.reversed() {
-            if case let .user(message) = item, message.parentToolUseID == nil, !message.text.hasPrefix("[") { return message.text }
+            if case let .user(message) = item, message.parentToolUseID == nil,
+               !message.text.hasPrefix("[") || !(message.attachments ?? []).isEmpty {
+                return message
+            }
         }
         return nil
     }

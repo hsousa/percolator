@@ -5,11 +5,24 @@ public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var text: String
     public var queuedAt: Date
+    /// Added in 53 (#130); `info` filled by the daemon. Decode drops malformed entries and keeps ≤ `maxPerPrompt`.
+    public var attachments: [PromptAttachment]?
 
-    public init(id: String, text: String, queuedAt: Date) {
+    public init(id: String, text: String, queuedAt: Date, attachments: [PromptAttachment]? = nil) {
         self.id = id
         self.text = text
         self.queuedAt = queuedAt
+        self.attachments = attachments
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, text, queuedAt, attachments }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        text = try container.decode(String.self, forKey: .text)
+        queuedAt = try container.decode(Date.self, forKey: .queuedAt)
+        attachments = container.decodeLossyAttachments(forKey: .attachments)
     }
 }
 
@@ -22,15 +35,18 @@ public struct PromptQueue: Codable, Hashable, Sendable {
     /// The most text one agent's queue can hold, in UTF-8 bytes across all its items: the daemon refuses a prompt that would
     /// take the queue past it (`invalidRequest`), and a decode drops each item that would (the others stay). The whole queue
     /// rides every snapshot and `queueChanged` event beside the conversation window (`ConversationWindow.byteBudget`, 4 MiB),
-    /// so even encoded at its worst (`maxEncodedBytes`, about 6 MiB) the pair stays well under `FrameCodec.maxFrameLength`.
+    /// so even encoded at its worst (`maxEncodedBytes`, about 7 MiB with attachments) the pair stays well under `FrameCodec.maxFrameLength`.
     public static let maxTotalTextBytes = 1024 * 1024
 
     /// The longest item id a decode keeps, in UTF-8 bytes (the daemon's ids are 36-byte UUIDs); longer ones are dropped.
     public static let maxIDBytes = 64
 
     /// The most bytes a queue within the limits can encode to: every text and id byte escaped at 6 bytes (`\u00XX`), plus
-    /// each item's keys, quotes and date and the queue's own keys. A reader may refuse anything larger.
-    public static let maxEncodedBytes = maxTotalTextBytes * 6 + maxItems * (maxIDBytes * 6 + 128) + 64
+    /// each item's keys, quotes and date and the queue's own keys, plus each item's attachments at worst (every name and MIME
+    /// byte escaped at 6, a 64-byte id, ~200 bytes of keys and numbers). A reader may refuse anything larger.
+    static let maxAttachmentEncodedBytes = 64 + (AttachmentLimits.maxNameBytes + AttachmentLimits.maxMimeTypeBytes) * 6 + 200
+    public static let maxEncodedBytes = maxTotalTextBytes * 6 + maxItems * (maxIDBytes * 6 + 128)
+        + maxItems * AttachmentLimits.maxPerPrompt * maxAttachmentEncodedBytes + 64
 
     public var items: [QueuedPrompt]
     public var paused: Bool
@@ -91,8 +107,11 @@ public struct QueuedPromptTarget: Codable, Hashable, Sendable {
 /// `agent.queueTake`'s answer: the text of the prompt that left the queue, for the composer to edit.
 public struct QueueTaken: Codable, Hashable, Sendable {
     public var text: String
+    /// The taken prompt's attachments (with `info`), for the composer's strip. Added in 53 (#130).
+    public var attachments: [PromptAttachment]?
 
-    public init(text: String) {
+    public init(text: String, attachments: [PromptAttachment]? = nil) {
         self.text = text
+        self.attachments = attachments
     }
 }

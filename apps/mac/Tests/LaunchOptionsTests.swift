@@ -12,6 +12,16 @@ import Testing
         #endif
     }
 
+    /// `-PercolatorUITestAttachFile <path>` (#130): Add Files… attaches that file, only in a UI-test launch.
+    @Test func theAttachFileSeamNeedsAUITestLaunch() {
+        #if DEBUG
+        let options = LaunchOptions(arguments: ["Percolator", "-UITesting", "-PercolatorUITestAttachFile", "/tmp/a b.png"], environment: [:])
+        #expect(options.uiTestAttachFile == URL(fileURLWithPath: "/tmp/a b.png"))
+        #endif
+        #expect(LaunchOptions(arguments: ["Percolator", "-PercolatorUITestAttachFile", "/tmp/a.png"], environment: [:]).uiTestAttachFile == nil)
+        #expect(LaunchOptions(arguments: ["Percolator", "-UITesting", "-PercolatorUITestAttachFile"], environment: [:]).uiTestAttachFile == nil)
+    }
+
     @Test func noFlagsMeansNormalLaunch() {
         let options = LaunchOptions(arguments: ["Percolator"], environment: [:])
         #expect(!options.isUITesting)

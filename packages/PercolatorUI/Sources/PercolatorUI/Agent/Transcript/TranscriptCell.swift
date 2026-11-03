@@ -58,12 +58,15 @@ struct TranscriptCellContent: View {
     var providerInfo: ProviderInfo?
     /// The host's link previewer for `.linkPreviews` on this cell's root (nil: links open, no preview card).
     var linkPreviewer: LinkPreviewer?
+    /// What prompt rows need for attachment thumbnails and Quick Look (nil: icons only).
+    var transcriptAttachments: TranscriptAttachments?
     /// Where the laid-out size goes (nil for a cell measured once, off the table).
     let report: ((CGSize) -> Void)?
 
     static let empty = TranscriptCellContent(
         item: .bottom, version: 0, isLoadingOlder: false, rowState: nil, retry: nil, loadEarlier: {}, openTask: nil, taskKeys: [:],
-        messageActionContext: MessageActionContext(), providerInfo: nil, linkPreviewer: nil, report: nil
+        messageActionContext: MessageActionContext(), providerInfo: nil, linkPreviewer: nil,
+        transcriptAttachments: nil, report: nil
     )
 
     var body: some View {
@@ -79,6 +82,7 @@ struct TranscriptCellContent: View {
             .environment(\.messageActionContext, messageActionContext)
             .environment(\.providerInfo, providerInfo)
             .environment(\.linkPreviewer, linkPreviewer)
+            .environment(\.transcriptAttachments, transcriptAttachments)
             // A cell holds one top-level item, so its prompt or reply gets the action strip.
             .environment(\.messageActionsEnabled, true)
     }

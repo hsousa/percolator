@@ -743,6 +743,62 @@ enum CodexReplay {
         ))])
     }
 
+    private static func resolvedImage(_ number: Int, _ name: String, _ image: PreparedImage?, seed: String = "i") -> ResolvedAttachment {
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data(seed.utf8)), name: name, kind: .image, mimeType: "image/heic", size: 1)
+        return ResolvedAttachment(number: number, info: info, path: URL(fileURLWithPath: "/s/sha/\(name)"), image: image)
+    }
+
+    private func attachmentInput(_ text: String, _ attachments: [ResolvedAttachment]) throws -> JSONValue? {
+        var connection = CodexConnection()
+        _ = connection.decode(line: Replay.line(#"{"id":"percolator-ctl-2","result":{"thread":{"id":"th-1"}}}"#))
+        return try Replay.json(connection.prompt(TurnRequest(text: text, settings: nil, requestID: "percolator-ctl-3", attachments: attachments)))["params"]?["input"]
+    }
+
+    @Test func aPromptWithAttachmentsSendsOrderedTextAndLocalImageItems() throws {
+        let image = Self.resolvedImage(1, "a.heic", .file(URL(fileURLWithPath: "/s/sha/.converted.png")))
+        let broken = Self.resolvedImage(3, "b.heic", .unavailable)
+        let file = ResolvedAttachment(number: 2, info: AttachmentInfo(id: AttachmentID(hashing: Data("f".utf8)), name: "b.log", kind: .file, mimeType: "text/plain", size: 1),
+                                      path: URL(fileURLWithPath: "/s/b.log"))
+        let input = try attachmentInput("see [Image #1] and [File #2] [Image #3]", [image, file, broken])
+        #expect(input == .array([
+            .object(["type": .string("text"), "text": .string("see [Image #1]")]),
+            .object(["type": .string("localImage"), "path": .string("/s/sha/.converted.png")]),
+            .object(["type": .string("text"), "text": .string(" and [File #2: /s/b.log] [Image #3: /s/sha/b.heic]")]),
+        ]))
+    }
+
+    @Test func aRepeatedStrayAndAppendedImageKeepTheirOrder() throws {
+        let one = Self.resolvedImage(1, "a.png", .file(URL(fileURLWithPath: "/s/a.png")))
+        let two = Self.resolvedImage(2, "b.png", .file(URL(fileURLWithPath: "/s/b.png")), seed: "j")
+        // #1 twice, #9 unknown stays text, #2 not mentioned is appended after a newline.
+        let input = try attachmentInput("[Image #1] x [Image #9] [Image #1]", [one, two])
+        func local(_ path: String) -> JSONValue { .object(["type": .string("localImage"), "path": .string(path)]) }
+        #expect(input == .array([
+            .object(["type": .string("text"), "text": .string("[Image #1]")]), local("/s/a.png"),
+            .object(["type": .string("text"), "text": .string(" x [Image #9] [Image #1]")]), local("/s/a.png"),
+            .object(["type": .string("text"), "text": .string("\n[Image #2]")]), local("/s/b.png"),
+        ]))
+    }
+
+    @Test func anUnpreparedImageIsSentByItsStoredPath() throws {
+        let input = try attachmentInput("[Image #1]", [Self.resolvedImage(1, "a.png", nil)])
+        #expect(input?.arrayValue?.last == .object(["type": .string("localImage"), "path": .string("/s/sha/a.png")]))
+    }
+
+    @Test func anInlinePreparedImageIsNamedByPathInTheText() throws {
+        // Bytes prepared for another provider can't ride a `localImage`: the path goes in the text.
+        let inline = Self.resolvedImage(1, "a.png", .inline(mediaType: "image/png", data: Data([1])))
+        let input = try attachmentInput("[Image #1]", [inline])
+        #expect(input == .array([.object(["type": .string("text"), "text": .string("[Image #1: /s/sha/a.png]")])]))
+        // A typed `[File #n]` keeps its word.
+        let asFile = try attachmentInput("x [File #1]", [Self.resolvedImage(1, "a.png", .unavailable)])
+        #expect(asFile == .array([.object(["type": .string("text"), "text": .string("x [File #1: /s/sha/a.png]")])]))
+    }
+
+    @Test func aPromptWithoutAttachmentsKeepsASingleTextItem() throws {
+        #expect(try attachmentInput("hi", []) == .array([.object(["type": .string("text"), "text": .string("hi")])]))
+    }
+
     @Test(arguments: [
         ("read-only", "on-request", "read-only", "readOnly"),
         ("auto", "on-request", "workspace-write", "workspaceWrite"),

@@ -95,7 +95,7 @@ struct CodexConnection: ProviderConnection {
         }
         var params: [String: JSONValue] = [
             "threadId": .string(threadID),
-            "input": .array([.object(["type": .string("text"), "text": .string(turn.text)])]),
+            "input": .array(Self.input(turn)),
             "summary": .string("auto"),
             "approvalPolicy": .string(permissions.approvalPolicy),
             "approvalsReviewer": .string(CodexWire.approvalsReviewer),
@@ -104,6 +104,38 @@ struct CodexConnection: ProviderConnection {
         if let model { params["model"] = .string(model) }
         if let effort { params["effort"] = .string(effort) }
         return CodexWire.request(id: turn.requestID, method: CodexWire.turnStart, params: params)
+    }
+
+    /// `turn/start`'s `input`: the turn's text, or with attachments its `parts` in order as `text` and `localImage{path}`
+    /// items (an image that couldn't be prepared is named by its path in the text).
+    static func input(_ turn: TurnRequest) -> [JSONValue] {
+        guard !turn.attachments.isEmpty else { return [.object(["type": .string("text"), "text": .string(turn.text)])] }
+        var input: [JSONValue] = []
+        func appendText(_ text: String) {
+            guard !text.isEmpty else { return }
+            if case .object(var last)? = input.last, last["type"] == .string("text"), case .string(let previous)? = last["text"] {
+                last["text"] = .string(previous + text)
+                input[input.count - 1] = .object(last)
+            } else {
+                input.append(.object(["type": .string("text"), "text": .string(text)]))
+            }
+        }
+        let parts = PromptSegments.namingUnsent(turn.parts) {
+            switch $0.image {
+            case .file?, nil: true
+            case .unavailable?, .inline?: false
+            }
+        }
+        for part in parts {
+            switch part {
+            case .text(let text):
+                appendText(text)
+            case .image(let attachment):
+                let path = if case .file(let url)? = attachment.image { url.path } else { attachment.path.path }
+                input.append(.object(["type": .string("localImage"), "path": .string(path)]))
+            }
+        }
+        return input
     }
 
     /// `turn/interrupt` for the running turn, under a fresh id nobody awaits. Nothing (empty) before Codex named the turn

@@ -66,6 +66,23 @@ private actor HookRecorder {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aProjectsAttachmentsGoWithIt() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        let agent = AgentID(host: ManagerFixture.host, local: "a")
+        let store = AttachmentStore(paths: f.paths, host: ManagerFixture.host)
+        let location = try store.location(project: project.id, agent: agent)
+        let upload = try store.makeUploadFile(in: location)
+        try Data("x".utf8).write(to: upload)
+        _ = try await store.commit(upload: upload, in: location, id: AttachmentID(hashing: Data("x".utf8)), name: "x", mimeType: "x/y", kind: .file, size: 1)
+        let attachments = f.paths.projectDirectory(project.id).appending(path: "attachments")
+        #expect(FileManager.default.fileExists(atPath: attachments.path))
+        _ = try await remove(f, project.id)
+        #expect(!FileManager.default.fileExists(atPath: attachments.path))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func theRemovalIsPublishedThenTheOrder() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

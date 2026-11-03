@@ -332,6 +332,33 @@ import Testing
         #expect(pruned.state.draft(for: agent) == "")
     }
 
+    /// The composer's attachments (#130) survive a restore (ready items only; an upload can't resume) and go with their agent.
+    @Test func draftAttachmentsSurviveRestoreReadyOnly() {
+        let agent = AgentID(host: Self.host, local: "a")
+        var session = Self.session
+        session.agents = [Agent(id: agent, conversationID: nil, previousConversationIDs: [])]
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data([1])), name: "a.png", kind: .image, mimeType: "image/png", size: 1)
+        var draft = ComposerAttachments()
+        let ready = UploadToken()
+        _ = draft.add(name: "a.png", kind: .image, size: 1, token: ready)
+        _ = draft.add(name: "b.pdf", kind: .file, size: 2, token: UploadToken())
+        draft.apply([ready: .ready(info)])
+        let model = SceneModel()
+        model.setDraftAttachments(draft, for: agent)
+        #expect(model.state.draftAttachments(for: agent) == draft) // in memory: as given, uploads included
+        let restored = SceneModel()
+        restored.restore(from: model.encoded, knownHosts: [.local]) { _ in [session] }
+        let back = restored.state.draftAttachments(for: agent)
+        #expect(back.items.map(\.number) == [1])
+        #expect(back.items.first?.info == info && back.items.first?.state == .ready && back.items.first?.token == nil)
+        #expect(back.nextNumber == 3)
+        model.setDraftAttachments(ComposerAttachments(), for: agent)
+        #expect(model.state.draftAttachments.isEmpty)
+        let pruned = SceneModel()
+        pruned.restore(from: restored.encoded, knownHosts: [.local]) { _ in [Self.session] }
+        #expect(pruned.state.draftAttachments(for: agent).isEmpty)
+    }
+
     @Test func restoresWhatItEncoded() {
         let model = SceneModel()
         model.state.selectedSession = Self.session.id

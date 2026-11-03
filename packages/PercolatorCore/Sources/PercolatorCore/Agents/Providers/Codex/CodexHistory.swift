@@ -76,7 +76,7 @@ enum CodexHistory {
     /// read replays no token usage (the next turn reports it). The turn results are the history's own
     /// (`hasTurnResults`) only when every turn its items belong to was listed; otherwise it has none and the `TurnLog`
     /// supplies them.
-    static func rebuild(threadID: String, server: CodexAppServer, byteBudget: Int) async -> RebuiltHistory? {
+    static func rebuild(threadID: String, server: CodexAppServer, byteBudget: Int, attachmentDirectory: URL? = nil) async -> RebuiltHistory? {
         guard let read = await server.request(CodexWire.threadRead, params: readParams(threadID: threadID)) else { return nil }
         var entries: [JSONValue] = []
         var bytes = 0
@@ -104,7 +104,7 @@ enum CodexHistory {
             conversationID: thread.id ?? threadID, model: thread.model, cwd: thread.cwd, permissionMode: thread.mode, slashCommands: [],
             agentVersion: nil, effort: thread.effort
         )
-        return RebuiltHistory(records: records(entries, turns: turns), info: info, contextUsage: server.lastContextTokens, hasTurnResults: turns != nil)
+        return RebuiltHistory(records: records(entries, turns: turns, attachmentDirectory: attachmentDirectory), info: info, contextUsage: server.lastContextTokens, hasTurnResults: turns != nil)
     }
 
     /// The listed turns by id, newest pages first, until every id in `wanted` is found or the list ends; nil when the
@@ -151,7 +151,7 @@ enum CodexHistory {
     /// The records for `entries` (oldest first): one per item, and with `turns` the turn's result after its last item
     /// once the turn has ended (`turns` nil: no results; a turn not listed: none for it). A turn's items are put together
     /// first (`groupedByTurn`), so each turn has one result.
-    static func records(_ entries: [JSONValue], turns: [String: JSONValue]?) -> [HistoryRecord] {
+    static func records(_ entries: [JSONValue], turns: [String: JSONValue]?, attachmentDirectory: URL? = nil) -> [HistoryRecord] {
         let entries = groupedByTurn(entries)
         var records: [HistoryRecord] = []
         var lastAgentText: String?
@@ -160,7 +160,7 @@ enum CodexHistory {
             let turn = turnID.flatMap { turns?[$0] }
             let item = entry["item"] ?? .null
             if CodexItemMapper.kind(of: item) == .agentMessage { lastAgentText = CodexItemMapper.agentText(item) }
-            let (events, timestamp) = Self.events(for: entry, turnStatus: turn?["status"]?.stringValue)
+            let (events, timestamp) = Self.events(for: entry, turnStatus: turn?["status"]?.stringValue, attachmentDirectory: attachmentDirectory)
             if !events.isEmpty { records.append(HistoryRecord(events: events, timestamp: timestamp)) }
             let turnEnds = index == entries.count - 1 || entries[index + 1]["turnId"]?.stringValue != turnID
             guard turnEnds else { continue }
@@ -178,7 +178,7 @@ enum CodexHistory {
     /// What one listed item shows, the way a live turn shows it once the item completed, and when it happened (its
     /// `completedAtMs`, else `startedAtMs`). A prompt (`userMessage`) is a user message; a tool item still in progress is
     /// an open row, closed as unfinished when its turn has ended (`turnStatus`).
-    static func events(for entry: JSONValue, turnStatus: String?) -> (events: [AgentEvent], timestamp: Date?) {
+    static func events(for entry: JSONValue, turnStatus: String?, attachmentDirectory: URL? = nil) -> (events: [AgentEvent], timestamp: Date?) {
         let started = entry["startedAtMs"]?.doubleValue.map { Date(timeIntervalSince1970: $0 / 1000) }
         let completed = entry["completedAtMs"]?.doubleValue.map { Date(timeIntervalSince1970: $0 / 1000) }
         let timestamp = completed ?? started
@@ -188,8 +188,12 @@ enum CodexHistory {
         }
         switch kind {
         case .userMessage:
-            guard let text = CodexItemMapper.userText(item) else { return ([], timestamp) }
-            return ([.userMessage(UserMessage(id: id, text: text, parentToolUseID: nil, sentAt: started ?? completed))], timestamp)
+            let text = CodexItemMapper.userText(item)
+            guard text != nil || CodexItemMapper.hasImages(item) else { return ([], timestamp) }
+            let images = CodexItemMapper.userImages(item, directory: attachmentDirectory)
+            return ([.userMessage(UserMessage(
+                id: id, text: text ?? "", parentToolUseID: nil, sentAt: started ?? completed, attachments: images.isEmpty ? nil : images
+            ))], timestamp)
         case .agentMessage, .reasoning:
             return (CodexItemMapper.finalBlocks(item, sentAt: completed).map { [.assistantBlocks($0)] } ?? [], timestamp)
         case .tool:
@@ -290,6 +294,7 @@ actor CodexHistoryMirror: HistoryMirror {
     private let interval: Duration
     private let timeout: Duration
     private let registry: ProcessGroupRegistry
+    private let attachmentDirectory: URL?
     private let publish: @Sendable (AgentEvent) -> Void
 
     private var server: CodexAppServer?
@@ -304,7 +309,7 @@ actor CodexHistoryMirror: HistoryMirror {
     private var seen: Set<String> = []
 
     init(
-        configuration: ProcessConfiguration, threadID: String, interval: Duration, timeout: Duration, registry: ProcessGroupRegistry,
+        configuration: ProcessConfiguration, threadID: String, interval: Duration, timeout: Duration, registry: ProcessGroupRegistry, attachmentDirectory: URL? = nil,
         publish: @escaping @Sendable (AgentEvent) -> Void
     ) {
         self.configuration = configuration
@@ -312,6 +317,7 @@ actor CodexHistoryMirror: HistoryMirror {
         self.interval = interval
         self.timeout = timeout
         self.registry = registry
+        self.attachmentDirectory = attachmentDirectory
         self.publish = publish
     }
 
@@ -396,7 +402,7 @@ actor CodexHistoryMirror: HistoryMirror {
                 }
                 seen.insert(id)
                 published = true
-                for event in CodexHistory.events(for: entry, turnStatus: nil).events { publish(event) }
+                for event in CodexHistory.events(for: entry, turnStatus: nil, attachmentDirectory: attachmentDirectory).events { publish(event) }
             }
             pages += 1
             guard let next = CodexHistory.nextCursor(of: page, after: pageCursor) else { break }
@@ -420,7 +426,7 @@ actor CodexHistoryMirror: HistoryMirror {
     /// A running tool item whose turn has ended, as the rebuild shows it: the open row, closed as unfinished.
     private func publishEnded(_ entry: JSONValue, id: String) {
         seen.insert(id)
-        for event in CodexHistory.events(for: entry, turnStatus: nil).events { publish(event) }
+        for event in CodexHistory.events(for: entry, turnStatus: nil, attachmentDirectory: attachmentDirectory).events { publish(event) }
         publish(.toolResult(CodexItemMapper.unfinished(toolUseID: id, reason: .turnEnded(status: nil))))
     }
 

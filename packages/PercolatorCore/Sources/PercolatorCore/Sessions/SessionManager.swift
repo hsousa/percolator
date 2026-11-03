@@ -579,7 +579,14 @@ public actor SessionManager {
     /// Starts a turn on `params.agentID`, or queues the prompt while a turn runs or others are queued (`deliver`). Returns once
     /// Claude has the prompt, or once it is queued; progress arrives as events.
     public func prompt(_ params: AgentPromptParams) async throws {
-        guard !params.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let attachments = params.attachments ?? []
+        guard attachments.count <= AttachmentLimits.maxPerPrompt else {
+            throw ProtocolError(code: .invalidRequest, message: "At most \(AttachmentLimits.maxPerPrompt) attachments per message")
+        }
+        guard attachments.allSatisfy({ $0.number >= 1 }), Set(attachments.map(\.number)).count == attachments.count else {
+            throw ProtocolError(code: .invalidRequest, message: "Attachment numbers must be unique and positive")
+        }
+        guard !attachments.isEmpty || !params.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ProtocolError(code: .invalidRequest, message: "The prompt is empty")
         }
         guard let session = await store.session(containingAgent: params.agentID) else {
@@ -602,7 +609,8 @@ public actor SessionManager {
         if current.agents.first(where: { $0.id == params.agentID })?.mode == .terminal {
             throw ProtocolError(code: .inTerminal, message: "\(current.name)'s conversation is open in a terminal; return to the rendered view first.")
         }
-        try await deliver(params.text, agent: params.agentID, in: current, project: project)
+        let checked = try await agents.checkAttachments(attachments, agent: params.agentID, in: current)
+        try await deliver(params.text, attachments: checked, agent: params.agentID, in: current, project: project)
     }
 
     /// Opens a terminal in the session's workspace. Takes the shared terminal guard: concurrent opens in one session are

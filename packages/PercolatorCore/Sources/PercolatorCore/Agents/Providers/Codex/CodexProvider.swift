@@ -22,6 +22,16 @@ struct CodexProvider: AgentProvider {
 
     var id: ProviderID { .codex }
 
+    /// Codex reads images by path: the stored file when its format is native and upright, else its cached PNG sibling.
+    @concurrent func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] {
+        attachments.map { attachment in
+            guard attachment.info.kind == .image else { return attachment }
+            var prepared = attachment
+            prepared.image = ImageNormalizer.compatibleFile(for: attachment.path).map { .file($0) } ?? .unavailable
+            return prepared
+        }
+    }
+
     /// The modes Codex offers: `read-only` (ask, read-only sandbox), `auto` (ask, workspace-write), `full-access` (never
     /// ask, no sandbox). The wire values are the ones config and `AgentSettings.permissionMode` carry.
     static let modes = [
@@ -263,7 +273,7 @@ struct CodexProvider: AgentProvider {
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? {
         guard isValidConversationID(conversationID), let configuration = historyServer(context) else { return nil }
         return await CodexAppServer.run(configuration, timeout: historyTimeout, deadline: historyDeadline, registry: context.registry) { server in
-            await CodexHistory.rebuild(threadID: conversationID, server: server, byteBudget: byteBudget)
+            await CodexHistory.rebuild(threadID: conversationID, server: server, byteBudget: byteBudget, attachmentDirectory: context.attachmentDirectory)
         }
     }
 
@@ -274,7 +284,7 @@ struct CodexProvider: AgentProvider {
         guard isValidConversationID(conversationID), let configuration = historyServer(context) else { return CodexNoMirror() }
         return CodexHistoryMirror(
             configuration: configuration, threadID: conversationID, interval: max(interval, mirrorMinimumInterval), timeout: historyTimeout,
-            registry: context.registry,
+            registry: context.registry, attachmentDirectory: context.attachmentDirectory,
             publish: publish
         )
     }

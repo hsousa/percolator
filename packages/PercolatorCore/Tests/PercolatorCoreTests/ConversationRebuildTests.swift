@@ -681,6 +681,33 @@ import PercolatorProtocol
         #expect(ClaudeAdapter.timestamp("2026-10-19T13:38:02Z") == Date(timeIntervalSince1970: 1_792_417_082))
         #expect(ClaudeAdapter.timestamp("yesterday") == nil)
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRebuiltClaudeImageShowsItsStoredAttachmentWithItsNumber() async throws {
+        let rig = try await AttachmentPromptTests.Rig.make()
+        defer { rig.f.temp.remove() }
+        let png = rig.f.temp.url.appending(path: "p.png")
+        try ImageNormalizerTests.write(ImageNormalizerTests.image(width: 6, height: 6, alpha: false, noise: false), as: .png, to: png)
+        let bytes = try Data(contentsOf: png)
+        let upload = try rig.f.attachmentStore.makeUploadFile(in: rig.location)
+        try bytes.write(to: upload)
+        let imageInfo = try await rig.f.attachmentStore.commit(upload: upload, in: rig.location, id: AttachmentID(hashing: bytes), name: "p.png",
+                                                               mimeType: "image/png", kind: .image, size: Int64(bytes.count))
+        let fileInfo = try await rig.put("log")
+        let filePath = try #require(await rig.f.attachmentStore.fileURL(fileInfo.id, in: rig.location)).path
+        func image(_ data: Data) -> String {
+            #"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"\#(data.base64EncodedString())"}}"#
+        }
+        let known = #"{"type":"user","uuid":"k1","message":{"role":"user","content":[{"type":"text","text":"a [Image #2]"},\#(image(bytes)),{"type":"text","text":" b [File #3: \#(filePath)]"}]}}"#
+        let unknown = #"{"type":"user","uuid":"k2","message":{"role":"user","content":[{"type":"text","text":"c [Image #1]"},\#(image(Data([7, 7, 7])))]}}"#
+        try await Self.install(Self.transcript([known, unknown]), for: rig.session, in: rig.f)
+        let (snapshot, _) = try await rig.f.agents.subscribe(rig.agent)
+        let users = snapshot.conversation.items.compactMap { if case .user(let message) = $0 { message } else { nil } }
+        #expect(users.count == 2)
+        #expect(users[0].text == "a [Image #2] b [File #3]")
+        #expect(users[0].attachments == [PromptAttachment(number: 2, id: imageInfo.id, info: imageInfo), PromptAttachment(number: 3, id: fileInfo.id, info: fileInfo)])
+        #expect(users[1].attachments == nil)
+    }
 }
 
 extension AgentSupervisor {

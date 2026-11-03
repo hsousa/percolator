@@ -62,6 +62,7 @@ private struct AgentTab: View {
     let session: Session
     let scene: SceneModel
     let host: HostScope
+    @Environment(AppModel.self) private var app
     @State private var lease: SessionLease<AgentSession>?
     /// Opens the transcript's links for this session's window (`HostScope.linkPreviewer(scene:session:)`); made on appear.
     @State private var linkPreviewer: LinkPreviewer?
@@ -133,7 +134,8 @@ private struct AgentTab: View {
                         guard let current = store.session(sessionID),
                               let request = ForkRequest(session: current, agentID: agentID, target: target) else { return }
                         scene.forkingSession = request
-                    }
+                    },
+                    attachments: attachmentsInput
                 )
                 .id(agentID)
             }
@@ -149,6 +151,29 @@ private struct AgentTab: View {
             lease = nil
             held.release()
         }
+    }
+
+    /// The composer's attachments (#130): the window's draft for the agent (kept in `SceneModel`, outliving this tab: a
+    /// kept press sends with the tab gone), this host's previews, and Quick Look files (the local original while known,
+    /// else the stored bytes in `AttachmentPreviewFiles`).
+    private var attachmentsInput: ComposerAttachmentsInput {
+        let previews = host.attachmentPreviews
+        let draft = scene.composerDraft(for: agentID) { ComposerDraftHost.make(agent: agentID, scene: scene, host: host) }
+        // The stored bytes of an attachment as a Quick Look file; the composer and the transcript share it.
+        let storedFile: @MainActor (AttachmentInfo) async -> URL? = { [agentID] info in
+            guard case .data(let data) = await previews.outcome(agent: agentID, id: info.id) else { return nil }
+            return try? await AttachmentPreviewFiles.shared.file(for: data)
+        }
+        return ComposerAttachmentsInput(
+            draft: draft, previews: previews,
+            previewFile: { item, source in
+                if case .file(let url)? = source { return url }
+                guard let info = item.info else { return nil }
+                return await storedFile(info)
+            },
+            testAttachFile: app.options.uiTestAttachFile,
+            transcriptPreviewFile: storedFile
+        )
     }
 
     /// New Session's first-prompt error for this agent and the hook that clears it on the next send.

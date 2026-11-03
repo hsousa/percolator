@@ -1,3 +1,4 @@
+import Foundation
 import PercolatorProtocol
 import Testing
 
@@ -8,6 +9,13 @@ import Testing
         #expect(ComposerState.canSend(text: "hi", isSending: false))
         #expect(!ComposerState.canSend(text: "  \n", isSending: false))
         #expect(!ComposerState.canSend(text: "hi", isSending: true))
+    }
+
+    /// Text typed while a send was in flight stays, in the field and in the stored draft.
+    @Test func aSentPromptClearsTheFieldOnlyWhileItHoldsWhatWasSent() {
+        #expect(ComposerState.draftAfterSend(current: "hi", sent: "hi") == "")
+        #expect(ComposerState.draftAfterSend(current: "hi and more", sent: "hi") == nil)
+        #expect(ComposerState.draftAfterSend(current: "", sent: "hi") == nil)
     }
 
     @Test func aFinishedCommandClearsTheFieldOnlyWhileItHoldsWhatRan() {
@@ -42,6 +50,21 @@ import Testing
         #expect(!PendingShortcuts.shouldResignComposerFocus(previousFirst: "a", currentFirst: "a"))
         #expect(!PendingShortcuts.shouldResignComposerFocus(previousFirst: "a", currentFirst: nil))
         #expect(!PendingShortcuts.shouldResignComposerFocus(previousFirst: String?.none, currentFirst: nil))
+    }
+
+    /// Retry re-sends the last prompt's text with its attachments (number and id; the daemon fills `info`) (#130).
+    @Test func retryResendsTheLastPromptWithItsAttachments() throws {
+        let id = AttachmentID(hashing: Data([1]))
+        let info = AttachmentInfo(id: id, name: "a.png", kind: .image, mimeType: "image/png", size: 1)
+        var conversation = Conversation()
+        #expect(AgentSurfaceRules.retryPrompt(in: conversation) == nil)
+        conversation.apply(.userMessage(UserMessage(
+            id: "u", text: "see [Image #2]", parentToolUseID: nil, attachments: [PromptAttachment(number: 2, id: id, info: info)])))
+        let retry = try #require(AgentSurfaceRules.retryPrompt(in: conversation))
+        #expect(retry.text == "see [Image #2]")
+        #expect(retry.attachments == [PromptAttachment(number: 2, id: id)])
+        conversation.apply(.userMessage(UserMessage(id: "v", text: "plain", parentToolUseID: nil)))
+        #expect(AgentSurfaceRules.retryPrompt(in: conversation)?.attachments == [])
     }
 
     @Test func aDisabledComposerNeverSends() {
@@ -81,15 +104,15 @@ import Testing
     }
 
     @Test func eachTakeGetsTheNextSerialSoTheSameTextAppliesTwice() {
-        let first = AgentSurfaceRules.insertion(taking: "second", after: nil)
+        let first = AgentSurfaceRules.insertion(taking: QueueTaken(text: "second"), after: nil)
         #expect(first == ComposerInsertion(serial: 1, text: "second"))
-        let again = AgentSurfaceRules.insertion(taking: "second", after: first)
+        let again = AgentSurfaceRules.insertion(taking: QueueTaken(text: "second"), after: first)
         #expect(again == ComposerInsertion(serial: 2, text: "second"))
         #expect(again != first)
     }
 
     @Test func aTakeLandsAfterTextTypedWhileItWasAnswered() throws {
-        let insertion = try #require(AgentSurfaceRules.insertion(taking: "second", after: nil))
+        let insertion = try #require(AgentSurfaceRules.insertion(taking: QueueTaken(text: "second"), after: nil))
         // What the composer does with it (`Composer`'s insertion handler).
         #expect(ComposerState.text(afterTaking: insertion.text, current: "") == "second")
         #expect(ComposerState.text(afterTaking: insertion.text, current: "typed") == "typed\n\nsecond")

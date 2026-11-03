@@ -44,6 +44,7 @@ public final class DaemonServer: @unchecked Sendable {
     private let files: (any FilesServing)?
     private let remote: RemoteService?
     private let sessions: (any SessionResolving)?
+    private let attachments: AttachmentService?
     /// Checks a remote hello's version before pairing (the handler checks every other hello).
     private let gate: VersionGate
     private let streamStopTimeout: Duration
@@ -65,7 +66,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
          diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, slots: (any SlotSubscribing)? = nil,
-         remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil,
+         remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
         self.socketPath = socketPath
@@ -78,6 +79,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.files = files
         self.remote = remote
         self.sessions = sessions
+        self.attachments = attachments
         self.gate = gate
         self.streamStopTimeout = streamStopTimeout
         self.beforeAdmission = beforeAdmission
@@ -166,11 +168,11 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, slots, remote, sessions, gate, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, slots, remote, sessions, attachments, gate, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
                     slots: slots,
-                    sessions: sessions, connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
+                    sessions: sessions, attachments: attachments, connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
@@ -500,13 +502,13 @@ public final class DaemonServer: @unchecked Sendable {
         _ transport: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil,
         slots: (any SlotSubscribing)? = nil,
-        sessions: (any SessionResolving)? = nil, connectionID: UUID = UUID(),
+        sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil, connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true }
     ) async {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, slots: slots,
-            sessions: sessions, connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote
+            sessions: sessions, attachments: attachments, connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote
         )
         switch kind {
         case .local:
@@ -528,23 +530,6 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
-    /// What one connection's served loop needs, past any gate.
-    struct Served: Sendable {
-        let handler: any RequestHandling
-        let hub: EventHub
-        let conversations: (any ConversationSubscribing)?
-        let terminals: (any TerminalAttaching)?
-        let diffs: (any DiffSubscribing)?
-        let files: (any FilesServing)?
-        let slots: (any SlotSubscribing)?
-        let sessions: (any SessionResolving)?
-        let connectionID: UUID
-        let streamStopTimeout: Duration
-        let kind: ConnectionKind
-        /// Where a remote connection's welcome gets its `routes`.
-        let remote: RemoteService?
-    }
-
     /// The served loop of a connection past any gate (see `serve`). `replay` is a frame the gate already read (the
     /// hello that found the device paired); it is handled before `frames`. `welcomed` runs once hello is answered
     /// with a welcome.
@@ -557,7 +542,9 @@ public final class DaemonServer: @unchecked Sendable {
     ) async {
         let handler = served.handler, hub = served.hub, conversations = served.conversations, terminals = served.terminals
         let diffs = served.diffs, sessions = served.sessions, connectionID = served.connectionID, streamStopTimeout = served.streamStopTimeout
-        let files = served.files, kind = served.kind, slots = served.slots
+        let files = served.files, kind = served.kind, slots = served.slots, attachments = served.attachments
+        // This connection's attachment uploads; chunks are written inline by the read loop, so they land in order.
+        var uploads = ConnectionUploads()
         var forwarding: Task<Void, Never>?
         var streams: [AgentID: AgentStream] = [:]
         var diffStreams: [SessionID: Task<Void, Never>] = [:]
@@ -585,6 +572,7 @@ public final class DaemonServer: @unchecked Sendable {
         var frames = frames
         var replay = replay
         defer {
+            uploads.discardAll()
             forwarding?.cancel()
             for stream in streams.values { stream.task.cancel() }
             for task in diffStreams.values { task.cancel() }
@@ -615,6 +603,12 @@ public final class DaemonServer: @unchecked Sendable {
                         terminalSessions[stream.terminal] = nil
                         for old in retired where old.terminal == stream.terminal { latched.remove(old.stream) }
                         retired.removeAll { $0.terminal == stream.terminal }
+                    }
+                    if frame.kind == .upload {
+                        // A chunk no client sends (over `chunkBytes`) drops the connection, as oversized terminal input does.
+                        guard frame.payload.count <= UploadChunk.headerLength + AttachmentLimits.chunkBytes else { throw OversizedInput() }
+                        if welcomed, let chunk = UploadChunk(frame: frame) { uploads.receive(chunk) }
+                        continue
                     }
                     if frame.kind == .data {
                         // The receive buffer holds up to `defaultFrameCapacity` frames, so a frame size no client sends bounds it.
@@ -701,6 +695,8 @@ public final class DaemonServer: @unchecked Sendable {
                         try await send(.failure(ProtocolError(code: .invalidRequest, message: "hello required")), id: id, on: connection)
                         continue
                     }
+                    // Set by an `attachment.*` arm that finishes off the read loop (answered like any request).
+                    var attachmentWork: (@Sendable () async -> Response)?
                     switch request {
                     case .pairingApprove where kind.isRemote, .pairingDeny where kind.isRemote,
                         .invitationCreate where kind.isRemote, .invitationCancel where kind.isRemote,
@@ -899,6 +895,30 @@ public final class DaemonServer: @unchecked Sendable {
                             _ = try? await send(.accepted, id: id, on: connection)
                         }
                         continue
+                    case .attachmentBegin(let params):
+                        let began = await Self.beginUpload(params, attachments: attachments, kind: kind, topics: topics, uploads: &uploads)
+                        try await send(began, id: id, on: connection)
+                        continue
+                    case .attachmentFinish(let target):
+                        let finished: ConnectionUploads.Finished
+                        switch Self.takeUpload(target, kind: kind, topics: topics, uploads: &uploads) {
+                        case .success(let upload): finished = upload
+                        case .failure(let refusal):
+                            try await send(.failure(refusal), id: id, on: connection)
+                            continue
+                        }
+                        // Hashing a large file must not hold up this read loop: it runs with the connection's requests.
+                        attachmentWork = Self.finishing(finished, attachments)
+                    case .attachmentCancel(let target):
+                        uploads.cancel(target.uploadID)
+                        try await send(.accepted, id: id, on: connection)
+                        continue
+                    case .attachmentRead(let params):
+                        if let refusal = await Self.readRefusal(params, attachments: attachments, kind: kind, topics: topics) {
+                            try await send(.failure(refusal), id: id, on: connection)
+                            continue
+                        }
+                        attachmentWork = Self.reading(params, attachments)
                     case .slotsSubscribe:
                         // Machine-wide: a remote connection needs no topic.
                         guard let slots else {
@@ -952,8 +972,11 @@ public final class DaemonServer: @unchecked Sendable {
                         inFlight -= 1
                     }
                     inFlight += 1
-                    group.addTask {
-                        var response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote)
+                    group.addTask { [attachmentWork] in
+                        var response: Response
+                        if let attachmentWork { response = await attachmentWork() } else {
+                            response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote)
+                        }
                         if kind.isRemote { response = Self.forRemote(response) }
                         _ = try? await send(response, id: id, on: connection)
                     }

@@ -56,6 +56,10 @@ import Testing
         case .agentQueueSendNow: "agent.queueSendNow"
         case .agentQueueCancel: "agent.queueCancel"
         case .agentQueueTake: "agent.queueTake"
+        case .attachmentBegin: "attachment.begin"
+        case .attachmentFinish: "attachment.finish"
+        case .attachmentCancel: "attachment.cancel"
+        case .attachmentRead: "attachment.read"
         case .taskOutput: "task.output"
         case .taskStop: "task.stop"
         case .terminalOpen: "terminal.open"
@@ -129,6 +133,9 @@ import Testing
         case .history: "history"
         case .taskOutput: "taskOutput"
         case .queueTaken: "queueTaken"
+        case .attachmentUpload: "attachmentUpload"
+        case .attachment: "attachment"
+        case .attachmentData: "attachmentData"
         case .terminal: "terminal"
         case .terminalStream: "terminalStream"
         case .diffSummary: "diffSummary"
@@ -331,6 +338,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
         52: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        53: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -372,6 +381,7 @@ import Testing
         50: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         51: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         52: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        53: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -422,6 +432,10 @@ import Testing
             .agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueCancel(QueuedPromptTarget(agentID: agent, id: "q")),
             .agentQueueTake(QueuedPromptTarget(agentID: agent, id: "q")),
+            .attachmentBegin(AttachmentBeginParams(agentID: agent, name: "a", mimeType: "text/plain", size: 0)),
+            .attachmentFinish(AttachmentUploadTarget(uploadID: 1)),
+            .attachmentCancel(AttachmentUploadTarget(uploadID: 1)),
+            .attachmentRead(AttachmentReadParams(agentID: agent, id: AttachmentID(hashing: Data()))),
             .taskOutput(TaskOutputParams(agentID: agent, taskID: "t", offset: nil)),
             .taskStop(TaskStopParams(agentID: agent, taskID: "t")),
             .terminalOpen(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24)),
@@ -492,6 +506,9 @@ import Testing
             .history(AgentHistoryPage(agentID: agent, firstIndex: 0, items: [], toolResults: [:], hasMore: false)),
             .taskOutput(TaskOutput(text: "", nextOffset: 0, running: false, truncated: false)),
             .queueTaken(QueueTaken(text: "")),
+            .attachmentUpload(AttachmentUpload(uploadID: 1)),
+            .attachment(AttachmentInfo(id: AttachmentID(hashing: Data()), name: "a", kind: .file, mimeType: "text/plain", size: 0)),
+            .attachmentData(AttachmentData(info: AttachmentInfo(id: AttachmentID(hashing: Data()), name: "a", kind: .file, mimeType: "text/plain", size: 0), data: Data())),
             .terminal(info),
             .terminalStream(TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: 0, cols: 80, rows: 24, info: info)),
             .diffSummary(DiffSummary(sessionID: session.id, revision: 0, base: nil, files: [], truncated: false)),
@@ -623,6 +640,9 @@ import Testing
         52: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
              "browserTab", "accepted", "conversation", "history", "taskOutput", "queueTaken", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        53: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -677,6 +697,7 @@ import Testing
         50: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         51: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         52: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
+        53: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -731,63 +752,7 @@ import Testing
         50: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
         51: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
         52: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
-    ]
-    /// Data-frame header: u32 BE stream ID + u64 BE offset (introduced with version 2).
-    static let dataHeaderLengths: [Int: Int] = Dictionary(uniqueKeysWithValues: (2...52).map { ($0, 12) })
-    /// Golden header bytes for `TerminalData(streamID: 1, offset: 0x0102030405060708, ...)`: field order and endianness.
-    /// `TerminalTests.dataFrameHeaderIsPinned` asserts the same bytes from the codec's side.
-    static let dataHeaderGolden: [Int: [UInt8]] = [
-        2: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        3: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        4: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        5: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        6: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        7: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        8: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        9: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        10: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        11: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        12: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        13: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        14: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        15: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        16: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        17: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        18: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        19: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        20: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        21: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        22: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        23: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        24: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        25: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        26: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        27: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        28: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        29: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        30: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        31: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        32: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        33: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        34: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        35: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        36: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        37: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        38: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        39: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        40: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        41: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        42: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        43: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        44: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        45: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        46: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        47: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        48: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        49: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        50: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        51: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
-        52: [0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        53: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
     ]
 
     /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
@@ -833,6 +798,7 @@ import Testing
         50: [64, 96, 96],
         51: [64, 96, 96],
         52: [64, 96, 96],
+        53: [64, 96, 96],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -871,6 +837,7 @@ import Testing
         50: [96, 96, 96],
         51: [96, 96, 96],
         52: [96, 96, 96],
+        53: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -908,6 +875,7 @@ import Testing
         50: ["expired": 1, "used": 2, "invalid": 3],
         51: ["expired": 1, "used": 2, "invalid": 3],
         52: ["expired": 1, "used": 2, "invalid": 3],
+        53: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -972,16 +940,6 @@ import Testing
         }
     }
 
-    @Test func currentVersionMatchesItsPinnedDataHeader() {
-        #expect(Self.dataHeaderLengths[ProtocolVersion.current] == TerminalData.headerLength)
-    }
-
-    @Test func currentVersionMatchesItsPinnedDataHeaderBytes() {
-        let frame = TerminalData(streamID: 1, offset: 0x0102_0304_0506_0708, bytes: Data([0xAA])).frame()
-        #expect(Self.dataHeaderGolden[ProtocolVersion.current] == Array(frame.payload.prefix(TerminalData.headerLength)))
-        #expect(Self.dataHeaderGolden[ProtocolVersion.current]?.count == Self.dataHeaderLengths[ProtocolVersion.current])
-    }
-
     static func surfaceKind(_ surface: Surface) -> String {
         switch surface {
         case .agent: "agent"
@@ -1014,6 +972,7 @@ import Testing
         50: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         51: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         52: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
+        53: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1027,7 +986,7 @@ import Testing
     @Test func everyPinnedVersionIsAtMostCurrent() {
         let pinned: [Set<Int>] = [
             Set(Self.requestSurfaces.keys), Set(Self.responseSurfaces.keys), Set(Self.eventSurfaces.keys),
-            Set(Self.envelopeSurfaces.keys), Set(Self.dataHeaderLengths.keys), Set(Self.dataHeaderGolden.keys),
+            Set(Self.envelopeSurfaces.keys), Set(Self.dataHeaderLengths.keys), Set(Self.dataHeaderGolden.keys), Set(Self.uploadFrameGolden.keys),
             Set(Self.agentEventSurfaces.keys), Set(Self.errorCodeSurfaces.keys), Set(Self.handshakeMessageLengths.keys),
             Set(Self.invitedHandshakeMessageLengths.keys), Set(Self.invitationRefusalBytes.keys), Set(Self.surfaceKinds.keys),
             Set(Self.accountUsageFieldSurfaces.keys), Set(Self.messageFieldSurfaces.keys), Set(Self.providerFieldSurfaces.keys),

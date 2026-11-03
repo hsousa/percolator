@@ -1,0 +1,25 @@
+import PercolatorClient
+import PercolatorProtocol
+import PercolatorUI
+
+/// Builds a window's `ComposerDraft` for an agent (#130): its text and attachments start from the window's stored draft
+/// and go back there; its sends hold the agent's shared session for the call (the tab may be gone by then).
+@MainActor enum ComposerDraftHost {
+    static func make(agent: AgentID, scene: SceneModel, host: HostScope) -> ComposerDraft {
+        ComposerDraft(
+            text: scene.state.draft(for: agent), attachments: scene.state.draftAttachments(for: agent),
+            uploads: host.attachmentUploads.uploads(for: agent), hooks: hooks(agent: agent, scene: scene, sessions: host.agentSessions))
+    }
+
+    static func hooks(agent: AgentID, scene: SceneModel, sessions: AgentSessionRegistry) -> ComposerDraft.Hooks {
+        ComposerDraft.Hooks(
+            send: { text, attachments in
+                let lease = SessionLease.acquire(agent, from: sessions)
+                defer { lease.release() }
+                if await lease.session.send(text, attachments: attachments) { return .sent }
+                return .refused(lease.session.lastSendError)
+            },
+            persistText: { [weak scene] in scene?.setDraft($0, for: agent) },
+            persistAttachments: { [weak scene] in scene?.setDraftAttachments($0, for: agent) })
+    }
+}

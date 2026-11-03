@@ -341,6 +341,77 @@ import PercolatorProtocol
         #expect(old.drafts.isEmpty)
     }
 
+    // MARK: draft attachments (#130)
+
+    private static func attachmentDraft() -> ComposerAttachments {
+        var draft = ComposerAttachments()
+        _ = draft.add(name: "a", kind: .file, size: 1, token: UploadToken())
+        return draft
+    }
+
+    @Test func draftAttachmentsAreKeptPerAgentAndAnEmptyOneIsRemoved() {
+        let agent = Self.session.agents[0].id
+        var state = ClientSceneState()
+        let draft = Self.attachmentDraft()
+        state.setDraftAttachments(draft, for: agent)
+        #expect(state.draftAttachments(for: agent) == draft) // in memory: the uploading item and its token stay
+        state.setDraftAttachments(ComposerAttachments(), for: agent)
+        #expect(state.draftAttachments.isEmpty)
+    }
+
+    @Test func aStateWrittenBeforeDraftAttachmentsDecodesWithNone() throws {
+        let state = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x","drafts":{"h:a":"hi"}}"#))
+        #expect(state.draftAttachments.isEmpty)
+        #expect(state.drafts == ["h:a": "hi"])
+    }
+
+    @Test func hostileDraftAttachmentsDropOnlyWhatCantBeRead() throws {
+        let state = try #require(ClientSceneState(encoded: #"{"drafts":{"h:a":"hi"},"draftAttachments":{"h:a":{"items":"x"},"h:b":7}}"#))
+        #expect(state.drafts == ["h:a": "hi"])
+        #expect(state.draftAttachments["h:b"] == nil)
+        #expect(state.draftAttachments["h:a"] == nil) // decoded empty: not stored
+        let wrongShape = try #require(ClientSceneState(encoded: #"{"drafts":{"h:a":"hi"},"draftAttachments":[1]}"#))
+        #expect(wrongShape.drafts == ["h:a": "hi"])
+        #expect(wrongShape.draftAttachments.isEmpty)
+    }
+
+    @Test func reconcilingDropsDraftAttachmentsOfGoneAgents() {
+        var archived = Self.sessionWithDiff("old")
+        archived.status = .archived
+        let live = Self.sessionWithDiff("main")
+        let gone = AgentID(host: Fixtures.host, local: "gone")
+        var state = ClientSceneState()
+        state.setDraftAttachments(Self.attachmentDraft(), for: live.agents[0].id)
+        state.setDraftAttachments(Self.attachmentDraft(), for: archived.agents[0].id)
+        state.setDraftAttachments(Self.attachmentDraft(), for: gone)
+        let result = state.reconciled(with: [live, archived])
+        #expect(Set(result.draftAttachments.keys) == [live.agents[0].id.description, archived.agents[0].id.description])
+        #expect(state.reconciled(with: []).draftAttachments.isEmpty)
+    }
+
+    @Test func draftAttachmentsSurviveTheStringFormKeepingOnlyReadyItems() throws {
+        let agent = Self.session.agents[0].id
+        var state = ClientSceneState()
+        var draft = ComposerAttachments()
+        let ready = UploadToken(), uploading = UploadToken()
+        _ = draft.add(name: "a", kind: .image, size: 1, token: ready)
+        _ = draft.add(name: "b", kind: .file, size: 1, token: uploading)
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data([1])), name: "a", kind: .image, mimeType: "image/png", size: 1)
+        draft.apply([ready: .ready(info)])
+        state.setDraftAttachments(draft, for: agent)
+        let restored = try #require(ClientSceneState(encoded: state.encoded()))
+        #expect(restored.draftAttachments(for: agent).items.map(\.number) == [1])
+        #expect(restored.draftAttachments(for: agent).nextNumber == 3)
+    }
+
+    @Test func aDraftWithNoReadyItemsIsNotPersisted() throws {
+        let agent = Self.session.agents[0].id
+        var state = ClientSceneState()
+        state.setDraftAttachments(Self.attachmentDraft(), for: agent)
+        let restored = try #require(ClientSceneState(encoded: state.encoded()))
+        #expect(restored.draftAttachments.isEmpty)
+    }
+
     // MARK: collapsed groups
 
     @Test func collapsedGroupsRoundTripAndAreScopedToTheShownHost() throws {

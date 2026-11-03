@@ -26,13 +26,23 @@ public struct PromptBlock: View {
     }
 
     public var body: some View {
-        TrailingFractionLayout(fraction: PromptBubbleMetrics.widthFraction) {
-            content
-                .padding(.horizontal, PromptBubbleMetrics.horizontalPadding)
-                .padding(.vertical, PromptBubbleMetrics.verticalPadding)
-                .background(.fill.secondary, in: .rect(cornerRadius: PromptBubbleMetrics.cornerRadius, style: .continuous))
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("prompt-bubble-\(message.id)")
+        VStack(alignment: .trailing, spacing: PromptBubbleMetrics.attachmentRowSpacing) {
+            if !message.text.isEmpty {
+                TrailingFractionLayout(fraction: PromptBubbleMetrics.widthFraction) {
+                    content
+                        .padding(.horizontal, PromptBubbleMetrics.horizontalPadding)
+                        .padding(.vertical, PromptBubbleMetrics.verticalPadding)
+                        .background(.fill.secondary, in: .rect(cornerRadius: PromptBubbleMetrics.cornerRadius, style: .continuous))
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("prompt-bubble-\(message.id)")
+                }
+            }
+            // Under the bubble and outside its clamp, so Show more never hides it.
+            if !PromptAttachmentRow.items(message.attachments).isEmpty {
+                TrailingFractionLayout(fraction: PromptBubbleMetrics.widthFraction) {
+                    PromptAttachmentRow(attachments: message.attachments ?? [], rowID: message.id)
+                }
+            }
         }
     }
 

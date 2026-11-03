@@ -115,6 +115,9 @@ public final class Daemon: Sendable {
     /// How often idle agent conversations are evicted.
     static let conversationSweepInterval: Duration = .seconds(60)
     private let sweeper = Mutex<Task<Void, Never>?>(nil)
+    /// Internal for tests. Uploaded attachments (`Agents/Attachments/AGENTS.md`).
+    let attachmentStore: AttachmentStore
+    private let attachmentSweeper = Mutex<Task<Void, Never>?>(nil)
     private let shutdownRequests: ShutdownRequests
 
     /// - Parameters:
@@ -179,6 +182,7 @@ public final class Daemon: Sendable {
         let hub = EventHub()
         let store = StateStore(paths: paths, hub: hub)
         try await store.load()
+        let attachmentService = AttachmentService.make(paths: paths, host: hostID, sessions: store)
         let accounts = try await Self.loadAccounts(paths: paths, store: store)
         let hostCache = HostCacheStore(url: paths.claudeCacheFile, state: store, isKnownAccount: { id in
             await accounts.account(id) != nil
@@ -197,7 +201,8 @@ public final class Daemon: Sendable {
         )
         let agents = AgentSupervisor(
             store: store, accounts: accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
-            environment: base, registry: registry, paths: paths, hostCache: hostCache, providers: providers, knownEnvironment: knownBase
+            environment: base, registry: registry, paths: paths, hostCache: hostCache, providers: providers, knownEnvironment: knownBase,
+            attachments: attachmentService.store
         )
         let terminals = TerminalSupervisor(
             store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()), environment: base,
@@ -282,16 +287,11 @@ public final class Daemon: Sendable {
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
             slots: slots,
-            remote: remote, sessions: store, gate: gate
+            remote: remote, sessions: store, attachments: attachmentService, gate: gate
         )
+        self.attachmentStore = attachmentService.store
         self.server = server
-        // Without a host key no remote connection could be served: nothing listens (status says why) until
-        // `remote.configure` turns it on.
-        var listening = remoteConfig
-        if remote.hostKey == nil { listening.enabled = false }
-        let listener = RemoteListener(config: listening, server: server, service: remote)
-        remoteListener = listener
-        remote.onReconfigure { [weak listener] in await listener?.reconfigure($0) }
+        remoteListener = Self.makeListener(config: remoteConfig, server: server, remote: remote)
     }
 
     /// The account store over the user's shared Claude/Codex config, loaded and mirrored into `store`.
@@ -336,6 +336,16 @@ public final class Daemon: Sendable {
             return known
         }
         return (base, knownBase)
+    }
+
+    /// The remote listener, bound to nothing until configured: without a host key no remote connection could be served
+    /// (status says why), and `remote.configure` rebinds it live.
+    private static func makeListener(config: ResolvedRemote, server: DaemonServer, remote: RemoteService) -> RemoteListener {
+        var listening = config
+        if remote.hostKey == nil { listening.enabled = false }
+        let listener = RemoteListener(config: listening, server: server, service: remote)
+        remote.onReconfigure { [weak listener] in await listener?.reconfigure($0) }
+        return listener
     }
 
     /// What a hello and startup read for the providers' availability, never waiting on the login shell: the shell's last
@@ -513,6 +523,10 @@ public final class Daemon: Sendable {
             // The System accounts are listed from the first Welcome (no sign-in state yet); their state is read in the
             // background, since `claude auth status` can take a while.
             await accountService.refreshSystemAccounts(readStatus: false, silently: true)
+            // No upload can be live yet; stale unsent attachments go now and then daily.
+            await attachmentStore.clearUploads()
+            await attachmentStore.sweep()
+            startAttachmentSweep()
             try await server.start()
             if systemAccountStatus { await accountService.startSystemRefresh() }
             // After the local socket: a remote address that can't bind is reported, never a failed start.
@@ -553,6 +567,19 @@ public final class Daemon: Sendable {
         sweeper.withLock { $0?.cancel(); $0 = task }
     }
 
+    /// Sweeps expired attachments every `AttachmentStore.sweepInterval` (the startup sweep runs in `start`).
+    private func startAttachmentSweep() {
+        let store = attachmentStore
+        let task = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: AttachmentStore.sweepInterval)
+                guard !Task.isCancelled else { return }
+                await store.sweep()
+            }
+        }
+        attachmentSweeper.withLock { $0?.cancel(); $0 = task }
+    }
+
     /// Stops serving (waiting for in-flight requests), stops every agent, sign-in and terminal, then releases the
     /// instance lock. Agents and terminals stop concurrently with the drain, not after it: a slow in-flight request
     /// must not use up the shutdown deadline while child processes keep running. Terminals record nothing, so sessions
@@ -580,6 +607,7 @@ public final class Daemon: Sendable {
         await drained
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }
+        attachmentSweeper.withLock { $0?.cancel(); $0 = nil }
         registry.observe(nil)
         if registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()

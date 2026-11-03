@@ -55,6 +55,14 @@ public enum Request: Sendable, Equatable {
     case agentQueueCancel(QueuedPromptTarget)
     /// `agent.queueTake`: remove a queued prompt and return its text (`.queueTaken`). Added in 33.
     case agentQueueTake(QueuedPromptTarget)
+    /// `attachment.begin`: start an upload into an agent's store; answered `.attachmentUpload`. Added in 53 (#130).
+    case attachmentBegin(AttachmentBeginParams)
+    /// `attachment.finish`: all bytes sent; answered `.attachment`. Added in 53 (#130).
+    case attachmentFinish(AttachmentUploadTarget)
+    /// `attachment.cancel`: drop an upload; answered `.accepted`. Added in 53 (#130).
+    case attachmentCancel(AttachmentUploadTarget)
+    /// `attachment.read`: a stored attachment's bytes; answered `.attachmentData`. Added in 53 (#130).
+    case attachmentRead(AttachmentReadParams)
     case taskOutput(TaskOutputParams)
     case taskStop(TaskStopParams)
     case terminalOpen(TerminalOpenParams)
@@ -152,6 +160,10 @@ public enum Request: Sendable, Equatable {
         case .agentQueueSendNow: "agent.queueSendNow"
         case .agentQueueCancel: "agent.queueCancel"
         case .agentQueueTake: "agent.queueTake"
+        case .attachmentBegin: "attachment.begin"
+        case .attachmentFinish: "attachment.finish"
+        case .attachmentCancel: "attachment.cancel"
+        case .attachmentRead: "attachment.read"
         case .taskOutput: "task.output"
         case .taskStop: "task.stop"
         case .terminalOpen: "terminal.open"
@@ -239,6 +251,9 @@ public enum Request: Sendable, Equatable {
         case .agentQueueSendNow(let params): try container.encode(params, forKey: key)
         case .agentQueueCancel(let params): try container.encode(params, forKey: key)
         case .agentQueueTake(let params): try container.encode(params, forKey: key)
+        case .attachmentBegin(let params): try container.encode(params, forKey: key)
+        case .attachmentFinish(let params), .attachmentCancel(let params): try container.encode(params, forKey: key)
+        case .attachmentRead(let params): try container.encode(params, forKey: key)
         case .taskOutput(let params): try container.encode(params, forKey: key)
         case .taskStop(let params): try container.encode(params, forKey: key)
         case .terminalOpen(let params): try container.encode(params, forKey: key)
@@ -314,6 +329,10 @@ public enum Request: Sendable, Equatable {
         case "agent.queueSendNow": .agentQueueSendNow(try container.decode(QueuedPromptTarget.self, forKey: key))
         case "agent.queueCancel": .agentQueueCancel(try container.decode(QueuedPromptTarget.self, forKey: key))
         case "agent.queueTake": .agentQueueTake(try container.decode(QueuedPromptTarget.self, forKey: key))
+        case "attachment.begin": .attachmentBegin(try container.decode(AttachmentBeginParams.self, forKey: key))
+        case "attachment.finish": .attachmentFinish(try container.decode(AttachmentUploadTarget.self, forKey: key))
+        case "attachment.cancel": .attachmentCancel(try container.decode(AttachmentUploadTarget.self, forKey: key))
+        case "attachment.read": .attachmentRead(try container.decode(AttachmentReadParams.self, forKey: key))
         case "task.output": .taskOutput(try container.decode(TaskOutputParams.self, forKey: key))
         case "task.stop": .taskStop(try container.decode(TaskStopParams.self, forKey: key))
         case "terminal.open": .terminalOpen(try container.decode(TerminalOpenParams.self, forKey: key))
@@ -402,6 +421,12 @@ public enum Response: Sendable, Equatable {
     case taskOutput(TaskOutput)
     /// `agent.queueTake`'s answer: the text of the prompt taken out of the queue. Added in 33.
     case queueTaken(QueueTaken)
+    /// `attachment.begin`'s answer. Added in 53 (#130).
+    case attachmentUpload(AttachmentUpload)
+    /// `attachment.finish`'s answer: what the store holds. Added in 53 (#130).
+    case attachment(AttachmentInfo)
+    /// `attachment.read`'s answer. Added in 53 (#130).
+    case attachmentData(AttachmentData)
     case terminal(TerminalInfo)
     case terminalStream(TerminalSubscription)
     case diffSummary(DiffSummary)
@@ -430,123 +455,55 @@ public enum Response: Sendable, Equatable {
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
+        /// One result: its kind string, then its value.
+        func put(_ kind: String, _ value: some Encodable) throws {
+            try container.encode(kind, forKey: kindKey)
+            try container.encode(value, forKey: valueKey)
+        }
         switch self {
-        case .welcome(let value):
-            try container.encode("welcome", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .project(let value):
-            try container.encode("project", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .projectRemoved(let value):
-            try container.encode("projectRemoved", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .projectGrouping(let value):
-            try container.encode("projectGrouping", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .defaultAccount(let value):
-            try container.encode("defaultAccount", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .projectTrust(let value):
-            try container.encode("projectTrust", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .session(let value):
-            try container.encode("session", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .sessionCreated(let value):
-            try container.encode("sessionCreated", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .agent(let value):
-            try container.encode("agent", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .workspacePreview(let value):
-            try container.encode("workspacePreview", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .branches(let value):
-            try container.encode("branches", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .projectIconImage(let value):
-            try container.encode("projectIconImage", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .projectIconImported(let value):
-            try container.encode("projectIconImported", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .projectIconCandidates(let value):
-            try container.encode("projectIconCandidates", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .hostDirectory(let value):
-            try container.encode("hostDirectory", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .linkPreview(let value):
-            try container.encode("linkPreview", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .browserTab(let value):
-            try container.encode("browserTab", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
+        case .welcome(let value): try put("welcome", value)
+        case .project(let value): try put("project", value)
+        case .projectRemoved(let value): try put("projectRemoved", value)
+        case .projectGrouping(let value): try put("projectGrouping", value)
+        case .defaultAccount(let value): try put("defaultAccount", value)
+        case .projectTrust(let value): try put("projectTrust", value)
+        case .session(let value): try put("session", value)
+        case .sessionCreated(let value): try put("sessionCreated", value)
+        case .agent(let value): try put("agent", value)
+        case .workspacePreview(let value): try put("workspacePreview", value)
+        case .branches(let value): try put("branches", value)
+        case .projectIconImage(let value): try put("projectIconImage", value)
+        case .projectIconImported(let value): try put("projectIconImported", value)
+        case .projectIconCandidates(let value): try put("projectIconCandidates", value)
+        case .hostDirectory(let value): try put("hostDirectory", value)
+        case .linkPreview(let value): try put("linkPreview", value)
+        case .browserTab(let value): try put("browserTab", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
-        case .conversation(let value):
-            try container.encode("conversation", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .history(let value):
-            try container.encode("history", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .taskOutput(let value):
-            try container.encode("taskOutput", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .queueTaken(let value):
-            try container.encode("queueTaken", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .terminal(let value):
-            try container.encode("terminal", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .terminalStream(let value):
-            try container.encode("terminalStream", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .diffSummary(let value):
-            try container.encode("diffSummary", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .diffFile(let value):
-            try container.encode("diffFile", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .fileListing(let value):
-            try container.encode("fileListing", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .fileContent(let value):
-            try container.encode("fileContent", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .fileSearch(let value):
-            try container.encode("fileSearch", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .accounts(let value):
-            try container.encode("accounts", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .account(let value):
-            try container.encode("account", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .accountLoginURL(let value):
-            try container.encode("accountLoginURL", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .pairing(let value):
-            try container.encode("pairing", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .devices(let value):
-            try container.encode("devices", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .remoteStatus(let value):
-            try container.encode("remoteStatus", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .remoteInterfaces(let value):
-            try container.encode("remoteInterfaces", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .invitation(let value):
-            try container.encode("invitation", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .hostAccess(let value):
-            try container.encode("hostAccess", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
-        case .slotSnapshot(let value):
-            try container.encode("slotSnapshot", forKey: kindKey)
-            try container.encode(value, forKey: valueKey)
+        case .conversation(let value): try put("conversation", value)
+        case .history(let value): try put("history", value)
+        case .taskOutput(let value): try put("taskOutput", value)
+        case .queueTaken(let value): try put("queueTaken", value)
+        case .attachmentUpload(let value): try put("attachmentUpload", value)
+        case .attachment(let value): try put("attachment", value)
+        case .attachmentData(let value): try put("attachmentData", value)
+        case .terminal(let value): try put("terminal", value)
+        case .terminalStream(let value): try put("terminalStream", value)
+        case .diffSummary(let value): try put("diffSummary", value)
+        case .diffFile(let value): try put("diffFile", value)
+        case .fileListing(let value): try put("fileListing", value)
+        case .fileContent(let value): try put("fileContent", value)
+        case .fileSearch(let value): try put("fileSearch", value)
+        case .accounts(let value): try put("accounts", value)
+        case .account(let value): try put("account", value)
+        case .accountLoginURL(let value): try put("accountLoginURL", value)
+        case .pairing(let value): try put("pairing", value)
+        case .devices(let value): try put("devices", value)
+        case .remoteStatus(let value): try put("remoteStatus", value)
+        case .remoteInterfaces(let value): try put("remoteInterfaces", value)
+        case .invitation(let value): try put("invitation", value)
+        case .hostAccess(let value): try put("hostAccess", value)
+        case .slotSnapshot(let value): try put("slotSnapshot", value)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -576,6 +533,9 @@ public enum Response: Sendable, Equatable {
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
         case "taskOutput": .taskOutput(try container.decode(TaskOutput.self, forKey: key))
         case "queueTaken": .queueTaken(try container.decode(QueueTaken.self, forKey: key))
+        case "attachmentUpload": .attachmentUpload(try container.decode(AttachmentUpload.self, forKey: key))
+        case "attachment": .attachment(try container.decode(AttachmentInfo.self, forKey: key))
+        case "attachmentData": .attachmentData(try container.decode(AttachmentData.self, forKey: key))
         case "terminal": .terminal(try container.decode(TerminalInfo.self, forKey: key))
         case "terminalStream": .terminalStream(try container.decode(TerminalSubscription.self, forKey: key))
         case "diffSummary": .diffSummary(try container.decode(DiffSummary.self, forKey: key))

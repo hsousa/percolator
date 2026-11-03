@@ -192,6 +192,11 @@ extension WireSurfaceTests {
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
              "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound"],
+        53: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
+             "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound", "attachmentTooLarge", "attachmentNotFound"],
     ]
 }
 
@@ -638,6 +643,16 @@ extension WireSurfaceTests {
              "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
              "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub"],
+        53: ["hello", "project.add", "host.browse", "project.trust", "project.setTrust", "project.updateSetting", "project.branches", "project.iconImage", "project.importIcon", "project.iconCandidates", "link.preview", "project.rename", "project.remove", "projects.setGrouping", "session.create", "session.fork", "session.previewWorkspace",
+             "session.archive", "session.unarchive", "session.rename",
+             "layout.apply", "session.markSeen", "browser.open", "browser.update", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "agent.clear", "agent.queueSendNow", "agent.queueCancel", "agent.queueTake", "attachment.begin", "attachment.finish", "attachment.cancel", "attachment.read", "task.output", "task.stop", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "files.list", "files.read", "files.search", "files.subscribe", "files.unsubscribe", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
+             "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub"],
     ]
 }
 
@@ -793,6 +808,16 @@ extension WireSurfaceTests {
             ],
         ],
         52: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommands", "usage",
+            ],
+        ],
+        53: [
             "Project": [
                 "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
                 "trustedConfigHash", "userSettings",
@@ -1046,6 +1071,32 @@ extension WireSurfaceTests {
             "BrowserUpdateParams": ["tabID", "title", "url"],
             "SessionForkParams": ["agentID", "messageID", "name", "sessionID", "workspace"],
         ],
+        53: [
+            "UserMessage": ["attachments", "id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["attachments", "id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+            "HostAccess": ["fullDiskAccess"],
+            "AgentNotice": ["id", "level", "sentAt", "text"],
+            "UpdateProjectSettingParams": ["key", "projectID", "shared", "user"],
+            "ProjectSettingEntry": ["sharedApplied", "userApplied"],
+            "BrowserTab": ["id", "title", "url"],
+            "BrowserOpenParams": ["region", "sessionID", "url"],
+            "BrowserUpdateParams": ["tabID", "title", "url"],
+            "SessionForkParams": ["agentID", "messageID", "name", "sessionID", "workspace"],
+            "AgentPromptParams": ["agentID", "attachments", "text"],
+            "QueueTaken": ["attachments", "text"],
+            "PromptAttachment": ["id", "info", "number"],
+            "AttachmentInfo": ["id", "kind", "mimeType", "name", "size"],
+            "AttachmentBeginParams": ["agentID", "mimeType", "name", "size"],
+            "AttachmentUploadTarget": ["uploadID"],
+            "AttachmentUpload": ["uploadID"],
+            "AttachmentReadParams": ["agentID", "id"],
+            "AttachmentData": ["data", "info"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1053,14 +1104,25 @@ extension WireSurfaceTests {
         func keys(_ value: some Encodable) throws -> [String] {
             (try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any])?.keys.sorted() ?? []
         }
+        let attachmentInfo = AttachmentInfo(id: AttachmentID(hashing: Data()), name: "a", kind: .file, mimeType: "text/plain", size: 0)
+        let attachment = PromptAttachment(number: 1, id: attachmentInfo.id, info: attachmentInfo)
         let current = try [
-            "UserMessage": keys(UserMessage(id: "u", text: "", parentToolUseID: "p", sentAt: date)),
+            "UserMessage": keys(UserMessage(id: "u", text: "", parentToolUseID: "p", sentAt: date, attachments: [attachment])),
             "AssistantMessage": keys(AssistantMessage(id: "m", parentToolUseID: "p", blocks: [], sentAt: date)),
             "AssistantBlocks": keys(AssistantBlocks(messageID: "m", parentToolUseID: "p", startIndex: 0, blocks: [], sentAt: date)),
             "Conversation": keys(Conversation(queue: PromptQueue(items: [QueuedPrompt(id: "q", text: "t", queuedAt: date)]))),
             "PromptQueue": keys(PromptQueue(items: [], paused: true)),
-            "QueuedPrompt": keys(QueuedPrompt(id: "q", text: "t", queuedAt: date)),
+            "QueuedPrompt": keys(QueuedPrompt(id: "q", text: "t", queuedAt: date, attachments: [attachment])),
             "QueuedPromptTarget": keys(QueuedPromptTarget(agentID: Self.agent, id: "q")),
+            "AgentPromptParams": keys(AgentPromptParams(agentID: Self.agent, text: "t", attachments: [attachment])),
+            "QueueTaken": keys(QueueTaken(text: "t", attachments: [attachment])),
+            "PromptAttachment": keys(attachment),
+            "AttachmentInfo": keys(attachmentInfo),
+            "AttachmentBeginParams": keys(AttachmentBeginParams(agentID: Self.agent, name: "a", mimeType: "text/plain", size: 0)),
+            "AttachmentUploadTarget": keys(AttachmentUploadTarget(uploadID: 1)),
+            "AttachmentUpload": keys(AttachmentUpload(uploadID: 1)),
+            "AttachmentReadParams": keys(AttachmentReadParams(agentID: Self.agent, id: attachmentInfo.id)),
+            "AttachmentData": keys(AttachmentData(info: attachmentInfo, data: Data())),
             "UpdateProjectSettingParams": keys(UpdateProjectSettingParams(projectID: Self.project.id, key: .tint, user: .remove, shared: .remove)),
             "ProjectSettingEntry": keys(ProjectSettingEntry()),
             "HostAccess": keys(HostAccess(fullDiskAccess: true)),

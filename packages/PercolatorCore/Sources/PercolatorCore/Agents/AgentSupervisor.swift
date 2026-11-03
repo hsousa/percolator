@@ -78,6 +78,10 @@ actor AgentSupervisor {
     private var afterRebuild: (@Sendable () async -> Void)?
     /// Per agent: the resolved settings its last reconcile applied, for when its runner (if any) has no record of its own.
     private var settingsBaselines: [AgentID: AgentSettings] = [:]
+    /// The agents' uploaded attachments (#130); nil where a daemon has none (prompts with attachments then fail).
+    let attachmentStore: AttachmentStore?
+    /// Test seam: runs synchronously inside the preparation step (`prepare`), so a test can block it.
+    let attachmentPrepareHook: (@Sendable () -> Void)?
 
     init(
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider,
@@ -86,8 +90,11 @@ actor AgentSupervisor {
         conversationIdleTimeout: Duration = .seconds(600), transcriptPollInterval: Duration = .milliseconds(300),
         hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
-        knownEnvironment: KnownEnvironmentProvider? = nil
+        knownEnvironment: KnownEnvironmentProvider? = nil, attachments: AttachmentStore? = nil,
+        attachmentPrepareHook: (@Sendable () -> Void)? = nil
     ) {
+        self.attachmentPrepareHook = attachmentPrepareHook
+        self.attachmentStore = attachments
         // Without one, `environment` itself is taken as answering at once (tests' fixed environments).
         self.knownEnvironment = knownEnvironment ?? { KnownEnvironment(environment: await environment(), isCurrent: true) }
         self.providers = providers
@@ -108,7 +115,7 @@ actor AgentSupervisor {
 
     /// Sends `text` to `agentID`, launching its provider's CLI if needed. Returns once the prompt is written.
     /// `SessionManager.prompt` calls this under the session's operation guard.
-    func startTurn(_ text: String, agent agentID: AgentID, in session: Session, project: Project) async throws {
+    func startTurn(_ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project) async throws {
         try ensureRunning()
         guard let agent = session.agents.first(where: { $0.id == agentID }) else {
             throw ProtocolError(code: .notFound, message: "No such agent \(agentID)")
@@ -118,6 +125,8 @@ actor AgentSupervisor {
         guard let provider = provider(for: agent) else {
             throw await failedLaunch(Self.unregistered(Self.providerID(of: agent)), agent: agentID, session: session.id)
         }
+        var (resolved, location) = try await resolveAttachments(attachments, agent: agentID, in: session)
+        resolved = await prepareTurnAttachments(resolved, provider: provider, location: location, agent: agentID)
         // Before anything is written: a prompt on a pin to a removed account never records a conversation (which would
         // lock the pin) and never launches under the default account instead.
         let accountOverlay: [String: String]
@@ -132,7 +141,8 @@ actor AgentSupervisor {
         let workspace = Self.workspace(of: session, in: project)
         let history = HistoryContext(
             workspace: workspace, environment: agentEnvironment, config: config, registry: registry,
-            binary: provider.resolveBinary(config: config, environment: agentEnvironment)
+            binary: provider.resolveBinary(config: config, environment: agentEnvironment),
+            attachmentDirectory: location?.directory ?? attachmentDirectory(of: agentID, in: session)
         )
         await loadConversation(of: agent, in: session, history: history)
 
@@ -180,8 +190,10 @@ actor AgentSupervisor {
             // A stored account's login can lapse while its app-server idles: the provider is asked first (Codex's
             // `account/read` on the agent's own process), never for the System account.
             let checksAccount = session.accountID.map { !Account.isSystem($0) } ?? false
+            // Just before the start, after every refusal above: a refused start never stamps `sentAt`.
+            if let location { await recordSent(resolved, in: location, agent: agentID) }
             try await runner(for: agentID, in: session, provider: provider).startTurn(
-                text, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, launchWithSettings: launch
+                text, attachments: resolved, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, launchWithSettings: launch
             )
         } catch {
             if let mintedID {
@@ -470,13 +482,15 @@ actor AgentSupervisor {
         let request = UUID()
         mirrorRequests[agentID] = request
         let config = await configs.config(for: project)
-        let history = await historyContext(for: session, in: project, config: config, provider: provider)
+        let history = await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agentID, in: session))
         await loadConversation(of: agent, in: session, history: history)
         // A newer call, `stopMirroring`, `forget` or shutdown during the awaits above wins.
         guard !shuttingDown, mirrorRequests[agentID] == request else { return }
         let hub = hub
+        let resolver = await attachmentResolver(for: agentID, in: session)
         let mirror = await provider.makeMirror(
-            conversationID: conversationID, context: history, interval: transcriptPollInterval, publish: { hub.publish($0, for: agentID) }
+            conversationID: conversationID, context: history, interval: transcriptPollInterval,
+            publish: { hub.publish(resolver?.resolve($0) ?? $0, for: agentID) }
         )
         // Checked again after making it: a mirror that lost the race was never started, so it is dropped as it is.
         guard !shuttingDown, mirrorRequests[agentID] == request else { return }
@@ -503,7 +517,7 @@ actor AgentSupervisor {
     func newerConversationID(for agent: Agent, in session: Session, project: Project, since: Date) async -> String? {
         guard let provider = provider(for: agent) else { return nil }
         let config = await configs.config(for: project)
-        let history = await historyContext(for: session, in: project, config: config, provider: provider)
+        let history = await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session))
         var known: Set<String> = []
         for stored in await store.snapshot.sessions {
             for other in stored.agents {
@@ -989,7 +1003,8 @@ actor AgentSupervisor {
             return
         }
         var rebuilt = await Self.rebuildConversation(
-            agent: agent.id, conversationID: agent.conversationID, provider: provider(for: agent), history: history, turnLog: turnLog(for: session)
+            agent: agent.id, conversationID: agent.conversationID, provider: provider(for: agent), history: history, turnLog: turnLog(for: session),
+            attachments: await attachmentResolver(for: agent.id, in: session)
         )
         await afterRebuild?()
         // No suspension between this check and `hub.seed`: a clear can't slip in between.
@@ -1074,20 +1089,6 @@ actor AgentSupervisor {
         } catch {
             Self.logger.error("Couldn't seed the status of \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
-    }
-
-    /// Reads the history through the agent's provider; turn results it doesn't carry come from the agent's `TurnLog`. No
-    /// provider (an unregistered one), no conversation id or no history is an empty conversation.
-    @concurrent
-    private static func rebuildConversation(
-        agent: AgentID, conversationID: String?, provider: (any AgentProvider)?, history: HistoryContext, turnLog: TurnLog?
-    ) async -> RebuiltConversation {
-        guard let id = conversationID, let provider,
-              let rebuilt = await provider.rebuildHistory(conversationID: id, context: history, byteBudget: provider.historyByteBudget) else {
-            return RebuiltConversation(conversation: Conversation())
-        }
-        // This check is the one that counts: `rebuild` merges the log's results only into a history that has none of its own.
-        return rebuild(rebuilt, turns: rebuilt.hasTurnResults ? [] : turnLog?.read(agent) ?? [])
     }
 
     static func workspace(of session: Session, in project: Project) -> URL {
@@ -1253,12 +1254,12 @@ extension AgentSupervisor {
     /// Where `provider` reads `session`'s history: its workspace, `readingEnvironment`, `config`, the registry and the
     /// provider's binary as that environment resolves it.
     private func historyContext(
-        for session: Session, in project: Project, config: ResolvedConfig, provider: any AgentProvider
+        for session: Session, in project: Project, config: ResolvedConfig, provider: any AgentProvider, attachmentDirectory: URL?
     ) async -> HistoryContext {
         let environment = await readingEnvironment(for: session.id, config: config, provider: provider)
         return HistoryContext(
             workspace: Self.workspace(of: session, in: project), environment: environment, config: config, registry: registry,
-            binary: provider.resolveBinary(config: config, environment: environment)
+            binary: provider.resolveBinary(config: config, environment: environment), attachmentDirectory: attachmentDirectory
         )
     }
 
@@ -1270,7 +1271,7 @@ extension AgentSupervisor {
                 workspace: Self.workspace(of: session, in: project), environment: await environment(), config: config, registry: registry, binary: nil
             )
         }
-        return await historyContext(for: session, in: project, config: config, provider: provider)
+        return await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session))
     }
 
     /// Records a launch that failed before the runner was asked (unless a process is still running) and returns `error`.
@@ -1290,14 +1291,17 @@ extension AgentSupervisor {
     /// newest first (turns before a `/clear` stay forkable), read in `session`'s workspace and account environment. Only
     /// the current conversation's last turn can be open (`Agent.turn` set). The kept turns' results in `agent`'s
     /// `TurnLog` are copied to `forkedAgent`'s (same project) when the cut came from the current conversation (a `/clear`
-    /// drops the log, so it holds only that one's), so the fork's rebuilt history keeps their footers.
+    /// drops the log, so it holds only that one's), so the fork's rebuilt history keeps their footers. `agent`'s attachment
+    /// store is copied to `forkedAgent`'s (`copyForkAttachments`) so the fork's attachments resolve against its own store.
     func forkConversation(
         of agent: Agent, in session: Session, project: Project, messageID: String, into destination: ConversationForkDestination,
         forkedAgent: AgentID
     ) async throws -> ConversationFork {
         guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
         let config = await configs.config(for: project)
-        let history = await historyContext(for: session, in: project, config: config, provider: provider)
+        let history = await historyContext(
+            for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session)
+        )
         let ids = (agent.conversationID.map { [$0] } ?? []) + agent.previousConversationIDs.reversed()
         let sources = ids.map { ConversationForkSource(conversationID: $0, turnOpen: $0 == agent.conversationID && agent.turn != nil) }
         let fork = try await provider.forkConversation(from: sources, messageID: messageID, into: destination, context: history)
@@ -1317,11 +1321,14 @@ extension AgentSupervisor {
                 Self.logger.error("fork turn log copy failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+        await copyForkAttachments(from: agent.id, to: forkedAgent, project: project.id, transcript: fork.file)
         return fork
     }
 
-    /// Removes what `forkConversation` copied into `forkedAgent`'s `TurnLog`, for a fork that failed after it.
-    func discardForkTurnLog(_ forkedAgent: AgentID, in session: Session) {
+    /// Removes what `forkConversation` copied for `forkedAgent` (its `TurnLog` and attachment store), for a fork that
+    /// failed after it.
+    func discardForkCopies(_ forkedAgent: AgentID, in session: Session) async {
         turnLog(for: session)?.remove(forkedAgent)
+        await discardForkAttachments(forkedAgent, project: session.projectID)
     }
 }

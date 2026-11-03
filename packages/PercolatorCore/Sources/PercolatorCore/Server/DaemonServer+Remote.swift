@@ -5,6 +5,24 @@ import PercolatorProtocol
 /// The remote gate of `DaemonServer`: the Noise handshake, the paired-device check and an unknown device's pending
 /// pairing, plus what a remote connection may see (local-only events, redacted responses, session topics).
 extension DaemonServer {
+    /// What one connection's served loop needs, past any gate.
+    struct Served: Sendable {
+        let handler: any RequestHandling
+        let hub: EventHub
+        let conversations: (any ConversationSubscribing)?
+        let terminals: (any TerminalAttaching)?
+        let diffs: (any DiffSubscribing)?
+        let files: (any FilesServing)?
+        let slots: (any SlotSubscribing)?
+        let sessions: (any SessionResolving)?
+        let attachments: AttachmentService?
+        let connectionID: UUID
+        let streamStopTimeout: Duration
+        let kind: ConnectionKind
+        /// Where a remote connection's welcome gets its `routes`.
+        let remote: RemoteService?
+    }
+
     /// Events only local connections receive: pairing prompts and results, invitation results, the device list and the
     /// daemon's stopping notice.
     static func isLocalOnly(_ event: Event) -> Bool {

@@ -85,6 +85,26 @@ import Testing
 @MainActor @Suite struct HostScopeTests {
     typealias F = HostScopeFixtures
 
+    /// Uploads are pruned to the host's agents only while connected: a dropped link (sessions not current) keeps them all.
+    @Test func attachmentUploadsArePrunedOnlyWhileConnected() {
+        let host = HostID(rawValue: "h")
+        let agent = AgentID(host: host, local: "a")
+        let session = Session(
+            id: SessionID(host: host, local: "s"), projectID: ProjectID(host: host, local: "p"), name: "main",
+            workspace: .root, status: .idle, agents: [Agent(id: agent, conversationID: nil, previousConversationIDs: [])],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0))
+        #expect(HostScope.agentsToKeep(sessions: [session], connection: .connected(daemonVersion: "1")) == [agent])
+        #expect(HostScope.agentsToKeep(sessions: [], connection: .connected(daemonVersion: "1")) == [])
+        #expect(HostScope.agentsToKeep(sessions: [], connection: .reconnecting(attempt: 1)) == nil)
+        #expect(HostScope.agentsToKeep(sessions: [session], connection: .connecting) == nil)
+    }
+
+    @Test func eachScopeHasItsOwnAttachmentPreviewsAndUploads() {
+        let model = AppModel(options: F.options(), hosts: F.hosts())
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        #expect(model.local.attachmentUploads.uploads(for: agent) === model.local.attachmentUploads.uploads(for: agent))
+    }
+
     @Test func nilAndLocalResolveToThisMac() {
         let model = AppModel(options: F.options(), hosts: F.hosts())
         #expect(model.scope(for: nil) === model.local)

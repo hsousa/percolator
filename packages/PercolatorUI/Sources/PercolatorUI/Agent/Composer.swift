@@ -4,8 +4,18 @@ import SwiftUI
 
 enum ComposerState {
     static func canSend(text: String, isSending: Bool, isDisabled: Bool = false) -> Bool {
-        !isDisabled && !isSending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        canSend(text: text, attachments: ComposerAttachments(), isSending: isSending, isDisabled: isDisabled)
     }
+
+    /// Slash commands ignore attachments; otherwise sendable when ready or waiting for uploads (the press is kept).
+    static func canSend(text: String, attachments: ComposerAttachments, isSending: Bool, isDisabled: Bool = false) -> Bool {
+        guard !isDisabled, !isSending else { return false }
+        return ComposerAttachmentFlow.press(text, attachments: attachments) != .none
+    }
+
+    /// A text change dismisses the notice, except an emptied field (sent) and the change the notice came with (`heldFor`:
+    /// the text an attach or Edit left, raised together with its notice).
+    static func dismissesNotice(newText: String, heldFor: String?) -> Bool { !newText.isEmpty && newText != heldFor }
 
     /// Interrupt replaces Send only while a turn runs here; a terminal-mode conversation can't be interrupted from the composer.
     static func showsInterrupt(isTurnActive: Bool, isDisabled: Bool) -> Bool { isTurnActive && !isDisabled }
@@ -13,6 +23,10 @@ enum ComposerState {
     /// What the field becomes once a command run with `ranWith` finishes: emptied only while it still holds that text; nil
     /// keeps whatever the person typed (or deleted) meanwhile.
     static func draftAfterCommand(current: String, ranWith: String) -> String? { current == ranWith ? "" : nil }
+
+    /// What the field and the stored draft become once `sent` was sent: emptied only while the field still holds it (what
+    /// was typed during the send stays); nil keeps it.
+    static func draftAfterSend(current: String, sent: String) -> String? { draftAfterCommand(current: current, ranWith: sent) }
 
     /// While a turn runs, Send shows beside Interrupt once there is something to send: the daemon queues it, so the mouse
     /// can queue as Return does.
@@ -39,6 +53,8 @@ enum ComposerState {
 struct ComposerInsertion: Equatable {
     var serial: Int
     var text: String
+    /// The taken prompt's attachments (with info), restored into the strip (#130).
+    var attachments: [PromptAttachment] = []
 }
 
 /// The glass capsule pinned under the transcript: multiline field, send (return; shift-return for a newline) and, while a
@@ -80,10 +96,19 @@ struct Composer: View {
     var providerID = "claude"
     /// The provider has slash commands: without them the agent's own reported list is ignored too.
     var providerSlashCommands = true
-    @State private var text: String
-    @State private var draftTask: Task<Void, Never>?
-    @State private var isSending = false
-    @State private var notice: ComposerNotice?
+    /// Attachments (#130); nil: no + menu, paste, drop or strip.
+    let attachmentsInput: ComposerAttachmentsInput?
+    @State var text: String
+    @State var draftTask: Task<Void, Never>?
+    @State var isSending = false
+    @State var notice: ComposerNotice?
+    /// The text an attach or Edit left together with the notice it raised: that change doesn't dismiss it.
+    @State var noticeHeldFor: String?
+    @State var selection: TextSelection?
+    @State var importing = false
+    @State var canPasteImage = false
+    @State var dropTargeted = false
+    @State var previewURL: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
@@ -93,7 +118,7 @@ struct Composer: View {
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
         insertion: ComposerInsertion? = nil, onEmptyChange: @escaping (Bool) -> Void = { _ in },
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
-        providerSlashCommands: Bool = true
+        providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil
     ) {
         self.session = session
         self.isTurnActive = isTurnActive
@@ -111,8 +136,15 @@ struct Composer: View {
         self.hostCommands = hostCommands
         self.providerID = providerID
         self.providerSlashCommands = providerSlashCommands
+        self.attachmentsInput = attachments
         _text = State(initialValue: initialText)
     }
+
+    /// The window's draft for this agent (attachments, kept press), outliving this view; nil without attachments.
+    var draft: ComposerDraft? { attachmentsInput?.draft }
+    var attachments: ComposerAttachments { draft?.attachments ?? ComposerAttachments() }
+    /// A send in flight here or in the draft, or a press the draft keeps.
+    private var isBusy: Bool { isSending || draft?.isBusy == true }
 
     private var hasSettingsCommands: Bool { statusBar != nil && onPick != nil }
 
@@ -133,11 +165,42 @@ struct Composer: View {
     }
 
     var body: some View {
+        attachmentHandling(capsule)
+            .padding(Spacing.l)
+            .onChange(of: text) { _, new in
+                // Typing dismisses a notice; an emptied field (sent) keeps the one the send raised.
+                if ComposerState.dismissesNotice(newText: new, heldFor: noticeHeldFor) {
+                    notice = nil
+                    noticeHeldFor = nil
+                }
+                scheduleDraft(new)
+                draft?.setText(new) // anything but a kept press's text cancels it
+            }
+            .onChange(of: draft?.text) { _, new in
+                // The draft sent while kept (or while this view was away) and cleared its text.
+                if let new, new != text { text = new }
+            }
+            .onChange(of: draft?.sendCount) { old, new in
+                if old != nil, new != old { onSend() }
+            }
+            .onChange(of: ComposerState.isEmpty(text), initial: true) { _, empty in onEmptyChange(empty) }
+            .onChange(of: insertion) { _, new in
+                guard let new else { return }
+                restore(new)
+            }
+            .onDisappear { flushDraft() }
+    }
+
+    /// The glass capsule: popover, notices, the attachment strip and the field row.
+    private var capsule: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             if let matches = slashMatches {
-                SlashCommandPopover(commands: matches) { text = SlashCommands.completing(text, with: $0) }
-                    .background(.regularMaterial, in: .rect(cornerRadius: 10))
-                    .transition(.opacity)
+                SlashCommandPopover(commands: matches) {
+                    text = SlashCommands.completing(text, with: $0)
+                    selection = TextSelection(insertionPoint: text.endIndex) // the bound caret would stay mid-word
+                }
+                .background(.regularMaterial, in: .rect(cornerRadius: 10))
+                .transition(.opacity)
             }
             if let notice {
                 ComposerNoticeView(notice: notice, onOpenTerminal: onOpenTerminal, onChoose: { apply($0.settings) })
@@ -146,8 +209,16 @@ struct Composer: View {
             if let failure = session.failure {
                 Label(failure, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)
             }
+            if let input = attachmentsInput, !attachments.isEmpty {
+                AttachmentStrip(
+                    agent: session.agentID, attachments: attachments, text: text, previews: input.previews,
+                    source: { item in item.token.flatMap { input.draft.uploads.source(of: $0) } },
+                    onClick: clickAttachment, onRemove: removeAttachment, onMissing: markMissing)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             HStack(alignment: .bottom, spacing: Spacing.m) {
-                TextField(text: $text, axis: .vertical) {
+                if attachmentsInput != nil { attachMenu }
+                TextField(text: $text, selection: $selection, axis: .vertical) {
                     if isDisabled {
                         Text("The conversation is open in a terminal", bundle: .module)
                     } else {
@@ -160,6 +231,7 @@ struct Composer: View {
                 .disabled(isDisabled)
                 .focused(focus)
                 .accessibilityIdentifier("composer-field")
+                .background { pasteMonitor }
                 if showsInterrupt {
                     if showsSendWhileBusy {
                         sendButton.transition(.opacity.combined(with: .scale))
@@ -180,34 +252,44 @@ struct Composer: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: slashMatches != nil)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsInterrupt && showsSendWhileBusy)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: attachments.isEmpty)
         .padding(Spacing.l)
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .overlay { dropTarget }
+        .overlay {
+            if dropTargeted {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 20).strokeBorder(Color.accentColor, lineWidth: 2)
+                    Text("Drop to attach", bundle: .module)
+                        .font(.headline).padding(.horizontal, Spacing.m).padding(.vertical, Spacing.s)
+                        .background(.regularMaterial, in: .capsule)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: dropTargeted)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer")
-        .padding(Spacing.l)
-        .onChange(of: text) { _, new in
-            // Typing dismisses a notice; an emptied field (sent) keeps the one the send raised.
-            if !new.isEmpty { notice = nil }
-            scheduleDraft(new)
-        }
-        .onChange(of: ComposerState.isEmpty(text), initial: true) { _, empty in onEmptyChange(empty) }
-        .onChange(of: insertion) { _, new in
-            guard let new else { return }
-            text = ComposerState.text(afterTaking: new.text, current: text)
-        }
-        .onDisappear { flushDraft() }
     }
 
     private var showsInterrupt: Bool { ComposerState.showsInterrupt(isTurnActive: isTurnActive, isDisabled: isDisabled) }
     private var showsSendWhileBusy: Bool { ComposerState.showsSendWhileBusy(text: text, isTurnActive: isTurnActive) }
 
     /// Send, alone while idle; beside Interrupt while a turn runs and there is text (the daemon queues it).
+    /// While a press waits for uploads it shows a spinner (and can't be pressed again).
     private var sendButton: some View {
         Button(action: send) {
-            Label { Text("Send", bundle: .module) } icon: { Image(systemName: "arrow.up.circle.fill") }
+            Label { Text("Send", bundle: .module) } icon: {
+                if draft?.isBusy == true {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.up.circle.fill")
+                }
+            }
         }
         .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2)
-        .disabled(!ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled))
+        .disabled(!ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled))
         .accessibilityIdentifier("composer-send")
     }
 
@@ -237,7 +319,7 @@ struct Composer: View {
     }
 
     private func send() {
-        guard ComposerState.canSend(text: text, isSending: isSending, isDisabled: isDisabled) else { return }
+        guard ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled) else { return }
         let prompt = text
         let action = SlashCommandPlan.action(
             for: prompt, known: knownCommands,
@@ -246,10 +328,10 @@ struct Composer: View {
         switch action {
         case .send:
             notice = nil
-            sendPrompt(prompt)
+            sendOrWait(prompt)
         case .sendWithNotice(let name):
             notice = .unknownCommand(name)
-            sendPrompt(prompt)
+            sendOrWait(prompt)
         case .reject(let message):
             notice = .invalid(message)
         case .choose(let command, let choices):
@@ -265,15 +347,19 @@ struct Composer: View {
         }
     }
 
-    private func sendPrompt(_ prompt: String) {
+    /// Sends `prompt` with `outgoing`. With a draft the send and its answer are the draft's (it outlives this view: the
+    /// field empties if unchanged, the items go, a missing one is marked, in the host's state).
+    func sendPrompt(_ prompt: String, attachments outgoing: [PromptAttachment]) {
         isSending = true
-        onSend()
+        if draft == nil { onSend() } // a draft's sends run `onSend` through `sendCount`
         Task {
-            if await session.send(prompt) {
-                // The view may be gone (tab switched mid-send): `text` changes there fire no onChange, so clear the stored draft explicitly.
+            let sent = if let draft { await draft.send(prompt, attachments: outgoing) } else { await session.send(prompt) }
+            // Only while the field still holds what was sent: text typed during the send stays, here and stored. The view
+            // may be gone (tab switched mid-send): `text` changes there fire no onChange, so clear the stored draft explicitly.
+            if sent, let next = ComposerState.draftAfterSend(current: text, sent: prompt) {
                 draftTask?.cancel()
-                onDraftChange("")
-                if text == prompt { text = "" }
+                onDraftChange(next)
+                text = next
             }
             isSending = false
         }

@@ -18,9 +18,9 @@ struct ClaudeConnection: ProviderConnection {
         adapter.decode(line)
     }
 
-    /// The user message; settings are applied live and Claude doesn't answer prompts, so only the text is sent.
+    /// The user message; settings are applied live and Claude doesn't answer prompts, so the turn is sent as text, plus image blocks with attachments.
     func prompt(_ turn: TurnRequest) -> Data {
-        ClaudeAdapter.userMessage(turn.text)
+        ClaudeAdapter.userMessage(turn)
     }
 
     func interrupt() -> Data {

@@ -142,6 +142,10 @@ struct TurnRequest: Sendable, Equatable {
     /// The id the answer comes back under: from the runner's `ControlChannel` when the connection `answersPrompts`, else
     /// a fresh unregistered one.
     var requestID: String
+    /// The prompt's attachments with their stored files (#130); providers send `parts`, never `text` alone, when non-empty.
+    var attachments: [ResolvedAttachment] = []
+
+    var parts: [PromptPart] { PromptSegments.parts(text, attachments: attachments) }
 }
 
 /// A settings request to a running process: a change, or reading back what it applies.

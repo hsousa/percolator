@@ -117,12 +117,28 @@ public struct UserMessage: Codable, Hashable, Sendable {
     /// When the daemon sent the prompt, or when Claude wrote the line (its `timestamp`); nil from older peers or a line
     /// without one.
     public var sentAt: Date?
+    /// What the prompt attached: each with its token number and `info`, in order of first placement (appended ones last),
+    /// one per number. Added in 53 (#130).
+    public var attachments: [PromptAttachment]?
 
-    public init(id: String, text: String, parentToolUseID: String?, sentAt: Date? = nil) {
+    public init(id: String, text: String, parentToolUseID: String?, sentAt: Date? = nil, attachments: [PromptAttachment]? = nil) {
         self.id = id
         self.text = text
         self.parentToolUseID = parentToolUseID
         self.sentAt = sentAt
+        self.attachments = attachments
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, text, parentToolUseID, sentAt, attachments }
+
+    /// Tolerant `attachments`: a malformed entry is dropped, a non-list is nil; the message itself always decodes.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        text = try container.decode(String.self, forKey: .text)
+        parentToolUseID = try container.decodeIfPresent(String.self, forKey: .parentToolUseID)
+        sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
+        attachments = container.decodeLossyAttachments(forKey: .attachments)
     }
 }
 

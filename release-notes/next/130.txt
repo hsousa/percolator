@@ -1,0 +1,1 @@
+NEW mac: Added image and file attachments to the composer: add, paste or drag them in. (#130)

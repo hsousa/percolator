@@ -34,17 +34,17 @@ extension SessionManager {
     /// text joins the queue (resuming it if it was paused, and starting its head now when no turn runs); otherwise it starts
     /// the turn. A head that can't start fails this prompt with the start's error: the head goes back (the queue paused) and
     /// this text leaves the queue again, so the composer that keeps it never sends it twice.
-    func deliver(_ text: String, agent agentID: AgentID, in session: Session, project: Project) async throws {
+    func deliver(_ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project) async throws {
         let queue = await agents.queue(of: agentID, in: session)
         let inTurn = await agents.isInTurn(agentID)
         guard inTurn || !queue.isEmpty else {
-            try await agents.startTurn(text, agent: agentID, in: session, project: project)
+            try await agents.startTurn(text, attachments: attachments, agent: agentID, in: session, project: project)
             return
         }
         queueOperations.insert(session.id)
         defer { queueOperations.remove(session.id) }
         if inTurn { await afterTurnCheck?() }
-        let queuedID = try await agents.enqueuePrompt(text, agent: agentID, in: session)
+        let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, agent: agentID, in: session)
         if inTurn {
             if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
             // The turn may have ended while this joined the queue, and its settle, finding nothing queued then, left without
@@ -107,7 +107,8 @@ extension SessionManager {
     /// isn't queued (dispatched or removed meanwhile).
     public func queueTake(_ target: QueuedPromptTarget) async throws -> QueueTaken {
         let session = try await sessionForQueue(target.agentID)
-        return QueueTaken(text: try await agents.removeQueued(target.id, agent: target.agentID, in: session).text)
+        let taken = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
+        return QueueTaken(text: taken.text, attachments: taken.attachments)
     }
 
     private func sessionForQueue(_ agentID: AgentID) async throws -> Session {
@@ -172,10 +173,11 @@ extension SessionManager {
         sendNowArmed.removeValue(forKey: agentID)
         guard let head = await agents.popQueueHead(agent: agentID, in: session) else { return }
         do {
-            try await agents.startTurn(head.text, agent: agentID, in: session, project: project)
+            try await agents.startTurn(head.text, attachments: head.attachments ?? [], agent: agentID, in: session, project: project)
         } catch {
             queueLogger.error("Couldn't start a queued prompt of \(agentID.description, privacy: .public): \(String(describing: error), privacy: .public)")
             await agents.restoreQueueHead(head, agent: agentID, in: session)
+            if (error as? ProtocolError)?.code == .attachmentNotFound { await agents.noteMissingAttachments(of: head, agent: agentID, in: session) }
             throw error
         }
     }

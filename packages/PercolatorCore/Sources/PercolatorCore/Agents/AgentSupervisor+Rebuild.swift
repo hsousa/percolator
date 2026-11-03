@@ -9,6 +9,22 @@ extension AgentSupervisor {
         var contextUsage: Int?
     }
 
+    /// Reads the history through the agent's provider; turn results it doesn't carry come from the agent's `TurnLog`. No
+    /// provider (an unregistered one), no conversation id or no history is an empty conversation.
+    @concurrent
+    static func rebuildConversation(
+        agent: AgentID, conversationID: String?, provider: (any AgentProvider)?, history: HistoryContext, turnLog: TurnLog?,
+        attachments: AttachmentResolver?
+    ) async -> RebuiltConversation {
+        guard let id = conversationID, let provider,
+              var rebuilt = await provider.rebuildHistory(conversationID: id, context: history, byteBudget: provider.historyByteBudget) else {
+            return RebuiltConversation(conversation: Conversation())
+        }
+        if let attachments { rebuilt = attachments.resolve(rebuilt) }
+        // This check is the one that counts: `rebuild` merges the log's results only into a history that has none of its own.
+        return rebuild(rebuilt, turns: rebuilt.hasTurnResults ? [] : turnLog?.read(agent) ?? [])
+    }
+
     static func rebuildConversation(_ history: RebuiltHistory, turns: [TurnLog.Entry]) -> Conversation {
         rebuild(history, turns: turns).conversation
     }

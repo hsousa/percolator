@@ -1,0 +1,80 @@
+import Foundation
+import PercolatorProtocol
+
+/// The request side of the store: which agent's directory a request means, the finish pipeline and reads.
+struct AttachmentService: Sendable {
+    let store: AttachmentStore
+    let locate: @Sendable (AgentID) async -> (project: ProjectID, session: SessionID)?
+    /// Bytes free for important use on the volume holding a path (nil = unreadable, the upload goes on). Tests inject one.
+    var availableCapacity: @Sendable (URL) -> Int64? = AttachmentService.volumeAvailableCapacity
+
+    /// Free space `attachment.begin` keeps beyond the upload's size.
+    static let diskMargin: Int64 = 256 * 1024 * 1024
+
+    /// `attachmentTooLarge` when the upload wouldn't leave `diskMargin` free on the volume of `location`'s store.
+    func checkDiskSpace(for size: Int64, name: String, in location: AttachmentLocation) throws {
+        guard let available = availableCapacity(location.directory), available < size + Self.diskMargin else { return }
+        throw ProtocolError(code: .attachmentTooLarge, message: "Not enough free disk space on the host to store \(name)")
+    }
+
+    /// `volumeAvailableCapacityForImportantUsage` of the nearest existing directory at or above `url`.
+    static func volumeAvailableCapacity(_ url: URL) -> Int64? {
+        var probe = url
+        while !FileManager.default.fileExists(atPath: probe.path) {
+            let parent = probe.deletingLastPathComponent()
+            guard parent.path != probe.path else { return nil }
+            probe = parent
+        }
+        return (try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+    }
+
+    /// The daemon's: agents resolve to their project and session through `sessions`.
+    static func make(paths: PercolatorPaths, host: HostID, sessions: StateStore) -> AttachmentService {
+        AttachmentService(store: AttachmentStore(paths: paths, host: host), locate: { agent in
+            guard let session = await sessions.session(containingAgent: agent) else { return nil }
+            return (session.projectID, session.id)
+        })
+    }
+
+    /// The session an agent belongs to (`notFound`), without touching the store: remote topic checks run on this first.
+    func session(of agent: AgentID) async throws -> SessionID {
+        guard let found = await locate(agent) else { throw ProtocolError(code: .notFound, message: "No such agent \(agent)") }
+        return found.session
+    }
+
+    func location(for agent: AgentID) async throws -> (location: AttachmentLocation, session: SessionID) {
+        guard let found = await locate(agent) else { throw ProtocolError(code: .notFound, message: "No such agent \(agent)") }
+        return (try store.location(project: found.project, agent: agent), found.session)
+    }
+
+    /// Hashes and classifies the received file (off any actor), then commits it.
+    func finish(_ upload: ConnectionUploads.Finished) async throws -> AttachmentInfo {
+        let examined: (AttachmentID, AttachmentKind)
+        do {
+            examined = try await Self.examine(upload.file)
+        } catch {
+            try? FileManager.default.removeItem(at: upload.file)
+            throw error
+        }
+        return try await store.commit(upload: upload.file, in: upload.location, id: examined.0, name: upload.name, mimeType: upload.mimeType, kind: examined.1, size: upload.size)
+    }
+
+    @concurrent private static func examine(_ file: URL) async throws -> (AttachmentID, AttachmentKind) {
+        (try AttachmentFile.digest(of: file), AttachmentFile.kind(of: file))
+    }
+
+    func read(_ params: AttachmentReadParams) async throws -> AttachmentData {
+        let (location, _) = try await location(for: params.agentID)
+        guard let info = await store.info(params.id, in: location), let url = await store.fileURL(params.id, in: location) else {
+            throw AttachmentStore.notFound(params.id)
+        }
+        guard info.size <= AttachmentLimits.maxReadBytes else {
+            throw ProtocolError(code: .attachmentTooLarge, message: "\(info.name) is too large to read back")
+        }
+        do {
+            return AttachmentData(info: info, data: try Data(contentsOf: url, options: .mappedIfSafe))
+        } catch {
+            throw AttachmentStore.notFound(params.id)
+        }
+    }
+}

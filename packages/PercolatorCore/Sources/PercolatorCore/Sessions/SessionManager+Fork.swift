@@ -67,7 +67,7 @@ extension SessionManager {
             try await store.insert(session)
         } catch {
             try? FileManager.default.removeItem(at: transcript)
-            await agents.discardForkTurnLog(forkedID, in: source)
+            await agents.discardForkCopies(forkedID, in: source)
             await discardForkWorktree(workspace, repository: projectURL)
             throw error
         }

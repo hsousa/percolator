@@ -10,6 +10,9 @@ struct HistoryContext: Sendable {
     var config: ResolvedConfig
     var registry: ProcessGroupRegistry
     var binary: URL?
+    /// The agent's attachment store directory (nil without a store): the only place a provider that names images by path
+    /// may accept one from (`AttachmentResolution.pathPlaceholder`).
+    var attachmentDirectory: URL?
 }
 
 /// One conversation a fork may copy from, in search order (#147); `turnOpen` when it is the agent's live conversation
@@ -185,9 +188,14 @@ protocol AgentProvider: Sendable {
     func makeAccountLogin(
         store: AccountStore, launch: @escaping AccountLoginLaunch, registry: ProcessGroupRegistry
     ) -> (any AccountLoginRunning)?
+    /// Readies a turn's attachments (image conversion/encoding) before the runner writes the prompt. Called from a
+    /// `@concurrent` step, never on an actor; must not block on anything but its own work.
+    func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment]
 }
 
 extension AgentProvider {
+    func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] { attachments }
+
     func makeAccountLogin(
         store: AccountStore, launch: @escaping AccountLoginLaunch, registry: ProcessGroupRegistry
     ) -> (any AccountLoginRunning)? { nil }

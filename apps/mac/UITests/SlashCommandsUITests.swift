@@ -249,4 +249,26 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         XCTAssertTrue(element("slash-command-compact").exists, "claude's /compact is listed")
         XCTAssertEqual(element("slash-command-compact").value as? String, "claude", "claude's command isn't marked")
     }
+
+    /// Completing from the popover puts the caret after the completed command (#130: the field's bound selection would keep
+    /// it mid-word), so typing goes on at the end.
+    func testACompletionLeavesTheCaretAtTheEnd() async throws {
+        try installControlFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openMain()
+        submit("hello")
+        XCTAssertTrue(reply().waitForExistence(timeout: 20))
+
+        typeInComposer("/comp")
+        XCTAssertTrue(element("slash-command-compact").waitForExistence(timeout: 10))
+        element("slash-command-compact").click()
+        let field = element("composer-field")
+        let completed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "/compact "), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [completed], timeout: 10), .completed, "composer: \(draft())")
+        // Keystrokes sent to the app (not clicked into the field, which would move the caret) land at the end.
+        app.typeText("now")
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ENDSWITH %@", "now"), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 10), .completed, "composer: \(draft())")
+        XCTAssertEqual(draft(), "/compact now")
+    }
 }

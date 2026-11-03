@@ -87,6 +87,21 @@ import Testing
         #expect(rows[3] == .queued(second, paused: false))
     }
 
+    @Test func queuedPromptsKeepTheirAttachments() {
+        let id = AttachmentID(hashing: Data([1]))
+        let info = AttachmentInfo(id: id, name: "a.png", kind: .image, mimeType: "image/png", size: 1)
+        let prompt = QueuedPrompt(
+            id: "a", text: "x [Image #1]", queuedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            attachments: [PromptAttachment(number: 1, id: id, info: info)])
+        var conversation = Conversation(items: [Self.user("u", "go")])
+        conversation.queue = PromptQueue(items: [prompt], paused: false)
+        guard case .queued(let built, _)? = TranscriptBuilder.rows(from: conversation).last else {
+            Issue.record("no queued row")
+            return
+        }
+        #expect(built.attachments == prompt.attachments)
+    }
+
     @Test func aPausedQueueMarksEveryQueuedRow() {
         var conversation = Conversation(items: [Self.user("u", "go")])
         conversation.queue = PromptQueue(items: [Self.queued("a", "x"), Self.queued("b", "y")], paused: true)

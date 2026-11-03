@@ -210,6 +210,20 @@ import Testing
         #expect(conversation.isWaiting)
     }
 
+    /// Retry re-sends the last prompt with its attachments (#130); a prompt that starts with its token still counts (only
+    /// a bracketed message without attachments is a synthetic one, like "[Request interrupted by user]").
+    @Test func theLastPromptKeepsItsAttachments() throws {
+        let id = AttachmentID(hashing: Data([1]))
+        let attached = [PromptAttachment(number: 1, id: id)]
+        var conversation = Conversation()
+        conversation.apply(.userMessage(UserMessage(id: "u1", text: "[Image #1] what is this", parentToolUseID: nil, attachments: attached)))
+        conversation.apply(.userMessage(UserMessage(id: "u2", text: "[Request interrupted by user]", parentToolUseID: nil)))
+        let last = try #require(conversation.lastPromptMessage)
+        #expect(last.text == "[Image #1] what is this")
+        #expect(last.attachments == attached)
+        #expect(conversation.lastPrompt == "[Image #1] what is this")
+    }
+
     @Test func conversationHelpersIgnoreNotices() {
         var conversation = Conversation()
         conversation.apply(Self.user("u", "hi"))
@@ -307,6 +321,21 @@ import Testing
         #expect(!session.isLoadingOlder)
         #expect(Self.ids(session.conversation) == ["u3"])
         #expect(session.hasMore)
+        await session.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func sendPassesAttachmentsAndKeepsTheRefusal() async {
+        let source = FakeAgentSource()
+        let session = makeSession(source)
+        let attachment = PromptAttachment(number: 1, id: AttachmentID(hashing: Data([1])))
+        #expect(await session.send("", attachments: [attachment]))
+        #expect(source.recorded.promptAttachments == [[attachment]])
+        source.failSends(with: ProtocolError(code: .attachmentNotFound, message: "No attachment \(attachment.id.rawValue)"))
+        #expect(await session.send("x", attachments: [attachment]) == false)
+        #expect(session.lastSendError?.code == .attachmentNotFound)
+        source.failSends(with: nil)
+        #expect(await session.send("y"))
+        #expect(session.lastSendError == nil)
         await session.stop()
     }
 }

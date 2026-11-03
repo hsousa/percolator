@@ -5,6 +5,8 @@ public enum FrameKind: UInt8, Sendable, Equatable {
     case control = 0
     /// Raw bytes (terminal output, later video). Routing metadata is defined by the feature using it.
     case data = 1
+    /// Attachment upload bytes, client to daemon only (`UploadChunk`). Added in 53 (#130).
+    case upload = 2
 }
 
 public struct Frame: Sendable, Equatable {

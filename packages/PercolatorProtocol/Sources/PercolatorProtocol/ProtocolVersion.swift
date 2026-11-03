@@ -49,6 +49,7 @@
 /// 50: Surface.browser, BrowserTab + Session.browserTabs, browser.open + BrowserOpenParams (the browserTab result), browser.update + BrowserUpdateParams (#255)
 /// 51: session.fork + SessionForkParams/ForkWorkspace (answered by sessionCreated), ProviderInfo.fork, ProtocolError.Code.forkPointNotFound (#147)
 /// 52: ProjectSettings.resolvedIcon, project.iconImage/importIcon/iconCandidates (#133)
+/// 53: attachment.begin/finish/cancel/read (AttachmentBeginParams, AttachmentUploadTarget, AttachmentReadParams), results attachmentUpload/attachment/attachmentData (AttachmentUpload, AttachmentInfo, AttachmentData), FrameKind.upload (UploadChunk), PromptAttachment (number, id, info) on agent.prompt/UserMessage/QueuedPrompt/QueueTaken, attachmentTooLarge/attachmentNotFound (#130)
 public enum ProtocolVersion {
-    public static let current = 52
+    public static let current = 53
 }

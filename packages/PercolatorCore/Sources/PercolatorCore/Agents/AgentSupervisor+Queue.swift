@@ -66,8 +66,8 @@ extension AgentSupervisor {
     /// `PromptQueue.maxItems`, or when `text` would take it past `PromptQueue.maxTotalTextBytes` (the queue is unchanged, so
     /// the composer keeps the text).
     @discardableResult
-    func enqueuePrompt(_ text: String, agent agentID: AgentID, in session: Session) throws -> String {
-        let item = QueuedPrompt(id: UUID().uuidString.lowercased(), text: text, queuedAt: now())
+    func enqueuePrompt(_ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session) throws -> String {
+        let item = QueuedPrompt(id: UUID().uuidString.lowercased(), text: text, queuedAt: now(), attachments: attachments.isEmpty ? nil : attachments)
         try mutateQueue(agentID, in: session) { queue in
             guard queue.items.count < PromptQueue.maxItems else {
                 throw ProtocolError(code: .invalidRequest, message: "The queue is full (\(PromptQueue.maxItems) messages)")

@@ -75,6 +75,8 @@ enum UserMessage {
         case .outsideWorkspace: String(localized: "That path is outside the session's folder.")
         case .notSubscribed: String(localized: "This session isn't connected yet. Try again.")
         case .forkPointNotFound: String(localized: "That reply can't be forked: its turn isn't finished or it isn't in the saved conversation.")
+        case .attachmentTooLarge: String(localized: "That attachment is too large.")
+        case .attachmentNotFound: String(localized: "That attachment is no longer available.")
         }
     }
 

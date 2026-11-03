@@ -52,11 +52,12 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func takeReturnsTheText() async {
+    func takeReturnsTheTextAndAttachments() async {
         let source = FakeAgentSource()
-        source.takes("hello")
+        let attachment = PromptAttachment(number: 1, id: AttachmentID(hashing: Data([1])))
+        source.takes("hello", attachments: [attachment])
         let (session, _) = await makeSession(source, queue: Self.queue("a"))
-        #expect(await session.takeQueued("a") == "hello")
+        #expect(await session.takeQueued("a") == QueueTaken(text: "hello", attachments: [attachment]))
         #expect(source.recorded.queueCalls == ["take:a"])
         #expect(session.failure == nil)
         await session.stop()

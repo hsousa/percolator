@@ -10,13 +10,15 @@ enum ComposerNotice: Equatable {
     case choices(command: String, [SlashChoice])
     /// `/clear` was refused by the daemon.
     case failure(String)
+    /// Attachments that couldn't be added (the draft is full) or restored by a queued message's Edit (#130).
+    case attachment(String)
 
     /// Whether the slash-command popover stays hidden while `notice` shows: a notice that answers a command (a choice list or a
     /// refusal) owns the space above the field; the unknown-command note doesn't compete with a new `/` query.
     static func hidesSlashPopover(_ notice: ComposerNotice?) -> Bool {
         switch notice {
         case .choices, .invalid, .failure: true
-        case .unknownCommand, nil: false
+        case .unknownCommand, .attachment, nil: false
         }
     }
 
@@ -60,6 +62,10 @@ struct ComposerNoticeView: View {
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .font(.caption).foregroundStyle(.statusError)
                 .accessibilityIdentifier("composer-clear-error")
+        case .attachment(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption).foregroundStyle(.statusWaitingText)
+                .accessibilityIdentifier("composer-attachment-notice")
         case .choices(let command, let choices):
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(verbatim: "/\(command)").font(.caption.monospaced()).foregroundStyle(.secondary)

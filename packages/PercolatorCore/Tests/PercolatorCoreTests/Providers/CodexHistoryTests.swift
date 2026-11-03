@@ -72,11 +72,14 @@ enum CodexRecorded {
     }
 
     /// An entry of `turn` holding the recorded `type` item under `id` (an agent message saying `text`).
-    static func entry(_ type: String, id: String, turn: String, text: String? = nil, at milliseconds: Double = 1_793_479_670_000, status: String? = nil) throws -> JSONValue {
+    static func entry(_ type: String, id: String, turn: String, text: String? = nil, images: [String] = [], at milliseconds: Double = 1_793_479_670_000, status: String? = nil) throws -> JSONValue {
         var changes: [String: JSONValue] = ["id": .string(id)]
         if let text, type == "agentMessage" { changes["text"] = .string(text) }
-        if let text, type == "userMessage" {
-            changes["content"] = .array([.object(["type": .string("text"), "text": .string(text), "text_elements": .array([])])])
+        if type == "userMessage", text != nil || !images.isEmpty {
+            var content: [JSONValue] = []
+            if let text { content.append(.object(["type": .string("text"), "text": .string(text), "text_elements": .array([])])) }
+            content += images.map { .object(["type": .string("localImage"), "path": .string($0)]) }
+            changes["content"] = .array(content)
         }
         if let status { changes["status"] = .string(status) }
         return .object([
@@ -135,9 +138,12 @@ enum CodexRecorded {
             provider.mirrorMinimumInterval = .zero
         }
 
-        var context: HistoryContext {
+        var context: HistoryContext { context(attachments: nil) }
+
+        func context(attachments: URL?) -> HistoryContext {
             HistoryContext(
-                workspace: temp.url, environment: fake.environment, config: CatalogProbeTests.emptyConfig, registry: registry, binary: fake.executable
+                workspace: temp.url, environment: fake.environment, config: CatalogProbeTests.emptyConfig, registry: registry, binary: fake.executable,
+                attachmentDirectory: attachments
             )
         }
 
@@ -149,6 +155,142 @@ enum CodexRecorded {
             for index in fake.launchPIDs().indices { #expect(fake.launchHasExited(index), "launch \(index) still runs") }
             #expect(registry.live.isEmpty)
         }
+    }
+
+    // MARK: Attachments (a real store directory: `AttachmentResolutionTests.makeStore`)
+
+    private struct MissingUserMessage: Error {}
+
+    private static func userMessage(_ entry: JSONValue, directory: URL?) throws -> UserMessage {
+        let (events, _) = CodexHistory.events(for: entry, turnStatus: "completed", attachmentDirectory: directory)
+        guard case .userMessage(let message)? = events.first else { throw MissingUserMessage() }
+        return message
+    }
+
+    private static func path(_ directory: URL, _ info: AttachmentInfo, _ name: String) -> String {
+        "\(directory.path)/\(info.id.rawValue)/\(name)"
+    }
+
+    private static func placeholder(_ info: AttachmentInfo, _ number: Int?) -> PromptAttachment {
+        PromptAttachment(number: number ?? AttachmentResolution.unnumbered, id: info.id, info: nil)
+    }
+
+    private static func contentEntry(_ id: String, _ content: [JSONValue]) throws -> JSONValue {
+        let item = CodexRecorded.with(try CodexRecorded.item("userMessage"), ["id": .string(id), "content": .array(content)])
+        return .object(["item": item, "startedAtMs": .number(1)])
+    }
+
+    private static func text(_ text: String) -> JSONValue { .object(["type": .string("text"), "text": .string(text)]) }
+    private static func local(_ path: String) -> JSONValue { .object(["type": .string("localImage"), "path": .string(path)]) }
+
+    @Test func aUserMessageWithAStoreImageIsNumberedByTheTokenBeforeIt() throws {
+        let (temp, directory) = try AttachmentResolutionTests.makeStore()
+        defer { temp.remove() }
+        let image = AttachmentResolutionTests.image
+        let entry = try Recorded.entry("userMessage", id: "u1", turn: "t", text: "look [Image #2]", images: [Self.path(directory, image, ImageNormalizer.convertedName)])
+        let message = try Self.userMessage(entry, directory: directory)
+        #expect(message.text == "look [Image #2]")
+        #expect(message.attachments == [Self.placeholder(image, 2)])
+    }
+
+    @Test func imagesOutsideTheStoreOrMissingAreOmittedAndAnImageOnlyMessageIsKept() throws {
+        let (temp, directory) = try AttachmentResolutionTests.makeStore()
+        defer { temp.remove() }
+        let image = AttachmentResolutionTests.image
+        for path in ["/tmp/x/a.png", Self.path(directory, image, "missing.png"), Self.path(directory, image, "link.png")] {
+            let message = try Self.userMessage(Recorded.entry("userMessage", id: "u2", turn: "t", images: [path]), directory: directory)
+            #expect(message.text == "")
+            #expect(message.attachments == nil)
+        }
+        // No directory (no store): none is accepted.
+        let real = Self.path(directory, image, "shot.png")
+        #expect(try Self.userMessage(Recorded.entry("userMessage", id: "u2", turn: "t", images: [real]), directory: nil).attachments == nil)
+    }
+
+    @Test func aStoreImageWithoutATokenIsUnnumbered() throws {
+        let (temp, directory) = try AttachmentResolutionTests.makeStore()
+        defer { temp.remove() }
+        let image = AttachmentResolutionTests.image
+        let message = try Self.userMessage(Recorded.entry("userMessage", id: "u3", turn: "t", images: [Self.path(directory, image, "shot.png")]), directory: directory)
+        #expect(message.attachments?.map(\.number) == [AttachmentResolution.unnumbered])
+    }
+
+    @Test func textAroundImagesIsJoinedAsTypedAndEachImageTakesItsOwnToken() throws {
+        let (temp, directory) = try AttachmentResolutionTests.makeStore()
+        defer { temp.remove() }
+        let (one, two) = (AttachmentResolutionTests.image, AttachmentResolutionTests.image2)
+        let entry = try Self.contentEntry("u4", [
+            Self.text("a [Image #1]"), Self.local(Self.path(directory, one, "shot.png")),
+            Self.text(" b [Image #4]"), Self.local("/elsewhere/q.png"), Self.local(Self.path(directory, two, "two.png")),
+            Self.text(" end"),
+        ])
+        let message = try Self.userMessage(entry, directory: directory)
+        #expect(message.text == "a [Image #1] b [Image #4] end")
+        // The second store image follows the foreign image, not a token: unnumbered.
+        #expect(message.attachments == [Self.placeholder(one, 1), Self.placeholder(two, nil)])
+    }
+
+    @Test func aUrlImageIsIgnoredAndEndsTheTokenRunOfTheImageAfterIt() throws {
+        let (temp, directory) = try AttachmentResolutionTests.makeStore()
+        defer { temp.remove() }
+        let one = AttachmentResolutionTests.image
+        let entry = try Self.contentEntry("u5", [
+            Self.text("a [Image #3]"), .object(["type": .string("image"), "url": .string("https://example.com/x.png")]),
+            Self.local(Self.path(directory, one, "shot.png")),
+        ])
+        #expect(try Self.userMessage(entry, directory: directory).attachments == [Self.placeholder(one, nil)])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRebuildResolvesStoreImagesOnlyWithTheAgentsAttachmentDirectory() async throws {
+        let (store, directory) = try AttachmentResolutionTests.makeStore()
+        defer { store.remove() }
+        let image = AttachmentResolutionTests.image
+        let entry = try Recorded.entry("userMessage", id: "u1", turn: "t0", text: "look [Image #2]", images: [Self.path(directory, image, ImageNormalizer.convertedName)])
+        for (attachments, expected) in [(directory as URL?, [Self.placeholder(image, 2)] as [PromptAttachment]?), (nil, nil)] {
+            let rig = try Rig()
+            defer { rig.temp.remove() }
+            try rig.fake.enqueue(try Recorded.preamble() + Recorded.read() + [
+                "#request thread/items/list", Recorded.answer("thread/items/list", Recorded.page([entry])),
+                "#request thread/turns/list", Recorded.answer("thread/turns/list", Recorded.page([try Recorded.turn("t0")])),
+            ])
+            let history = try #require(await rig.provider.rebuildHistory(
+                conversationID: Recorded.thread, context: rig.context(attachments: attachments), byteBudget: 1 << 20
+            ))
+            let events = history.records.flatMap(\.events)
+            guard case .userMessage(let message)? = events.first else { Issue.record("no user message"); return }
+            #expect(message.text == "look [Image #2]")
+            #expect(message.attachments == expected)
+            // Through the supervisor's resolver the placeholder becomes the entry with its number.
+            let resolver = AttachmentResolver(index: [image.id: image], directory: directory)
+            guard case .userMessage(let resolved) = resolver.resolve(events[0]) else { return }
+            #expect(resolved.attachments == (expected == nil ? nil : [PromptAttachment(number: 2, id: image.id, info: image)]))
+            rig.expectEveryLaunchGone()
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aMirrorPublishesStoreImagesWhenGivenTheAttachmentDirectory() async throws {
+        let (store, directory) = try AttachmentResolutionTests.makeStore()
+        defer { store.remove() }
+        let image = AttachmentResolutionTests.image
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let old = try Recorded.entry("agentMessage", id: "msg-old", turn: "t0", text: "already shown")
+        try rig.fake.enqueue(try Self.mirrorScript(newest: [old], backwards: "anchor"))
+        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old])))
+        let published = Published()
+        let mirror = await rig.provider.makeMirror(
+            conversationID: Recorded.thread, context: rig.context(attachments: directory), interval: .milliseconds(20), publish: published.publish
+        )
+        await mirror.start()
+        let prompt = try Recorded.entry("userMessage", id: "user-1", turn: "t1", text: "see [Image #1]", images: [Self.path(directory, image, "shot.png")])
+        try rig.fake.answer("page", with: Recorded.served(Recorded.page([old, prompt])))
+        #expect(await TerminalProbe.eventually { Self.userTexts(published.conversation) == ["see [Image #1]"] })
+        let message = published.all.compactMap { event -> UserMessage? in if case .userMessage(let message) = event { message } else { nil } }.first
+        #expect(message?.attachments == [Self.placeholder(image, 1)])
+        await mirror.stop()
+        rig.expectEveryLaunchGone()
     }
 
     static func conversation(_ history: RebuiltHistory) -> Conversation {

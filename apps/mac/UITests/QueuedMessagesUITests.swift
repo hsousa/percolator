@@ -141,7 +141,9 @@ final class QueuedMessagesUITests: PercolatorUITestCase {
         XCTAssertTrue(wait(field, "value == %@", "second"), "composer: \(draft())")
         XCTAssertTrue(wait(caption(), "exists == false"), "the queued row is still there")
         // Focused: keystrokes sent to the app (not to the field) land after the taken text.
+        // The caret is at the end of the restored text (#130: the field's bound selection would keep the old caret).
         app.typeText(" more")
+        XCTAssertTrue(wait(field, "value ENDSWITH %@", " more"), "typing didn't land at the end: \(draft())")
         XCTAssertTrue(wait(field, "value == %@", "second more"), "the composer wasn't focused: \(draft())")
     }
 

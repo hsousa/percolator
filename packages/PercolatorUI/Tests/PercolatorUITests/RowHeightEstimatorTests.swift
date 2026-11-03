@@ -201,6 +201,40 @@ import Testing
         }
     }
 
+    private static let image = AttachmentInfo(id: AttachmentID(hashing: Data([1])), name: "a.png", kind: .image, mimeType: "image/png", size: 1)
+    private static let entry = PromptAttachment(number: 2, id: image.id, info: image)
+
+    @Test func aPromptWithAttachmentsAddsTheRowAndItsSpacing() {
+        let plain = estimate(prompt("hi"))
+        let with = estimate(.row(.prompt(UserMessage(id: "p", text: "hi", parentToolUseID: nil, attachments: [Self.entry]))))
+        #expect(with == plain + PromptBubbleMetrics.attachmentRowHeight + PromptBubbleMetrics.attachmentRowSpacing)
+    }
+
+    @Test func aClampedPromptWithAttachmentsAddsTheSameRow() {
+        let long = lines(200)
+        let plain = estimate(prompt(long))
+        let with = estimate(.row(.prompt(UserMessage(id: "p", text: long, parentToolUseID: nil, attachments: [Self.entry]))))
+        #expect(with == plain + PromptBubbleMetrics.attachmentRowHeight + PromptBubbleMetrics.attachmentRowSpacing)
+    }
+
+    @Test func anAttachmentOnlyPromptHasNoBubble() {
+        let height = estimate(.row(.prompt(UserMessage(id: "p", text: "", parentToolUseID: nil, attachments: [Self.entry]))))
+        #expect(height == RowHeightEstimator.rowInsets + PromptBubbleMetrics.attachmentRowHeight + MessageActions.stripHeight)
+    }
+
+    @Test func attachmentsWithoutInfoDrawNoRow() {
+        let bare = UserMessage(id: "p", text: "hi", parentToolUseID: nil, attachments: [PromptAttachment(number: 1, id: Self.image.id)])
+        #expect(estimate(.row(.prompt(bare))) == estimate(prompt("hi")))
+    }
+
+    @Test func aQueuedPromptWithAttachmentsCountsThemToo() {
+        let info = Self.image
+        let queued = QueuedPrompt(id: "q", text: "hi", queuedAt: .now, attachments: [PromptAttachment(number: 1, id: info.id, info: info)])
+        let bare = QueuedPrompt(id: "q", text: "hi", queuedAt: .now)
+        let delta = estimate(.row(.queued(queued, paused: false))) - estimate(.row(.queued(bare, paused: false)))
+        #expect(delta == PromptBubbleMetrics.attachmentRowHeight + PromptBubbleMetrics.attachmentRowSpacing)
+    }
+
     // MARK: Conversation column cap
 
     private var columnItems: [TranscriptItem] {

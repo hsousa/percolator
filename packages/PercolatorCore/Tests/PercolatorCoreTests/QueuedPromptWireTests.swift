@@ -34,7 +34,7 @@ import PercolatorProtocol
         #expect(queue.items.map(\.text) == ["first", "second"])
 
         // Take returns the text and removes the item.
-        #expect(try await client.queueTake(agent: agent, id: first.id) == "first")
+        #expect(try await client.queueTake(agent: agent, id: first.id).text == "first")
         _ = await events.collect { event in
             if case .queueChanged(let changed) = event { queue = changed }
             return queue.items.count == 1

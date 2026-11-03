@@ -19,6 +19,8 @@ struct ManagerFixture {
     let fake: FakeClaude
     /// The agents' `CLAUDE_CONFIG_DIR`; Claude keeps transcripts under `projects/` here.
     let claudeHome: URL
+    /// The agents' attachment store (always wired, also when `recordTurns` is off).
+    let attachmentStore: AttachmentStore
 
     static let host = HostID(rawValue: "test")
     static let now = Date(timeIntervalSince1970: 1_792_000_000)
@@ -39,7 +41,8 @@ struct ManagerFixture {
         providers: AgentProviders = .default,
         accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
         knownEnvironment: AgentSupervisor.KnownEnvironmentProvider? = nil,
-        cleaner: (any WorktreeArtifactCleaning)? = nil
+        cleaner: (any WorktreeArtifactCleaning)? = nil,
+        attachmentPrepareHook: (@Sendable () -> Void)? = nil
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -55,6 +58,7 @@ struct ManagerFixture {
             sharedCodexDirectory: temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
         )
         try await accounts.load()
+        let attachmentStore = AttachmentStore(paths: paths, host: host)
         let agents = AgentSupervisor(
             store: store,
             accounts: accounts,
@@ -69,7 +73,9 @@ struct ManagerFixture {
             hostCache: hostCache,
             providers: providers,
             accountsProvider: accountsProvider,
-            knownEnvironment: knownEnvironment
+            knownEnvironment: knownEnvironment,
+            attachments: attachmentStore,
+            attachmentPrepareHook: attachmentPrepareHook
         )
         let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)
@@ -90,7 +96,7 @@ struct ManagerFixture {
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         return ManagerFixture(
             temp: temp, paths: paths, store: store, hub: hub, agents: agents, accounts: accounts, terminals: terminals, shell: shell, registry: registry, manager: manager,
-            repo: repo, fake: fake, claudeHome: claudeHome
+            repo: repo, fake: fake, claudeHome: claudeHome, attachmentStore: attachmentStore
         )
     }
 

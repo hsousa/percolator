@@ -14,4 +14,7 @@ enum PromptBubbleMetrics {
     static let fadeHeight = 32.0
     /// The Show more / Show less row under the text, its spacing included.
     static let toggleHeight = 24.0
+    /// The attachment row above the bubble (thumbnails and file chips, one row however many) and the gap to the bubble.
+    static let attachmentRowHeight = 56.0
+    static let attachmentRowSpacing = 6.0
 }

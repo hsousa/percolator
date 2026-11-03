@@ -575,7 +575,7 @@ import PercolatorProtocol
 
     @Test func outgoingMessagesAreSingleNDJSONLines() {
         func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
-        #expect(text(ClaudeAdapter.userMessage("hi")) == #"{"message":{"content":"hi","role":"user"},"type":"user"}"# + "\n")
+        #expect(text(ClaudeAdapter.userMessage(TurnRequest(text: "hi", settings: nil, requestID: "r"))) == #"{"message":{"content":"hi","role":"user"},"type":"user"}"# + "\n")
         #expect(text(ClaudeAdapter.interrupt(requestID: "i1")) == #"{"request":{"subtype":"interrupt"},"request_id":"i1","type":"control_request"}"# + "\n")
         let input: JSONValue = .object(["command": .string("ls")])
         #expect(text(ClaudeAdapter.permissionResponse(requestID: "r1", decision: .allow, input: input))

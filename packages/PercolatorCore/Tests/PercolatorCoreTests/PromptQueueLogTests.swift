@@ -26,6 +26,53 @@ import PercolatorProtocol
         #expect(read.paused)
     }
 
+    @Test func attachmentsSurviveAWriteAndRead() throws {
+        let (temp, log) = try make()
+        defer { temp.remove() }
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data("a".utf8)), name: "a.txt", kind: .file, mimeType: "text/plain", size: 1)
+        let attachments = [PromptAttachment(number: 2, id: info.id, info: info)]
+        try log.write(PromptQueue(items: [QueuedPrompt(id: "q1", text: "one", queuedAt: Self.t0, attachments: attachments)]), for: Self.agent)
+        #expect(log.read(Self.agent).items.first?.attachments == attachments)
+    }
+
+    @Test func aFileWithAHostileAttachmentKeepsTheItemWithoutIt() throws {
+        let (temp, log) = try make()
+        defer { temp.remove() }
+        let id = AttachmentID(hashing: Data("a".utf8))
+        try log.write(PromptQueue(items: [QueuedPrompt(id: "q1", text: "one", queuedAt: Self.t0, attachments: [PromptAttachment(number: 1, id: id)])]), for: Self.agent)
+        let url = try #require(log.url(for: Self.agent))
+        let hostile = try String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: id.rawValue, with: "../../x")
+        #expect(hostile.contains("../../x"))
+        try Data(hostile.utf8).write(to: url)
+        let item = try #require(log.read(Self.agent).items.first)
+        #expect(item.text == "one")
+        #expect(item.attachments == [])
+    }
+
+    /// A full queue (20 items, 20 attachments each, names and MIME types at their limits, ids at their size) fits the read bound.
+    @Test(arguments: ["a", "\""]) func aFullQueueWithMaximalAttachmentInfosPersistsAndReadsBack(character: String) throws {
+        let (temp, log) = try make()
+        defer { temp.remove() }
+        let name = String(repeating: character, count: AttachmentLimits.maxNameBytes)
+        let mime = String(repeating: character == "a" ? "m" : "+", count: AttachmentLimits.maxMimeTypeBytes)
+        let items = (0 ..< PromptQueue.maxItems).map { item in
+            let attachments = (1 ... AttachmentLimits.maxPerPrompt).map { number in
+                let id = AttachmentID(hashing: Data("\(item)-\(number)".utf8))
+                let info = AttachmentInfo(id: id, name: name, kind: .file, mimeType: mime, size: Int64.max)
+                return PromptAttachment(number: number, id: id, info: info)
+            }
+            return QueuedPrompt(id: String(repeating: "i", count: PromptQueue.maxIDBytes), text: String(repeating: "t", count: 1000), queuedAt: Self.t0, attachments: attachments)
+        }
+        try log.write(PromptQueue(items: items), for: Self.agent)
+        let url = try #require(log.url(for: Self.agent))
+        let size = try Data(contentsOf: url).count
+        #expect(size <= PromptQueueLog.maxReadBytes)
+        let read = log.read(Self.agent)
+        #expect(read.items.count == PromptQueue.maxItems)
+        #expect(read.items.allSatisfy { $0.attachments?.count == AttachmentLimits.maxPerPrompt && $0.attachments?.allSatisfy { $0.info != nil } == true })
+        #expect(read.items == items)
+    }
+
     @Test func aMissingFileIsAnEmptyQueue() throws {
         let (temp, log) = try make()
         defer { temp.remove() }

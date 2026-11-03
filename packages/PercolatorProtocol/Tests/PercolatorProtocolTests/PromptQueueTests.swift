@@ -161,4 +161,21 @@ import Testing
         let data = try PercolatorJSON.encoder().encode(envelope)
         #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: data) == envelope)
     }
+
+    @Test func aFullQueueWithMaxAttachmentsStaysWithinMaxEncodedBytes() throws {
+        let id = AttachmentID(rawValue: String(repeating: "f", count: 64))!
+        let info = AttachmentInfo(
+            id: id, name: String(repeating: "\u{1}", count: AttachmentLimits.maxNameBytes), kind: .file,
+            mimeType: String(repeating: "\u{1}", count: AttachmentLimits.maxMimeTypeBytes), size: .max
+        )
+        let attachments = (1...AttachmentLimits.maxPerPrompt).map { PromptAttachment(number: $0 * 1_000_000, id: id, info: info) }
+        let perItem = PromptQueue.maxTotalTextBytes / PromptQueue.maxItems
+        let items = (0..<PromptQueue.maxItems).map { index in
+            QueuedPrompt(
+                id: String(repeating: "\u{1}", count: PromptQueue.maxIDBytes - String(index).count) + String(index),
+                text: String(repeating: "\u{1}", count: perItem), queuedAt: Self.date, attachments: attachments
+            )
+        }
+        #expect(try PercolatorJSON.encoder().encode(PromptQueue(items: items)).count <= PromptQueue.maxEncodedBytes)
+    }
 }

@@ -385,8 +385,8 @@ public actor DaemonClient {
     // MARK: Agents
 
     /// Sends a prompt to `agent`; the answer arrives on its conversation stream.
-    public func prompt(_ text: String, to agent: AgentID) async throws {
-        try await expectAccepted(.agentPrompt(AgentPromptParams(agentID: agent, text: text)))
+    public func prompt(_ text: String, attachments: [PromptAttachment] = [], to agent: AgentID) async throws {
+        try await expectAccepted(.agentPrompt(AgentPromptParams(agentID: agent, text: text, attachments: attachments.isEmpty ? nil : attachments)))
     }
 
     public func interrupt(_ agent: AgentID) async throws {
@@ -453,10 +453,10 @@ public actor DaemonClient {
         try await expectAccepted(.agentQueueCancel(QueuedPromptTarget(agentID: agent, id: id)))
     }
 
-    /// Removes a queued prompt and returns its text.
-    public func queueTake(agent: AgentID, id: String) async throws -> String {
+    /// Removes a queued prompt and returns its text and attachments.
+    public func queueTake(agent: AgentID, id: String) async throws -> QueueTaken {
         switch try await request(.agentQueueTake(QueuedPromptTarget(agentID: agent, id: id))) {
-        case .queueTaken(let taken): return taken.text
+        case .queueTaken(let taken): return taken
         case .failure(let error): throw error
         default: throw ClientError.unexpectedResponse
         }
@@ -643,6 +643,13 @@ public actor DaemonClient {
         defer { releaseGate(terminal) }
         guard !closed, !terminalStreams.values.contains(where: { $0.terminal == terminal }) else { return }
         _ = try? await request(.terminalUnsubscribe(TerminalTarget(terminalID: terminal)))
+    }
+
+    /// An attachment upload chunk, straight to the connection (not the terminal input queue: each chunk is awaited by its
+    /// uploader, which is the backpressure).
+    func sendUploadFrame(_ frame: Frame) async throws {
+        if closed { throw ClientError.connectionClosed }
+        try await connection.send(frame)
     }
 
     /// Queues `bytes` as input for the terminal's current stream, in call order (one queue, one sender task).
@@ -846,6 +853,8 @@ public actor DaemonClient {
         readerTask = Task.detached { [weak self] in
             do {
                 for try await frame in frames {
+                    // Uploads only flow client to daemon; one from a peer is dropped.
+                    if frame.kind == .upload { continue }
                     // Terminal output is binary; it never goes through the JSON envelope.
                     if frame.kind == .data {
                         if let data = TerminalData(frame: frame) { await self?.deliverTerminal(data) }

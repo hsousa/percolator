@@ -17,8 +17,6 @@ import PercolatorProtocol
         for _ in 0 ..< 500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
-    @MainActor final class Resolved { var session: SessionID? }
-
     private static func summary() -> DiffSummary {
         DiffSummary(sessionID: session, revision: 1, base: "HEAD", files: [], truncated: false)
     }
@@ -150,12 +148,13 @@ import PercolatorProtocol
         source.enqueue(.stream(ConversationSnapshot(agentID: Self.agent, conversation: Conversation(), seq: 0), events))
         let topics = FakeTopics()
         topics.probe = { source.follows }
-        let resolved = Resolved()
-        let agent = AgentSession(agent: Self.agent, source: { source }, sleep: Self.quick, topic: SessionTopic(topics) { resolved.session })
+        let agent = AgentSession(agent: Self.agent, source: { source }, sleep: Self.quick, topic: SessionTopic(topics) {
+            // The mirror learns the agent's session only once the daemon has refused the first follow. Keyed on the
+            // follow count, not on the test's timing: the retry's backoff is a few ms, so a test that sets this by
+            // hand after seeing the first follow races the second one.
+            source.follows >= 1 ? Self.session : nil
+        })
         agent.start()
-        await waitUntil { source.follows == 1 }
-        // The mirror didn't know the agent's session at first: nothing joined; the refusal resolves it again.
-        resolved.session = Self.session
         await waitUntil { agent.phase == .live }
         #expect(agent.phase == .live)
         #expect(topics.calls == [.follow(Self.session)])

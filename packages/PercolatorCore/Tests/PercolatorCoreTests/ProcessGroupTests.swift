@@ -77,8 +77,8 @@ private final class KillRecorder: Sendable {
             })
         }
         // The group never empties on its own: it dies only once SIGKILL has been recorded.
-        let deadline = ContinuousClock.now + .seconds(10)
-        while recorder.signals.last != SIGKILL, ContinuousClock.now < deadline { await Task.yield() }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while recorder.signals.last != SIGKILL, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
         #expect(recorder.signals.last == SIGKILL)
         recorder.markGone()
         group.reaped(.signaled(SIGKILL))

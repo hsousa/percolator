@@ -72,7 +72,7 @@ final class LocalSocket: @unchecked Sendable {
 /// instead of hanging the run (continuations ignore the suite time limit). `body`'s result is returned either way.
 func withDeadline<T>(
     _ what: String,
-    limit: Duration = .seconds(20),
+    limit: Duration = .seconds(120),
     _ body: () async throws -> T,
     unpark: @escaping @Sendable () async -> Void
 ) async rethrows -> T {

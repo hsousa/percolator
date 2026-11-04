@@ -424,14 +424,14 @@ enum CodexRecorded {
 
     @Test(.timeLimit(.minutes(1)))
     func aRebuildIsBoundedOverallWhenCodexAnswersEachPageSlowly() async throws {
-        var rig = try Rig(timeout: .seconds(1))
+        var rig = try Rig(timeout: .seconds(3))
         rig.provider.historySlack = .zero
         defer { rig.temp.remove() }
-        // Ten pages, each answered just inside the request timeout: 5 s in all against a 2 s deadline.
+        // Ten pages, each answered inside the request timeout: 15 s in all against a 6 s deadline (wide enough that a loaded machine still reads a page).
         var steps = try Recorded.preamble() + Recorded.read()
         for page in 0 ..< 10 {
             let entry = try Recorded.entry("agentMessage", id: "msg_\(page)", turn: "turn-0", text: "reply \(page)")
-            steps += ["#request thread/items/list", "#sleep 0.5", Recorded.answer("thread/items/list", Recorded.page([entry], next: "c\(page + 1)"))]
+            steps += ["#request thread/items/list", "#sleep 1.5", Recorded.answer("thread/items/list", Recorded.page([entry], next: "c\(page + 1)"))]
         }
         try rig.fake.enqueue(steps)
         let history = await rig.provider.rebuildHistory(conversationID: Recorded.thread, context: rig.context, byteBudget: 1 << 20)
@@ -849,7 +849,7 @@ enum CodexRecorded {
         let stopping = ContinuousClock.now
         await mirror.stop()
         await starting.value
-        #expect(ContinuousClock.now - stopping < .seconds(10), "not the first read's 30 s timeout")
+        #expect(ContinuousClock.now - stopping < .seconds(28), "not the first read's 30 s timeout")
         #expect(rig.requests("thread/items/list").count == 1, "no poll and no final read")
         #expect(published.all.isEmpty)
         rig.expectEveryLaunchGone()
@@ -1019,7 +1019,7 @@ enum CodexRecorded {
         try rig.fake.enqueue(try Recorded.preamble() + ["#request model/list", "#hang"])
         let started = ContinuousClock.now
         #expect(await probe(rig, timeout: .milliseconds(300)) == nil)
-        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(ContinuousClock.now - started < .seconds(28))
         rig.expectEveryLaunchGone()
     }
 

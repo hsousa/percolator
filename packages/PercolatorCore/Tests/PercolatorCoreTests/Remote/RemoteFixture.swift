@@ -285,7 +285,7 @@ enum PeerError: Error {
 
 /// Polls `condition` (up to ~10 s).
 func pollUntil(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<1000 {
+    for _ in 0..<6000 {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }

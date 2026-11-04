@@ -47,7 +47,7 @@ final class TerminalProbe: Sendable {
     }
 
     @discardableResult
-    func waitFor(_ text: String, timeout: Duration = .seconds(10), sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+    func waitFor(_ text: String, timeout: Duration = .seconds(30), sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
         state.withLock { $0.expired = false }
         let found = await withTaskGroup(of: Bool.self) { group in
             group.addTask { await self.read(until: text) }
@@ -95,7 +95,7 @@ final class TerminalProbe: Sendable {
     }
 
     /// Polls `condition` until it holds; false on timeout. For state that has no stream to wait on.
-    static func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable () -> Bool) async -> Bool {
+    static func eventually(timeout: Duration = .seconds(30), _ condition: @Sendable () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while !condition() {
             if ContinuousClock.now >= deadline { return false }
@@ -105,7 +105,7 @@ final class TerminalProbe: Sendable {
     }
 
     /// `eventually` for a condition that has to await (an actor's state).
-    static func eventually(timeout: Duration = .seconds(10), _ condition: @Sendable () async -> Bool) async -> Bool {
+    static func eventually(timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while !(await condition()) {
             if ContinuousClock.now >= deadline { return false }

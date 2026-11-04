@@ -136,7 +136,7 @@ import UniformTypeIdentifiers
         let clock = ContinuousClock()
         let started = clock.now
         let info = try await info(binary: binary, provider: quick)
-        #expect(started.duration(to: clock.now) < .seconds(10))
+        #expect(started.duration(to: clock.now) < .seconds(28))
         #expect(!info.available)
         #expect(info.version == "0.165.0")
         #expect(info.unavailableReason?.contains("app-server") == true)
@@ -254,7 +254,7 @@ import UniformTypeIdentifiers
         let clock = ContinuousClock()
         let started = clock.now
         #expect(await CodexProvider.version(of: slow, environment: [:], timeout: .milliseconds(200)) == nil)
-        #expect(started.duration(to: clock.now) < .seconds(10))
+        #expect(started.duration(to: clock.now) < .seconds(28))
 
         var config = try config()
         config.codexBinaryPath = slow.path

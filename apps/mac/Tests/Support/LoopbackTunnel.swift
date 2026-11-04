@@ -6,14 +6,21 @@ import Synchronization
 
 /// An in-process tunnel: `openPort(p)` connects to `127.0.0.1:p` here and pumps bytes between that socket and a real
 /// `PortStream`. The Mac app can't depend on Core, so this stands in for the daemon (the upstream credit window is the
-/// real `PortStream` one, acks are immediate). Counts opens so tests can see the forward being used.
+/// real `PortStream` one, acks are immediate). Counts opens so tests can see the forward being used. `map` renumbers remote
+/// ports (remote -> the port dialled here), so a forward can bind the remote port's own number on this Mac (#278).
 final class LoopbackTunnel: PortTunnelOpening, Sendable {
     private let nextID = Mutex<UInt32>(0)
     private let opens = Mutex(0)
+    private let map: [UInt16: UInt16]
     var openCount: Int { opens.withLock { $0 } }
 
+    init(map: [UInt16: UInt16] = [:]) {
+        self.map = map
+    }
+
     func openPort(_ port: UInt16) async throws -> PortStream {
-        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        let target = map[port] ?? port
+        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: target)!, using: .tcp)
         let queue = DispatchQueue(label: "percolator.test.loopback-tunnel")
         let done = Locked(false)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in

@@ -9,8 +9,8 @@ final class LocalSocket: @unchecked Sendable {
     private let queue = DispatchQueue(label: "percolator.test.local-socket")
 
     /// Throws when nothing accepts the connection.
-    init(port: UInt16) async throws {
-        connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+    init(port: UInt16, host: String = "127.0.0.1") async throws {
+        connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         let connection = connection
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             let once = NSLock()
@@ -69,4 +69,12 @@ final class LocalSocket: @unchecked Sendable {
     }
 
     func close() { connection.cancel() }
+
+    /// Connects to `host:port`, expects "ping" echoed (an `EchoTunnel` forward), closes.
+    static func expectEcho(_ port: UInt16, host: String) async throws {
+        let socket = try await LocalSocket(port: port, host: host)
+        #expect(await socket.send(Data("ping".utf8)), "\(host)")
+        #expect(await socket.receive(exactly: 4) == Data("ping".utf8), "\(host)")
+        socket.close()
+    }
 }

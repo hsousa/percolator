@@ -6,13 +6,16 @@ import Foundation
 @MainActor
 public final class TabForwarding {
     private let forwards: PortForwards
+    /// Its session's auto-forwards (#278), held for the tab's life; nil on a host without them.
+    private let autoForward: AutoForwardHold?
     private var leases: [UInt16: PortForwardLease] = [:]
     private var isReleased = false
     /// remote -> local port of the leases held now.
     public private(set) var rewrite = RemoteLoopbackRewrite()
 
-    public init(forwards: PortForwards) {
+    public init(forwards: PortForwards, autoForward: AutoForwardHold? = nil) {
         self.forwards = forwards
+        self.autoForward = autoForward
     }
 
     /// The URL to load for `url`: its forward (leased now if needed) for a loopback URL, `url` itself otherwise or when
@@ -61,12 +64,13 @@ public final class TabForwarding {
     /// This original URL's forward has a dead local listener (a load through it fails on this Mac; `target` replaces it).
     public func isForwardStopped(_ originalURL: URL) -> Bool { lease(for: originalURL)?.isStopped ?? false }
 
-    /// Gives every lease back; later `target(for:)` throws. Safe to call twice.
+    /// Gives every lease and the auto-forward hold back; later `target(for:)` throws. Safe to call twice.
     public func release() async {
         isReleased = true
         let held = Array(leases.values)
         leases = [:]
         rewrite = RemoteLoopbackRewrite()
         for lease in held { await lease.release() }
+        await autoForward?.release()
     }
 }

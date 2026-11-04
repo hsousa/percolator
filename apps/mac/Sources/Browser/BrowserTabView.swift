@@ -125,11 +125,13 @@ struct BrowserTabView: View {
         let ref = host.ref
         let projectID = session.projectID
         let isUITesting = app.options.isUITesting
+        let autoForward = host.autoForwarders?.hold(session: session.id)
         return BrowserPage(
             tabID: tabID,
             dataStore: host.browserDataStore,
-            // A remote host's localhost is reached through its forwards (#259); the page holds its own leases.
-            forwarding: host.portForwards.map { TabForwarding(forwards: $0) },
+            // A remote host's localhost is reached through its forwards (#259); the page holds its own leases, and its
+            // session's discovered ports stay forwarded while it lives (#278: released with the page's forwarding).
+            forwarding: host.portForwards.map { TabForwarding(forwards: $0, autoForward: autoForward) },
             hostName: BrowserHostChip.pageHostName(ref: ref) { [weak connection = host.connection] in connection?.name ?? "" },
             report: { update in
                 Task {

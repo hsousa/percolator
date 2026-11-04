@@ -10,13 +10,16 @@ public enum PortForwardError: Error, Equatable, Sendable {
 }
 
 /// A host's local forwards to its loopback ports (#259), ref-counted: `lease(remotePort:)` returns the local port of a
-/// `127.0.0.1` listener whose accepted connections are tunnelled through `port.open`. One per remote host
+/// loopback listener pair (`127.0.0.1` + `::1`) whose accepted connections are tunnelled through `port.open`. One per remote host
 /// (`HostScope`); the daemon connection comes from `source` each time a connection is accepted, so it survives reconnects.
 /// The owner MUST `closeAll()` on teardown: leases hold the actor weakly, so dropping it with leases out leaks their
 /// listeners (and accepted sockets) until the process ends.
 public actor PortForwards {
     public typealias Source = @Sendable () async -> (any PortTunnelOpening)?
-    typealias Start = @Sendable (_ remotePort: UInt16, _ source: @escaping Source) async throws -> ForwardListener
+    typealias Start = @Sendable (
+        _ remotePort: UInt16, _ binding: ForwardBinding, _ source: @escaping Source
+    ) async throws -> ForwardListener
+    public typealias Settings = @Sendable () -> PortForwardSettings
 
     private struct Forward {
         let listener: ForwardListener
@@ -25,6 +28,8 @@ public actor PortForwards {
 
     private let source: Source
     private let start: Start
+    /// Read once per fresh listener start, so a change applies to new listeners only.
+    private let settings: Settings
     /// Test seam: runs after a lease's wait on a start task, before its bookkeeping (holds one waiter back).
     private let afterStart: @Sendable () async -> Void
     private var forwards: [UInt16: Forward] = [:]
@@ -33,15 +38,24 @@ public actor PortForwards {
     /// Leases currently waiting on a start task (tests).
     private(set) var waitingOnStart = 0
 
-    public init(source: @escaping Source) {
-        self.init(source: source, start: { try await ForwardListener.start(remotePort: $0, source: $1) }, afterStart: {})
+    public init(source: @escaping Source, settings: @escaping Settings = { .load() }) {
+        self.init(
+            source: source, settings: settings,
+            start: { try await ForwardListener.start(remotePort: $0, binding: $1, source: $2) }, afterStart: {})
     }
 
-    init(source: @escaping Source, start: @escaping Start, afterStart: @escaping @Sendable () async -> Void) {
+    init(
+        source: @escaping Source, settings: @escaping Settings = { .load() },
+        start: @escaping Start, afterStart: @escaping @Sendable () async -> Void
+    ) {
         self.source = source
+        self.settings = settings
         self.start = start
         self.afterStart = afterStart
     }
+
+    /// Lowest remote port forwarded under its own number; privileged ports (80, 443, 22, …) always fall back.
+    static let minSamePort: UInt16 = 1024
 
     public var activeRemotePorts: [UInt16] { forwards.keys.sorted() }
 
@@ -85,7 +99,13 @@ public actor PortForwards {
         if let running = starting[remotePort] {
             task = running
         } else {
-            task = Task { [source, start] in try await start(remotePort, source) }
+            let current = settings()
+            // Never a privileged port on this Mac (a host page or auto-forward picks the number): below 1024 falls back.
+            let binding = ForwardBinding(
+                sameLocalPort: current.sameLocalPort && remotePort >= Self.minSamePort
+                    && !current.denied.contains(remotePort),
+                fallback: current.fallback)
+            task = Task { [source, start] in try await start(remotePort, binding, source) }
             starting[remotePort] = task
         }
         waitingOnStart += 1
@@ -141,6 +161,8 @@ public final class PortForwardLease: Sendable {
         self.onRelease = onRelease
     }
 
+    /// The forward got the remote port's own number on this Mac.
+    public var isSamePort: Bool { remotePort == localPort }
     /// The host had nothing listening at `remotePort` the last time a connection was accepted.
     public var isRefused: Bool { listener.isRefused }
     /// The listener is gone (released, closed, or it failed): `localPort` accepts nothing; lease again for a live one.

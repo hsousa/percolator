@@ -43,3 +43,17 @@ import Testing
         #expect(update?.url == "http://localhost:3000/missing")
     }
 }
+
+/// #278: a same-port forward reports URLs as WebKit has them.
+@Suite struct BrowserSyncSamePortTests {
+    private let rewrite = RemoteLoopbackRewrite(forwards: [3000: 3000, 4000: 3000])
+    private let tab = BrowserTab(id: BrowserTabID(host: HostID(rawValue: "h"), local: "b"), url: "http://localhost:3000/")
+
+    @Test func aSamePortCommitReportsNothingAndARedirectKeepsItsURL() {
+        var sync = BrowserSync()
+        _ = sync.receive(tab.url)
+        #expect(sync.committed(rewrite.original("http://localhost:3000/"), daemon: tab) == nil)
+        let update = sync.committed(rewrite.original("http://localhost:3000/login?next=%2F"), daemon: tab)
+        #expect(update?.url == "http://localhost:3000/login?next=%2F")
+    }
+}

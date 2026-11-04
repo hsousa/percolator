@@ -264,6 +264,8 @@ import PercolatorProtocol
         await waitUntil { session.phase == .reconnecting }
         #expect(session.phase == .reconnecting)
         #expect(source.followCalls == 0)
+        // The phase flips before the back-off sleep is requested: wait for the log instead of racing it under load.
+        await waitUntil { !log.recorded.isEmpty }
         #expect(log.recorded.first == .milliseconds(500))
         box.source = source
         feed.yield(Self.snapshot(3000))

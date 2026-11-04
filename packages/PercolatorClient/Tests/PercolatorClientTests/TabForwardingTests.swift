@@ -72,9 +72,9 @@ import Testing
     @Test func releaseDuringAnInFlightLeaseThrowsAndReturnsTheLease() async throws {
         let gate = OpenGate()
         defer { gate.open() }
-        let forwards = PortForwards(source: { nil }, start: { port, source in
+        let forwards = PortForwards(source: { nil }, start: { port, binding, source in
             await gate.wait()
-            return try await ForwardListener.start(remotePort: port, source: source)
+            return try await ForwardListener.start(remotePort: port, binding: binding, source: source)
         }, afterStart: {})
         let tab = TabForwarding(forwards: forwards)
         let call = Task { @MainActor in try await tab.target(for: URL(string: "http://localhost:3000/")!) }
@@ -119,8 +119,8 @@ import Testing
         let started = Locked<[ForwardListener]>([])
         let tunnel = EchoTunnel()
         tunnel.refuse(3000)
-        let forwards = PortForwards(source: { tunnel }, start: { port, source in
-            let listener = try await ForwardListener.start(remotePort: port, source: source)
+        let forwards = PortForwards(source: { tunnel }, start: { port, binding, source in
+            let listener = try await ForwardListener.start(remotePort: port, binding: binding, source: source)
             started.withLock { $0.append(listener) }
             return listener
         }, afterStart: {})

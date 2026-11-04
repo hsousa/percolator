@@ -40,6 +40,7 @@ struct GeneralPane: View {
                     ⌘-click in a transcript opens it in the other one. This setting stays on this Mac.
                     """)
             }
+            PortForwardSettingsSection()
         }
         .formStyle(.grouped)
     }

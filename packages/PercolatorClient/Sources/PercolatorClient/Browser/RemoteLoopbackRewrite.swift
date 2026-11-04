@@ -49,15 +49,22 @@ public struct RemoteLoopbackRewrite: Equatable, Sendable {
     /// validated spelling (localhost names keep theirs, lowercased: vhosts; every numeric loopback becomes `127.0.0.1`).
     public func forwarded(_ url: URL) -> URL? {
         guard let loopback = Loopback(url), let remote = loopback.port, let local = forwards[remote] else { return nil }
-        return Self.replacingAuthority(of: url, loopback, port: Int(local))
+        return Self.replacingAuthority(of: url, loopback, port: Int(local) == loopback.defaultPort ? nil : Int(local))
     }
 
     /// The original URL of a forward URL, or nil when `url` isn't one (not loopback, or its port isn't a leased local port).
     /// Numeric loopback hosts come back `127.0.0.1`, names lowercased.
     public func original(_ url: URL) -> URL? {
-        guard let loopback = Loopback(url), let port = loopback.parts.port, let local = UInt16(exactly: port),
-              let remote = forwards.first(where: { $0.value == local })?.key else { return nil }
+        guard let loopback = Loopback(url), let local = loopback.port, let remote = remote(forLocal: local) else { return nil }
         return Self.replacingAuthority(of: url, loopback, port: Int(remote) == loopback.defaultPort ? nil : Int(remote))
+    }
+
+    /// The remote port a leased local port stands for. A same-port entry (`forwards[p] == p`) wins over any other entry
+    /// holding `p` as its local port (a random fallback port can equal another remote's same-port one): that port is
+    /// the host's own `p`, never remapped. Else the first entry with that local port.
+    private func remote(forLocal local: UInt16) -> UInt16? {
+        if forwards[local] == local { return local }
+        return forwards.first(where: { $0.value == local })?.key
     }
 
     /// `url` with its host set to the validated one and its port replaced (nil drops it), as a text edit of
@@ -90,9 +97,8 @@ public struct RemoteLoopbackRewrite: Equatable, Sendable {
 
     public func classify(_ url: URL) -> Navigation {
         guard let loopback = Loopback(url), let remote = loopback.port else { return .direct }
-        if let port = loopback.parts.port, let local = UInt16(exactly: port), forwards.values.contains(local) {
-            return .alreadyForwarded
-        }
+        // The port as the browser connects (default implied): a same-port entry (`forwards[p] == p`) is among the values.
+        if forwards.values.contains(remote) { return .alreadyForwarded }
         return .forward(remotePort: remote)
     }
 }

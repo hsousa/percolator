@@ -64,6 +64,52 @@ import Testing
         await page.close()
     }
 
+    /// #278: a same-port forward (local port == the host's port) loads the original URL as is; the loop guard must not
+    /// fire (the lease exists, so it classifies as already forwarded) and no "Couldn't reach" shows.
+    @Test func aSamePortNavigationLoadsTheOriginalURLWithoutFailingOrLooping() async throws {
+        let port = try Self.freePort()
+        let forwards = PortForwards(
+            source: { nil },
+            settings: { PortForwardSettings(sameLocalPort: true, autoForward: true, denied: PortSet(parsing: ""), fallback: nil) })
+        let forwarding = TabForwarding(forwards: forwards)
+        let page = Self.remotePage(forwarding)
+        let url = URL(string: "http://localhost:\(port)/a")!
+        page.open(url)
+        for _ in 0..<200 where forwarding.rewrite.forwards[port] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(forwarding.rewrite.forwards[port] == port)
+        #expect(forwarding.classify(url) == .alreadyForwarded)
+        #expect(page.forwardDecision(for: url) == .allow)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(page.failure?.title != "Couldn't reach Studio")
+        #expect(await forwards.activeRemotePorts == [port], "one lease: no navigation loop re-leased anything")
+        await page.close()
+        await forwards.closeAll()
+    }
+
+    private static func freePort() throws -> UInt16 {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            Issue.record("freePort: socket() failed (errno \(errno))")
+            throw POSIXError(.EADDRNOTAVAIL)
+        }
+        defer { close(fd) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
+        }
+        let named = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        guard bound == 0, named == 0 else {
+            Issue.record("freePort: bind() returned \(bound), getsockname() returned \(named) (errno \(errno))")
+            throw POSIXError(.EADDRNOTAVAIL)
+        }
+        return UInt16(bigEndian: address.sin_port)
+    }
+
     /// Edge: the failure names the host as it is called when the failure shows (renamed since the page was made).
     @Test func theUnreachableFailureNamesTheHostAsItIsCalledNow() async throws {
         let forwards = PortForwards(source: { nil })

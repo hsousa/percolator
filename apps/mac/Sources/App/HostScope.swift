@@ -45,6 +45,9 @@ final class HostScope {
     /// A remote host's local forwards to its loopback ports (#259), shared by its browser tabs; nil on This Mac (its
     /// localhost is this Mac's). Closed by `stop()`.
     let portForwards: PortForwards?
+    /// A remote host's auto-forwards (#278): a session's discovered ports, forwarded while one of its browser pages is
+    /// open (`BrowserTabView.makePage` passes the hold). nil on This Mac. Closed by `stop()` before `portForwards`.
+    let autoForwarders: AutoForwarders?
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?
     @ObservationIgnored private var attachmentPruneWatch: Task<Void, Never>?
 
@@ -67,7 +70,11 @@ final class HostScope {
     /// `viewing` is the sessions windows are showing on this host (read by the notification controller; never
     /// another host's, whose session ids may be equal). Notifications stay unposted until the app gives the
     /// controller a centre (`notifications.useCenter`). `isUITesting`: a clicked link never opens a real browser.
-    init(connection: HostConnection, isUITesting: Bool, viewing: @escaping @MainActor () -> Set<SessionID>) {
+    init(
+        connection: HostConnection, isUITesting: Bool,
+        portForwardSettings: @escaping @Sendable () -> PortForwardSettings = { .load() },
+        viewing: @escaping @MainActor () -> Set<SessionID>
+    ) {
         self.connection = connection
         self.isUITesting = isUITesting
         let store = connection.store
@@ -76,7 +83,8 @@ final class HostScope {
         agentSessions = AgentSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
         diffSessions = DiffSessionRegistry(store: store)
         filesSessions = FilesSessionRegistry(store: store)
-        portsSessions = PortsSessionRegistry(store: store)
+        let portsSessions = PortsSessionRegistry(store: store)
+        self.portsSessions = portsSessions
         terminalSessions = TerminalSessionRegistry(store: store, warmCapacity: AppModel.warmSessions)
         let ref = connection.ref
         // The name when the scope was built: a remote's title never reads as This Mac's, even without its connection.
@@ -101,7 +109,12 @@ final class HostScope {
         // With the previews: an upload becoming ready clears a cached `.missing` for it.
         attachmentUploads = AttachmentUploadsRegistry(store: store, previews: previews)
         // Asked per accepted connection: a reconnected host's new client serves the same listeners.
-        portForwards = ref == .local ? nil : PortForwards(source: { await MainActor.run { store.client } })
+        let forwards = ref == .local
+            ? nil : PortForwards(source: { await MainActor.run { store.client } }, settings: portForwardSettings)
+        portForwards = forwards
+        autoForwarders = forwards.map {
+            AutoForwarders(forwards: $0, ports: PortsAutoForwardSource(registry: portsSessions), settings: portForwardSettings)
+        }
     }
 
     /// Follows the host: its sessions for notifications and its build/test queue. Once the app has started.
@@ -141,8 +154,15 @@ final class HostScope {
         attachmentPruneWatch = nil
         let slots = slots
         Task { await slots.stop() }
-        // Leases hold the registry weakly: without this its listeners would outlive the scope.
-        if let forwards = portForwards { Task { await forwards.closeAll() } }
+        // Leases hold the registry weakly: without this its listeners would outlive the scope. Auto-forwards first, in
+        // the same task: their leases and ports follows go back before the listeners close.
+        let auto = autoForwarders
+        if let forwards = portForwards {
+            Task {
+                await auto?.closeAll()
+                await forwards.closeAll()
+            }
+        }
     }
 
     /// The agents whose uploads stay: every agent of the host's sessions while connected; nil (keep everything) otherwise.

@@ -276,6 +276,41 @@ import Testing
         await hosts.stopAll()
     }
 
+    /// #278: auto-forwards exist only for a remote host; a hold follows the session's ports (its registry entry is held,
+    /// so the daemon polls) and `stop()` closes them, giving the follow back, before the forwards close.
+    @Test func onlyARemoteHostGetsAutoForwardersAndStopClosesThem() async throws {
+        let hosts = F.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let local = HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
+        #expect(local.autoForwarders == nil)
+        let on = PortForwardSettings(sameLocalPort: false, autoForward: true, denied: PortSet(parsing: ""), fallback: nil)
+        let scope = HostScope(connection: remote, isUITesting: false, portForwardSettings: { on }, viewing: { [] })
+        let auto = try #require(scope.autoForwarders)
+        let forwards = try #require(scope.portForwards)
+        let session = SessionID(host: HostID(rawValue: "studio"), local: "s")
+        let hold = auto.hold(session: session)
+        #expect(scope.portsSessions.existing(session) != nil)
+        scope.stop()
+        #expect(await F.eventually { auto.isClosed && scope.portsSessions.existing(session) == nil })
+        #expect(try await Self.closes(forwards))
+        await hold.release()
+        await hosts.stopAll()
+    }
+
+    /// The adapter yields a session's ports only while live (leases survive loading, reconnecting and unavailable) and
+    /// drops values outside 1...65535.
+    @Test func autoForwardSnapshotsAreLiveOnlyAndInRange() {
+        let terminal = TerminalID(host: HostID(rawValue: "h"), local: "t")
+        let servers = [0, 3000, 70_000].map {
+            DiscoveredServer(port: $0, url: "http://localhost:\($0)", processName: "x", pid: 1, source: .terminal(terminal))
+        }
+        #expect(PortsAutoForwardSource.snapshot(phase: .live, servers: servers) == [3000])
+        #expect(PortsAutoForwardSource.snapshot(phase: .live, servers: []) == [])
+        #expect(PortsAutoForwardSource.snapshot(phase: .loading, servers: []) == nil)
+        #expect(PortsAutoForwardSource.snapshot(phase: .reconnecting, servers: servers) == nil)
+        #expect(PortsAutoForwardSource.snapshot(phase: .unavailable("no"), servers: []) == nil)
+    }
+
     /// A removed host's scope is stopped by the app, and with it its forwards (their listeners) close.
     @Test func aRemovedHostClosesItsForwards() async throws {
         let hosts = F.hosts(local: F.Connects(host: "this-mac"))

@@ -183,13 +183,13 @@ final class TunnelBox: Sendable {
         let resumed = Locked(0)
         let holdSecond = OpenGate()
         let box = TunnelBox(EchoTunnel())
-        let f = PortForwards(source: { box.current }, start: { port, source in
+        let f = PortForwards(source: { box.current }, start: { port, binding, source in
             let index = starts.withLock { count -> Int in
                 count += 1
                 return count
             }
             if index <= startGates.count { await startGates[index - 1].wait() }
-            return try await ForwardListener.start(remotePort: port, source: source)
+            return try await ForwardListener.start(remotePort: port, binding: binding, source: source)
         }, afterStart: {
             let index = resumed.withLock { count -> Int in
                 count += 1
@@ -236,9 +236,9 @@ final class TunnelBox: Sendable {
     @Test func closeAllWaitsForAListenerStillStarting() async throws {
         let gate = OpenGate()
         let bound = Locked<UInt16>(0)
-        let f = PortForwards(source: { nil }, start: { port, source in
+        let f = PortForwards(source: { nil }, start: { port, binding, source in
             await gate.wait()
-            let listener = try await ForwardListener.start(remotePort: port, source: source)
+            let listener = try await ForwardListener.start(remotePort: port, binding: binding, source: source)
             bound.withLock { $0 = listener.localPort }
             return listener
         }, afterStart: {})
@@ -264,8 +264,8 @@ final class TunnelBox: Sendable {
     /// fresh one on a new, live port; the dead lease's release is a no-op for the new forward.
     @Test func aStoppedListenerIsReplacedByTheNextLease() async throws {
         let started = Locked<[ForwardListener]>([])
-        let f = PortForwards(source: { EchoTunnel() }, start: { port, source in
-            let listener = try await ForwardListener.start(remotePort: port, source: source)
+        let f = PortForwards(source: { EchoTunnel() }, start: { port, binding, source in
+            let listener = try await ForwardListener.start(remotePort: port, binding: binding, source: source)
             started.withLock { $0.append(listener) }
             return listener
         }, afterStart: {})

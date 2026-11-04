@@ -20,21 +20,25 @@ struct TunnelFixture {
     let box: ClientBox
     let forwards: PortForwards
 
-    static func start() async throws -> TunnelFixture {
+    /// `settings` nil = `PortForwards`' own default (`.load()`); `portTunnel` = the daemon's dialer and limits.
+    static func start(
+        settings: PortForwards.Settings? = nil, portTunnel: PortTunnelConfiguration = PortTunnelConfiguration()
+    ) async throws -> TunnelFixture {
         let temp = try TempDir()
-        let server = DaemonServer(socketPath: temp.url.appending(path: "d.sock"), handler: GatedHandler(), hub: EventHub())
+        let server = DaemonServer(
+            socketPath: temp.url.appending(path: "d.sock"), handler: GatedHandler(), hub: EventHub(), portTunnel: portTunnel)
         try await server.start()
         let box = ClientBox()
-        let fixture = TunnelFixture(temp: temp, server: server, box: box)
+        let fixture = TunnelFixture(temp: temp, server: server, box: box, settings: settings)
         _ = try await fixture.connect()
         return fixture
     }
 
-    private init(temp: TempDir, server: DaemonServer, box: ClientBox) {
+    private init(temp: TempDir, server: DaemonServer, box: ClientBox, settings: PortForwards.Settings?) {
         self.temp = temp
         self.server = server
         self.box = box
-        forwards = PortForwards(source: { box.current })
+        forwards = settings.map { PortForwards(source: { box.current }, settings: $0) } ?? PortForwards(source: { box.current })
     }
 
     /// A new local client, now the one the forwards use (a reconnect).

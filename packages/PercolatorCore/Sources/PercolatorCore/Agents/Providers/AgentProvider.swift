@@ -101,9 +101,11 @@ protocol AgentProvider: Sendable {
     /// The structured-mode launch of `binary` for one conversation: `.resume` continues it, `.new` starts one (under its
     /// id when given); an invalid id (`isValidConversationID`) never reaches argv: a fresh conversation starts.
     /// `baseEnvironment` is the shell's (layered as `launchEnvironment` does), `settings` nil resolves config's alone.
-    func launch(
+    /// `mcp`: the percolator MCP server this launch's agent gets (its tools and hint), told to the CLI the provider's way;
+    /// nil: none (`percolator-mcp` not found), the launch is as before.
+    func launch( // swiftlint:disable:this function_parameter_count - the launch seam: one value per input (#258 added `mcp`)
         binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
+        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> ProcessConfiguration
     /// A codec for one running process.
     func makeConnection() -> any ProviderConnection
@@ -116,10 +118,10 @@ protocol AgentProvider: Sendable {
     // MARK: Hand-off
 
     /// The interactive CLI resuming `conversationID` in a terminal with the flags structured runs use; nil when the id
-    /// is invalid or the provider has no terminal hand-off.
+    /// is invalid or the provider has no terminal hand-off. `mcp` as for `launch`.
     func terminalProgram(
         binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        accountOverlay: [String: String]
+        accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram?
 
     // MARK: History

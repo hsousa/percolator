@@ -207,6 +207,19 @@ struct LaunchPlan: Sendable {
     var configuration: ProcessConfiguration
     var settings: AgentSettings
     var conversation: ConversationStart
+    /// Runs once the launch is over: its process ended (whether or not the runner still holds it), or it never spawned.
+    /// What the launch was lent (its MCP token and config file) goes back here.
+    var release: (@Sendable () async -> Void)?
+
+    init(
+        configuration: ProcessConfiguration, settings: AgentSettings, conversation: ConversationStart,
+        release: (@Sendable () async -> Void)? = nil
+    ) {
+        self.configuration = configuration
+        self.settings = settings
+        self.conversation = conversation
+        self.release = release
+    }
 }
 
 /// Drives one agent's provider process: launches it on demand, feeds it prompts and permission answers,
@@ -830,12 +843,17 @@ actor AgentRunner {
         let plan = try await launch()
         let configuration = plan.configuration
         let settings = plan.settings
+        let release = plan.release
         // Nothing may suspend between this check and the spawn, or a stop() could miss the new process.
-        guard generation == stopGeneration, process == nil else { throw stopped }
+        guard generation == stopGeneration, process == nil else {
+            await release?()
+            throw stopped
+        }
         let process: ManagedProcess
         do {
             process = try ManagedProcess.launch(configuration, registry: registry)
         } catch {
+            await release?()
             throw ProtocolError(code: .launchFailed, message: "Couldn't start \(configuration.executable.path): \(error)")
         }
         self.process = process
@@ -866,6 +884,8 @@ actor AgentRunner {
                 group.cancelAll()
             }
             let termination = await process.waitForExit()
+            // Every process ends here exactly once (retired and abandoned ones too), even with the runner gone.
+            await release?()
             await self?.ended(process, with: termination)
         }
         // Before the first prompt, so its answers describe the process the turn runs on.

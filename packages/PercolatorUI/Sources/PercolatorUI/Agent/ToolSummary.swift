@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 
 /// How a tool call looks as a one-liner: symbol tile, monospaced summary, trailing result. Pure, so it is tested.
@@ -22,6 +23,13 @@ public struct ToolSummary: Equatable, Sendable {
         var title = tool.name
         var trailing: String?
         var expands = false
+        if let browser = Self.browserTool(tool) {
+            self.symbol = "globe"
+            self.title = Self.browserTitle(browser, input: input)
+            self.trailing = result?.isError == true ? String(localized: "failed", bundle: #bundle) : nil
+            expandsByDefault = false
+            return
+        }
         switch tool.name {
         case "Bash":
             symbol = "terminal"
@@ -130,6 +138,38 @@ public struct ToolSummary: Equatable, Sendable {
         self.title = title
         self.trailing = trailing
         expandsByDefault = expands
+    }
+
+    /// The percolator MCP server's browser tools: Claude names them `mcp__percolator__<tool>`, Codex reports an
+    /// `mcpToolCall` item with `server`/`tool`. Anything else (other servers, unknown tool names) is not one.
+    private static let browserTools: Set<String> = ["browser_open", "browser_list", "browser_close"]
+
+    private static func browserTool(_ tool: ToolRow) -> String? {
+        let name: String
+        if tool.name == "mcpToolCall" {
+            guard tool.input["server"]?.stringValue == "percolator", let codexTool = tool.input["tool"]?.stringValue else { return nil }
+            name = codexTool
+        } else if tool.name.hasPrefix("mcp__percolator__") {
+            name = String(tool.name.dropFirst("mcp__percolator__".count))
+        } else {
+            return nil
+        }
+        return browserTools.contains(name) ? name : nil
+    }
+
+    private static func browserTitle(_ tool: String, input: JSONValue) -> String {
+        switch tool {
+        case "browser_open":
+            // Codex's `mcpToolCall` nests the tool's arguments under `arguments`; Claude's input is the arguments.
+            let arguments = input["arguments"] ?? input
+            guard let url = arguments["url"]?.stringValue else { return String(localized: "Opened page", bundle: #bundle) }
+            let place = BrowserURL.hostAndPort(url) ?? url
+            return String(localized: "Opened \(place)", bundle: #bundle)
+        case "browser_list":
+            return String(localized: "Listed tabs", bundle: #bundle)
+        default:
+            return String(localized: "Closed tab", bundle: #bundle)
+        }
     }
 
     private static func fileName(_ path: JSONValue?) -> String {

@@ -14,7 +14,7 @@ public enum ExecutableLocation {
     }
 }
 
-/// Finds an executable shipped next to `percolatord` (`PTYSpawnHelper`, `XcslotHelper`): next to the running executable,
+/// Finds an executable shipped next to `percolatord` (`PTYSpawnHelper`, `XcslotHelper`, `McpServerSetup`): next to the running executable,
 /// then next to the image holding this code, or, when that image is inside an `.xctest` bundle (package tests), next to
 /// the bundle.
 enum BundledExecutable {

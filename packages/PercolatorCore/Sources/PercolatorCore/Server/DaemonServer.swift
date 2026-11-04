@@ -48,6 +48,8 @@ public final class DaemonServer: @unchecked Sendable {
     private let attachments: AttachmentService?
     /// Checks a remote hello's version before pairing (the handler checks every other hello).
     private let gate: VersionGate
+    /// Validates `.tool` hellos; nil: every `.tool` hello is refused.
+    private let toolTokens: ToolTokenRegistry?
     private let streamStopTimeout: Duration
     /// Test seam: runs before a remote connection's device is recorded on it (see `serveRemote`).
     private let beforeAdmission: (@Sendable (String) async -> Void)?
@@ -70,6 +72,7 @@ public final class DaemonServer: @unchecked Sendable {
          slots: (any SlotSubscribing)? = nil, remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil,
          attachments: AttachmentService? = nil,
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
+         toolTokens: ToolTokenRegistry? = nil,
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
         self.socketPath = socketPath
         self.handler = handler
@@ -84,6 +87,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.sessions = sessions
         self.attachments = attachments
         self.gate = gate
+        self.toolTokens = toolTokens
         self.streamStopTimeout = streamStopTimeout
         self.beforeAdmission = beforeAdmission
         remote?.onDisconnect { [weak self] deviceID in self?.disconnect(deviceID: deviceID) }
@@ -171,10 +175,10 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, slots, remote, sessions, attachments, gate, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, slots, remote, sessions, attachments, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
-                    ports: ports, slots: slots,
+                    ports: ports, slots: slots, toolTokens: toolTokens,
                     sessions: sessions, attachments: attachments, connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
@@ -344,60 +348,6 @@ public final class DaemonServer: @unchecked Sendable {
         }
     }
 
-    /// One `diff.subscribe`: waits for the stream (or unsubscribe) it replaces, subscribes (off the read loop: the first
-    /// summary runs git), answers with the summary, then pushes every later summary until cancelled or the service ends
-    /// the stream. A diff stream never costs the connection: the wait has no timeout (git ignores cancellation, so a
-    /// replaced stream can take as long as its git run), and only a failed send drops the connection.
-    /// Cancelled (replaced, unsubscribed) before it answers, it lets go of any subscription and answers with a failure, so
-    /// the client's request isn't left waiting and no summary of a stream nobody follows goes out.
-    static func followDiff(
-        _ session: SessionID, requestID: UInt64, replacing previous: Task<Void, Never>?, diffs: any DiffSubscribing,
-        on connection: any FrameTransport
-    ) async {
-        // The replaced stream must be fully done before the answer goes out, or one of its pushes could land after it.
-        await previous?.value
-        let superseded = ProtocolError(code: .internalError, message: "This diff subscription was replaced or unsubscribed")
-        guard !Task.isCancelled else {
-            _ = try? await send(.failure(superseded), id: requestID, on: connection)
-            return
-        }
-        let subscription: (summary: DiffSummary, events: AsyncStream<DiffSummary>)
-        do {
-            subscription = try await diffs.subscribe(session)
-        } catch {
-            let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
-            do { try await send(.failure(failure), id: requestID, on: connection) } catch { connection.cancel() }
-            return
-        }
-        guard !Task.isCancelled else {
-            // Iterating in a cancelled task ends the stream at once, which drops this subscriber from the service.
-            for await _ in subscription.events {}
-            _ = try? await send(.failure(superseded), id: requestID, on: connection)
-            return
-        }
-        do {
-            guard try await send(.diffSummary(subscription.summary), id: requestID, on: connection) else { return }
-            for await summary in subscription.events {
-                try await connection.send(diffFrame(summary))
-            }
-        } catch {
-            // Cancellation (replaced, unsubscribed, teardown) is not a transport failure.
-            if !Task.isCancelled { connection.cancel() }
-        }
-    }
-
-    /// A pushed summary as a frame; one too big for a frame is cut to its first files and marked truncated.
-    static func diffFrame(_ summary: DiffSummary) throws -> Frame {
-        var summary = summary
-        var frame = try Envelope.diff(summary).frame()
-        while !FrameCodec.fits(frame), summary.files.count > 1 {
-            summary.files = Array(summary.files.prefix(summary.files.count / 2))
-            summary.truncated = true
-            frame = try Envelope.diff(summary).frame()
-        }
-        return frame
-    }
-
     /// `event` as a frame, or a `truncated` stand-in with the same seq when it wouldn't fit one.
     static func streamFrame(_ event: AgentStreamEvent) throws -> Frame {
         let frame = try Envelope.stream(event).frame()
@@ -442,7 +392,7 @@ public final class DaemonServer: @unchecked Sendable {
     static func serve(
         _ transport: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil,
-        ports: (any PortSubscribing)? = nil, slots: (any SlotSubscribing)? = nil,
+        ports: (any PortSubscribing)? = nil, slots: (any SlotSubscribing)? = nil, toolTokens: ToolTokenRegistry? = nil,
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil, connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true }
@@ -450,7 +400,7 @@ public final class DaemonServer: @unchecked Sendable {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
             slots: slots, sessions: sessions, attachments: attachments, connectionID: connectionID, streamStopTimeout: streamStopTimeout,
-            kind: kind, remote: remote
+            kind: kind, remote: remote, toolTokens: toolTokens
         )
         switch kind {
         case .local:
@@ -512,6 +462,8 @@ public final class DaemonServer: @unchecked Sendable {
         // belong to the refused paste and stay dropped. An ID's latch goes when it leaves `retired` or on unsubscribe.
         var latched: Set<UInt32> = []
         var welcomed = false
+        // A `.tool` connection's scope and the token it proved (re-checked on every request and event: revocable).
+        var toolScope: ToolScope?, toolToken = ""
         var frames = frames
         var replay = replay
         defer {
@@ -551,7 +503,7 @@ public final class DaemonServer: @unchecked Sendable {
                     if frame.kind == .upload {
                         // A chunk no client sends (over `chunkBytes`) drops the connection, as oversized terminal input does.
                         guard frame.payload.count <= UploadChunk.headerLength + AttachmentLimits.chunkBytes else { throw OversizedInput() }
-                        if welcomed, let chunk = UploadChunk(frame: frame) { uploads.receive(chunk) }
+                        if welcomed, toolScope == nil, let chunk = UploadChunk(frame: frame) { uploads.receive(chunk) }
                         continue
                     }
                     if frame.kind == .data {
@@ -559,7 +511,7 @@ public final class DaemonServer: @unchecked Sendable {
                         guard frame.payload.count <= TerminalData.headerLength + TerminalData.maxChunk else { throw OversizedInput() }
                         // Input stays in this loop so it is serial and ordered; `write` only queues, so it can't stall reads.
                         // A client flooding input is disconnected by the receive-buffer bound, not slowed.
-                        guard welcomed, let input = TerminalData(frame: frame), let terminals else { continue }
+                        guard welcomed, toolScope == nil, let input = TerminalData(frame: frame), let terminals else { continue }
                         let terminal: TerminalID
                         var current = input.streamID
                         if let stream = terminalStreams[input.streamID] {
@@ -606,6 +558,17 @@ public final class DaemonServer: @unchecked Sendable {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Already said hello")), id: id, on: connection)
                             continue
                         }
+                        let token = hello.token
+                        hello.token = nil
+                        request = .hello(hello)
+                        let scope: ToolScope?
+                        do {
+                            scope = try await ToolScope.forHello(hello.clientKind, token: token, connection: kind, tokens: served.toolTokens)
+                        } catch let refusal as ProtocolError {
+                            // A refused tool handshake ends the connection: no retrying guesses on it.
+                            try await send(.failure(refusal), id: id, on: connection)
+                            throw refusal
+                        }
                         // Subscribe before the snapshot is taken so no event can fall in the gap;
                         // events the snapshot already reflects (seq <= watermark) are skipped below.
                         let subscription = hub.subscribe()
@@ -614,14 +577,25 @@ public final class DaemonServer: @unchecked Sendable {
                             welcome.routes = await served.remote?.advertisedRoutes()
                             response = .welcome(welcome)
                         }
+                        if let scope, case var .welcome(welcome) = response {
+                            welcome.snapshot = scope.filter(welcome.snapshot)
+                            response = .welcome(welcome)
+                        }
                         try await send(response, id: id, on: connection)
                         if case let .welcome(welcome) = response {
                             welcomed = true
+                            (toolScope, toolToken) = (scope, token ?? "")
                             onWelcome()
+                            let tokens = served.toolTokens
                             forwarding = Task {
                                 for await event in subscription where event.seq > welcome.seq {
                                     // Pairing and device notices are for people at the host only.
                                     if kind.isRemote, Self.isLocalOnly(event.event) { continue }
+                                    if let scope {
+                                        guard scope.admits(event.event) else { continue }
+                                        // Revoked: stop (the connection is cancelled below).
+                                        guard await tokens?.scope(for: token ?? "") == scope else { break }
+                                    }
                                     do {
                                         try await connection.send(Envelope.event(event).frame())
                                     } catch {
@@ -639,9 +613,16 @@ public final class DaemonServer: @unchecked Sendable {
                         try await send(.failure(ProtocolError(code: .invalidRequest, message: "hello required")), id: id, on: connection)
                         continue
                     }
+                    if let toolScope, await served.toolTokens?.scope(for: toolToken) != toolScope {
+                        try await send(.failure(ToolScope.revoked), id: id, on: connection)
+                        throw ToolScope.revoked
+                    }
                     // Set by an `attachment.*` arm that finishes off the read loop (answered like any request).
                     var attachmentWork: (@Sendable () async -> Response)?
                     switch request {
+                    case _ where toolScope != nil:
+                        // Scoped: nothing is served here (streams, topics); the handler's allowlist decides.
+                        break
                     case .pairingApprove where kind.isRemote, .pairingDeny where kind.isRemote,
                         .invitationCreate where kind.isRemote, .invitationCancel where kind.isRemote,
                         .remoteConfigure where kind.isRemote, .remoteInterfaces where kind.isRemote,
@@ -947,10 +928,11 @@ public final class DaemonServer: @unchecked Sendable {
                         inFlight -= 1
                     }
                     inFlight += 1
+                    let scope = toolScope
                     group.addTask { [attachmentWork] in
                         var response: Response
                         if let attachmentWork { response = await attachmentWork() } else {
-                            response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote)
+                            response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote, scope: scope)
                         }
                         if kind.isRemote { response = Self.forRemote(response) }
                         _ = try? await send(response, id: id, on: connection)

@@ -1,0 +1,339 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorCore
+
+/// `RequestHandler` with a `ToolScope`: an allowlist, everything else denied.
+@Suite struct ToolScopeRoutingTests {
+    private struct SetupFailed: Error {}
+
+    struct Rig {
+        let f: ManagerFixture
+        let handler: RequestHandler
+        let mine: Session
+        let other: Session
+        let scope: ToolScope
+    }
+
+    static func rig() async throws -> Rig {
+        let f = try await ManagerFixture.make()
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
+        let mine = try await f.rootSession(named: "mine")
+        let other = try await f.rootSession(named: "other")
+        let agent = try #require(mine.agents.first?.id)
+        return Rig(f: f, handler: handler, mine: mine, other: other, scope: ToolScope(sessionID: mine.id, agentID: agent))
+    }
+
+    private func scoped(_ rig: Rig, _ request: Request) async -> Response {
+        await rig.handler.handle(request, connection: UUID(), isRemote: false, scope: rig.scope)
+    }
+
+    private func expectDenied(_ response: Response, _ comment: Comment? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
+        guard case .failure(let error) = response else {
+            Issue.record("expected denial, got \(response) \(comment.map { "\($0)" } ?? "")", sourceLocation: sourceLocation)
+            return
+        }
+        #expect(error.message.contains("not allowed for this tool"), "\(error.message) \(comment.map { "\($0)" } ?? "")", sourceLocation: sourceLocation)
+    }
+
+    private func openTab(_ rig: Rig, in session: Session) async throws -> BrowserTabID {
+        guard case .browserTab(let id) = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: session.id, url: "http://localhost:1/"))) else {
+            throw SetupFailed()
+        }
+        return id
+    }
+
+    @Test func browserOpenForItsOwnSessionIsAllowed() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let response = await scoped(rig, .browserOpen(BrowserOpenParams(sessionID: rig.mine.id, url: "http://localhost:5173/")))
+        guard case .browserTab(let id) = response else { Issue.record("expected browserTab, got \(response)"); return }
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.map(\.id) == [id])
+    }
+
+    @Test func browserOpenForAnotherSessionIsDenied() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        expectDenied(await scoped(rig, .browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "http://localhost:5173/"))))
+        #expect(await rig.f.store.session(rig.other.id)?.browserTabs == nil)
+    }
+
+    @Test func closingItsOwnBrowserTabsIsAllowed() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let first = try await openTab(rig, in: rig.mine)
+        let second = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: rig.mine.id, url: "http://localhost:2/")))
+        guard case .browserTab(let secondID) = second else { throw SetupFailed() }
+        let response = await scoped(rig, .layoutApply(LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(first)), .closeTab(.browser(secondID))])))
+        guard case .session(let updated) = response else { Issue.record("expected session, got \(response)"); return }
+        #expect(updated.browserTabs == nil)
+    }
+
+    @Test func layoutApplyOutsideClosingOwnBrowserTabsIsDenied() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let mineTab = try await openTab(rig, in: rig.mine)
+        let otherTab = try await openTab(rig, in: rig.other)
+        let terminal = try await rig.f.manager.openTerminal(TerminalOpenParams(sessionID: rig.mine.id, preset: nil, cols: 80, rows: 24))
+        let before = await rig.f.store.snapshot
+        let denied: [(String, LayoutApplyParams)] = [
+            ("other session's tab in own session", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(otherTab))])),
+            ("other session's tab in its session", LayoutApplyParams(sessionID: rig.other.id, ops: [.closeTab(.browser(otherTab))])),
+            ("own tab named under the other session", LayoutApplyParams(sessionID: rig.other.id, ops: [.closeTab(.browser(mineTab))])),
+            ("terminal surface", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.terminal(terminal.id))])),
+            ("diff surface", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.diff)])),
+            ("mixed ops", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(mineTab)), .setCollapsed(.side, true)])),
+            ("mixed close", LayoutApplyParams(sessionID: rig.mine.id, ops: [.closeTab(.browser(mineTab)), .closeTab(.terminal(terminal.id))])),
+            ("move own tab", LayoutApplyParams(sessionID: rig.mine.id, ops: [.moveTab(.browser(mineTab), to: .main, at: nil)])),
+            ("open own tab", LayoutApplyParams(sessionID: rig.mine.id, ops: [.openTab(.browser(mineTab), in: .main, at: nil)])),
+            ("no ops", LayoutApplyParams(sessionID: rig.mine.id, ops: [])),
+        ]
+        for (name, params) in denied {
+            expectDenied(await scoped(rig, .layoutApply(params)), "\(name)")
+        }
+        #expect(await rig.f.store.snapshot == before)
+    }
+
+    @Test func readsOfItsOwnSessionPassTheScopeAndOtherSessionsDont() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        // No files/diff service in this rig: an allowed read reaches the handler and fails as unavailable, not as denied.
+        for request: Request in [
+            .filesList(FilePathParams(sessionID: rig.mine.id, path: "")), .filesRead(FilePathParams(sessionID: rig.mine.id, path: "a")),
+            .filesSearch(FileSearchParams(sessionID: rig.mine.id, query: "a")), .diffFile(DiffFileParams(sessionID: rig.mine.id, path: "a")),
+        ] {
+            guard case .failure(let error) = await scoped(rig, request) else { continue }
+            #expect(!error.message.contains("not allowed for this tool"), "\(request.method)")
+        }
+        for request: Request in [
+            .filesList(FilePathParams(sessionID: rig.other.id, path: "")), .filesRead(FilePathParams(sessionID: rig.other.id, path: "a")),
+            .filesSearch(FileSearchParams(sessionID: rig.other.id, query: "a")), .diffFile(DiffFileParams(sessionID: rig.other.id, path: "a")),
+        ] {
+            expectDenied(await scoped(rig, request), "\(request.method)")
+        }
+    }
+
+    /// One sample of every `Request` kind, each aimed at the scoped session where it names one but never in an allowed
+    /// shape: every one must be denied and change nothing. A new `Request` case breaks `Self.kind(of:)` (exhaustive),
+    /// forcing a sample here, so a new request kind is default-denied for scoped connections unless allowed on purpose.
+    @Test func everyOtherRequestKindIsDenied() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let samples = Self.samples(rig)
+        #expect(Set(samples.map(Self.kind(of:))) == Set(0..<Self.kindCount))
+        let before = await rig.f.store.snapshot
+        for request in samples {
+            expectDenied(await scoped(rig, request), "\(request.method)")
+        }
+        #expect(await rig.f.store.snapshot == before)
+    }
+
+    @Test func requestsWithoutAScopeAreRoutedAsBefore() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let response = await rig.handler.handle(.browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "")), connection: UUID(), isRemote: false, scope: nil)
+        guard case .browserTab = response else { Issue.record("expected browserTab, got \(response)"); return }
+    }
+
+    @Test func aHandlerThatDoesNotKnowScopesRefusesScopedRequests() async {
+        let response = await ConnectionRecorder().handle(.accountList, connection: UUID(), isRemote: false, scope: ToolTokenRegistryTests.scope("s", "a"))
+        expectDenied(response)
+    }
+
+    static func samples(_ rig: Rig) -> [Request] {
+        let host = ManagerFixture.host
+        let session = rig.mine.id
+        let project = rig.mine.projectID
+        let agent = rig.scope.agentID
+        let terminal = TerminalID(host: host, local: "t")
+        let target = AgentTarget(agentID: agent)
+        let terminalTarget = TerminalTarget(terminalID: terminal)
+        return [
+            .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .tool, token: "x")),
+            .projectAdd(ProjectAddParams(path: rig.f.repo.path)),
+            .hostBrowse(HostBrowseParams(path: "/")),
+            .projectTrust(ProjectTarget(projectID: project)),
+            .projectSetTrust(SetTrustParams(projectID: project, hash: nil)),
+            .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .remove)),
+            .projectBranches(ProjectBranchesParams(projectID: project)),
+            .projectIconImage(ProjectIconImageParams(projectID: project)),
+            .projectImportIcon(ImportProjectIconParams(projectID: project, data: Data(), ext: "png")),
+            .projectIconCandidates(ProjectIconCandidatesParams(projectID: project)),
+            .linkPreview(LinkPreviewParams(url: "https://example.com")),
+            .projectRename(ProjectRenameParams(projectID: project, name: "n")),
+            .projectRemove(ProjectRemoveParams(projectID: project, removeWorktrees: false, force: true)),
+            .projectsSetGrouping(ProjectGrouping(groupByParent: true)),
+            .sessionCreate(SessionCreateParams(projectID: project, name: "n", workspace: .root)),
+            .sessionFork(SessionForkParams(sessionID: session, agentID: agent, messageID: "msg_1", workspace: .same, name: "n")),
+            .sessionPreviewWorkspace(SessionPreviewParams(projectID: project, name: "n", workspace: nil)),
+            .sessionArchive(SessionArchiveParams(sessionID: session, removeWorktree: false, force: true)),
+            .sessionUnarchive(SessionTarget(sessionID: session)),
+            .sessionRename(SessionRenameParams(sessionID: session, name: "renamed", branch: nil)),
+            .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.diff))),
+            .sessionMarkSeen(SessionTarget(sessionID: session)),
+            .browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "")),
+            .browserUpdate(BrowserUpdateParams(tabID: BrowserTabID(host: host, local: "b"), url: "https://example.com")),
+            .agentPrompt(AgentPromptParams(agentID: agent, text: "hi")),
+            .agentInterrupt(target),
+            .agentRespond(AgentRespondParams(agentID: agent, requestID: "r", decision: .allow)),
+            .agentSubscribe(target),
+            .agentUnsubscribe(target),
+            .agentHistory(AgentHistoryParams(agentID: agent, before: 0, limit: nil)),
+            .agentOpenInTerminal(OpenInTerminalParams(agentID: agent, interrupt: false, cols: 80, rows: 24)),
+            .agentReturnToRendered(target),
+            .agentClear(target),
+            .agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: "q")),
+            .agentQueueCancel(QueuedPromptTarget(agentID: agent, id: "q")),
+            .agentQueueTake(QueuedPromptTarget(agentID: agent, id: "q")),
+            .taskOutput(TaskOutputParams(agentID: agent, taskID: "t", offset: nil)),
+            .taskStop(TaskStopParams(agentID: agent, taskID: "t")),
+            .terminalOpen(TerminalOpenParams(sessionID: session, preset: nil, cols: 80, rows: 24)),
+            .terminalClose(terminalTarget),
+            .terminalRestart(TerminalRestartParams(terminalID: terminal, cols: 80, rows: 24)),
+            .terminalResize(TerminalResizeParams(terminalID: terminal, cols: 80, rows: 24)),
+            .terminalSubscribe(TerminalSubscribeParams(terminalID: terminal, streamID: 1)),
+            .terminalUnsubscribe(terminalTarget),
+            .diffSubscribe(SessionTarget(sessionID: session)),
+            .diffUnsubscribe(SessionTarget(sessionID: session)),
+            .diffFile(DiffFileParams(sessionID: rig.other.id, path: "a")),
+            .filesList(FilePathParams(sessionID: rig.other.id, path: "")),
+            .filesRead(FilePathParams(sessionID: rig.other.id, path: "a")),
+            .filesSearch(FileSearchParams(sessionID: rig.other.id, query: "a")),
+            .filesSubscribe(SessionTarget(sessionID: session)),
+            .filesUnsubscribe(SessionTarget(sessionID: session)),
+            .accountList,
+            .accountCreate(AccountCreateParams(label: "l")),
+            .accountRename(AccountRenameParams(accountID: "a", label: "l")),
+            .accountRemove(AccountRemoveParams(accountID: "a", force: true)),
+            .accountRefresh(AccountTarget(accountID: "a")),
+            .accountLogin(AccountLoginParams(accountID: "a", isNewAccount: false)),
+            .accountLoginSubmitCode(AccountLoginCodeParams(accountID: "a", code: "c")),
+            .accountLoginCancel(AccountTarget(accountID: "a")),
+            .sessionSetAccount(SetAccountParams(sessionID: session, accountID: nil)),
+            .projectSetDefaultAccount(SetProjectAccountParams(projectID: project, accountID: nil)),
+            .projectSetDefault(SetProjectDefaultParams(projectID: project)),
+            .accountSetDefault(SetDefaultAccountParams(accountID: nil)),
+            .agentSetSettings(SetAgentSettingsParams(agentID: agent, settings: AgentSettings())),
+            .pairingApprove(id: "p"),
+            .pairingDeny(id: "p"),
+            .deviceList,
+            .deviceRevoke(id: "d-00000000"),
+            .remoteStatus,
+            .remoteConfigure(RemoteConfigureParams(enabled: true)),
+            .remoteInterfaces,
+            .invitationCreate,
+            .invitationCancel(id: "i"),
+            .daemonShutdown(DaemonShutdownParams(restart: false)),
+            .hostCheckAccess,
+            .slotsSubscribe,
+            .slotsUnsubscribe,
+            .slotsPrioritize(SlotPrioritizeParams(sessionID: session, minutes: 30)),
+            .slotsCancel(SlotCancelParams(jobID: "build:1")),
+            .sub(.session(session)),
+            .unsub(.session(session)),
+            .attachmentBegin(AttachmentBeginParams(agentID: agent, name: "a", mimeType: "text/plain", size: 0)),
+            .attachmentFinish(AttachmentUploadTarget(uploadID: 1)),
+            .attachmentCancel(AttachmentUploadTarget(uploadID: 1)),
+            .attachmentRead(AttachmentReadParams(agentID: agent, id: AttachmentID(hashing: Data()))),
+            .portsSubscribe(SessionTarget(sessionID: session)),
+            .portsUnsubscribe(SessionTarget(sessionID: session)),
+        ]
+    }
+
+    static let kindCount = 88
+
+    /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
+    /// `kindCount`, and add a sample to `samples`.
+    static func kind(of request: Request) -> Int {
+        switch request {
+        case .hello: 0
+        case .projectAdd: 1
+        case .hostBrowse: 2
+        case .projectTrust: 3
+        case .projectSetTrust: 4
+        case .projectUpdateSetting: 5
+        case .projectBranches: 6
+        case .projectIconImage: 7
+        case .projectImportIcon: 8
+        case .projectIconCandidates: 9
+        case .linkPreview: 10
+        case .projectRename: 11
+        case .projectRemove: 12
+        case .projectsSetGrouping: 13
+        case .sessionCreate: 14
+        case .sessionFork: 15
+        case .sessionPreviewWorkspace: 16
+        case .sessionArchive: 17
+        case .sessionUnarchive: 18
+        case .sessionRename: 19
+        case .layoutApply: 20
+        case .sessionMarkSeen: 21
+        case .browserOpen: 22
+        case .browserUpdate: 23
+        case .agentPrompt: 24
+        case .agentInterrupt: 25
+        case .agentRespond: 26
+        case .agentSubscribe: 27
+        case .agentUnsubscribe: 28
+        case .agentHistory: 29
+        case .agentOpenInTerminal: 30
+        case .agentReturnToRendered: 31
+        case .agentClear: 32
+        case .agentQueueSendNow: 33
+        case .agentQueueCancel: 34
+        case .agentQueueTake: 35
+        case .taskOutput: 36
+        case .taskStop: 37
+        case .terminalOpen: 38
+        case .terminalClose: 39
+        case .terminalRestart: 40
+        case .terminalResize: 41
+        case .terminalSubscribe: 42
+        case .terminalUnsubscribe: 43
+        case .diffSubscribe: 44
+        case .diffUnsubscribe: 45
+        case .diffFile: 46
+        case .filesList: 47
+        case .filesRead: 48
+        case .filesSearch: 49
+        case .filesSubscribe: 50
+        case .filesUnsubscribe: 51
+        case .accountList: 52
+        case .accountCreate: 53
+        case .accountRename: 54
+        case .accountRemove: 55
+        case .accountRefresh: 56
+        case .accountLogin: 57
+        case .accountLoginSubmitCode: 58
+        case .accountLoginCancel: 59
+        case .sessionSetAccount: 60
+        case .projectSetDefaultAccount: 61
+        case .projectSetDefault: 62
+        case .accountSetDefault: 63
+        case .agentSetSettings: 64
+        case .pairingApprove: 65
+        case .pairingDeny: 66
+        case .deviceList: 67
+        case .deviceRevoke: 68
+        case .remoteStatus: 69
+        case .remoteConfigure: 70
+        case .remoteInterfaces: 71
+        case .invitationCreate: 72
+        case .invitationCancel: 73
+        case .daemonShutdown: 74
+        case .hostCheckAccess: 75
+        case .slotsSubscribe: 76
+        case .slotsUnsubscribe: 77
+        case .slotsPrioritize: 78
+        case .slotsCancel: 79
+        case .sub: 80
+        case .unsub: 81
+        case .attachmentBegin: 82
+        case .attachmentFinish: 83
+        case .attachmentCancel: 84
+        case .attachmentRead: 85
+        case .portsSubscribe: 86
+        case .portsUnsubscribe: 87
+        }
+    }
+}

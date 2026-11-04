@@ -1,6 +1,7 @@
 # PercolatorClient
 
 `DaemonClient`, `DaemonStore` (+`TrustCenter`), `AgentSession`(+`TasksModel`, shared per agent via `AgentSessionRegistry`), `Hosts/` (`HostRegistry`, `RemoteConnector`, `HostsStore`/`HostConnection`). Deps: Protocol only.
+- `DaemonClient.connect(…, token:)` / `SocketConnector.token` (#258): a `.tool` client's session token, sent in `Hello.token`; nil (default) for every other kind. Used by `percolator-mcp` (`packages/PercolatorCore/Sources/PercolatorMCPKit/`).
 
 ## DaemonStore / AgentSession
 - `DaemonStore` is the only mirror of daemon state (projects, sessions, agents' status); changes only from Welcome or an event. Exceptions: `refreshRemote`/`configureRemote` answers set `devices`/`remoteStatus`/`invitation`; at connect `pendingPairing`; `createInvitation`/`cancelInvitation` answers set `invitation`; `renameSession` answer upserts a session the mirror knows (`createSession`/`forkSession` answers only insert a session whose event hasn't arrived); `invitation.result` sets `invitationResult` only for the open invitation's id; `clearAgent`/`setAgentSettings`/`updateProjectSetting` answers upsert the agent/project; `removeProject` answer drops the project like the event.

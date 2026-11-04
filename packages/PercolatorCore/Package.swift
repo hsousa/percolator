@@ -9,6 +9,8 @@ let package = Package(
         .executable(name: "percolatord", targets: ["percolatord"]),
         // Gives each terminal a controlling terminal, then execs its program (see PTYProcess). Ships next to percolatord.
         .executable(name: "percolator-pty-helper", targets: ["percolator-pty-helper"]),
+        // The MCP server an agent runs to reach its session's browser tabs (#258). Ships next to percolatord.
+        .executable(name: "percolator-mcp", targets: ["percolator-mcp"]),
     ],
     dependencies: [
         .package(path: "../PercolatorProtocol"),
@@ -46,10 +48,26 @@ let package = Package(
         ),
         .executableTarget(name: "percolatord", dependencies: ["PercolatorCore"], plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
         .executableTarget(name: "percolator-pty-helper", plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),
+        // percolator-mcp's logic. A client of the daemon like the app: Protocol and Client only, never PercolatorCore.
+        .target(
+            name: "PercolatorMCPKit",
+            dependencies: [
+                .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
+                .product(name: "PercolatorClient", package: "PercolatorClient"),
+            ],
+            exclude: ["AGENTS.md", "CLAUDE.md"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
+        .executableTarget(
+            name: "percolator-mcp",
+            dependencies: ["PercolatorMCPKit"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
         .testTarget(
             name: "PercolatorCoreTests",
             dependencies: [
                 "PercolatorCore",
+                "PercolatorMCPKit",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
                 .product(name: "Slots", package: "PercolatorSlots"),

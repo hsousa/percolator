@@ -13,6 +13,12 @@ public protocol RequestHandling: Sendable {
     /// `account.login`, but a handler wrapping another must implement this and forward `isRemote`, or a remote
     /// requester reaches the inner handler as local.
     func handle(_ request: Request, connection: UUID, isRemote: Bool) async -> Response
+    /// `request` from `connection` with its `ToolScope` (a `.tool` connection: the percolator MCP server of one agent),
+    /// nil for every other connection. `DaemonServer` calls this one. The default forwards to
+    /// `handle(_:connection:isRemote:)` when `scope` is nil and refuses every request otherwise (fails closed: a handler
+    /// that doesn't know scopes can't enforce one). Like `isRemote`, a handler wrapping another must implement this and
+    /// forward `scope`, or a scoped requester reaches the inner handler unscoped.
+    func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?) async -> Response
     /// The connection ended; every request it sent has returned.
     func connectionEnded(_ connection: UUID) async
 }
@@ -21,6 +27,10 @@ extension RequestHandling {
     public func handle(_ request: Request, connection: UUID) async -> Response { await handle(request) }
     public func handle(_ request: Request, connection: UUID, isRemote: Bool) async -> Response {
         await handle(request, connection: connection)
+    }
+    public func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?) async -> Response {
+        guard scope == nil else { return .failure(ToolScope.denied(request)) }
+        return await handle(request, connection: connection, isRemote: isRemote)
     }
     public func connectionEnded(_ connection: UUID) async {}
 }
@@ -77,6 +87,13 @@ public struct RequestHandler: RequestHandling {
         await route(request, connection: connection, isRemote: isRemote)
     }
 
+    /// A scoped (`.tool`) connection's request reaches `route` only if `allows` names it; otherwise it is denied before
+    /// anything is looked up or changed.
+    public func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?) async -> Response {
+        if let scope, await !allows(request, for: scope) { return .failure(ToolScope.denied(request)) }
+        return await route(request, connection: connection, isRemote: isRemote)
+    }
+
     public func connectionEnded(_ connection: UUID) async {
         await accounts?.connectionEnded(connection)
     }
@@ -85,26 +102,7 @@ public struct RequestHandler: RequestHandling {
         do {
             switch request {
             case .hello(let hello):
-                guard gate.accepts(hello) else {
-                    // Only the local socket is counted; a remote connection (paired: an unpaired one is refused before it
-                    // gets here), or any hello not stamped "local", gets versions only (fails closed).
-                    // `transport` is stamped by `DaemonServer` from how the connection was adopted, never the client's claim.
-                    guard hello.transport == ConnectionKind.localTransportName else {
-                        return .failure(gate.mismatch(for: hello, live: nil))
-                    }
-                    // Counted only on a mismatch: the person deciding whether to restart the daemon sees what would stop.
-                    return .failure(gate.mismatch(for: hello, live: LiveWork.count(in: await store.welcomeState().snapshot)))
-                }
-                // Before the snapshot and its watermark: a change publishes now, so the welcome already reflects it. From
-                // the environment known now: a hello never waits on a login-shell capture (one that is due runs behind it).
-                await agents.refreshProviders()
-                // Re-probed on every hello: a grant made since shows without a restart (TCC checks each open).
-                if let fullDiskAccess { await store.setFullDiskAccess(fullDiskAccess.check()) }
-                let state = await store.welcomeState()
-                return .welcome(Welcome(
-                    protocolVersion: gate.protocolVersion, daemonVersion: gate.daemonVersion, hostID: hostID, snapshot: state.snapshot,
-                    seq: state.seq, epoch: state.epoch
-                ))
+                return await welcome(hello)
             case .projectAdd, .projectsSetGrouping, .projectTrust, .projectSetTrust, .projectBranches, .projectRename, .projectRemove,
                 .projectUpdateSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
@@ -207,6 +205,59 @@ public struct RequestHandler: RequestHandling {
             return .failure(error)
         } catch {
             return .failure(ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+    }
+
+    /// A hello's answer: the welcome, or the version mismatch.
+    private func welcome(_ hello: Hello) async -> Response {
+        guard gate.accepts(hello) else {
+            // Only the local socket is counted; a remote connection (paired: an unpaired one is refused before it
+            // gets here), or any hello not stamped "local", gets versions only (fails closed).
+            // `transport` is stamped by `DaemonServer` from how the connection was adopted, never the client's claim.
+            // A tool (scoped) hello never sees host-wide live work either.
+            guard hello.transport == ConnectionKind.localTransportName, hello.clientKind != .tool else {
+                return .failure(gate.mismatch(for: hello, live: nil))
+            }
+            // Counted only on a mismatch: the person deciding whether to restart the daemon sees what would stop.
+            return .failure(gate.mismatch(for: hello, live: LiveWork.count(in: await store.welcomeState().snapshot)))
+        }
+        // A tool's hello (`DaemonServer` filters its snapshot to its scope) touches no host state: no provider refresh, no probe.
+        if hello.clientKind != .tool {
+            // Before the snapshot and its watermark: a change publishes now, so the welcome already reflects it. From
+            // the environment known now: a hello never waits on a login-shell capture (one that is due runs behind it).
+            await agents.refreshProviders()
+            // Re-probed on every hello: a grant made since shows without a restart (TCC checks each open).
+            if let fullDiskAccess { await store.setFullDiskAccess(fullDiskAccess.check()) }
+        }
+        let state = await store.welcomeState()
+        return .welcome(Welcome(
+            protocolVersion: gate.protocolVersion, daemonVersion: gate.daemonVersion, hostID: hostID, snapshot: state.snapshot,
+            seq: state.seq, epoch: state.epoch
+        ))
+    }
+
+    /// The allowlist of a scoped (`.tool`) connection. Default deny: a request kind not listed here, including any added
+    /// later, is refused. Allowed: `browser.open` in its own session; `layout.apply` on its own session whose ops (at
+    /// least one) all close browser tabs that session holds now; read-only `diff.file`/`files.*` of its own session.
+    private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
+        switch request {
+        case .browserOpen(let params):
+            return params.sessionID == scope.sessionID
+        case .layoutApply(let params):
+            guard params.sessionID == scope.sessionID, !params.ops.isEmpty, let session = await store.session(scope.sessionID) else { return false }
+            let tabs = Set((session.browserTabs ?? []).map(\.id))
+            return params.ops.allSatisfy { op in
+                guard case .closeTab(.browser(let id)) = op else { return false }
+                return tabs.contains(id)
+            }
+        case .diffFile(let params):
+            return params.sessionID == scope.sessionID
+        case .filesList(let params), .filesRead(let params):
+            return params.sessionID == scope.sessionID
+        case .filesSearch(let params):
+            return params.sessionID == scope.sessionID
+        default:
+            return false
         }
     }
 

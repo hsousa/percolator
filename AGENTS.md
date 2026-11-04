@@ -18,6 +18,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorProtocol/` wire, Noise
   - `packages/PercolatorSlots/` `xcslot` build/test slot queue store, admission
   - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`, `Attachments/`), `Config/` (layers, trust gate, file editor, watcher), `Git/` (live `Session.git`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`, `Files/`, `LinkPreviews/`, `Slots/`, `Icons/`, `Ports/` (session dev server discovery)
+  - `packages/PercolatorCore/Sources/PercolatorMCPKit/` `percolator-mcp` (agent browser tools MCP server, stdio)
 
 ## Build & Test
 
@@ -42,7 +43,7 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 
 - `packages/PercolatorProtocol`: wire models, envelopes, frame codec, transport, Noise. No deps.
 - `packages/PercolatorSlots`: library `Slots` (machine-wide slot queue store, admission) + `xcslot` CLI. Leaf, no deps. Only Core may depend on it; Protocol, Client, UI, app never.
-- `packages/PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, Slots.
+- `packages/PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, Slots. Also `percolator-mcp` (+`PercolatorMCPKit`): a daemon client, Protocol + Client only, never Core.
 - `packages/PercolatorClient`: connection, `DaemonStore`, `TrustCenter`, `AgentSession`(+`TasksModel`, shared per agent via `AgentSessionRegistry`). Deps: Protocol only.
 - `packages/PercolatorUI`: tokens + components iOS will reuse (`Agent/`, `Highlighting/`). Deps: Client. Third-party (MarkdownView, swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) allowed here only (Sparkle: the Mac app only).
 - `apps/mac`: app (`Sources`), menu bar helper (`MenuBar`, target `PercolatorMenuBar`), shared (`Shared`). Deps: Protocol, Client, UI; never Core. `LayeringGuardTests` (Protocol tests) enforces for packages, app sources, `project.yml`.
@@ -55,7 +56,7 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 - Only the daemon touches git, processes, PTYs, filesystem.
 - IDs host-qualified (`QualifiedID<Tag>`, wire `"host:local"`).
 - Persisted/wire models: new fields optional (or `decodeIfPresent` + default). Bump `StateStore.schemaVersion` only for changes older daemons can't read.
-- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` (now 54) on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
+- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` (now 55) on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
 - Layout ownership: daemon owns each session's layout, changes only via `layout.apply` (no whole-layout writes). Tab selection, window frames, sidebar state per client (`ClientSceneState`).
 - Diff (`Diff/`: `DiffService`, `DiffComputer`, `FileWatcher` (`onChange` gets `FileEvents`: changed paths + `rescan` for must-scan/dropped/root-changed); `SessionWatches` = one FSEvents stream per session shared by Diff and Files (`Files/AGENTS.md`)): `DiffService` only code running `git diff` for clients; summaries to connections that sent `diff.subscribe` (pushed `diff` envelope, newest-only); hunks per file (`diff.file`). Read-only: no stage/discard/commit.
 - Remote topics: remote daemon admits a session's agent/terminal/diff/files stream only after `sub session:<id>` on that connection (else `notSubscribed`). Every per-session client model (`AgentSession`, `TerminalSession`, `DiffSession`, `FilesSession`) takes a `SessionTopic` (registries' `init(store:)` wire it) and holds the topic first subscribe → stop; never `sub` by hand. This Mac's store (`joinsTopics: false`) sends none.

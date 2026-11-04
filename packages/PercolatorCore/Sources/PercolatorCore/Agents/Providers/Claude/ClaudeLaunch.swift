@@ -31,14 +31,15 @@ enum ClaudeLaunch {
         projectPath: String,
         workspace: URL,
         baseEnvironment: [String: String],
-        accountOverlay: [String: String] = [:]
+        accountOverlay: [String: String] = [:],
+        mcp: ClaudeMcpConfig? = nil
     ) -> ProcessConfiguration {
         var arguments = baseArguments
         // Repo-controlled values never reach argv unvalidated: an ID that isn't a UUID starts a fresh session.
         let validID = isValidSessionID(conversationID)
         let sessionID = validID ? conversationID : UUID().uuidString.lowercased()
         arguments += resume && validID ? ["--resume", sessionID] : ["--session-id", sessionID]
-        arguments += configuredArguments(config: config, settings: settings, projectPath: projectPath)
+        arguments += configuredArguments(config: config, settings: settings, projectPath: projectPath, mcp: mcp)
 
         return ProcessConfiguration(
             executable: binary, arguments: arguments,
@@ -49,13 +50,22 @@ enum ClaudeLaunch {
     /// Arguments for the Claude TUI in a hand-off terminal: resume the agent's conversation with the model, permission
     /// mode, system prompt and settings its structured runs use.
     static func terminalArguments(
-        conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String
+        conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String, mcp: ClaudeMcpConfig? = nil
     ) -> [String] {
-        ["--resume", conversationID] + configuredArguments(config: config, settings: settings, projectPath: projectPath)
+        ["--resume", conversationID] + configuredArguments(config: config, settings: settings, projectPath: projectPath, mcp: mcp)
+    }
+
+    /// What `--append-system-prompt` says: config's `appendSystemPrompt` first, then the MCP server's hint; nil when neither.
+    static func appendedSystemPrompt(user: String?, hint: String?) -> String? {
+        guard let hint else { return user }
+        guard let user, !user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return hint }
+        return user + "\n\n" + hint
     }
 
     /// The flags every Claude launch gets, structured or in a terminal: the resolved settings, then config's own.
-    private static func configuredArguments(config: ResolvedConfig, settings: AgentSettings?, projectPath: String) -> [String] {
+    private static func configuredArguments(
+        config: ResolvedConfig, settings: AgentSettings?, projectPath: String, mcp: ClaudeMcpConfig?
+    ) -> [String] {
         let settings = settings ?? AgentSettings.resolved(agent: nil, config: config, provider: nil)
         var arguments: [String] = []
         // One argv element, so a model starting with "-" can't be read as a separate flag.
@@ -67,7 +77,9 @@ enum ClaudeLaunch {
             // Only bypassPermissions needs the CLI's opt-in; no other mode gets it.
             if mode == "bypassPermissions" { arguments += ["--allow-dangerously-skip-permissions"] }
         }
-        if let prompt = config.appendSystemPrompt { arguments += ["--append-system-prompt", prompt] }
+        // One flag, the person's text first: the hint joins it, never replaces it.
+        if let prompt = appendedSystemPrompt(user: config.appendSystemPrompt, hint: mcp?.hint) { arguments += ["--append-system-prompt", prompt] }
+        if let mcp { arguments += ["--mcp-config", mcp.file.path] }
         if let settings = config.claudeSettingsFile(forProjectAt: projectPath) { arguments += ["--settings", settings] }
         return arguments
     }

@@ -1,0 +1,290 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+import PercolatorMCPKit
+
+/// `MCPServer` (#258) over in-memory lines with a scripted `ToolContext`: JSON-RPC framing, MCP lifecycle, the browser
+/// tools' argument checks.
+@Suite struct MCPServerTests {
+    private static let host = FakeToolContext.host
+
+    // MARK: initialize
+
+    @Test(.timeLimit(.minutes(1)), arguments: MCPServer.supportedProtocolVersions)
+    func initializeAgreesToAKnownVersion(version: String) async {
+        let harness = MCPHarness(context: FakeToolContext())
+        let response = await harness.call(id: 1, method: "initialize", params: #"{"protocolVersion": "\#(version)", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}"#)
+        #expect(response?["id"] == .number(1))
+        #expect(response?["jsonrpc"] == .string("2.0"))
+        #expect(response?["result"]?["protocolVersion"] == .string(version))
+        #expect(response?["result"]?["capabilities"]?["tools"]?.objectValue != nil)
+        #expect(response?["result"]?["serverInfo"]?["name"] == .string("percolator"))
+        #expect(response?["result"]?["serverInfo"]?["version"]?.stringValue != nil)
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [#"{"protocolVersion": "1999-01-01"}"#, #"{"protocolVersion": 7}"#, "{}"])
+    func initializeOffersTheLatestForAnUnknownVersion(params: String) async {
+        let harness = MCPHarness(context: FakeToolContext())
+        let response = await harness.call(id: 1, method: "initialize", params: params)
+        #expect(response?["result"]?["protocolVersion"] == .string(MCPServer.supportedProtocolVersions[0]))
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func notificationsGetNoAnswerAndPingAnswersEmpty() async {
+        let harness = MCPHarness(context: FakeToolContext())
+        harness.send(#"{"jsonrpc": "2.0", "method": "notifications/initialized"}"#)
+        harness.send(#"{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3}}"#)
+        harness.send(#"{"jsonrpc": "2.0", "method": "some/unknown/notification"}"#)
+        harness.send(#"{"jsonrpc": "2.0", "id": 9, "result": {}}"#)
+        harness.send("")
+        harness.send("   ")
+        let response = await harness.call(id: 4, method: "ping")
+        #expect(response?["id"] == .number(4))
+        #expect(response?["result"] == .object([:]))
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stringIDsAreEchoed() async {
+        let harness = MCPHarness(context: FakeToolContext())
+        harness.send(#"{"jsonrpc": "2.0", "id": "abc", "method": "ping"}"#)
+        #expect(await harness.next()?["id"] == .string("abc"))
+        await harness.finish()
+    }
+
+    // MARK: JSON-RPC errors
+
+    @Test(.timeLimit(.minutes(1)))
+    func malformedJSONIsAParseErrorAndTheServerCarriesOn() async {
+        let harness = MCPHarness(context: FakeToolContext())
+        harness.send(#"{"jsonrpc": "2.0", "id": 1, "method": "#)
+        let error = await harness.next()
+        #expect(error?["id"] == .null)
+        #expect(error?["error"]?["code"] == .number(Double(JSONRPC.parseError)))
+        harness.send("\u{FF}")
+        #expect(await harness.next()?["error"]?["code"] == .number(Double(JSONRPC.parseError)))
+        #expect(await harness.call(id: 2, method: "ping")?["result"] == .object([:]))
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        "[]", #"[{"jsonrpc": "2.0", "id": 1, "method": "ping"}]"#, "42", #""text""#,
+        #"{"id": 1, "method": "ping"}"#, #"{"jsonrpc": "1.0", "id": 1, "method": "ping"}"#,
+        #"{"jsonrpc": "2.0", "id": {"a": 1}, "method": "ping"}"#, #"{"jsonrpc": "2.0", "id": 1.5, "method": "ping"}"#,
+        #"{"jsonrpc": "2.0", "id": 1}"#, #"{"jsonrpc": "2.0", "id": 1, "method": 5}"#,
+    ])
+    func invalidRequestsAreRefused(line: String) async {
+        let harness = MCPHarness(context: FakeToolContext())
+        harness.send(line)
+        #expect(await harness.next()?["error"]?["code"] == .number(Double(JSONRPC.invalidRequest)), "\(line)")
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unknownMethodIsMethodNotFound() async {
+        let harness = MCPHarness(context: FakeToolContext())
+        let response = await harness.call(id: 5, method: "resources/list")
+        #expect(response?["id"] == .number(5))
+        #expect(response?["error"]?["code"] == .number(Double(JSONRPC.methodNotFound)))
+        await harness.finish()
+    }
+
+    // MARK: tools/list
+
+    @Test(.timeLimit(.minutes(1)))
+    func toolsListHasTheThreeBrowserToolsWithObjectSchemas() async throws {
+        let harness = MCPHarness(context: FakeToolContext())
+        let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
+        #expect(tools.compactMap { $0["name"]?.stringValue } == ["browser_open", "browser_list", "browser_close"])
+        for tool in tools {
+            let name = tool["name"]?.stringValue ?? "?"
+            let description = tool["description"]?.stringValue ?? ""
+            #expect(description.count > 20, "\(name): \(description)")
+            let schema = try #require(tool["inputSchema"], "\(name)")
+            #expect(schema["type"] == .string("object"), "\(name)")
+            let properties = try #require(schema["properties"]?.objectValue, "\(name)")
+            for (key, property) in properties {
+                #expect(property["type"] == .string("string"), "\(name).\(key)")
+            }
+            let required = schema["required"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            #expect(Set(required).isSubset(of: properties.keys), "\(name)")
+        }
+        let open = try #require(tools.first { $0["name"] == .string("browser_open") })
+        #expect(open["inputSchema"]?["required"] == .array([.string("url")]))
+        #expect(open["inputSchema"]?["properties"]?["region"]?["enum"] == .array([.string("main"), .string("bottom"), .string("side")]))
+        let close = try #require(tools.first { $0["name"] == .string("browser_close") })
+        #expect(close["inputSchema"]?["required"] == .array([.string("tab")]))
+        await harness.finish()
+    }
+
+    // MARK: tools/call
+
+    @Test(.timeLimit(.minutes(1)))
+    func browserOpenOpensAndNamesTheTab() async {
+        let context = FakeToolContext()
+        let harness = MCPHarness(context: context)
+        let plain = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "https://example.com/"}"#)
+        #expect(plain.text == "Opened mac:t1 https://example.com/")
+        #expect(plain.isError == false)
+        let placed = await harness.callTool(id: 2, "browser_open", arguments: #"{"url": "http://localhost:3000/", "region": "main"}"#)
+        #expect(placed.text == "Opened mac:t2 http://localhost:3000/")
+        let opened = await context.opened
+        #expect(opened.map(\.url) == ["https://example.com/", "http://localhost:3000/"])
+        #expect(opened.map(\.region) == [nil, .main])
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func browserListListsOneTabPerLine() async {
+        let context = FakeToolContext(tabs: [
+            BrowserTab(id: BrowserTabID(host: Self.host, local: "a"), url: "https://example.com/", title: "Example\nDomain"),
+            BrowserTab(id: BrowserTabID(host: Self.host, local: "b"), url: "http://localhost:3000/"),
+        ])
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "browser_list")
+        #expect(result.text == "mac:a https://example.com/ Example Domain\nmac:b http://localhost:3000/")
+        #expect(result.isError == false)
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func browserListSaysWhenThereAreNoTabs() async {
+        let harness = MCPHarness(context: FakeToolContext())
+        let result = await harness.callTool(id: 1, "browser_list", arguments: "null")
+        #expect(result.text == "No browser tabs are open in this session.")
+        #expect(result.isError == false)
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func browserCloseClosesTheTab() async {
+        let context = FakeToolContext(tabs: [BrowserTab(id: BrowserTabID(host: Self.host, local: "a"), url: "https://example.com/")])
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "browser_close", arguments: #"{"tab": "mac:a"}"#)
+        #expect(result.text == "Closed mac:a")
+        #expect(result.isError == false)
+        #expect(await context.closed == [BrowserTabID(host: Self.host, local: "a")])
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unknownOrUnnamedToolIsInvalidParams() async {
+        let harness = MCPHarness(context: FakeToolContext())
+        let unknown = await harness.call(id: 1, method: "tools/call", params: #"{"name": "browser_click", "arguments": {}}"#)
+        #expect(unknown?["error"]?["code"] == .number(Double(JSONRPC.invalidParams)))
+        #expect(unknown?["error"]?["message"]?.stringValue?.contains("browser_click") == true)
+        for params in [#"{"arguments": {}}"#, #"{"name": 3}"#, #""browser_list""#] {
+            let response = await harness.call(id: 2, method: "tools/call", params: params)
+            #expect(response?["error"]?["code"] == .number(Double(JSONRPC.invalidParams)), "\(params)")
+        }
+        #expect(await harness.call(id: 3, method: "tools/call")?["error"]?["code"] == .number(Double(JSONRPC.invalidParams)))
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        ("browser_open", "{}"), ("browser_open", #"{"url": 5}"#), ("browser_open", #"{"url": null}"#),
+        ("browser_open", #"{"url": ["https://a.b/"]}"#), ("browser_open", #""https://a.b/""#),
+        ("browser_open", #"{"url": "https://a.b/", "region": "top"}"#), ("browser_open", #"{"url": "https://a.b/", "region": 1}"#),
+        ("browser_open", #"{"url": "https://a.b/", "region": "MAIN"}"#),
+        ("browser_open", #"{"url": ""}"#), ("browser_open", #"{"url": " \t\n "}"#),
+        ("browser_close", "{}"), ("browser_close", #"{"tab": 1}"#), ("browser_close", #"{"tab": "nocolon"}"#),
+        ("browser_close", #"{"tab": "mac:a\nb"}"#), ("browser_close", #"{"tab": "mac:a b"}"#), ("browser_close", #"{"tab": ":a"}"#),
+        ("browser_close", #"{"tab": "mac:\u0000"}"#), ("browser_close", "{\"tab\": \"mac:\(String(repeating: "a", count: 300))\"}"),
+    ])
+    func badArgumentsAreToolErrorsAndNeverReachTheDaemon(tool: String, arguments: String) async {
+        let context = FakeToolContext(tabs: [BrowserTab(id: BrowserTabID(host: Self.host, local: "a"), url: "https://example.com/")])
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, tool, arguments: arguments)
+        #expect(result.isError == true, "\(tool) \(arguments)")
+        #expect(!(result.text ?? "").isEmpty)
+        #expect(await context.opened.isEmpty)
+        #expect(await context.closed.isEmpty)
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func daemonErrorsBecomeToolErrorsWithTheDaemonsMessage() async {
+        let context = FakeToolContext()
+        await context.fail(with: ProtocolError(code: .invalidRequest, message: "Only http and https addresses open in a browser tab"))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "file:///etc/passwd"}"#)
+        #expect(result.isError == true)
+        #expect(result.text == "Only http and https addresses open in a browser tab")
+        await context.fail(with: ToolError("Percolator daemon unreachable"))
+        #expect(await harness.callTool(id: 2, "browser_list").text == "Percolator daemon unreachable")
+        await context.fail(with: CancellationError())
+        #expect(await harness.callTool(id: 3, "browser_list").isError == true)
+        // Still serving.
+        #expect(await harness.call(id: 4, method: "ping")?["result"] == .object([:]))
+        await harness.finish()
+    }
+
+    // MARK: concurrency, end of input
+
+    @Test(.timeLimit(.minutes(1)))
+    func twoRequestsAreInFlightAtOnce() async {
+        let context = FakeToolContext(openWaitsForList: true)
+        let harness = MCPHarness(context: context)
+        // browser_open blocks until browser_list runs: a server handling one request at a time never answers.
+        harness.send(#"{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_open", "arguments": {"url": "https://a.b/"}}}"#)
+        harness.send(#"{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "browser_list"}}"#)
+        let first = await harness.next()
+        let second = await harness.next()
+        #expect(Set([first?["id"], second?["id"]].compactMap { $0 }) == [.number(1), .number(2)])
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func endOfInputEndsTheRunAfterAnsweringWhatWasAsked() async {
+        let harness = MCPHarness(context: FakeToolContext())
+        harness.send(#"{"jsonrpc": "2.0", "id": 1, "method": "ping"}"#)
+        harness.input.finish()
+        await harness.run.value
+        #expect(await harness.next()?["id"] == .number(1))
+        #expect(await harness.next() == nil)
+    }
+
+    // MARK: pieces
+
+    @Test func jsonLinesKeepBoolsApartAndIntegerIDsIntegral() throws {
+        let value = try JSONValue.decode(Data(#"{"a": true, "b": 1, "c": 1.5, "d": "x", "e": null, "f": [false, 0]}"#.utf8))
+        #expect(value == .object([
+            "a": .bool(true), "b": .number(1), "c": .number(1.5), "d": .string("x"), "e": .null, "f": .array([.bool(false), .number(0)]),
+        ]))
+        #expect(try JSONValue.decode(value.encodedLine()) == value)
+        #expect(String(decoding: JSONValue.string("a\nb").encodedLine(), as: UTF8.self) == #""a\nb""#)
+        // An integer id is echoed as an integer, not `1.0`.
+        #expect(String(decoding: JSONValue.object(["id": .number(12)]).encodedLine(), as: UTF8.self) == #"{"id":12}"#)
+    }
+
+    @Test func lineSplitterSplitsOnNewlinesAndDropsOversizedLines() {
+        var splitter = LineSplitter(maxLineBytes: 4)
+        var lines: [LineSplitter.Line] = []
+        for byte in Array("ab\r\ncd\n\nabcdefgh\nxy".utf8) {
+            if let line = splitter.feed(byte) { lines.append(line) }
+        }
+        if let last = splitter.finish() { lines.append(last) }
+        #expect(lines == [.line(Data("ab".utf8)), .line(Data("cd".utf8)), .line(Data()), .oversized, .line(Data("xy".utf8))])
+        #expect(splitter.finish() == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        [String: String](),
+        ["PERCOLATOR_MCP_SOCKET": "/tmp/x.sock", "PERCOLATOR_MCP_TOKEN": "t"],
+        ["PERCOLATOR_MCP_SOCKET": "/tmp/x.sock", "PERCOLATOR_MCP_TOKEN": "", "PERCOLATOR_MCP_SESSION": "mac:s"],
+        ["PERCOLATOR_MCP_SOCKET": "/tmp/x.sock", "PERCOLATOR_MCP_TOKEN": "t", "PERCOLATOR_MCP_SESSION": "nocolon"],
+        ["PERCOLATOR_MCP_TOKEN": "t", "PERCOLATOR_MCP_SESSION": "mac:s"],
+    ])
+    func aBadEnvironmentServesToolErrorsNamingTheProblem(environment: [String: String]) async {
+        var logged: [String] = []
+        let context = MCPLaunch.context(environment: environment) { logged.append($0) }
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "browser_list")
+        #expect(result.isError == true)
+        #expect(result.text?.contains("PERCOLATOR_MCP_") == true, "\(result.text ?? "")")
+        #expect(logged.count == 1)
+        await harness.finish()
+    }
+}

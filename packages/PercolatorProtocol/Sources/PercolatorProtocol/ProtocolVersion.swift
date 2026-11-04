@@ -51,6 +51,7 @@
 /// 52: ProjectSettings.resolvedIcon, project.iconImage/importIcon/iconCandidates (#133)
 /// 53: attachment.begin/finish/cancel/read (AttachmentBeginParams, AttachmentUploadTarget, AttachmentReadParams), results attachmentUpload/attachment/attachmentData (AttachmentUpload, AttachmentInfo, AttachmentData), FrameKind.upload (UploadChunk), PromptAttachment (number, id, info) on agent.prompt/UserMessage/QueuedPrompt/QueueTaken, attachmentTooLarge/attachmentNotFound (#130)
 /// 54: ports.subscribe/ports.unsubscribe (SessionTarget → accepted), pushed `ports` envelope (PortsSnapshot{sessionID,servers}), DiscoveredServer, ServerSource (#257)
+/// 55: Hello.token, ClientKind.tool (#258)
 public enum ProtocolVersion {
-    public static let current = 54
+    public static let current = 55
 }

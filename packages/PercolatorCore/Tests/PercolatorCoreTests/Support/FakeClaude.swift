@@ -7,7 +7,7 @@ import PercolatorProtocol
 ///
 /// Scenario steps are printed verbatim (one NDJSON line each), except for directives:
 /// `#await` reads one stdin line, past (but logging) any `initialize`/`get_settings` request it meets, so a scenario that doesn't answer the runner's startup requests still awaits the prompt; `#control JSON` reads one stdin line (a control request), logs it and answers it with a success `control_response` of the same `request_id` whose payload is JSON; `#control-error MESSAGE` answers with an error one (MESSAGE needs no JSON escaping); `#control-silent` reads one line and answers nothing; `#hang` reads stdin until it closes, then exits 0;
-/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#closestdin` closes its stdin (writes to it then fail); `#browser URL` runs `$BROWSER URL` (the CLI opening the sign-in page; nothing when BROWSER is unset). Each launch's working directory is logged (`launchDirectories()`), its `PATH` (`launchPaths()`), its `ZDOTDIR`/`PERCOLATOR_SHIMS_DIR` (`launchZshVariables()`), and so is its pid (`launchPIDs()`). `@SESSION@` in a printed line becomes the session ID the fake was
+/// `#sleep S`; `#holder S` leaves a `sleep S` in its own session (it escapes the process group) holding stdout open, its pid in `holder.pid`; `#stderr TEXT`; `#exit N`. `#partial TEXT` prints TEXT without a newline (a prompt); `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch`, the browser finishing a sign-in); `#signal N` kills the fake with signal N; `#ignoreterm` ignores SIGTERM from then on (inherited by its children, so only SIGKILL ends it); `#closestdin` closes its stdin (writes to it then fail); `#browser URL` runs `$BROWSER URL` (the CLI opening the sign-in page; nothing when BROWSER is unset). Each launch's working directory is logged (`launchDirectories()`), its `PATH` (`launchPaths()`), its `ZDOTDIR`/`PERCOLATOR_SHIMS_DIR` (`launchZshVariables()`), and so is its pid (`launchPIDs()`); a `--mcp-config` file is copied as `mcp-<n>.json` (`mcpConfigs()`), `PERCOLATOR_MCP_*` go to `env.log`. `@SESSION@` in a printed line becomes the session ID the fake was
 /// launched with (`--session-id` or `--resume`). After the last step the fake idles, logging stdin, until stdin closes.
 ///
 /// On a terminal (stdin is a tty) it is the TUI of a hand-off: it prints each argument as `TUI:<arg>`, then `READY`, and answers
@@ -23,7 +23,10 @@ struct FakeClaude {
     #!/bin/zsh -f
     dir=$FAKE_CLAUDE_DIR
     { print -r -- '--- launch'; for arg in "$@"; do print -r -- "$arg"; done } >> "$dir/argv.log"
-    { print -r -- '--- launch'; for name in CLAUDE_CONFIG_DIR CLAUDE_SECURESTORAGE_CONFIG_DIR; do [[ -n ${(P)name-} ]] && print -r -- "$name=${(P)name}"; done } >> "$dir/env.log"
+    { print -r -- '--- launch'; for name in CLAUDE_CONFIG_DIR CLAUDE_SECURESTORAGE_CONFIG_DIR PERCOLATOR_MCP_SOCKET PERCOLATOR_MCP_TOKEN PERCOLATOR_MCP_SESSION; do [[ -n ${(P)name-} ]] && print -r -- "$name=${(P)name}"; done } >> "$dir/env.log"
+    for (( i = 1; i < $#; i++ )); do
+      if [[ ${@[i]} == --mcp-config ]]; then copies=("$dir"/mcp-*.json(N)); cp -- "${@[i+1]}" "$dir/mcp-$(( $#copies + 1 )).json"; fi
+    done
     print -r -- "$PWD" >> "$dir/cwd.log"
     print -r -- $$ >> "$dir/pid.log"
     print -r -- "${BROWSER-}" >> "$dir/browser.log"
@@ -118,6 +121,17 @@ struct FakeClaude {
             }
             return environment
         }
+    }
+
+    /// The `--mcp-config` file of each launch that had one, copied as the launch read it (the daemon removes the
+    /// original when the launch ends), in launch order (stops at the first copy that isn't JSON).
+    func mcpConfigs() -> [JSONValue] {
+        var configs: [JSONValue] = []
+        while let data = try? Data(contentsOf: directory.appending(path: "mcp-\(configs.count + 1).json")),
+              let value = try? JSONDecoder().decode(JSONValue.self, from: data) {
+            configs.append(value)
+        }
+        return configs
     }
 
     /// The working directory of each launch so far.
@@ -263,6 +277,11 @@ enum FakeLine {
 
     static func toolUse(id: String, command: String, messageID: String = "msg_1") -> String {
         #"{"type":"assistant","message":{"id":"\#(messageID)","role":"assistant","content":[{"type":"tool_use","id":"\#(id)","name":"Bash","input":{"command":"\#(command)"}}]},"parent_tool_use_id":null}"#
+    }
+
+    /// An assistant `tool_use` of any tool: `input` is its JSON object as written.
+    static func toolUse(id: String, name: String, input: String, messageID: String = "msg_1") -> String {
+        #"{"type":"assistant","message":{"id":"\#(messageID)","role":"assistant","content":[{"type":"tool_use","id":"\#(id)","name":"\#(name)","input":\#(input)}]},"parent_tool_use_id":null}"#
     }
 
     static func permission(requestID: String, toolUseID: String, command: String) -> String {

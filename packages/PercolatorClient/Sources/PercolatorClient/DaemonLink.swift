@@ -34,14 +34,17 @@ public struct DaemonClientLink: DaemonLink {
 public struct SocketConnector: DaemonConnecting {
     public let socket: URL
     public let clientKind: ClientKind
+    /// A `.tool` client's session token (#258); nil for every other client.
+    public let token: String?
 
-    public init(socket: URL = PercolatorHome.socket(), clientKind: ClientKind = .mac) {
+    public init(socket: URL = PercolatorHome.socket(), clientKind: ClientKind = .mac, token: String? = nil) {
         self.socket = socket
         self.clientKind = clientKind
+        self.token = token
     }
 
     public func connect() async throws -> any DaemonLink {
-        let (client, welcome) = try await DaemonClient.connect(socketPath: socket, clientKind: clientKind)
+        let (client, welcome) = try await DaemonClient.connect(socketPath: socket, clientKind: clientKind, token: token)
         return DaemonClientLink(client: client, welcome: welcome)
     }
 }

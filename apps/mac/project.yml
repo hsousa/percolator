@@ -54,7 +54,7 @@ targets:
         embed: false
       - package: Sparkle
     preBuildScripts:
-      - name: Build and embed percolatord and percolator-pty-helper
+      - name: Build and embed percolatord, percolator-pty-helper and percolator-mcp
         script: '"$SRCROOT/Scripts/embed-daemon.sh"'
         basedOnDependencyAnalysis: false
     postBuildScripts:

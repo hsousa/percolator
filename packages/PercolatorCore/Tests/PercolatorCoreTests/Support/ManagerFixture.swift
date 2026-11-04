@@ -42,7 +42,8 @@ struct ManagerFixture {
         accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
         knownEnvironment: AgentSupervisor.KnownEnvironmentProvider? = nil,
         cleaner: (any WorktreeArtifactCleaning)? = nil,
-        attachmentPrepareHook: (@Sendable () -> Void)? = nil
+        attachmentPrepareHook: (@Sendable () -> Void)? = nil,
+        mcp: (tokens: ToolTokenRegistry, command: URL?)? = nil
     ) async throws -> ManagerFixture {
         let temp = try TempDir()
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
@@ -75,7 +76,8 @@ struct ManagerFixture {
             accountsProvider: accountsProvider,
             knownEnvironment: knownEnvironment,
             attachments: attachmentStore,
-            attachmentPrepareHook: attachmentPrepareHook
+            attachmentPrepareHook: attachmentPrepareHook,
+            mcp: mcp.map { McpServerSetup(tokens: $0.tokens, command: $0.command, socket: Self.socket(in: temp), configRoot: paths.mcpRoot) }
         )
         let shellDirectory = temp.url.appending(path: "shell", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: shellDirectory, withIntermediateDirectories: true)
@@ -123,6 +125,10 @@ struct ManagerFixture {
         let homes = Set(await store.projects.compactMap(\.homeSessionID))
         return await store.snapshot.sessions.filter { !homes.contains($0.id) }
     }
+
+    /// Where a test serves the daemon (and what agents' MCP servers are told to reach, `make(mcp:)`).
+    static func socket(in temp: TempDir) -> URL { temp.url.appending(path: "d.sock") }
+    var socket: URL { Self.socket(in: temp) }
 
     /// A root session in `repo`, ready for prompts.
     func rootSession(named name: String = "main") async throws -> Session {

@@ -210,6 +210,65 @@ import Testing
         #expect(sync.committed("http://localhost:1/b", daemon: Self.tab(start)) != nil)
     }
 
+    @Test func aRedirectedDaemonLoadReportsItsFinalURLAndTheTitleFollowsForIt() {
+        var sync = BrowserSync()
+        let a = "http://localhost:1/a"
+        let b = "http://localhost:1/b"
+        #expect(sync.receive(a) == true)
+        #expect(sync.committed(b, daemon: Self.tab(a)) == BrowserUpdateParams(tabID: Self.id, url: b))
+        // Before the echo the daemon still says A: the title goes out for B.
+        #expect(sync.titleChanged("B page", url: b, daemon: Self.tab(a))
+            == BrowserUpdateParams(tabID: Self.id, url: b, title: "B page"))
+        // After the echo the daemon says B: the title is judged against it.
+        #expect(sync.receive(b) == false)
+        #expect(sync.titleChanged("B page", url: b, daemon: Self.tab(b))
+            == BrowserUpdateParams(tabID: Self.id, url: b, title: "B page"))
+        #expect(sync.titleChanged("B page", url: b, daemon: Self.tab(b, "B page")) == nil)
+    }
+
+    @Test func aSecondDaemonOpenOfTheSameURLAfterItsRedirectLoadsButReportsNothingAgain() {
+        var sync = BrowserSync()
+        let a = "http://localhost:1/a"
+        let b = "http://localhost:1/b"
+        _ = sync.receive(a)
+        #expect(sync.committed(b, daemon: Self.tab(a)) != nil)
+        #expect(sync.receive(b) == false)
+        // The agent opens A again on the same tab: the daemon moves to A while this client shows B.
+        #expect(sync.receive(a) == true)
+        #expect(sync.committed(b, daemon: Self.tab(a)) == nil)
+        #expect(sync.known == b)
+        // A later, different daemon open that redirects is reported again.
+        let c = "http://localhost:1/c"
+        let d = "http://localhost:1/d"
+        #expect(sync.receive(c) == true)
+        #expect(sync.committed(d, daemon: Self.tab(c)) == BrowserUpdateParams(tabID: Self.id, url: d))
+    }
+
+    @Test func aDaemonLoadWhoseRedirectTargetFailsReportsTheTarget() {
+        var sync = BrowserSync()
+        let a = "http://localhost:1/a"
+        _ = sync.receive(a)
+        #expect(sync.failed("http://localhost:1/gone", daemon: Self.tab(a))
+            == BrowserUpdateParams(tabID: Self.id, url: "http://localhost:1/gone"))
+        // A daemon load of the daemon's own URL that fails has nothing new to report.
+        var plain = BrowserSync()
+        _ = plain.receive(a)
+        #expect(plain.failed(a, daemon: Self.tab(a)) == nil)
+    }
+
+    @Test func aPersonsNavigationAfterADaemonLoadIsReportedOnceNotAsARedirect() {
+        var sync = BrowserSync()
+        let a = "http://localhost:1/a"
+        let docs = "http://localhost:1/docs"
+        _ = sync.receive(a)
+        #expect(sync.committed(a, daemon: Self.tab(a)) == nil)
+        #expect(sync.committed(docs, daemon: Self.tab(a)) == BrowserUpdateParams(tabID: Self.id, url: docs))
+        #expect(sync.unechoed == [docs])
+        #expect(sync.redirectReportedFor == nil)
+        #expect(sync.receive(docs) == false)
+        #expect(sync.committed(docs, daemon: Self.tab(docs)) == nil)
+    }
+
     @Test func nonWebCommitsAreNotReported() {
         var sync = BrowserSync()
         #expect(sync.committed("about:blank", daemon: Self.tab("")) == nil)

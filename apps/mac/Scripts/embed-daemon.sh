@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Build percolatord, percolator-pty-helper and xcslot for this Xcode configuration, embed them in the app bundle and write
-# the daemon's LaunchAgent plist. The helper gives every terminal a controlling terminal; percolatord looks for it next to
-# itself (Contents/Helpers), and terminals fail to start without it. xcslot (packages/PercolatorSlots) is what the daemon's
-# xcodebuild/swift shims run (#274); percolatord finds it next to itself too.
+# Build percolatord, percolator-pty-helper, percolator-mcp and xcslot for this Xcode configuration, embed them in the app
+# bundle and write the daemon's LaunchAgent plist. The pty helper gives every terminal a controlling terminal;
+# percolator-mcp is the MCP server agents run for the session's browser tools (#258); xcslot (packages/PercolatorSlots)
+# is what the daemon's xcodebuild/swift shims run (#274). percolatord looks for all three next to itself
+# (Contents/Helpers); terminals fail to start without the pty helper.
 # Debug builds percolatord in SwiftPM debug mode, so it defaults to ~/.percolator-dev like the Debug app.
 # With ENABLE_HARDENED_RUNTIME=YES (Release) the helpers are signed with the hardened runtime; an archive
 # (ACTION=install, what `xcodebuild archive` runs, so scripts/release.sh) also gets a secure timestamp, as notarization
@@ -21,8 +22,8 @@ esac
 
 package="$SRCROOT/../../packages/PercolatorCore"
 scratch="$DERIVED_FILE_DIR/percolatord-build"
-executables=(percolatord percolator-pty-helper)
-# One build: `--product` takes only one value (the last wins), and the package holds just these two executables.
+executables=(percolatord percolator-pty-helper percolator-mcp)
+# One build: `--product` takes only one value (the last wins), and the package holds just these three executables.
 swift build -c "$swift_configuration" --package-path "$package" --scratch-path "$scratch"
 bin="$(swift build -c "$swift_configuration" --package-path "$package" --scratch-path "$scratch" --show-bin-path)"
 

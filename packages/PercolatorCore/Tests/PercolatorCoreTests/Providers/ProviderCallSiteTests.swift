@@ -41,13 +41,13 @@ struct StubAccountsProvider: AgentProvider {
         return base.merging(accountOverlay) { _, new in new }
     }
 
-    func launch(
+    func launch( // swiftlint:disable:this function_parameter_count - the launch seam: one value per input (#258 added `mcp`)
         binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
+        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> ProcessConfiguration {
         claude.launch(
             binary: binary, conversation: conversation, config: config, settings: settings, projectPath: projectPath,
-            workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay
+            workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay, mcp: mcp
         )
     }
 
@@ -57,10 +57,11 @@ struct StubAccountsProvider: AgentProvider {
 
     func terminalProgram(
         binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        accountOverlay: [String: String]
+        accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? {
         claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, accountOverlay: accountOverlay
+            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath,
+            accountOverlay: accountOverlay, mcp: mcp
         )
     }
 
@@ -367,7 +368,7 @@ final class ProbedConfigurations: Sendable {
         let provider = ClaudeProvider()
         let program = try #require(provider.terminalProgram(
             binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "11111111-2222-3333-4444-555555555555", config: Self.emptyConfig,
-            settings: nil, projectPath: "/p", accountOverlay: [:]
+            settings: nil, projectPath: "/p", accountOverlay: [:], mcp: nil
         ))
         #expect(program.strippedVariables == provider.strippedVariables)
         #expect(program.strippedVariables.contains("CLAUDECODE"))

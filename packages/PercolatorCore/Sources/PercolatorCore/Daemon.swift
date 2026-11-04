@@ -105,6 +105,8 @@ public final class Daemon: Sendable {
     /// Always present: it listens nowhere while remote access is off (or has no host key), and `remote.configure`
     /// rebinds it live.
     let remoteListener: RemoteListener
+    /// Tokens of `.tool` connections (the percolator MCP server each agent runs); in memory only.
+    let toolTokens: ToolTokenRegistry
     private let server: DaemonServer
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "daemon")
     private let instanceLock: SingleInstanceLock
@@ -199,10 +201,11 @@ public final class Daemon: Sendable {
             providers: providers, paths: paths, environment: environment, knownEnvironment: knownEnvironment,
             xcslotBinary: xcslotBinary, loader: loader
         )
+        let toolTokens = ToolTokenRegistry()
         let agents = AgentSupervisor(
             store: store, accounts: accounts, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: base, registry: registry, paths: paths, hostCache: hostCache, providers: providers, knownEnvironment: knownBase,
-            attachments: attachmentService.store
+            attachments: attachmentService.store, mcp: Self.makeMcpSetup(paths: paths, tokens: toolTokens)
         )
         let terminals = TerminalSupervisor(
             store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()), environment: base,
@@ -263,6 +266,7 @@ public final class Daemon: Sendable {
             fullDiskAccess: fullDiskAccess
         )
         self.shutdownRequests = shutdownRequests
+        self.toolTokens = toolTokens
         self.instanceLock = instanceLock
         self.registry = registry
         self.ledger = ledger
@@ -287,7 +291,7 @@ public final class Daemon: Sendable {
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
             ports: Self.makePorts(agents: agents, terminals: terminals), slots: slots,
-            remote: remote, sessions: store, attachments: attachmentService, gate: gate
+            remote: remote, sessions: store, attachments: attachmentService, gate: gate, toolTokens: toolTokens
         )
         self.attachmentStore = attachmentService.store
         self.server = server
@@ -300,6 +304,21 @@ public final class Daemon: Sendable {
             // Terminal roots first: a pid listed twice goes to the first root (`PortAttribution`).
             await terminals.processesBySession().merging(agents.processesBySession(), uniquingKeysWith: +)
         })
+    }
+
+    /// The agents' percolator MCP server (#258): config files a crashed daemon left are swept first (before any agent
+    /// runs); without `percolator-mcp` next to the daemon (logged once, here) agents launch without it.
+    private static func makeMcpSetup(paths: PercolatorPaths, tokens: ToolTokenRegistry) -> McpServerSetup {
+        do {
+            try McpServerSetup.sweep(paths.mcpRoot)
+        } catch {
+            logger.error("Couldn't prepare \(paths.mcpRoot.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+        let command = McpServerSetup.locate()
+        if command == nil {
+            logger.error("\(McpServerLaunch.executableName, privacy: .public) not found next to percolatord: agents run without browser tools")
+        }
+        return McpServerSetup(tokens: tokens, command: command, socket: paths.socket, configRoot: paths.mcpRoot)
     }
 
     /// The account store over the user's shared Claude/Codex config, loaded and mirrored into `store`.
@@ -599,6 +618,8 @@ public final class Daemon: Sendable {
         await manager.beginShutdown()
         // Before the server drains: no new remote connection arrives, live ones close and the ports are freed.
         await remoteListener.stop()
+        // No tool connection (an agent's percolator-mcp) is admitted or served from here on.
+        await toolTokens.revokeAll()
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()

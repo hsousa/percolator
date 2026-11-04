@@ -321,7 +321,7 @@ import UniformTypeIdentifiers
             let launch = provider.launch(
                 binary: binary, conversation: conversation, config: config, settings: AgentSettings(model: "gpt-5", effort: "high", permissionMode: "read-only"),
                 projectPath: "/p", workspace: workspace,
-                baseEnvironment: ["A": "shell", "B": "shell", "CODEX_HOME": "/shell/codex"], accountOverlay: ["CODEX_HOME": "/accounts/codex/work", "B": "account"]
+                baseEnvironment: ["A": "shell", "B": "shell", "CODEX_HOME": "/shell/codex"], accountOverlay: ["CODEX_HOME": "/accounts/codex/work", "B": "account"], mcp: nil
             )
             // The conversation and the settings go through the handshake and each turn, never argv.
             #expect(launch.executable == binary)
@@ -339,7 +339,7 @@ import UniformTypeIdentifiers
         let overlay = ["CODEX_HOME": "/accounts/codex/work"]
         let full = try #require(provider.terminalProgram(
             binary: binary, conversationID: id, config: config, settings: AgentSettings(model: "gpt-5-codex", effort: "high", permissionMode: "full-access"),
-            projectPath: "/p", accountOverlay: overlay
+            projectPath: "/p", accountOverlay: overlay, mcp: nil
         ))
         #expect(full.executable == binary)
         // The person reviews approvals (whatever their config's `approvals_reviewer`) and the TUI offers no self-update.
@@ -350,18 +350,18 @@ import UniformTypeIdentifiers
         #expect(full.accountOverlay == overlay)
         #expect(full.strippedVariables.isEmpty)
         // Nothing set: the default mode (auto), no model, no effort.
-        let plain = try #require(provider.terminalProgram(binary: binary, conversationID: id, config: config, settings: nil, projectPath: "/p", accountOverlay: [:]))
+        let plain = try #require(provider.terminalProgram(binary: binary, conversationID: id, config: config, settings: nil, projectPath: "/p", accountOverlay: [:], mcp: nil))
         #expect(plain.arguments == ["resume", "-s", "workspace-write", "-a", "on-request"] + fixed + ["--", id])
         // A Claude model and mode (a global `agent.model`/`permissionMode`) are left out / read as auto; an effort Codex
         // doesn't offer is never spliced into the TOML override.
         let claude = try #require(provider.terminalProgram(
             binary: binary, conversationID: id, config: config, settings: AgentSettings(model: "opus", effort: #"x" y="1"#, permissionMode: "acceptEdits"),
-            projectPath: "/p", accountOverlay: [:]
+            projectPath: "/p", accountOverlay: [:], mcp: nil
         ))
         #expect(claude.arguments == ["resume", "-s", "workspace-write", "-a", "on-request"] + fixed + ["--", id])
         // A model id that starts with a dash stays the flag's value.
         let dashed = try #require(provider.terminalProgram(
-            binary: binary, conversationID: id, config: config, settings: AgentSettings(model: "-x"), projectPath: "/p", accountOverlay: [:]
+            binary: binary, conversationID: id, config: config, settings: AgentSettings(model: "-x"), projectPath: "/p", accountOverlay: [:], mcp: nil
         ))
         #expect(dashed.arguments.contains("--model=-x"))
         #expect(full.displayCommand.hasPrefix("'/opt/codex' 'resume'"))
@@ -370,7 +370,7 @@ import UniformTypeIdentifiers
     @Test(arguments: ["-h", "--config=x", "", "a/b", String(repeating: "a", count: 65)])
     func anInvalidThreadIDHasNoHandoff(_ id: String) throws {
         #expect(provider.terminalProgram(
-            binary: URL(fileURLWithPath: "/opt/codex"), conversationID: id, config: try config(), settings: nil, projectPath: "/p", accountOverlay: [:]
+            binary: URL(fileURLWithPath: "/opt/codex"), conversationID: id, config: try config(), settings: nil, projectPath: "/p", accountOverlay: [:], mcp: nil
         ) == nil)
     }
 

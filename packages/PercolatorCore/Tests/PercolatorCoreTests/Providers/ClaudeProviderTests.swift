@@ -85,7 +85,7 @@ import Testing
                 let viaProvider = provider.launch(
                     binary: URL(fileURLWithPath: "/bin/claude"), conversation: resume ? .resume(Self.id) : .new(id: Self.id), config: config,
                     settings: picked,
-                    projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app"), baseEnvironment: base, accountOverlay: overlay
+                    projectPath: "/code/app", workspace: URL(fileURLWithPath: "/worktrees/app"), baseEnvironment: base, accountOverlay: overlay, mcp: nil
                 )
                 let direct = ClaudeLaunch.configuration(
                     binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, resume: resume, config: config, settings: picked,
@@ -101,7 +101,7 @@ import Testing
         for bad in ["", "abc", "--evil", "../../etc/passwd"] {
             let launch = provider.launch(
                 binary: URL(fileURLWithPath: "/bin/claude"), conversation: .resume(bad), config: config, settings: nil,
-                projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), baseEnvironment: [:], accountOverlay: [:]
+                projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), baseEnvironment: [:], accountOverlay: [:], mcp: nil
             )
             let tail = Array(launch.arguments.suffix(2))
             #expect(tail[0] == "--session-id")
@@ -129,7 +129,7 @@ import Testing
         for picked in [nil, settings] {
             let program = provider.terminalProgram(
                 binary: URL(fileURLWithPath: "/bin/claude"), conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app",
-                accountOverlay: overlay
+                accountOverlay: overlay, mcp: nil
             )
             let arguments = ClaudeLaunch.terminalArguments(conversationID: Self.id, config: config, settings: picked, projectPath: "/code/app")
             #expect(program == TerminalProgram(
@@ -139,7 +139,7 @@ import Testing
         }
         for bad in ["", "--evil", "../x"] {
             #expect(provider.terminalProgram(
-                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: bad, config: config, settings: nil, projectPath: "/p", accountOverlay: [:]
+                binary: URL(fileURLWithPath: "/bin/claude"), conversationID: bad, config: config, settings: nil, projectPath: "/p", accountOverlay: [:], mcp: nil
             ) == nil)
         }
     }

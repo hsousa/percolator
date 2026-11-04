@@ -82,6 +82,11 @@ actor AgentSupervisor {
     let attachmentStore: AttachmentStore?
     /// Test seam: runs synchronously inside the preparation step (`prepare`), so a test can block it.
     let attachmentPrepareHook: (@Sendable () -> Void)?
+    /// Gives each launch the percolator MCP server (#258); nil: agents launch without it.
+    private let mcp: McpServerSetup?
+    /// Per agent: the MCP grant of its hand-off TUI (one TUI per agent at a time), released when the hand-off ends
+    /// (`stopMirroring`), on `forget` and at shutdown.
+    private var handoffGrants: [AgentID: McpGrant] = [:]
 
     init(
         store: StateStore, accounts: AccountStore, configs: ProjectConfigs, environment: @escaping EnvironmentProvider,
@@ -91,10 +96,11 @@ actor AgentSupervisor {
         hub: ConversationHub = ConversationHub(), paths: PercolatorPaths? = nil, hostCache: any HostCaching = NoHostCache(),
         providers: AgentProviders = .default, accountsProvider: any AgentProvider = AgentProviders.accountsProvider,
         knownEnvironment: KnownEnvironmentProvider? = nil, attachments: AttachmentStore? = nil,
-        attachmentPrepareHook: (@Sendable () -> Void)? = nil
+        attachmentPrepareHook: (@Sendable () -> Void)? = nil, mcp: McpServerSetup? = nil
     ) {
         self.attachmentPrepareHook = attachmentPrepareHook
         self.attachmentStore = attachments
+        self.mcp = mcp
         // Without one, `environment` itself is taken as answering at once (tests' fixed environments).
         self.knownEnvironment = knownEnvironment ?? { KnownEnvironment(environment: await environment(), isCurrent: true) }
         self.providers = providers
@@ -180,11 +186,15 @@ actor AgentSupervisor {
                 // (`AgentRunner.reconcile` waits for this launch), and one stored before is in the flags.
                 let settings = await self.storedSettings(agent: agentID, session: sessionID, config: config) ?? fallback
                 await self.runBeforeLaunch()
+                // A fresh token per launch, released by the runner once this launch's process is gone.
+                let grant = await self.mcp?.grant(session: sessionID, agent: agentID)
                 let configuration = provider.launch(
                     binary: binary, conversation: conversation, config: config, settings: settings,
-                    projectPath: project.path, workspace: workspace, baseEnvironment: shell, accountOverlay: accountOverlay
+                    projectPath: project.path, workspace: workspace, baseEnvironment: shell, accountOverlay: accountOverlay,
+                    mcp: grant?.launch
                 )
-                return LaunchPlan(configuration: configuration, settings: settings, conversation: conversation)
+                let release: (@Sendable () async -> Void)? = if let grant { { await grant.release() } } else { nil }
+                return LaunchPlan(configuration: configuration, settings: settings, conversation: conversation, release: release)
             }
             // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
             // A stored account's login can lapse while its app-server idles: the provider is asked first (Codex's
@@ -238,29 +248,6 @@ actor AgentSupervisor {
 
     private static let noConversationToResume = ProtocolError(
         code: .invalidRequest, message: "There's no conversation to resume yet: send a prompt first.")
-
-    /// What resumes `agent`'s conversation in its provider's TUI: the binary, resolved like a structured launch, and its arguments.
-    func terminalCommand(for agent: Agent, in session: Session, project: Project) async throws -> TerminalProgram {
-        guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
-        guard let conversationID = agent.conversationID, provider.isValidConversationID(conversationID) else {
-            throw Self.noConversationToResume
-        }
-        let accountOverlay = try await self.accountOverlay(for: session.id, provider: provider)
-        let config = await configs.config(for: project)
-        let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: accountOverlay)
-        guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
-            throw ProtocolError(code: .launchFailed, message: provider.missingBinaryMessage)
-        }
-        let settings = AgentSettings.resolved(
-            agent: agent.settings, config: config, provider: await provider.info(config: config, environment: agentEnvironment))
-        // A provider may refuse an id it can't resume (the id was checked above, so this is its second opinion).
-        guard let program = provider.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: project.path, accountOverlay: accountOverlay
-        ) else {
-            throw Self.noConversationToResume
-        }
-        return program
-    }
 
     /// Whether `agent`'s provider binary resolves now for this session, in the environment its launches use (an unavailable
     /// account's overlay counts as empty: the binary question is separate from the account's). False for an unregistered provider.
@@ -398,6 +385,11 @@ actor AgentSupervisor {
         }
         // A mirror's last read publishes into the hub, which is harmless at shutdown.
         for mirror in running { await mirror.stop() }
+        // No tool connection outlives the agents (their config files went as their processes ended).
+        let grants = Array(handoffGrants.values)
+        handoffGrants.removeAll()
+        for grant in grants { await grant.release() }
+        await mcp?.tokens.revokeAll()
     }
 
     /// The agent's newest conversation items (rebuilt from Claude's transcript after a restart or an eviction) and every
@@ -467,6 +459,9 @@ actor AgentSupervisor {
             agentsInTurn.remove(id)
             runners[id] = nil
             books[id] = nil
+            // Every token of the agent (its processes' own went as they ended; this also catches the hand-off's).
+            await handoffGrants.removeValue(forKey: id)?.release()
+            await mcp?.tokens.revoke(agent: id)
             if let session = await store.session(containingAgent: id) { dropQueue(id, in: session) } else { queues[id] = nil }
             hub.remove(id)
         }
@@ -509,6 +504,8 @@ actor AgentSupervisor {
     func stopMirroring(_ agentID: AgentID) async {
         mirrorRequests[agentID] = nil
         await mirrors.removeValue(forKey: agentID)?.stop()
+        // The hand-off is over (or never started): its TUI's MCP token goes with it.
+        await releaseHandoffGrant(agentID)
     }
 
     /// After a TUI session: the one conversation started in the workspace since `since` (a `/clear` or a fork inside the
@@ -1293,6 +1290,47 @@ extension AgentSupervisor {
             await record(.exited(AgentExit(reason: .launchFailed, message: error.message, at: now())), agent: agentID, session: sessionID)
         }
         return error
+    }
+}
+
+// MARK: - Hand-off command
+
+// In this file for the actor's private provider lookup, MCP setup and hand-off grants.
+extension AgentSupervisor {
+    /// What resumes `agent`'s conversation in its provider's TUI: the binary, resolved like a structured launch, and its arguments.
+    func terminalCommand(for agent: Agent, in session: Session, project: Project) async throws -> TerminalProgram {
+        guard let provider = provider(for: agent) else { throw Self.unregistered(Self.providerID(of: agent)) }
+        guard let conversationID = agent.conversationID, provider.isValidConversationID(conversationID) else {
+            throw Self.noConversationToResume
+        }
+        let accountOverlay = try await self.accountOverlay(for: session.id, provider: provider)
+        let config = await configs.config(for: project)
+        let agentEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: accountOverlay)
+        guard let binary = provider.resolveBinary(config: config, environment: agentEnvironment) else {
+            throw ProtocolError(code: .launchFailed, message: provider.missingBinaryMessage)
+        }
+        let settings = AgentSettings.resolved(
+            agent: agent.settings, config: config, provider: await provider.info(config: config, environment: agentEnvironment))
+        let grant = await mcp?.grant(session: session.id, agent: agent.id)
+        // A provider may refuse an id it can't resume (the id was checked above, so this is its second opinion).
+        guard let program = provider.terminalProgram(
+            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: project.path,
+            accountOverlay: accountOverlay, mcp: grant?.launch
+        ) else {
+            await grant?.release()
+            throw Self.noConversationToResume
+        }
+        // One TUI per agent: a restart's (or a failed hand-off's) earlier grant goes now. Swapped without a suspension.
+        let previous = handoffGrants.removeValue(forKey: agent.id)
+        if let grant { handoffGrants[agent.id] = grant }
+        await previous?.release()
+        return program
+    }
+
+    /// Revokes the MCP token (and removes the config file) `terminalCommand` gave `agentID`'s TUI: the hand-off ended or was
+    /// refused before its TUI ran. Nothing without one.
+    func releaseHandoffGrant(_ agentID: AgentID) async {
+        await handoffGrants.removeValue(forKey: agentID)?.release()
     }
 }
 

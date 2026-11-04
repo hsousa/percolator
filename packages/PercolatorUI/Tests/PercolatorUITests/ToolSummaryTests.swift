@@ -44,6 +44,73 @@ import Testing
         #expect(unknown.title == "Mystery")
     }
 
+    // MARK: Percolator browser tools
+
+    @Test func claudeBrowserToolsGetGlobeTitles() {
+        let open = ToolSummary(Self.tool("mcp__percolator__browser_open", ["url": .string("http://localhost:5173/docs?x=1")], result: "ok"))
+        #expect(open.symbol == "globe")
+        #expect(open.title == "Opened localhost:5173")
+        #expect(open.trailing == nil)
+        #expect(open.status == .success)
+        let list = ToolSummary(Self.tool("mcp__percolator__browser_list", [:]))
+        #expect(list.symbol == "globe")
+        #expect(list.title == "Listed tabs")
+        let close = ToolSummary(Self.tool("mcp__percolator__browser_close", ["tab": .string("b1")]))
+        #expect(close.symbol == "globe")
+        #expect(close.title == "Closed tab")
+    }
+
+    @Test func codexBrowserToolsGetTheSameLabels() {
+        func codex(_ tool: String, _ arguments: [String: JSONValue] = [:], result: String? = nil, error: Bool = false) -> ToolSummary {
+            // The real Codex shape (`CodexItemMapper.input(of:type:)`): the tool's arguments nest under `arguments`.
+            let input: [String: JSONValue] = ["server": .string("percolator"), "tool": .string(tool), "arguments": .object(arguments)]
+            return ToolSummary(Self.tool("mcpToolCall", input, result: result, error: error))
+        }
+        let open = codex("browser_open", ["url": .string("https://example.com/a")])
+        #expect(open.symbol == "globe")
+        #expect(open.title == "Opened example.com")
+        #expect(codex("browser_open", ["url": .string("http://localhost:3000/x")]).title == "Opened localhost:3000")
+        #expect(codex("browser_list").title == "Listed tabs")
+        #expect(codex("browser_close").title == "Closed tab")
+        #expect(codex("browser_close").symbol == "globe")
+    }
+
+    @Test func aBrowserOpenLabelKeepsThePortOnlyWhenThereIsOne() {
+        func title(_ url: String) -> String { ToolSummary(Self.tool("mcp__percolator__browser_open", ["url": .string(url)])).title }
+        #expect(title("http://localhost:5173/docs") == "Opened localhost:5173")
+        #expect(title("http://localhost:3000") == "Opened localhost:3000")
+        #expect(title("http://localhost/docs") == "Opened localhost")
+        #expect(title("https://example.com/a") == "Opened example.com")
+    }
+
+    @Test func aBrowserOpenFallsBackWhenTheURLIsMissingOrUnusable() {
+        #expect(ToolSummary(Self.tool("mcp__percolator__browser_open", [:])).title == "Opened page")
+        #expect(ToolSummary(Self.tool("mcp__percolator__browser_open", ["url": .number(3)])).title == "Opened page")
+        #expect(ToolSummary(Self.tool("mcp__percolator__browser_open", ["url": .string("not a url")])).title == "Opened not a url")
+    }
+
+    @Test func aFailedBrowserToolShowsFailed() {
+        let claude = ToolSummary(Self.tool("mcp__percolator__browser_open", ["url": .string("http://h/")], result: "boom", error: true))
+        #expect(claude.status == .failure)
+        #expect(claude.trailing == "failed")
+        #expect(claude.title == "Opened h")
+        let codex = ToolSummary(Self.tool("mcpToolCall", ["server": .string("percolator"), "tool": .string("browser_list")], result: "x", error: true))
+        #expect(codex.trailing == "failed")
+        #expect(codex.title == "Listed tabs")
+    }
+
+    @Test func otherMCPToolsKeepTheGenericRendering() {
+        let claude = ToolSummary(Self.tool("mcp__other__x", ["url": .string("http://h/")]))
+        #expect(claude.symbol == "wrench.and.screwdriver")
+        #expect(claude.title == "mcp__other__x")
+        let lookalike = ToolSummary(Self.tool("mcp__percolator__browser_reload", [:]))
+        #expect(lookalike.symbol == "wrench.and.screwdriver")
+        #expect(lookalike.title == "mcp__percolator__browser_reload")
+        let codex = ToolSummary(Self.tool("mcpToolCall", ["server": .string("other"), "tool": .string("browser_open"), "url": .string("http://h/")]))
+        #expect(codex.symbol == "puzzlepiece.extension")
+        #expect(codex.title == "other.browser_open")
+    }
+
     // MARK: Codex items
 
     @Test func aCodexCommandShowsItsParsedCommandAndResult() {

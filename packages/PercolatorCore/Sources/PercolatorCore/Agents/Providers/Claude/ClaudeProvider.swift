@@ -54,9 +54,9 @@ struct ClaudeProvider: AgentProvider {
     }
 
     /// `ClaudeLaunch.configuration`, the conversation id being Claude's session id.
-    func launch(
+    func launch( // swiftlint:disable:this function_parameter_count - the launch seam: one value per input (#258 added `mcp`)
         binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
+        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> ProcessConfiguration {
         let conversationID: String
         let resume: Bool
@@ -73,7 +73,8 @@ struct ClaudeProvider: AgentProvider {
         }
         return ClaudeLaunch.configuration(
             binary: binary, conversationID: conversationID, resume: resume, config: config, settings: settings,
-            projectPath: projectPath, workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay
+            projectPath: projectPath, workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay,
+            mcp: mcp.flatMap(ClaudeMcpConfig.write)
         )
     }
 
@@ -92,10 +93,12 @@ struct ClaudeProvider: AgentProvider {
     /// `claude --resume <id>` with `ClaudeLaunch.terminalArguments`; nil for an id that isn't a UUID.
     func terminalProgram(
         binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        accountOverlay: [String: String]
+        accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? {
         guard isValidConversationID(conversationID) else { return nil }
-        let arguments = ClaudeLaunch.terminalArguments(conversationID: conversationID, config: config, settings: settings, projectPath: projectPath)
+        let arguments = ClaudeLaunch.terminalArguments(
+            conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, mcp: mcp.flatMap(ClaudeMcpConfig.write)
+        )
         return TerminalProgram(executable: binary, arguments: arguments, accountOverlay: accountOverlay, strippedVariables: strippedVariables)
     }
 

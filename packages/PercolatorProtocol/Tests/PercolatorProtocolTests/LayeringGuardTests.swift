@@ -29,6 +29,11 @@ import Testing
         "PercolatorCore": ["PercolatorProtocol", "Slots"],
         "PercolatorUI": ["PercolatorProtocol", "PercolatorClient"],
     ]
+    /// Core's tool targets (#258): `percolator-mcp` and its kit are daemon clients built in Core's package, so they
+    /// import Protocol and Client like the app and never Core or Slots; nothing else in Core imports them, except
+    /// Core's tests.
+    static let coreToolTargets = ["PercolatorMCPKit", "percolator-mcp"]
+    static let allowedToolTargetImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorMCPKit"]
     /// Module names the import parser collects besides `Percolator*`.
     static let otherGuardedModules: Set<String> = ["Slots"]
     static let allowedAppImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorUI"]
@@ -205,20 +210,36 @@ import Testing
 
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageSourcesImportOnlyLowerLayers(package: String) throws {
-        try Self.expectImports(in: "packages/\(package)/Sources", within: (Self.allowedSourceImports[package] ?? []).union([package]))
+        let skipped = package == "PercolatorCore" ? Self.coreToolTargets.map { "packages/PercolatorCore/Sources/\($0)" } : []
+        try Self.expectImports(
+            in: "packages/\(package)/Sources", within: (Self.allowedSourceImports[package] ?? []).union([package]), skipping: skipped
+        )
     }
 
-    /// Tests follow the same rule, except Core's tests which may use Client (AGENTS.md).
+    @Test(arguments: LayeringGuardTests.coreToolTargets)
+    func coreToolTargetsImportOnlyProtocolAndClient(target: String) throws {
+        try Self.expectImports(in: "packages/PercolatorCore/Sources/\(target)", within: Self.allowedToolTargetImports)
+    }
+
+    @Test func coreToolTargetsMayNotImportCore() {
+        let source = "import PercolatorClient\nimport PercolatorMCPKit\nimport PercolatorCore\nimport Slots\n"
+        #expect(Self.importedModules(in: source).subtracting(Self.allowedToolTargetImports) == ["PercolatorCore", "Slots"])
+    }
+
+    /// Tests follow the same rule, except Core's tests which may use Client and the MCP kit (AGENTS.md).
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageTestsImportOnlyLowerLayers(package: String) throws {
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
-        if package == "PercolatorCore" { allowed.insert("PercolatorClient") }
+        if package == "PercolatorCore" { allowed.formUnion(["PercolatorClient", "PercolatorMCPKit"]) }
         try Self.expectImports(in: "packages/\(package)/Tests", within: allowed)
     }
 
-    /// A package directory that yields no Swift files fails rather than silently passing.
-    static func expectImports(in relativePath: String, within allowed: Set<String>) throws {
+    /// A package directory that yields no Swift files fails rather than silently passing. Files under `skipping`
+    /// (repo-relative directories) are left to their own rule.
+    static func expectImports(in relativePath: String, within allowed: Set<String>, skipping: [String] = []) throws {
+        let skippedPaths = skipping.map { repo.appending(path: $0).standardizedFileURL.path + "/" }
         let files = swiftFiles(under: repo.appending(path: relativePath))
+            .filter { file in !skippedPaths.contains { file.standardizedFileURL.path.hasPrefix($0) } }
         #expect(!files.isEmpty, "\(relativePath) has no Swift files")
         for file in files {
             let extra = importedModules(in: try String(contentsOf: file, encoding: .utf8)).subtracting(allowed)

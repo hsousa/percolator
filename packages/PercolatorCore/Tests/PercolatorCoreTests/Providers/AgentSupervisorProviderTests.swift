@@ -38,9 +38,9 @@ private struct RecordingProvider: AgentProvider {
         return claude.launchEnvironment(base: base, config: config, accountOverlay: accountOverlay)
     }
 
-    func launch(
+    func launch( // swiftlint:disable:this function_parameter_count - the launch seam: one value per input (#258 added `mcp`)
         binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
+        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> ProcessConfiguration {
         log.add("launch")
         starts.add(conversation)
@@ -48,7 +48,7 @@ private struct RecordingProvider: AgentProvider {
         let forClaude: ConversationStart = conversation == .new(id: nil) ? .new(id: UUID().uuidString.lowercased()) : conversation
         return claude.launch(
             binary: binary, conversation: forClaude, config: config, settings: settings, projectPath: projectPath,
-            workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay
+            workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay, mcp: mcp
         )
     }
 
@@ -64,11 +64,12 @@ private struct RecordingProvider: AgentProvider {
 
     func terminalProgram(
         binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        accountOverlay: [String: String]
+        accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? {
         log.add("terminalProgram")
         return claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, accountOverlay: accountOverlay
+            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath,
+            accountOverlay: accountOverlay, mcp: mcp
         )
     }
 
@@ -149,13 +150,13 @@ private struct OverlayProvider: AgentProvider {
         claude.launchEnvironment(base: base, config: config, accountOverlay: accountOverlay)
     }
 
-    func launch(
+    func launch( // swiftlint:disable:this function_parameter_count - the launch seam: one value per input (#258 added `mcp`)
         binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
+        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> ProcessConfiguration {
         claude.launch(
             binary: binary, conversation: conversation, config: config, settings: settings, projectPath: projectPath,
-            workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay
+            workspace: workspace, baseEnvironment: baseEnvironment, accountOverlay: accountOverlay, mcp: mcp
         )
     }
 
@@ -164,10 +165,11 @@ private struct OverlayProvider: AgentProvider {
     var mintsConversationID: Bool { claude.mintsConversationID }
     func terminalProgram(
         binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        accountOverlay: [String: String]
+        accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? {
         claude.terminalProgram(
-            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath, accountOverlay: accountOverlay
+            binary: binary, conversationID: conversationID, config: config, settings: settings, projectPath: projectPath,
+            accountOverlay: accountOverlay, mcp: mcp
         )
     }
 

@@ -345,6 +345,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
         54: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        55: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -388,6 +390,7 @@ import Testing
         52: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         53: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         54: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        55: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -395,6 +398,20 @@ import Testing
         for item in Self.allConversationItems() {
             let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(item)) as? [String: Any]
             #expect(json?["type"] as? String == Self.conversationItemType(item))
+        }
+    }
+
+    /// `ClientKind` raw values; pinned from version 55 (earlier versions are not recorded).
+    static let clientKindSurfaces: [Int: [String]] = [
+        55: ["mac", "ios", "cli", "test", "tool"],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedClientKinds() throws {
+        #expect(Self.clientKindSurfaces[ProtocolVersion.current] == ClientKind.allCases.map(\.rawValue))
+        for kind in ClientKind.allCases {
+            let hello = Hello(protocolVersion: 0, clientKind: kind)
+            let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(hello)) as? [String: Any]
+            #expect(json?["clientKind"] as? String == kind.rawValue)
         }
     }
 
@@ -655,6 +672,9 @@ import Testing
         54: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
              "browserTab", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        55: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -711,6 +731,7 @@ import Testing
         52: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         53: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         54: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
+        55: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -767,6 +788,7 @@ import Testing
         52: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
         53: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files"],
         54: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports"],
+        55: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports"],
     ]
 
     /// Remote Noise handshake message lengths (XX: `-> e`, `<- e, ee, s, es`, `-> s, se`); pinned from version 13.
@@ -814,6 +836,7 @@ import Testing
         52: [64, 96, 96],
         53: [64, 96, 96],
         54: [64, 96, 96],
+        55: [64, 96, 96],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -854,6 +877,7 @@ import Testing
         52: [96, 96, 96],
         53: [96, 96, 96],
         54: [96, 96, 96],
+        55: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -893,6 +917,7 @@ import Testing
         52: ["expired": 1, "used": 2, "invalid": 3],
         53: ["expired": 1, "used": 2, "invalid": 3],
         54: ["expired": 1, "used": 2, "invalid": 3],
+        55: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -991,6 +1016,7 @@ import Testing
         52: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         53: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         54: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
+        55: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1008,7 +1034,7 @@ import Testing
             Set(Self.agentEventSurfaces.keys), Set(Self.errorCodeSurfaces.keys), Set(Self.handshakeMessageLengths.keys),
             Set(Self.invitedHandshakeMessageLengths.keys), Set(Self.invitationRefusalBytes.keys), Set(Self.surfaceKinds.keys),
             Set(Self.accountUsageFieldSurfaces.keys), Set(Self.messageFieldSurfaces.keys), Set(Self.providerFieldSurfaces.keys),
-            Set(Self.conversationItemSurfaces.keys),
+            Set(Self.conversationItemSurfaces.keys), Set(Self.clientKindSurfaces.keys),
         ]
         for versions in pinned {
             for version in versions { #expect(version <= ProtocolVersion.current) }

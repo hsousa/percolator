@@ -1,0 +1,313 @@
+import Foundation
+import Testing
+import PercolatorClient
+import PercolatorProtocol
+@testable import PercolatorMCPKit
+@testable import PercolatorCore
+
+/// The browser tools end to end (#258): `MCPServer` + `DaemonSession` against an in-process daemon (the
+/// `ToolConnectionTests` rig), and the `percolator-mcp` executable itself.
+@Suite struct BrowserToolsTests {
+    private typealias Rig = ToolConnectionTests.Rig
+
+    private static func harness(_ rig: Rig, token: String, session: SessionID) -> MCPHarness {
+        MCPHarness(context: DaemonSession(socket: rig.socket, token: token, sessionID: session))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func openListAndCloseATab() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
+        let harness = Self.harness(rig, token: token, session: rig.mine.id)
+        let opened = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "https://example.com/", "region": "main"}"#)
+        #expect(opened.isError == false, "\(opened.text ?? "")")
+        let tabs = try #require(await rig.f.store.session(rig.mine.id)?.browserTabs)
+        let tab = try #require(tabs.first)
+        #expect(tabs.count == 1)
+        #expect(opened.text == "Opened \(tab.id) https://example.com/")
+        #expect(await rig.f.store.session(rig.mine.id)?.layout?.region(of: .browser(tab.id)) == .main)
+
+        let listed = await harness.callTool(id: 2, "browser_list")
+        #expect(listed.text == "\(tab.id) https://example.com/")
+
+        let closed = await harness.callTool(id: 3, "browser_close", arguments: #"{"tab": "\#(tab.id)"}"#)
+        #expect(closed.text == "Closed \(tab.id)")
+        #expect(closed.isError == false)
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.isEmpty ?? true)
+        #expect(await harness.callTool(id: 4, "browser_list").text == "No browser tabs are open in this session.")
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["file:///etc/passwd", "javascript:alert(1)", "ftp://example.com/"])
+    func nonWebAddressesAreToolErrorsWithTheDaemonsMessage(url: String) async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
+        let harness = Self.harness(rig, token: token, session: rig.mine.id)
+        let result = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "\#(url)"}"#)
+        #expect(result.isError == true)
+        #expect(result.text == "Only http and https addresses open in a browser tab")
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs == nil)
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closingAnUnknownTabIsAToolError() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
+        let harness = Self.harness(rig, token: token, session: rig.mine.id)
+        let result = await harness.callTool(id: 1, "browser_close", arguments: #"{"tab": "\#(ManagerFixture.host.rawValue):nope"}"#)
+        #expect(result.isError == true)
+        #expect(!(result.text ?? "").isEmpty)
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anotherSessionsTokenCannotTouchThisSession() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let othersToken = await rig.tokens.mint(scope: try rig.scope(of: rig.other))
+        let harness = Self.harness(rig, token: othersToken, session: rig.mine.id)
+        let result = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "https://example.com/"}"#)
+        #expect(result.isError == true)
+        #expect(result.text?.contains("not allowed for this tool") == true, "\(result.text ?? "")")
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs == nil)
+        #expect(await harness.callTool(id: 2, "browser_list").text == "No browser tabs are open in this session.")
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRejectedTokenIsAToolErrorAndTheServerStaysUp() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let harness = Self.harness(rig, token: "not-a-token", session: rig.mine.id)
+        for id in 1...2 {
+            let result = await harness.callTool(id: id, "browser_open", arguments: #"{"url": "https://example.com/"}"#)
+            #expect(result.isError == true)
+            #expect(result.text?.contains("token rejected") == true, "\(result.text ?? "")")
+        }
+        #expect(await harness.call(id: 3, method: "ping")?["result"] == .object([:]))
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnreachableDaemonIsAToolErrorAndTheServerStaysUp() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let session = SessionID(host: ManagerFixture.host, local: "s")
+        let harness = MCPHarness(context: DaemonSession(socket: temp.url.appending(path: "missing.sock"), token: "t", sessionID: session))
+        for (id, tool) in [(1, "browser_list"), (2, "browser_open"), (3, "browser_close")] {
+            let arguments = tool == "browser_open" ? #"{"url": "https://example.com/"}"# : tool == "browser_close" ? #"{"tab": "mac:a"}"# : "{}"
+            let result = await harness.callTool(id: id, tool, arguments: arguments)
+            #expect(result.isError == true)
+            #expect(result.text?.contains("daemon unreachable") == true, "\(result.text ?? "")")
+        }
+        #expect(await harness.call(id: 4, method: "ping")?["result"] == .object([:]))
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDroppedConnectionIsReopenedOnce() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let scope = try rig.scope(of: rig.mine)
+        let token = await rig.tokens.mint(scope: scope)
+        let session = DaemonSession(socket: rig.socket, token: token, sessionID: rig.mine.id)
+        #expect(try await session.browserTabs().isEmpty)
+        await session.dropConnection()
+        let tab = try await session.openBrowser(url: "https://example.com/", region: nil)
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.map(\.id) == [tab.id])
+    }
+
+    // MARK: one shared connect
+
+    /// Counts connects and holds each until `open()`.
+    actor ConnectGate {
+        private(set) var connects = 0
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        func enter() async {
+            connects += 1
+            if isOpen { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        func open() {
+            isOpen = true
+            let pending = waiters
+            waiters = []
+            pending.forEach { $0.resume() }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func concurrentCallsShareOneConnect() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
+        let gate = ConnectGate()
+        let socket = rig.socket
+        let session = DaemonSession(sessionID: rig.mine.id) {
+            await gate.enter()
+            return try await DaemonClient.connect(socketPath: socket, clientKind: .tool, token: token)
+        }
+        async let first = session.browserTabs()
+        async let second = session.browserTabs()
+        while await gate.connects == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        // Both callers are parked on the one connect (a second connector call would have counted by now).
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await gate.connects == 1)
+        await gate.open()
+        _ = try await (first, second)
+        #expect(await gate.connects == 1)
+    }
+
+    // MARK: the resend after a lost request
+
+    /// A transport that fails the next `failures` requests after the hello (first send of each connection); with
+    /// `forwardsFirst` the frame still reaches the daemon (an answer lost on the way back).
+    final class Faults: @unchecked Sendable {
+        private let lock = NSLock()
+        private var remaining: Int
+        let forwardsFirst: Bool
+        private var forwarded = 0
+        private var connections = 0
+        init(failures: Int, forwardsFirst: Bool = false) {
+            remaining = failures
+            self.forwardsFirst = forwardsFirst
+        }
+        var forwardedCount: Int { lock.withLock { forwarded } }
+        var connectionCount: Int { lock.withLock { connections } }
+        func connected() { lock.withLock { connections += 1 } }
+        func shouldFail() -> Bool {
+            lock.withLock {
+                guard remaining > 0 else { return false }
+                remaining -= 1
+                if forwardsFirst { forwarded += 1 }
+                return true
+            }
+        }
+    }
+
+    struct FaultyTransport: FrameTransport {
+        let base: FramedConnection
+        let faults: Faults
+        let sends = Counter()
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int { lock.withLock { value += 1; return value } }
+        }
+        struct Lost: Error {}
+        var frames: AsyncThrowingStream<Frame, any Error> { base.frames }
+        func start() async throws { try await base.start() }
+        func cancel() { base.cancel() }
+        func send(_ frame: Frame) async throws {
+            if sends.next() > 1, faults.shouldFail() {
+                if faults.forwardsFirst { try await base.send(frame) }
+                throw Lost()
+            }
+            try await base.send(frame)
+        }
+    }
+
+    private static func faultySession(_ rig: Rig, token: String, faults: Faults) -> DaemonSession {
+        DaemonSession(sessionID: rig.mine.id) {
+            faults.connected()
+            let base = try await FramedConnection.connect(unixPath: rig.socket.path)
+            return try await DaemonClient.connect(transport: FaultyTransport(base: base, faults: faults), clientKind: .tool, token: token)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLostRequestIsReconnectedAndResentOnce() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
+        let faults = Faults(failures: 1)
+        let harness = MCPHarness(context: Self.faultySession(rig, token: token, faults: faults))
+        let opened = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "https://example.com/"}"#)
+        #expect(opened.isError == false, "\(opened.text ?? "")")
+        #expect(faults.connectionCount == 2)
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.count == 1)
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func twoLostRequestsAreAToolErrorAndTheSessionStaysUsable() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
+        let faults = Faults(failures: 2)
+        let harness = MCPHarness(context: Self.faultySession(rig, token: token, faults: faults))
+        let failed = await harness.callTool(id: 1, "browser_open", arguments: #"{"url": "https://example.com/"}"#)
+        #expect(failed.isError == true)
+        #expect(failed.text?.hasPrefix("Percolator daemon unreachable: the connection was lost") == true, "\(failed.text ?? "")")
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs == nil)
+        let again = await harness.callTool(id: 2, "browser_open", arguments: #"{"url": "https://example.com/"}"#)
+        #expect(again.isError == false, "\(again.text ?? "")")
+        #expect(await harness.call(id: 3, method: "ping")?["result"] == .object([:]))
+        await harness.finish()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func resendingACloseWhoseAnswerWasLostIsSuccess() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let token = await rig.tokens.mint(scope: try rig.scope(of: rig.mine))
+        let plain = Self.harness(rig, token: token, session: rig.mine.id)
+        _ = await plain.callTool(id: 1, "browser_open", arguments: #"{"url": "https://example.com/"}"#)
+        let tab = try #require(await rig.f.store.session(rig.mine.id)?.browserTabs?.first)
+        await plain.finish()
+
+        let faults = Faults(failures: 1, forwardsFirst: true)
+        let harness = MCPHarness(context: Self.faultySession(rig, token: token, faults: faults))
+        let closed = await harness.callTool(id: 1, "browser_close", arguments: #"{"tab": "\#(tab.id)"}"#)
+        #expect(closed.isError == false, "\(closed.text ?? "")")
+        #expect(closed.text == "Closed \(tab.id)")
+        #expect(faults.forwardedCount == 1)
+        #expect(await rig.f.store.session(rig.mine.id)?.browserTabs?.isEmpty ?? true)
+        await harness.finish()
+    }
+
+    // MARK: the executable
+
+    /// `percolator-mcp`, built next to the test bundle by `swift test` (like `percolator-pty-helper`).
+    static func executable() -> URL? {
+        BundledExecutable.locate("percolator-mcp")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theExecutableAnswersOnStdoutOnlyAndExitsAtEndOfInput() async throws {
+        let executable = try #require(Self.executable(), "percolator-mcp isn't built next to the test bundle")
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let process = Process()
+        process.executableURL = executable
+        process.environment = [
+            "PERCOLATOR_MCP_SOCKET": temp.url.appending(path: "missing.sock").path,
+            "PERCOLATOR_MCP_TOKEN": "t", "PERCOLATOR_MCP_SESSION": "mac:s",
+        ]
+        let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = stderr
+        try process.run()
+        let requests = [
+            #"{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}"#,
+            #"{"jsonrpc": "2.0", "method": "notifications/initialized"}"#,
+            #"{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "browser_list"}}"#,
+        ]
+        try stdin.fileHandleForWriting.write(contentsOf: Data((requests.joined(separator: "\n") + "\n").utf8))
+        try stdin.fileHandleForWriting.close()
+        let output = try stdout.fileHandleForReading.readToEnd() ?? Data()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        let lines = output.split(separator: 0x0A).map { try? JSONValue.decode(Data($0)) }
+        #expect(lines.count == 2)
+        #expect(lines.first??["result"]?["protocolVersion"] == .string("2025-06-18"))
+        #expect(lines.last??["result"]?["isError"] == .bool(true))
+        #expect(lines.last??["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue?.contains("daemon unreachable") == true)
+    }
+}

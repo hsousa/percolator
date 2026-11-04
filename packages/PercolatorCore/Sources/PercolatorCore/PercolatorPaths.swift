@@ -41,6 +41,8 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var xcslotShims: URL { root.appending(path: "xcslot/shims", directoryHint: .isDirectory) }
     /// The zsh startup wrapper (`ZshWrapper`), `ZDOTDIR` of agents and terminals while the shims are on.
     public var xcslotZsh: URL { root.appending(path: "xcslot/zsh", directoryHint: .isDirectory) }
+    /// Agents' MCP config files (`McpServerSetup`; 0700, files 0600, removed when their launch ends, swept at startup).
+    public var mcpRoot: URL { root.appending(path: "tmp/mcp", directoryHint: .isDirectory) }
 
     /// True for a name that is safe as one path component under the root: not empty, at most 128 bytes, not starting with
     /// `.`, and only `[A-Za-z0-9._-]` (so no `/`, NUL, or `..`). IDs come from hand-editable files, so every ID used to

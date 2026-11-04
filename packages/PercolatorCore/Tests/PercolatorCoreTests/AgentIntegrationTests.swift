@@ -241,7 +241,9 @@ extension AsyncStream<AgentStreamEvent>.Iterator {
         #expect(try await again.request(.agentPrompt(AgentPromptParams(agentID: agent, text: "continue"))) == .accepted)
         _ = await streamed.collect { if case .turnCompleted = $0 { true } else { false } }
         #expect(setup.fake.launches().count == 2)
-        #expect(setup.fake.launches().last?.suffix(2) == ["--resume", claudeID])
+        // The resume pair, wherever it sits (a daemon that finds percolator-mcp adds its flags after it).
+        let last = try #require(setup.fake.launches().last)
+        #expect(last.firstIndex(of: "--resume").map { last[$0 + 1] } == claudeID)
     }
 
     @Test(.timeLimit(.minutes(1)))

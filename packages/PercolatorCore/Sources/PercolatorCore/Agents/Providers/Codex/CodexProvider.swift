@@ -177,12 +177,12 @@ struct CodexProvider: AgentProvider {
 
     /// `<binary> app-server --listen stdio://` in the workspace. Nothing about the conversation or the settings is in argv:
     /// the handshake starts or resumes the thread (`CodexConnection.handshake`) and every turn carries its settings.
-    func launch(
+    func launch( // swiftlint:disable:this function_parameter_count - the launch seam: one value per input (#258 added `mcp`)
         binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
+        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> ProcessConfiguration {
         ProcessConfiguration(
-            executable: binary, arguments: ["app-server", "--listen", "stdio://"],
+            executable: binary, arguments: ["app-server"] + CodexMcpOverrides.arguments(for: mcp) + ["--listen", "stdio://"],
             environment: launchEnvironment(base: baseEnvironment, config: config, accountOverlay: accountOverlay), currentDirectory: workspace
         )
     }
@@ -212,16 +212,16 @@ struct CodexProvider: AgentProvider {
     /// invalid id.
     func terminalProgram(
         binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        accountOverlay: [String: String]
+        accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? {
         guard isValidConversationID(conversationID) else { return nil }
         return TerminalProgram(
-            executable: binary, arguments: Self.resumeArguments(conversationID: conversationID, settings: settings),
+            executable: binary, arguments: Self.resumeArguments(conversationID: conversationID, settings: settings, mcp: mcp),
             accountOverlay: accountOverlay, strippedVariables: strippedVariables
         )
     }
 
-    static func resumeArguments(conversationID: String, settings: AgentSettings?) -> [String] {
+    static func resumeArguments(conversationID: String, settings: AgentSettings?, mcp: McpServerLaunch? = nil) -> [String] {
         let permissions = CodexPermissions.resolve(settings?.permissionMode)
         var arguments = ["resume"]
         // Attached, so a model id can never read as a flag of its own.
@@ -234,6 +234,8 @@ struct CodexProvider: AgentProvider {
         if let effort = CodexSettings.effort(settings?.effort), efforts.contains(effort) {
             arguments += ["-c", "model_reasoning_effort=\"\(effort)\""]
         }
+        // Before `--`: the percolator MCP server (#258).
+        arguments += CodexMcpOverrides.arguments(for: mcp)
         return arguments + ["--", conversationID]
     }
 

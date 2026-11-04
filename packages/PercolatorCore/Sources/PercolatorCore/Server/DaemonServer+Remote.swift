@@ -22,6 +22,8 @@ extension DaemonServer {
         let kind: ConnectionKind
         /// Where a remote connection's welcome gets its `routes`.
         let remote: RemoteService?
+        /// Validates a `.tool` hello's token (nil: every `.tool` hello is refused).
+        let toolTokens: ToolTokenRegistry?
     }
 
     /// Events only local connections receive: pairing prompts and results, invitation results, the device list and the

@@ -1,0 +1,1 @@
+INTERNAL mac: Added the percolator MCP server so agents can open, list and close browser tabs. (#258)

@@ -15,9 +15,9 @@ private struct MarkedProvider: AgentProvider {
     func resolveBinary(config: ResolvedConfig, environment: [String: String]) -> URL? { nil }
     var missingBinaryMessage: String { marker }
     func launchEnvironment(base: [String: String], config: ResolvedConfig, accountOverlay: [String: String]) -> [String: String] { base }
-    func launch(
+    func launch( // swiftlint:disable:this function_parameter_count - the launch seam: one value per input (#258 added `mcp`)
         binary: URL, conversation: ConversationStart, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String]
+        workspace: URL, baseEnvironment: [String: String], accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> ProcessConfiguration {
         ProcessConfiguration(executable: binary, arguments: [], environment: [:], currentDirectory: workspace)
     }
@@ -26,7 +26,7 @@ private struct MarkedProvider: AgentProvider {
     var mintsConversationID: Bool { true }
     func terminalProgram(
         binary: URL, conversationID: String, config: ResolvedConfig, settings: AgentSettings?, projectPath: String,
-        accountOverlay: [String: String]
+        accountOverlay: [String: String], mcp: McpServerLaunch?
     ) -> TerminalProgram? { nil }
     func rebuildHistory(conversationID: String, context: HistoryContext, byteBudget: Int) async -> RebuiltHistory? { nil }
     func makeMirror(

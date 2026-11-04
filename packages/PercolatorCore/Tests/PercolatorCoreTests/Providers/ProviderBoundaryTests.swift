@@ -10,7 +10,8 @@ import Testing
     /// The types only `Agents/Providers/Claude/` may name.
     static let claudeOnly = [
         "ClaudeAdapter", "ClaudeLaunch", "ClaudeTranscripts", "LimitDetector", "ClaudeOutput", "AuthFailureDetector", "AccountIdentityReader",
-        "CatalogProbe", "AccountEnvironment", "AccountLoginService", "LoginOutput", "ClaudeTranscriptDecoder", "TranscriptTail"
+        "CatalogProbe", "AccountEnvironment", "AccountLoginService", "LoginOutput", "ClaudeTranscriptDecoder", "TranscriptTail",
+        "ClaudeMcpConfig",
     ]
     /// Names in `claudeOnly` no source defines any more, kept so they don't come back outside the folder.
     static let retired: Set<String> = ["ClaudeOutput"] // renamed `ProviderOutput` (#219)
@@ -71,7 +72,7 @@ import Testing
     /// The symmetric scan: Codex's own types stay in `Agents/Providers/Codex/` (ProviderID/registry/config names are fine).
     static let codexOnly = [
         "CodexProvider", "CodexConnection", "CodexVersion", "CodexNoMirror", "CodexWire", "CodexItemMapper", "CodexPermissions",
-        "CodexSettings", "CodexConnectionState", "CodexAppServer", "CodexHistory", "CodexHistoryMirror",
+        "CodexSettings", "CodexConnectionState", "CodexAppServer", "CodexHistory", "CodexHistoryMirror", "CodexMcpOverrides", "CodexToml",
     ]
     static let codexFolder = "Agents/Providers/Codex/"
     /// Files outside the Codex folder that may name one of `codexOnly`, with the reason.

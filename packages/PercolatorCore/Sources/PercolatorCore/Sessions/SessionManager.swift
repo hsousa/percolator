@@ -698,15 +698,22 @@ public actor SessionManager {
             throw ProtocolError(code: .invalidRequest, message: "\(current.name) already has \(TerminalLaunch.maxTerminalsPerSession) terminals")
         }
         let program = try await agents.terminalCommand(for: agent, in: current, project: project)
-        if await agents.isBusy([agent.id]), !params.interrupt {
-            throw ProtocolError(code: .turnActive, message: "\(current.name)'s agent is working; handing off ends its turn.")
+        let handedOff: Session
+        do {
+            if await agents.isBusy([agent.id]), !params.interrupt {
+                throw ProtocolError(code: .turnActive, message: "\(current.name)'s agent is working; handing off ends its turn.")
+            }
+            // The structured process stops here (a running turn ends, leaving the session idle); the TUI continues from what
+            // Claude saved. Prompts are refused from the mode change on, and the operation guard holds them off until then.
+            await agents.stop([agent.id])
+            // Handed off on disk before the TUI exists: a crash from here on leaves a hand-off whose terminal is missing (the
+            // next start ends it), never a restored TUI next to an agent that takes prompts.
+            handedOff = try await setMode(.terminal, of: agent.id, in: current.id)
+        } catch {
+            // Refused before the TUI ran: the MCP token and config file `terminalCommand` made for it go now.
+            await agents.releaseHandoffGrant(agent.id)
+            throw error
         }
-        // The structured process stops here (a running turn ends, leaving the session idle); the TUI continues from what
-        // Claude saved. Prompts are refused from the mode change on, and the operation guard holds them off until then.
-        await agents.stop([agent.id])
-        // Handed off on disk before the TUI exists: a crash from here on leaves a hand-off whose terminal is missing (the next
-        // start ends it), never a restored TUI next to an agent that takes prompts.
-        let handedOff = try await setMode(.terminal, of: agent.id, in: current.id)
         // The mirror seeds the conversation and then follows the transcript from its current end, so it must be in place
         // before the TUI can write anything.
         await agents.startMirroring(agent.id, in: handedOff, project: project)

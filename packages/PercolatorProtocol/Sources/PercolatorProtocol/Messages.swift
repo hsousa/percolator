@@ -1,7 +1,9 @@
 import Foundation
 
-public enum ClientKind: String, Codable, Hashable, Sendable {
+public enum ClientKind: String, Codable, Hashable, Sendable, CaseIterable {
     case mac, ios, cli, test
+    /// Added in 55 (#258): a per-session tool process (the percolator MCP server) authenticating with `Hello.token`.
+    case tool
 }
 
 public struct Hello: Codable, Hashable, Sendable {
@@ -13,13 +15,19 @@ public struct Hello: Codable, Hashable, Sendable {
     public var deviceName: String?
     /// The invitation proof of a device pairing from a link (remote clients); nil otherwise.
     public var invitation: InvitationProof?
+    /// The tool-session token a `.tool` client proves itself with. Added in 55 (#258); nil otherwise.
+    public var token: String?
 
-    public init(protocolVersion: Int, clientKind: ClientKind, transport: String? = nil, deviceName: String? = nil, invitation: InvitationProof? = nil) {
+    public init(
+        protocolVersion: Int, clientKind: ClientKind, transport: String? = nil, deviceName: String? = nil,
+        invitation: InvitationProof? = nil, token: String? = nil
+    ) {
         self.protocolVersion = protocolVersion
         self.clientKind = clientKind
         self.transport = transport
         self.deviceName = deviceName
         self.invitation = invitation
+        self.token = token
     }
 }
 

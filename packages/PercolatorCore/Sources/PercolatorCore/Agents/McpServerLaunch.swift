@@ -1,0 +1,103 @@
+import Foundation
+import os
+import PercolatorProtocol
+
+/// The percolator MCP server (`percolator-mcp`, #258) one agent launch is given: the command, the environment it needs
+/// to reach this session's browser tabs, the server name the agent sees its tools under, and a short system-prompt hint.
+/// Provider-neutral: each provider tells its CLI in its own way (Claude a `--mcp-config` file, Codex `-c` overrides).
+struct McpServerLaunch: Sendable, Hashable {
+    /// The variables `percolator-mcp` reads (`PercolatorMCPKit.MCPLaunch`; Core can't import the kit, a test pins them).
+    static let socketVariable = "PERCOLATOR_MCP_SOCKET"
+    static let tokenVariable = "PERCOLATOR_MCP_TOKEN"
+    static let sessionVariable = "PERCOLATOR_MCP_SESSION"
+    /// What the agent sees its tools under (`mcp__percolator__browser_open` in Claude).
+    static let defaultServerName = "percolator"
+    /// The executable, shipped next to `percolatord`.
+    static let executableName = "percolator-mcp"
+    /// The built-in hint: when to reach for the browser tools.
+    static let browserHint = """
+        Percolator shows this session's browser tabs next to the conversation. To show the person a web page (a mock-up \
+        you wrote, a running dev server, docs), call the percolator `browser_open` tool with its http(s) URL instead of \
+        asking them to open it; `browser_list` lists the open tabs and `browser_close` closes one.
+        """
+
+    let command: URL
+    let env: [String: String]
+    let serverName: String
+    let hint: String
+    /// A private path (in a 0700 directory, unique to this launch) where a provider that hands its CLI a config file
+    /// writes it, 0600. Removed when the launch ends (`McpGrant.release`), swept at startup.
+    let configFile: URL
+}
+
+/// One launch's MCP: its token, revoked (and its config file removed) by `release` when that launch's process is gone.
+struct McpGrant: Sendable {
+    let launch: McpServerLaunch
+    let token: String
+    let tokens: ToolTokenRegistry
+
+    func release() async {
+        await tokens.revoke(token: token)
+        try? FileManager.default.removeItem(at: launch.configFile)
+    }
+}
+
+/// What gives agent launches the MCP server: the token registry the daemon's server checks, the located `percolator-mcp`
+/// (nil: not found, agents launch without it), the daemon socket and the config files' directory
+/// (`PercolatorPaths.mcpRoot`).
+struct McpServerSetup: Sendable {
+    let tokens: ToolTokenRegistry
+    let command: URL?
+    let socket: URL
+    let configRoot: URL
+
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
+
+    /// A fresh token bound to `(session, agent)` and the launch carrying it; nil (nothing minted) without a command, for
+    /// an agent id that isn't a safe file name, or when the config directory can't be made.
+    func grant(session: SessionID, agent: AgentID) async -> McpGrant? {
+        guard let command else { return nil }
+        guard PercolatorPaths.isSafeFileName(agent.local) else {
+            Self.logger.error("No MCP server for agent \(agent.local, privacy: .public): its id isn't a safe file name")
+            return nil
+        }
+        do {
+            try Self.ensureDirectory(configRoot)
+        } catch {
+            Self.logger.error("No MCP server: can't make \(configRoot.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        let token = await tokens.mint(scope: ToolScope(sessionID: session, agentID: agent))
+        let nonce = UUID().uuidString.prefix(8).lowercased()
+        let launch = McpServerLaunch(
+            command: command,
+            env: [McpServerLaunch.socketVariable: socket.path, McpServerLaunch.tokenVariable: token, McpServerLaunch.sessionVariable: session.description],
+            serverName: McpServerLaunch.defaultServerName, hint: McpServerLaunch.browserHint,
+            configFile: configRoot.appending(path: "\(agent.local)-\(nonce).json")
+        )
+        return McpGrant(launch: launch, token: token, tokens: tokens)
+    }
+
+    /// Creates `root` and forces it to 0700.
+    static func ensureDirectory(_ root: URL) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+    }
+
+    /// At startup, before any agent runs: makes `root` (0700) and removes everything in it (a crashed daemon's config
+    /// files; each daemon home has its own, so Debug and Release never sweep each other's).
+    static func sweep(_ root: URL) throws {
+        try ensureDirectory(root)
+        let manager = FileManager.default
+        for name in try manager.contentsOfDirectory(atPath: root.path) {
+            try? manager.removeItem(at: root.appending(path: name))
+        }
+    }
+
+    /// `percolator-mcp` next to the running executable, the image holding this code or the `.xctest` bundle
+    /// (`BundledExecutable`); nil when none is executable.
+    static func locate() -> URL? {
+        BundledExecutable.locate(McpServerLaunch.executableName)
+    }
+}

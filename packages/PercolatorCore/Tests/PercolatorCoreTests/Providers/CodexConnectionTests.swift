@@ -549,6 +549,18 @@ enum CodexReplay {
         #expect(Self.toolResults(exit) == [ToolResult(toolUseID: "c", content: "Exit code 1", isError: true, truncated: false)])
     }
 
+    /// `ToolSummary` (PercolatorUI) reads a Codex browser tool's url at `input.arguments.url`; its test builds that literal.
+    @Test func aPercolatorBrowserOpenItemNestsItsArgumentsUnderArguments() throws {
+        let item = try JSONDecoder().decode(JSONValue.self, from: Data(
+            #"{"type":"mcpToolCall","id":"b1","server":"percolator","tool":"browser_open","arguments":{"url":"http://localhost:5173/","region":"main"},"status":"completed"}"#.utf8))
+        let use = try #require(CodexItemMapper.toolUse(item))
+        #expect(use.name == "mcpToolCall")
+        #expect(use.input["server"] == .string("percolator"))
+        #expect(use.input["tool"] == .string("browser_open"))
+        #expect(use.input["arguments"]?["url"] == .string("http://localhost:5173/"))
+        #expect(use.input["url"] == nil)
+    }
+
     // MARK: Tolerance
 
     @Test func anUnknownItemTypeIsAGenericRow() {

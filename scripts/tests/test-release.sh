@@ -36,6 +36,7 @@ case "$1" in
     echo daemon > "$contents/Helpers/percolatord"
     echo helper > "$contents/Helpers/percolator-pty-helper"
     echo xcslot > "$contents/Helpers/xcslot"
+    [[ -n "${STUB_NO_MCP:-}" ]] || echo mcp > "$contents/Helpers/percolator-mcp"
     [[ -n "${STUB_NO_MENUBAR:-}" ]] || { mkdir -p "$contents/Helpers/Percolator Menu.app/Contents/MacOS"; echo menu > "$contents/Helpers/Percolator Menu.app/Contents/MacOS/Percolator Menu"; }
     cat > "$contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -274,7 +275,9 @@ check "only the zip, its notes and the live appcast are in the appcast folder" $
 grep -q '^generate_appcast.*--embed-release-notes' "$work/log"; check "public notes are embedded" $?
 [[ -f "$dist/Percolator-26.2.dmg" && -f "$dist/updates/Percolator-26.2.zip" && -f "$dist/updates/appcast.xml" ]]
 check "the dmg, zip and appcast are in build/release/<version>" $?
-unzip -l "$dist/updates/Percolator-26.2.zip" | grep -q 'Percolator.app/Contents/Info.plist'
+# Captured first: grep -q in a pipe can end unzip with SIGPIPE, which pipefail reports as a failure.
+listing=$(unzip -l "$dist/updates/Percolator-26.2.zip")
+grep -q 'Percolator.app/Contents/Info.plist' <<< "$listing"
 check "the zip holds Percolator.app" $?
 
 run -- --version 26.2 --publish
@@ -507,6 +510,8 @@ grep -q -i 'invalid signature' "$work/out"; check "the verify failure is shown" 
 stops "a codesign --verify failure on a helper" "verify failed for percolatord" STUB_VERIFY_FAIL=percolatord
 stops "a helper without the hardened runtime" "hardened runtime" STUB_NO_RUNTIME=percolator-pty-helper
 grep -q 'percolator-pty-helper' "$work/out"; check "the runtime refusal names the helper" $?
+stops "an MCP server without the hardened runtime" "percolator-mcp is not signed with the hardened runtime" STUB_NO_RUNTIME=percolator-mcp
+stops "a missing MCP server" "percolator-mcp is missing from the app" STUB_NO_MCP=1
 stops "a helper with get-task-allow" "get-task-allow entitlement" STUB_TASK_ALLOW=percolatord
 stops "a menu bar helper without the hardened runtime" "Percolator Menu.app is not signed with the hardened runtime" "STUB_NO_RUNTIME=Percolator Menu.app"
 stops "a menu bar helper with a bad signature" "verify failed for Percolator Menu.app" "STUB_VERIFY_FAIL=Percolator Menu.app"

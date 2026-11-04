@@ -83,4 +83,28 @@ import Testing
         #expect(BrowserLoadFailure.make(url: "https://example.com/", domain: NSURLErrorDomain, code: NSURLErrorCancelled, description: "") == nil)
         #expect(BrowserLoadFailure.make(url: "https://example.com/", domain: "WebKitErrorDomain", code: 102, description: "") == nil)
     }
+
+    @Test func aRefusedForwardOfALoopbackURLSaysNothingIsListening() {
+        let failure = BrowserLoadFailure.make(url: "http://localhost:3000/x", domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost, description: "lost", refused: true, onHost: "Studio")
+        #expect(failure?.title == "Nothing is listening on localhost:3000")
+        #expect(failure?.detail == "on Studio")
+    }
+
+    /// Edge: `refused` never turns a non-loopback failure or a cancelled load into the "nothing listening" page.
+    @Test func refusedIsIgnoredForNonLoopbackAndCancelledLoads() {
+        let outside = BrowserLoadFailure.make(url: "https://example.com/", domain: NSURLErrorDomain, code: NSURLErrorTimedOut, description: "slow", refused: true, onHost: "Studio")
+        #expect(outside?.title == "Couldn't open this page")
+        #expect(BrowserLoadFailure.make(url: "http://localhost:3000/", domain: NSURLErrorDomain, code: NSURLErrorCancelled, description: "", refused: true) == nil)
+    }
+
+    /// Edge: a dead local forward listener (WebKit: cannot connect to `localhost:<localPort>`) never blames the host.
+    @Test func aStoppedForwardNeverSaysNothingIsListeningOnTheHost() {
+        let failure = BrowserLoadFailure.make(
+            url: "http://localhost:3000/", domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, description: "Could not connect",
+            onHost: "Studio", forwardStopped: true
+        )
+        #expect(failure?.title == "Couldn't open this page")
+        #expect(failure?.detail?.contains("Studio") == false)
+        #expect(BrowserLoadFailure.make(url: "http://localhost:3000/", domain: NSURLErrorDomain, code: NSURLErrorCancelled, description: "", forwardStopped: true) == nil)
+    }
 }

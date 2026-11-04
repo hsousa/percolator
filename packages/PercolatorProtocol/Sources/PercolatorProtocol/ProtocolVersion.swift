@@ -52,6 +52,7 @@
 /// 53: attachment.begin/finish/cancel/read (AttachmentBeginParams, AttachmentUploadTarget, AttachmentReadParams), results attachmentUpload/attachment/attachmentData (AttachmentUpload, AttachmentInfo, AttachmentData), FrameKind.upload (UploadChunk), PromptAttachment (number, id, info) on agent.prompt/UserMessage/QueuedPrompt/QueueTaken, attachmentTooLarge/attachmentNotFound (#130)
 /// 54: ports.subscribe/ports.unsubscribe (SessionTarget → accepted), pushed `ports` envelope (PortsSnapshot{sessionID,servers}), DiscoveredServer, ServerSource (#257)
 /// 55: Hello.token, ClientKind.tool (#258)
+/// 56: port.open/port.close, the portOpened result, the portClosed envelope, PortWire (data frames with the top stream-id bit are port bytes; `offset` is a credit counter), ProtocolError.Code.portRefused/portLimit (#259)
 public enum ProtocolVersion {
-    public static let current = 55
+    public static let current = 56
 }

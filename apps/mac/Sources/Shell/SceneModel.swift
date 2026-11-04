@@ -464,10 +464,13 @@ final class SceneModel {
 
     /// What the detail column shows. A remote host that isn't connected shows its state whatever is selected (no stale
     /// sessions). "Not found" only once connected: before that (or while reconnecting, or against a mismatched
-    /// daemon) the store simply has no sessions yet.
+    /// daemon) the store simply has no sessions yet. D1 (#259): a reconnecting host keeps showing the selected session
+    /// while one of its browser pages is on screen (`keepsBrowserPage`, `holdsShownBrowserPage`): the page carries a banner.
     static func detail(
-        selected: SessionID?, found: Bool, connection: DaemonStore.Connection, hostState: HostStateModel = .none
+        selected: SessionID?, found: Bool, connection: DaemonStore.Connection, hostState: HostStateModel = .none,
+        keepsBrowserPage: Bool = false
     ) -> Detail {
+        if hostState.isReconnecting, keepsBrowserPage, found, selected != nil { return .session }
         if hostState.replacesContent { return .hostUnavailable }
         guard selected != nil else { return .none }
         if found { return .session }
@@ -601,10 +604,18 @@ final class SceneModel {
         }
     }
 
-    /// Drops the pages of tabs no longer in the shown host's sessions (closed here or elsewhere).
+    /// One of `session`'s browser pages is on screen in this window (its container is in a window).
+    func holdsShownBrowserPage(in session: Session?) -> Bool {
+        (session?.browserTabs ?? []).contains { browserPages[$0.id]?.isInWindow == true }
+    }
+
+    /// Drops the pages of tabs no longer in the shown host's sessions (closed here or elsewhere). Each dropped page is
+    /// closed: its inspector now, its forward leases (#259) as soon as they are given back.
     func keepBrowserPages(_ tabs: Set<BrowserTabID>) {
         guard browserPages.keys.contains(where: { !tabs.contains($0) }) else { return }
-        for (id, page) in browserPages where !tabs.contains(id) { page.closeInspector() }
+        let dropped = browserPages.filter { !tabs.contains($0.key) }.map(\.value)
+        for page in dropped { page.closeInspector() }
         browserPages = browserPages.filter { tabs.contains($0.key) }
+        Task { for page in dropped { await page.close() } }
     }
 }

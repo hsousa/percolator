@@ -42,6 +42,9 @@ final class HostScope {
     let attachmentPreviews: AttachmentPreviews
     /// One `AttachmentUploads` per agent, outliving the composer; an agent's go when it leaves the host's sessions.
     let attachmentUploads: AttachmentUploadsRegistry
+    /// A remote host's local forwards to its loopback ports (#259), shared by its browser tabs; nil on This Mac (its
+    /// localhost is this Mac's). Closed by `stop()`.
+    let portForwards: PortForwards?
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?
     @ObservationIgnored private var attachmentPruneWatch: Task<Void, Never>?
 
@@ -97,6 +100,8 @@ final class HostScope {
         attachmentPreviews = previews
         // With the previews: an upload becoming ready clears a cached `.missing` for it.
         attachmentUploads = AttachmentUploadsRegistry(store: store, previews: previews)
+        // Asked per accepted connection: a reconnected host's new client serves the same listeners.
+        portForwards = ref == .local ? nil : PortForwards(source: { await MainActor.run { store.client } })
     }
 
     /// Follows the host: its sessions for notifications and its build/test queue. Once the app has started.
@@ -136,6 +141,8 @@ final class HostScope {
         attachmentPruneWatch = nil
         let slots = slots
         Task { await slots.stop() }
+        // Leases hold the registry weakly: without this its listeners would outlive the scope.
+        if let forwards = portForwards { Task { await forwards.closeAll() } }
     }
 
     /// The agents whose uploads stay: every agent of the host's sessions while connected; nil (keep everything) otherwise.

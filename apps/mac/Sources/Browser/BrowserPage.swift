@@ -8,6 +8,10 @@ import WebKit
 /// One window's page for one browser tab (#255): the web view (its back/forward history is this window's) and what the
 /// toolbar shows. `SceneModel` keeps it while the tab exists. The daemon owns the tab's URL: `follow` loads it when
 /// `BrowserSync` says so; this window's own navigations and titles go to `report`, its visits to `visited`.
+///
+/// A remote host's tab (#259) has a `forwarding`: loopback URLs load through a local forward, and everything the page
+/// stores, shows, reports or copies is the original URL (`original` maps what WebKit gives back). Open in Default Browser
+/// hands over the forward URL (the lease lasts until `close()`).
 @MainActor @Observable
 final class BrowserPage {
     let tabID: BrowserTabID
@@ -43,9 +47,16 @@ final class BrowserPage {
     @ObservationIgnored private let report: @MainActor (BrowserUpdateParams) -> Void
     @ObservationIgnored private let visited: @MainActor (_ url: String, _ title: String?) -> Void
     @ObservationIgnored private let openExternally: @MainActor (URL) -> Void
+    /// The tab's leases on its remote host's forwards; nil on This Mac (every URL loads as is).
+    @ObservationIgnored private let forwarding: (any BrowserForwarding)?
+    /// The remote host's name for failures ("on Studio"), read when a failure shows (a rename since counts); nil on This Mac.
+    @ObservationIgnored private let hostName: @MainActor () -> String?
+    /// Bumped by each `load`: a forward that arrives after a newer load started is dropped.
+    @ObservationIgnored private var loadGeneration = 0
 
     init(
-        tabID: BrowserTabID, dataStore: WKWebsiteDataStore,
+        tabID: BrowserTabID, dataStore: WKWebsiteDataStore, forwarding: (any BrowserForwarding)? = nil,
+        hostName: @escaping @MainActor () -> String? = { nil },
         report: @escaping @MainActor (BrowserUpdateParams) -> Void,
         visited: @escaping @MainActor (_ url: String, _ title: String?) -> Void,
         openExternally: @escaping @MainActor (URL) -> Void
@@ -66,12 +77,19 @@ final class BrowserPage {
         self.report = report
         self.visited = visited
         self.openExternally = openExternally
+        self.forwarding = forwarding
+        self.hostName = hostName
         delegate.page = self
         webView.navigationDelegate = delegate
         webView.uiDelegate = delegate
         observations = [
             webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.titleChanged() } },
-            webView.observe(\.url) { [weak self] view, _ in MainActor.assumeIsolated { self?.url = view.url } },
+            webView.observe(\.url) { [weak self] view, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.url = view.url.map { self.original($0) }
+                }
+            },
             webView.observe(\.canGoBack) { [weak self] view, _ in MainActor.assumeIsolated { self?.canGoBack = view.canGoBack } },
             webView.observe(\.canGoForward) { [weak self] view, _ in MainActor.assumeIsolated { self?.canGoForward = view.canGoForward } },
             webView.observe(\.isLoading) { [weak self] view, _ in MainActor.assumeIsolated { self?.isLoading = view.isLoading } },
@@ -82,8 +100,68 @@ final class BrowserPage {
     func follow(_ tab: BrowserTab?) {
         daemonTab = tab
         guard let tab, sync.receive(tab.url), let target = URL(string: tab.url) else { return }
+        load(URLRequest(url: target))
+    }
+
+    /// The one way a request is loaded: as is on This Mac, else through its forward (leased now if needed): the same
+    /// request (method, body, headers) with only its URL replaced. A forward that can't be had shows a failure under the
+    /// original URL; nothing loads this Mac's own localhost instead.
+    private func load(_ request: URLRequest) {
         failure = nil
-        webView.load(URLRequest(url: target))
+        guard let forwarding, let original = request.url else {
+            webView.load(request)
+            return
+        }
+        loadGeneration += 1
+        let generation = loadGeneration
+        Task { [weak self] in
+            do {
+                let target = try await forwarding.target(for: original)
+                guard let self, generation == loadGeneration else { return }
+                // A host loopback URL that came back unrewritten would load this Mac's own port (and come straight back
+                // through `decidePolicyFor`): never loaded.
+                if target == original, case .forward = forwarding.classify(original) {
+                    showUnreachable(original)
+                    return
+                }
+                var forwarded = request
+                forwarded.url = target
+                webView.load(forwarded)
+            } catch {
+                guard let self, generation == loadGeneration else { return }
+                showUnreachable(original)
+            }
+        }
+    }
+
+    private func showUnreachable(_ original: URL) {
+        failure = BrowserLoadFailure(
+            url: original.absoluteString, title: "Couldn't reach \(hostName() ?? "the host")",
+            detail: "The connection to the host's localhost isn't available."
+        )
+    }
+
+    /// What WebKit's URL stands for: the original loopback URL of a forward, else itself.
+    private func original(_ url: URL) -> URL { forwarding?.original(url) ?? url }
+
+    enum ForwardDecision: Equatable { case allow, forward(URL) }
+
+    /// A main-frame navigation to the host's own loopback that has no forward yet must be re-issued through one (a
+    /// redirect to `localhost:3000/login`, a typed link); everything else goes on as WebKit has it.
+    func forwardDecision(for url: URL) -> ForwardDecision {
+        guard let forwarding, case .forward = forwarding.classify(url) else { return .allow }
+        return .forward(url)
+    }
+
+    /// The navigation delegate cancelled `request` (`forwardDecision`): load it through its forward, as sent (a form
+    /// POST keeps its method and body).
+    fileprivate func loadForwarded(_ request: URLRequest) { load(request) }
+
+    /// The page's tab is gone (or its window): the inspector closes and the forward leases are given back.
+    func close() async {
+        closeInspector()
+        loadGeneration += 1
+        await forwarding?.release()
     }
 
     /// A tab drag began (true) or ended (false) in this window (`SceneModel.beginTabDrag`/`endTabDrag`). Over a loaded
@@ -122,10 +200,7 @@ final class BrowserPage {
     var isInWindow: Bool { container.window != nil }
 
     /// The person's navigation (address field, a recent page): reported once it commits (or fails).
-    func open(_ target: URL) {
-        failure = nil
-        webView.load(URLRequest(url: target))
-    }
+    func open(_ target: URL) { load(URLRequest(url: target)) }
 
     /// Reload; after a failure, the failed URL again (Try Again).
     func reload() {
@@ -144,9 +219,11 @@ final class BrowserPage {
     func copyURL() {
         guard let current = webView.url else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(current.absoluteString, forType: .string)
+        NSPasteboard.general.setString(original(current).absoluteString, forType: .string)
     }
 
+    /// Hands the system the URL WebKit is on: for a remote tab's forwarded page that is `http://localhost:<local port>/…`,
+    /// reachable while this page holds its lease (until `close()`).
     func openInDefaultBrowser() {
         guard let current = webView.url, BrowserURL.isWeb(current.absoluteString) else { return }
         openExternally(current)
@@ -198,7 +275,7 @@ final class BrowserPage {
     fileprivate func openOutside(_ url: URL) { openExternally(url) }
 
     fileprivate func didCommit(_ navigation: WKNavigation?) {
-        guard let committed = webView.url?.absoluteString else { return }
+        guard let committed = webView.url.map(original)?.absoluteString else { return }
         failure = nil
         favicon = nil
         titles.committed(committed)
@@ -212,8 +289,16 @@ final class BrowserPage {
 
     fileprivate func didFail(_ navigation: WKNavigation?, error: any Error) {
         let nsError = error as NSError
-        let failed = (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? webView.url?.absoluteString ?? ""
-        guard let failure = BrowserLoadFailure.make(url: failed, domain: nsError.domain, code: nsError.code, description: nsError.localizedDescription) else {
+        let failedURL = ((nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? webView.url).map(original)
+        let failed = failedURL?.absoluteString ?? ""
+        // A forward whose host had nothing at that port closed the socket: WebKit saw a lost connection, the lease knows.
+        let refused = failedURL.map { forwarding?.isRefused($0) ?? false } ?? false
+        // A forward whose local listener died: this Mac's side failed, never "nothing is listening on <host>".
+        let stopped = failedURL.map { forwarding?.isForwardStopped($0) ?? false } ?? false
+        guard let failure = BrowserLoadFailure.make(
+            url: failed, domain: nsError.domain, code: nsError.code, description: nsError.localizedDescription,
+            refused: refused, onHost: hostName(), forwardStopped: stopped
+        ) else {
             return
         }
         self.failure = failure
@@ -223,7 +308,7 @@ final class BrowserPage {
 
     private func titleChanged() {
         title = webView.title
-        guard let current = webView.url?.absoluteString else { return }
+        guard let current = webView.url.map(original)?.absoluteString else { return }
         if let tab = daemonTab, let update = sync.titleChanged(webView.title, url: current, daemon: tab) {
             submitTitle(update)
         } else {
@@ -315,6 +400,15 @@ final class BrowserPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
         _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
+        // A remote tab's main frame going to the host's loopback without a forward (a server redirect, a link): cancelled
+        // and loaded again through the forward (history keeps the forwarded entries; commits map them back). Sub-resources
+        // and other frames are not touched.
+        if navigationAction.targetFrame?.isMainFrame ?? true, let url = navigationAction.request.url,
+           case .forward = page?.forwardDecision(for: url) ?? .allow {
+            decisionHandler(.cancel)
+            page?.loadForwarded(navigationAction.request)
+            return
+        }
         let decision = BrowserNavigation.decide(
             url: navigationAction.request.url?.absoluteString ?? "", isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
             isLinkActivated: navigationAction.navigationType == .linkActivated
@@ -331,7 +425,12 @@ final class BrowserPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
         let decision = BrowserNavigation.popup(
             url: navigationAction.request.url?.absoluteString ?? "", isLinkActivated: navigationAction.navigationType == .linkActivated
         )
-        if apply(decision, to: navigationAction) { webView.load(navigationAction.request) }
+        guard apply(decision, to: navigationAction) else { return nil }
+        if let url = navigationAction.request.url, case .forward = page?.forwardDecision(for: url) ?? .allow {
+            page?.loadForwarded(navigationAction.request)
+        } else {
+            webView.load(navigationAction.request)
+        }
         return nil
     }
 
@@ -348,3 +447,16 @@ final class BrowserPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 }
+
+/// What a remote tab's page needs from its forwards: `TabForwarding` (tests inject others).
+@MainActor
+protocol BrowserForwarding: AnyObject {
+    func target(for url: URL) async throws -> URL
+    func original(_ url: URL) -> URL
+    func classify(_ url: URL) -> RemoteLoopbackRewrite.Navigation
+    func isRefused(_ originalURL: URL) -> Bool
+    func isForwardStopped(_ originalURL: URL) -> Bool
+    func release() async
+}
+
+extension TabForwarding: BrowserForwarding {}

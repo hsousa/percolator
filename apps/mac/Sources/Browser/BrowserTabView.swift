@@ -128,6 +128,9 @@ struct BrowserTabView: View {
         return BrowserPage(
             tabID: tabID,
             dataStore: host.browserDataStore,
+            // A remote host's localhost is reached through its forwards (#259); the page holds its own leases.
+            forwarding: host.portForwards.map { TabForwarding(forwards: $0) },
+            hostName: BrowserHostChip.pageHostName(ref: ref) { [weak connection = host.connection] in connection?.name ?? "" },
             report: { update in
                 Task {
                     do {
@@ -161,6 +164,18 @@ struct BrowserTabView: View {
                 if page.isLoading { page.stop() } else { page.reload() }
             }
             .accessibilityIdentifier("browser-reload")
+            if let label = BrowserHostChip.label(ref: host.ref, name: host.connection.name) {
+                // Whose localhost this is (#259): a remote host's tab, its connection's current name.
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, Spacing.s)
+                    .padding(.vertical, 2)
+                    .background(.quaternary, in: Capsule())
+                    .help("Pages load from \(label)'s localhost")
+                    .accessibilityLabel(label)
+                    .accessibilityIdentifier("browser-host-chip")
+            }
             TextField("Search or enter URL", text: $address)
                 .textFieldStyle(.roundedBorder)
                 .focused($addressFocused)
@@ -250,6 +265,18 @@ struct BrowserTabView: View {
                     ports: ports?.session,
                     entries: app.browserRecents.entries(host: host.ref, project: session.projectID)
                 ) { url in open(url, in: page) }
+            }
+        }
+        .overlay(alignment: .top) {
+            // D1 (#259): the host reconnects while this page is shown; the last rendered page stays under the banner.
+            if let message = BrowserHostBanner.message(HostStateModel(host.connection)) {
+                Label(message, systemImage: "wifi.slash")
+                    .font(.callout)
+                    .padding(Spacing.s)
+                    .frame(maxWidth: .infinity)
+                    .background(.regularMaterial)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("browser-offline-banner")
             }
         }
     }

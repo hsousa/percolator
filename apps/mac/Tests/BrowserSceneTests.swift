@@ -162,6 +162,43 @@ import WebKit
         #expect(scene.focusedSurface(in: after) == .browser(Self.tab))
     }
 
+    /// A page dropped by `keepBrowserPages` is closed: its forwarding leases are released (tab closed, window closed, host switched).
+    @Test func droppingAPageReleasesItsForwardLeases() async throws {
+        let forwards = PortForwards(source: { nil })
+        let forwarding = TabForwarding(forwards: forwards)
+        _ = try await forwarding.target(for: URL(string: "http://localhost:3000/")!)
+        #expect(await forwards.activeRemotePorts == [3000])
+        let scene = SceneModel()
+        _ = scene.browserPage(for: Self.tab) {
+            BrowserPage(
+                tabID: Self.tab, dataStore: .nonPersistent(), forwarding: forwarding, hostName: { "Studio" },
+                report: { _ in }, visited: { _, _ in }, openExternally: { _ in }
+            )
+        }
+        scene.keepBrowserPages([Self.tab])
+        #expect(await forwards.activeRemotePorts == [3000], "a page still kept keeps its leases")
+        scene.keepBrowserPages([])
+        for _ in 0..<200 where !(await forwards.activeRemotePorts.isEmpty) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await forwards.activeRemotePorts.isEmpty)
+        await forwards.closeAll()
+    }
+
+    /// D1's probe: only a page of the session's own tabs whose container is in a window counts.
+    @Test func aSessionHoldsAShownBrowserPageOnlyWhileOneIsInAWindow() {
+        let scene = SceneModel()
+        let session = Self.session(layout: SessionLayout(side: [.browser(Self.tab)], sideCollapsed: false))
+        #expect(!scene.holdsShownBrowserPage(in: session), "no page made yet")
+        let page = scene.browserPage(for: Self.tab) { Self.page() }
+        #expect(!scene.holdsShownBrowserPage(in: session), "a page off screen")
+        let window = Self.show(page)
+        defer { window.close() }
+        #expect(scene.holdsShownBrowserPage(in: session))
+        #expect(!scene.holdsShownBrowserPage(in: nil))
+        var other = session
+        other.browserTabs = [BrowserTab(id: BrowserTabID(host: Self.host, local: "other"), url: "")]
+        #expect(!scene.holdsShownBrowserPage(in: other), "another session's tabs")
+    }
+
     @Test func aNewPageIsInspectableEmptyAndAsksForAddressFocusOnRequest() {
         let page = Self.page()
         #expect(page.webView.isInspectable)

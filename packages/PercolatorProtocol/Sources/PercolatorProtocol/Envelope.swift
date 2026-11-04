@@ -115,6 +115,10 @@ public enum Request: Sendable, Equatable {
     case daemonShutdown(DaemonShutdownParams)
     /// `host.checkAccess`: re-probe whether the daemon has Full Disk Access; answered `.hostAccess`. Added in 44 (#243).
     case hostCheckAccess
+    /// `port.open`: dial the host's own loopback port; answered `.portOpened`. Added in 56 (#259).
+    case portOpen(PortOpenParams)
+    /// `port.close`: end a port stream; answered `.accepted`. Added in 56 (#259).
+    case portClose(PortCloseParams)
     /// `slots.subscribe`: follow the machine-wide build/test queue; answered with `.slotSnapshot`, then `slots` envelopes. Added in 46 (#192).
     case slotsSubscribe
     /// `slots.unsubscribe`: stop following the queue. Added in 46 (#192).
@@ -210,6 +214,8 @@ public enum Request: Sendable, Equatable {
         case .invitationCancel: "invitation.cancel"
         case .daemonShutdown: "daemon.shutdown"
         case .hostCheckAccess: "host.checkAccess"
+        case .portOpen: "port.open"
+        case .portClose: "port.close"
         case .slotsSubscribe: "slots.subscribe"
         case .slotsUnsubscribe: "slots.unsubscribe"
         case .slotsPrioritize: "slots.prioritize"
@@ -292,6 +298,8 @@ public enum Request: Sendable, Equatable {
         case .daemonShutdown(let params): try container.encode(params, forKey: key)
         case .slotsPrioritize(let params): try container.encode(params, forKey: key)
         case .slotsCancel(let params): try container.encode(params, forKey: key)
+        case .portOpen(let params): try container.encode(params, forKey: key)
+        case .portClose(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
         case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .slotsSubscribe, .slotsUnsubscribe: break
@@ -382,6 +390,8 @@ public enum Request: Sendable, Equatable {
         case "invitation.cancel": .invitationCancel(id: try container.decode(String.self, forKey: key))
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "host.checkAccess": .hostCheckAccess
+        case "port.open": .portOpen(try container.decode(PortOpenParams.self, forKey: key))
+        case "port.close": .portClose(try container.decode(PortCloseParams.self, forKey: key))
         case "slots.subscribe": .slotsSubscribe
         case "slots.unsubscribe": .slotsUnsubscribe
         case "slots.prioritize": .slotsPrioritize(try container.decode(SlotPrioritizeParams.self, forKey: key))
@@ -423,6 +433,8 @@ public enum Response: Sendable, Equatable {
     case linkPreview(LinkPreview)
     /// `browser.open`'s answer: the tab opened or reused. Added in 46 (#255).
     case browserTab(BrowserTabID)
+    /// `port.open`'s answer. Added in 56 (#259).
+    case portOpened(PortOpened)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -487,6 +499,7 @@ public enum Response: Sendable, Equatable {
         case .hostDirectory(let value): try put("hostDirectory", value)
         case .linkPreview(let value): try put("linkPreview", value)
         case .browserTab(let value): try put("browserTab", value)
+        case .portOpened(let value): try put("portOpened", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
@@ -537,6 +550,7 @@ public enum Response: Sendable, Equatable {
         case "hostDirectory": .hostDirectory(try container.decode(HostDirectory.self, forKey: key))
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))
+        case "portOpened": .portOpened(try container.decode(PortOpened.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
@@ -708,6 +722,8 @@ public enum Envelope: Sendable, Equatable {
     case filesChanged(FilesChanged)
     /// A session's discovered dev servers, pushed to connections subscribed with `ports.subscribe`. Added in 54 (#257).
     case ports(PortsSnapshot)
+    /// A port stream the daemon ended on its own, pushed to the connection that owns it. Added in 56 (#259).
+    case portClosed(PortClosed)
 }
 
 extension Envelope: Codable {
@@ -760,6 +776,8 @@ extension Envelope: Codable {
             self = .filesChanged(try container.decode(FilesChanged.self, forKey: .payload))
         case "ports":
             self = .ports(try container.decode(PortsSnapshot.self, forKey: .payload))
+        case "portClosed":
+            self = .portClosed(try container.decode(PortClosed.self, forKey: .payload))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown envelope type \(type)")
         }
@@ -811,6 +829,9 @@ extension Envelope: Codable {
         case let .ports(snapshot):
             try container.encode("ports", forKey: .type)
             try container.encode(snapshot, forKey: .payload)
+        case let .portClosed(closed):
+            try container.encode("portClosed", forKey: .type)
+            try container.encode(closed, forKey: .payload)
         }
     }
 }

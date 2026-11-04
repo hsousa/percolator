@@ -54,7 +54,11 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (NWConnec
         connection.stateUpdateHandler = { state in
             switch state {
             case .ready, .failed, .waiting, .cancelled:
-                if done.set(true) { return }
+                let already = done.withLock { value -> Bool in
+                    defer { value = true }
+                    return value
+                }
+                if already { return }
                 continuation.resume(returning: state == .ready)
             default: break
             }
@@ -62,19 +66,6 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (NWConnec
         connection.start(queue: .global())
     }
     return (connection, ready)
-}
-
-private final class Locked: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Bool
-    init(_ value: Bool) { self.value = value }
-    /// Sets the value and returns the previous one.
-    func set(_ new: Bool) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        let old = value
-        value = new
-        return old
-    }
 }
 
 @Suite(.serialized, .timeLimit(.minutes(1))) struct RemoteAcceptanceTests {

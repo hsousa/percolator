@@ -59,6 +59,8 @@ public actor DaemonClient {
     var filesStreams: [SessionID: FilesSubscription] = [:]
     /// `ports.subscribe` streams by session (`DaemonClient+Ports.swift`); each snapshot replaces the last.
     var portsStreams: [SessionID: AsyncStream<PortsSnapshot>.Continuation] = [:]
+    /// Port tunnel routing (`DaemonClient+PortTunnel.swift`, #259; not `ports.subscribe`).
+    var portTunnels = PortTunnelRouting()
     private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
@@ -246,6 +248,12 @@ public actor DaemonClient {
         waiter?.continuation.resume(throwing: ClientError.unexpectedResponse)
     }
 
+    /// Sends a frame outside the request machinery (port stream bytes and acks).
+    func sendRaw(_ frame: Frame) async throws {
+        if closed { throw ClientError.connectionClosed }
+        try await connection.send(frame)
+    }
+
     public func request(_ request: Request) async throws -> Response {
         if closed { throw ClientError.connectionClosed }
         let id = nextID
@@ -389,95 +397,6 @@ public actor DaemonClient {
         try await expectAccepted(.terminalResize(TerminalResizeParams(terminalID: id, cols: cols, rows: rows)))
     }
 
-    // MARK: Agents
-
-    /// Sends a prompt to `agent`; the answer arrives on its conversation stream.
-    public func prompt(_ text: String, attachments: [PromptAttachment] = [], to agent: AgentID) async throws {
-        try await expectAccepted(.agentPrompt(AgentPromptParams(agentID: agent, text: text, attachments: attachments.isEmpty ? nil : attachments)))
-    }
-
-    public func interrupt(_ agent: AgentID) async throws {
-        try await expectAccepted(.agentInterrupt(AgentTarget(agentID: agent)))
-    }
-
-    /// Answers a pending approval or question.
-    public func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws {
-        try await expectAccepted(.agentRespond(AgentRespondParams(agentID: agent, requestID: requestID, decision: decision)))
-    }
-
-    /// Moves `agent`'s conversation into a terminal running `claude --resume`. Fails with `turnActive` while a turn runs
-    /// unless `interrupt` is true (which ends the turn).
-    public func openInTerminal(agent: AgentID, interrupt: Bool, cols: UInt16, rows: UInt16) async throws -> TerminalInfo {
-        switch try await request(.agentOpenInTerminal(OpenInTerminalParams(agentID: agent, interrupt: interrupt, cols: cols, rows: rows))) {
-        case .terminal(let info): return info
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
-        }
-    }
-
-    /// Ends the hand-off: the terminal goes away and the agent is rendered again.
-    public func returnToRendered(agent: AgentID) async throws -> Session {
-        switch try await request(.agentReturnToRendered(AgentTarget(agentID: agent))) {
-        case .session(let session): return session
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
-        }
-    }
-
-    /// `/clear`: the agent starts a fresh Claude session in the same tab. Refused with `inTerminal`, `turnActive`,
-    /// `invalidRequest` or `sessionBusy`; answers the agent as it is now (no Claude session id).
-    public func clearAgent(agent: AgentID) async throws -> Agent {
-        switch try await request(.agentClear(AgentTarget(agentID: agent))) {
-        case .agent(let agent): return agent
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
-        }
-    }
-
-    /// One page of `agent`'s older conversation: up to `limit` items (nil: the daemon's default) ending just before absolute
-    /// index `before` (pass `Conversation.baseIndex`). The daemon also cuts pages to its byte budget; `hasMore` says older
-    /// items remain.
-    public func history(agent: AgentID, before: Int, limit: Int? = nil) async throws -> AgentHistoryPage {
-        switch try await request(.agentHistory(AgentHistoryParams(agentID: agent, before: before, limit: limit))) {
-        case .history(let page): return page
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
-        }
-    }
-
-    /// Asks Claude to stop a background task. Accepted does not mean stopped: the task reports `stopped` itself.
-    public func stopTask(agent: AgentID, taskID: String) async throws {
-        try await expectAccepted(.taskStop(TaskStopParams(agentID: agent, taskID: taskID)))
-    }
-
-    /// Starts a queued prompt now.
-    public func queueSendNow(agent: AgentID, id: String) async throws {
-        try await expectAccepted(.agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: id)))
-    }
-
-    /// Drops a queued prompt.
-    public func queueCancel(agent: AgentID, id: String) async throws {
-        try await expectAccepted(.agentQueueCancel(QueuedPromptTarget(agentID: agent, id: id)))
-    }
-
-    /// Removes a queued prompt and returns its text and attachments.
-    public func queueTake(agent: AgentID, id: String) async throws -> QueueTaken {
-        switch try await request(.agentQueueTake(QueuedPromptTarget(agentID: agent, id: id))) {
-        case .queueTaken(let taken): return taken
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
-        }
-    }
-
-    /// A background command's output: the tail without an `offset`, else the bytes from there (see `TaskOutput`).
-    public func taskOutput(agent: AgentID, taskID: String, offset: Int? = nil) async throws -> TaskOutput {
-        switch try await request(.taskOutput(TaskOutputParams(agentID: agent, taskID: taskID, offset: offset))) {
-        case .taskOutput(let output): return output
-        case .failure(let error): throw error
-        default: throw ClientError.unexpectedResponse
-        }
-    }
-
     // MARK: Diffs
 
     /// Follows `session`'s diff: its current summary, then a new one each time its content changes. The stream keeps only
@@ -576,7 +495,7 @@ public actor DaemonClient {
         try Task.checkCancellation()
         let (stream, continuation) = AsyncStream.makeStream(of: TerminalEvent.self, bufferingPolicy: .bufferingOldest(capacity))
         let streamID = nextStreamID
-        nextStreamID &+= 1
+        nextStreamID = Self.nextTerminalStreamID(after: streamID)
         // Registered before the request so no data frame sent right after the response can be missed.
         terminalStreams[streamID] = TerminalStreamState(terminal: terminal, continuation: continuation, capacity: capacity)
         if currentTerminalStream[terminal] == nil { currentTerminalStream[terminal] = streamID }
@@ -864,7 +783,9 @@ public actor DaemonClient {
                     if frame.kind == .upload { continue }
                     // Terminal output is binary; it never goes through the JSON envelope.
                     if frame.kind == .data {
-                        if let data = TerminalData(frame: frame) { await self?.deliverTerminal(data) }
+                        guard let data = TerminalData(frame: frame) else { continue }
+                        // The top stream-id bit splits port bytes from terminal output.
+                        if PortWire.isPortStream(data.streamID) { await self?.deliverPortTunnel(data) } else { await self?.deliverTerminal(data) }
                         continue
                     }
                     // A frame or event we can't decode is skipped; only stream errors/EOF end the client.
@@ -916,6 +837,7 @@ public actor DaemonClient {
         case let .slots(snapshot): deliverSlots(snapshot)
         case let .filesChanged(change): deliverFiles(change)
         case let .ports(snapshot): deliverPorts(snapshot)
+        case let .portClosed(closed): receivePortClosed(closed)
         case .request:
             break
         }
@@ -979,6 +901,7 @@ public actor DaemonClient {
         slotStream = nil
         finishFilesStreams()
         finishPortsStreams()
+        finishPortTunnels()
         let terminals = terminalStreams.values
         terminalStreams.removeAll()
         currentTerminalStream.removeAll()

@@ -42,13 +42,40 @@ public enum BrowserURL {
         return text
     }
 
-    /// `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`.
+    /// `localhost`, `*.localhost`, `127.0.0.0/8`, `::1` (the `loopbackHost` rule).
     public static func isLoopback(_ url: String) -> Bool {
-        guard let raw = URL(string: url)?.host() else { return false }
-        let host = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if host == "localhost" || host.hasSuffix(".localhost") || host == "::1" { return true }
-        var address = in_addr()
-        return inet_pton(AF_INET, host, &address) == 1 && UInt32(bigEndian: address.s_addr) >> 24 == 127
+        guard let raw = URL(string: url)?.host(percentEncoded: true) else { return false }
+        return loopbackHost(raw) != nil
+    }
+
+    /// The ONE loopback-host rule (#259: a remote tab's rewrite trusts it to name only this machine). `encoded` is the
+    /// host as written (`URLComponents.percentEncodedHost` or `URL.host(percentEncoded: true)`), never the decoded one: any
+    /// `%` is refused (`evil.com%2F.localhost` decodes to `evil.com/.localhost`). Accepted, case-insensitive, one trailing
+    /// dot allowed: `localhost`, `<labels>.localhost` (labels `[a-z0-9-]+`, none empty), a dotted-decimal IPv4 in 127/8
+    /// (4 parts, no leading zeros: `0x7f.1`, `2130706433`, `127.0.0.01` are not), `::1`/`[::1]`. Returns the spelling a
+    /// rewritten URL may carry: names lowercased (trailing dot kept), every numeric form `127.0.0.1`; nil otherwise.
+    static func loopbackHost(_ encoded: String) -> String? {
+        guard !encoded.contains("%") else { return nil }
+        let lowered = encoded.lowercased()
+        if lowered == "::1" || lowered == "[::1]" { return "127.0.0.1" }
+        let host = lowered.hasSuffix(".") ? String(lowered.dropLast()) : lowered
+        if isLoopbackIPv4(host) { return "127.0.0.1" }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        let isLabel = { (label: Substring) in
+            !label.isEmpty && label.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+        }
+        guard labels.last == "localhost", labels.allSatisfy(isLabel) else { return nil }
+        return lowered
+    }
+
+    private static func isLoopbackIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        let octets = parts.compactMap { part -> Int? in
+            guard (1...3).contains(part.count), part.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }),
+                  part == "0" || !part.hasPrefix("0") else { return nil }
+            return Int(part).flatMap { $0 <= 255 ? $0 : nil }
+        }
+        return parts.count == 4 && octets.count == 4 && octets[0] == 127
     }
 
     /// An http or https URL (what a browser tab stores and recents keep).

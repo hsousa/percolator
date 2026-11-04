@@ -264,6 +264,45 @@ import Testing
         await hosts.stopAll()
     }
 
+    @Test func onlyARemoteHostGetsPortForwardsAndStopClosesThem() async throws {
+        let hosts = F.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let local = HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
+        #expect(local.portForwards == nil)
+        let scope = HostScope(connection: remote, isUITesting: false, viewing: { [] })
+        let forwards = try #require(scope.portForwards)
+        scope.stop()
+        #expect(try await Self.closes(forwards))
+        await hosts.stopAll()
+    }
+
+    /// A removed host's scope is stopped by the app, and with it its forwards (their listeners) close.
+    @Test func aRemovedHostClosesItsForwards() async throws {
+        let hosts = F.hosts(local: F.Connects(host: "this-mac"))
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let model = AppModel(options: F.options(started: true), hosts: hosts)
+        model.start()
+        let forwards = try #require(model.scope(for: remote.ref)?.portForwards)
+        try await hosts.removeHost(remote.remote!.id)
+        #expect(try await Self.closes(forwards))
+        await hosts.stopAll()
+    }
+
+    /// `stop()` closes the forwards in a task: polls until a lease is refused with `.closed` (a lease taken before that
+    /// is given back).
+    private static func closes(_ forwards: PortForwards) async throws -> Bool {
+        for _ in 0..<200 {
+            do {
+                let lease = try await forwards.lease(remotePort: 3000)
+                await lease.release()
+            } catch PortForwardError.closed {
+                return true
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
     @Test func aRenameKeepsTheScope() async throws {
         let hosts = F.hosts()
         let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))

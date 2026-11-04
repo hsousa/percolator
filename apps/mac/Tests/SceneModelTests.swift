@@ -774,6 +774,23 @@ import Testing
         #expect(SceneModel.detail(selected: Self.session.id, found: true, connection: connected, hostState: .none) == .session)
     }
 
+    /// D1: a reconnecting remote host keeps the workspace only while one of its browser pages is on screen.
+    @Test func aReconnectingHostKeepsTheWorkspaceWhileABrowserPageIsShown() {
+        let reconnecting = HostStateModel.offline(attempt: 1, name: "Studio")
+        let id = SessionID(host: HostID(rawValue: "h"), local: "s")
+        #expect(SceneModel.detail(selected: id, found: true, connection: .reconnecting(attempt: 1), hostState: reconnecting, keepsBrowserPage: true) == .session)
+        #expect(SceneModel.detail(selected: id, found: true, connection: .reconnecting(attempt: 1), hostState: reconnecting, keepsBrowserPage: false) == .hostUnavailable)
+    }
+
+    /// Edge: no page shown, the session gone, the first connect, or another state: still the host state page.
+    @Test func everyOtherOfflineCaseStillShowsTheHostState() {
+        let id = SessionID(host: HostID(rawValue: "h"), local: "s")
+        #expect(SceneModel.detail(selected: id, found: false, connection: .reconnecting(attempt: 1), hostState: .offline(attempt: 1, name: "S"), keepsBrowserPage: true) == .hostUnavailable)
+        #expect(SceneModel.detail(selected: id, found: true, connection: .connecting, hostState: .offline(attempt: 0, name: "S"), keepsBrowserPage: true) == .hostUnavailable)
+        #expect(SceneModel.detail(selected: id, found: true, connection: .connected(daemonVersion: "1"), hostState: .hostKeyChanged(name: "S"), keepsBrowserPage: true) == .hostUnavailable)
+        #expect(SceneModel.detail(selected: nil, found: false, connection: .reconnecting(attempt: 1), hostState: .offline(attempt: 1, name: "S"), keepsBrowserPage: true) == .hostUnavailable)
+    }
+
     @Test func errorsReadAsSentencesNotDebugDumps() {
         let text = UserMessage.text(for: ProtocolError(code: .gitFailed, message: "boom"))
         #expect(text == "Git failed. (boom)")

@@ -17,6 +17,8 @@ extension DaemonServer {
         let slots: (any SlotSubscribing)?
         let sessions: (any SessionResolving)?
         let attachments: AttachmentService?
+        /// The `port.open` tunnel's dialer and limits (#259).
+        let portTunnel: PortTunnelConfiguration
         let connectionID: UUID
         let streamStopTimeout: Duration
         let kind: ConnectionKind

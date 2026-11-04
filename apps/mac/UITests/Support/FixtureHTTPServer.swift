@@ -8,23 +8,42 @@ final class FixtureHTTPServer: @unchecked Sendable {
     let port: UInt16
     private let listener: NWListener
     private let queue = DispatchQueue(label: "percolator.uitest.fixture-http")
+    private let served = OSAllocatedUnfairLock(initialState: 0)
 
     var url: String { "http://127.0.0.1:\(port)/" }
+    /// Requests answered so far (a reload must reach the server, not a cache).
+    var requests: Int { served.withLock { $0 } }
 
-    init(html: String) throws {
+    convenience init(html: String) throws {
+        try self.init(page: { _ in html })
+    }
+
+    /// Every request gets `page(host)`, `host` = the request's `Host` header ("" when absent): a page reached through a
+    /// forward (#259) shows the forward's port, not the one in the URL the tab shows.
+    init(page: @escaping @Sendable (_ hostHeader: String) -> String) throws {
         port = TestDaemon.freeLoopbackPort()
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
         listener = try NWListener(using: parameters)
-        let body = Data(html.utf8)
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-        let response = Data(head.utf8) + body
-        listener.newConnectionHandler = { [queue] connection in
+        listener.newConnectionHandler = { [queue, served] connection in
             connection.start(queue: queue)
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, _, _ in
-                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
+                served.withLock { $0 += 1 }
+                let body = Data(page(Self.hostHeader(in: data ?? Data())).utf8)
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
             }
         }
+    }
+
+    /// The `Host` header of a request's head (one read: browsers send the head in one segment).
+    private static func hostHeader(in request: Data) -> String {
+        let text = String(decoding: request, as: UTF8.self)
+        for line in text.split(separator: "\r\n") {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            if parts.count == 2, parts[0].lowercased() == "host" { return parts[1].trimmingCharacters(in: .whitespaces) }
+        }
+        return ""
     }
 
     /// Waits (without blocking the test's thread) until the listener is ready, at most 5 s.

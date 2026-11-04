@@ -237,10 +237,12 @@ import PercolatorProtocol
             .attachmentRead(AttachmentReadParams(agentID: agent, id: AttachmentID(hashing: Data()))),
             .portsSubscribe(SessionTarget(sessionID: session)),
             .portsUnsubscribe(SessionTarget(sessionID: session)),
+            .portOpen(PortOpenParams(port: 80)),
+            .portClose(PortCloseParams(streamID: 0x8000_0001)),
         ]
     }
 
-    static let kindCount = 88
+    static let kindCount = 90
 
     /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
     /// `kindCount`, and add a sample to `samples`.
@@ -334,6 +336,8 @@ import PercolatorProtocol
         case .attachmentRead: 85
         case .portsSubscribe: 86
         case .portsUnsubscribe: 87
+        case .portOpen: 88
+        case .portClose: 89
         }
     }
 }

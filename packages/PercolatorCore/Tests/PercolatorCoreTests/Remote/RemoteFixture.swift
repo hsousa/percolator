@@ -64,6 +64,7 @@ struct RemoteFixture {
         diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, ports: (any PortSubscribing)? = nil,
         slots: (any SlotSubscribing)? = nil,
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
+        portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(),
         beforeAdmission: (@Sendable (RemoteService, String) async -> Void)? = nil,
         invitationOnly: Bool = false, invitationLifetime: Duration = .seconds(300),
         listening: [String]? = ["127.0.0.1:7777"], interfaceAddresses: @escaping @Sendable () -> [String] = { [] },
@@ -103,8 +104,8 @@ struct RemoteFixture {
         }
         server = DaemonServer(
             socketPath: temp.url.appending(path: "d.sock"), handler: serverHandler ?? handler, hub: hub, conversations: conversations, terminals: terminals,
-            diffs: diffs, files: files, ports: ports, slots: slots, remote: remote, sessions: sessions, attachments: attachments, gate: gate,
-            beforeAdmission: seam
+            diffs: diffs, files: files, ports: ports, slots: slots, remote: remote, sessions: sessions, attachments: attachments,
+            portTunnel: portTunnel, gate: gate, beforeAdmission: seam
         )
     }
 

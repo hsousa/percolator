@@ -9,7 +9,7 @@ struct DetailView: View {
         let session = scene.selectedSession(in: host.store)
         let detail = SceneModel.detail(
             selected: scene.selectedSessionID, found: session != nil, connection: host.store.connection,
-            hostState: HostStateModel(host.connection)
+            hostState: HostStateModel(host.connection), keepsBrowserPage: scene.holdsShownBrowserPage(in: session)
         )
         if detail == .hostUnavailable {
             HostStateView(connection: host.connection)

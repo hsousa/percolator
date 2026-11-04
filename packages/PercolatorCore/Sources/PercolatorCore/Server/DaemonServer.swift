@@ -43,6 +43,7 @@ public final class DaemonServer: @unchecked Sendable {
     private let slots: (any SlotSubscribing)?
     private let files: (any FilesServing)?
     private let ports: (any PortSubscribing)?
+    private let portTunnel: PortTunnelConfiguration
     private let remote: RemoteService?
     private let sessions: (any SessionResolving)?
     private let attachments: AttachmentService?
@@ -70,7 +71,7 @@ public final class DaemonServer: @unchecked Sendable {
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
          diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, ports: (any PortSubscribing)? = nil,
          slots: (any SlotSubscribing)? = nil, remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil,
-         attachments: AttachmentService? = nil,
+         attachments: AttachmentService? = nil, portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(),
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
          toolTokens: ToolTokenRegistry? = nil,
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
@@ -83,6 +84,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.slots = slots
         self.files = files
         self.ports = ports
+        self.portTunnel = portTunnel
         self.remote = remote
         self.sessions = sessions
         self.attachments = attachments
@@ -175,11 +177,13 @@ public final class DaemonServer: @unchecked Sendable {
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, slots, remote, sessions, attachments, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
+            // One capture list (it can't wrap: `closure_parameter_position`); captured so the task never holds `self`.
+            // swiftlint:disable:next line_length
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, slots, remote, sessions, attachments, portTunnel, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
-                    ports: ports, slots: slots, toolTokens: toolTokens,
-                    sessions: sessions, attachments: attachments, connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
+                    ports: ports, slots: slots, toolTokens: toolTokens, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
+                    connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
@@ -393,14 +397,15 @@ public final class DaemonServer: @unchecked Sendable {
         _ transport: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil,
         ports: (any PortSubscribing)? = nil, slots: (any SlotSubscribing)? = nil, toolTokens: ToolTokenRegistry? = nil,
-        sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil, connectionID: UUID = UUID(),
+        sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
+        portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(), connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true }
     ) async {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
-            slots: slots, sessions: sessions, attachments: attachments, connectionID: connectionID, streamStopTimeout: streamStopTimeout,
-            kind: kind, remote: remote, toolTokens: toolTokens
+            slots: slots, sessions: sessions, attachments: attachments, portTunnel: portTunnel, connectionID: connectionID,
+            streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens
         )
         switch kind {
         case .local:
@@ -444,6 +449,8 @@ public final class DaemonServer: @unchecked Sendable {
         var portsStreams: [SessionID: Task<Void, Never>] = [:]
         // The `slots.subscribe` stream (or the unsubscribe waiting for it); machine-wide, so one per connection.
         var slotsStream: Task<Void, Never>?
+        // This connection's port streams (#259); every socket goes with the connection.
+        let tunnel = PortTunnel(dialer: served.portTunnel.dialer, limits: served.portTunnel.limits, send: { try await connection.send($0) })
         // A remote connection's topics (`sub`/`unsub`) and the session each of its agent and terminal streams was
         // admitted under, so `unsub` can stop them. Local connections keep none: they receive everything.
         var topics: Set<SessionID> = []
@@ -511,7 +518,13 @@ public final class DaemonServer: @unchecked Sendable {
                         guard frame.payload.count <= TerminalData.headerLength + TerminalData.maxChunk else { throw OversizedInput() }
                         // Input stays in this loop so it is serial and ordered; `write` only queues, so it can't stall reads.
                         // A client flooding input is disconnected by the receive-buffer bound, not slowed.
-                        guard welcomed, toolScope == nil, let input = TerminalData(frame: frame), let terminals else { continue }
+                        guard welcomed, toolScope == nil, let input = TerminalData(frame: frame) else { continue }
+                        // The top bit splits the id space: port bytes never reach the terminal path.
+                        if PortWire.isPortStream(input.streamID) {
+                            await tunnel.receive(input)
+                            continue
+                        }
+                        guard let terminals else { continue }
                         let terminal: TerminalID
                         var current = input.streamID
                         if let stream = terminalStreams[input.streamID] {
@@ -732,6 +745,10 @@ public final class DaemonServer: @unchecked Sendable {
                         }, subscribed: subscribed)
                         continue
                     case .terminalSubscribe(let target):
+                        if PortWire.isPortStream(target.streamID) {
+                            try await send(.failure(reservedStreamID), id: id, on: connection)
+                            continue
+                        }
                         var owner: SessionID?
                         if kind.isRemote {
                             owner = await sessions?.sessionID(forTerminal: target.terminalID)
@@ -850,6 +867,14 @@ public final class DaemonServer: @unchecked Sendable {
                             continue
                         }
                         attachmentWork = Self.reading(params, attachments)
+                    case .portOpen(let params):
+                        // Host-level, so no topic; a paired or invited remote device may use it (it has full authority).
+                        Task { await openPort(params, requestID: id, tunnel: tunnel, on: connection) }
+                        continue
+                    case .portClose(let params):
+                        await tunnel.close(params.streamID)
+                        try await send(.accepted, id: id, on: connection)
+                        continue
                     case .slotsSubscribe:
                         // Machine-wide: a remote connection needs no topic.
                         guard let slots else {
@@ -943,6 +968,7 @@ public final class DaemonServer: @unchecked Sendable {
             }
             // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
+        await tunnel.shutdown()
         // The group has waited for every request this connection sent, so a sign-in it started is registered by now.
         await handler.connectionEnded(connectionID)
     }

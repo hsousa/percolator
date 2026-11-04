@@ -67,11 +67,21 @@ public struct BrowserLoadFailure: Equatable, Sendable {
 
     /// Nil for what isn't a failure to show: a navigation cancelled by another one, or one interrupted by a policy
     /// change (a download). A refused loopback load: "Nothing is listening on host:port"; anything else: a plain message.
-    public static func make(url: String, domain: String, code: Int, description: String) -> BrowserLoadFailure? {
+    /// `refused`: the loopback forward of a remote host's tab reports the host had nothing at that port (the browser only
+    /// saw a reset); `onHost` names that host in the detail line. `forwardStopped`: that forward's local listener died
+    /// (this Mac's side, not the host's): never "Nothing is listening", whatever WebKit reported.
+    public static func make(
+        url: String, domain: String, code: Int, description: String, refused: Bool = false, onHost: String? = nil,
+        forwardStopped: Bool = false
+    ) -> BrowserLoadFailure? {
         if domain == NSURLErrorDomain, code == NSURLErrorCancelled { return nil }
         if domain == "WebKitErrorDomain", code == 102 { return nil }
-        if domain == NSURLErrorDomain, code == NSURLErrorCannotConnectToHost, BrowserURL.isLoopback(url), let place = BrowserURL.hostAndPort(url) {
-            return BrowserLoadFailure(url: url, title: "Nothing is listening on \(place)", detail: nil)
+        if forwardStopped {
+            return BrowserLoadFailure(url: url, title: "Couldn't open this page", detail: "This Mac's forward to the port stopped. Try Again opens a new one.")
+        }
+        let isRefusal = refused || (domain == NSURLErrorDomain && code == NSURLErrorCannotConnectToHost)
+        if isRefusal, BrowserURL.isLoopback(url), let place = BrowserURL.hostAndPort(url) {
+            return BrowserLoadFailure(url: url, title: "Nothing is listening on \(place)", detail: onHost.map { "on \($0)" })
         }
         return BrowserLoadFailure(url: url, title: "Couldn't open this page", detail: description)
     }

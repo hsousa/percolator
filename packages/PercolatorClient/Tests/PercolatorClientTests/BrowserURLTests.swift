@@ -70,4 +70,22 @@ import Testing
         #expect(!BrowserURL.isWeb("about:blank"))
         #expect(!BrowserURL.isWeb(""))
     }
+
+    /// Security (#259): judged on the host as written. Encoded bytes, lookalikes, userinfo tricks and non-canonical IPv4
+    /// forms are not loopback; case and one trailing dot are.
+    @Test func loopbackRefusesHostileHosts() {
+        for text in ["http://evil.com%2F.localhost:3000/", "http://a%40x.localhost/", "http://local%68ost/", "http://localhost:3000@evil.com/",
+                     "http://localhost.evil.com/", "http://xlocalhost/", "http://127.0.0.1.evil.com/", "http://0x7f.1/", "http://2130706433/",
+                     "http://127.0.0.01/", "http://[::1%25lo0]/", "http://a..localhost/", "http://a_b.localhost/", "http://0.0.0.0/"] {
+            #expect(!BrowserURL.isLoopback(text), "\(text)")
+        }
+        for text in ["HTTP://LOCALHOST:3000/", "http://localhost.:3000/", "http://App.Localhost/", "http://u:p@127.0.0.1/"] {
+            #expect(BrowserURL.isLoopback(text), "\(text)")
+        }
+        #expect(BrowserURL.loopbackHost("[::1]") == "127.0.0.1")
+        #expect(BrowserURL.loopbackHost("127.9.8.7.") == "127.0.0.1")
+        #expect(BrowserURL.loopbackHost("App.LocalHost.") == "app.localhost.")
+        #expect(BrowserURL.loopbackHost("[::1].") == nil)
+        #expect(BrowserURL.loopbackHost("127.0.0.256") == nil)
+    }
 }

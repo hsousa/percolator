@@ -362,6 +362,10 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case attachmentTooLarge
         /// Added in 53 (#130): the agent's attachment store has no such id (swept, agent removed, never uploaded).
         case attachmentNotFound
+        /// Added in 56 (#259): `port.open` found nothing listening on the host's `127.0.0.1` or `::1` at that port.
+        case portRefused
+        /// Added in 56 (#259): the connection already has `PortWire.maxStreams` open port streams.
+        case portLimit
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

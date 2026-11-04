@@ -61,6 +61,12 @@ enum HostStateModel: Equatable, Sendable {
         if case .reconnecting(let attempt) = connection { attempt } else { 0 }
     }
 
+    /// A host that was connected and is trying again (not the first connect): a shown browser page stays up under a
+    /// banner (`SceneModel.detail(keepsBrowserPage:)`).
+    var isReconnecting: Bool {
+        if case .offline(let attempt, _) = self { attempt > 0 } else { false }
+    }
+
     /// Whether the window shows this instead of the host's projects and sessions.
     var replacesContent: Bool {
         switch self {

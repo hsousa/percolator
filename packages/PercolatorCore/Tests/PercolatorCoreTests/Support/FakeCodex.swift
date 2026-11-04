@@ -296,10 +296,11 @@ struct FakeCodex {
 
     /// The `CODEX_HOME` each launch had (nil: unset).
     func launchCodexHomes() -> [String?] {
+        let complete = launchPIDs().count
         guard let log = try? String(contentsOf: directory.appending(path: "env.log"), encoding: .utf8) else { return [] }
         return log.components(separatedBy: "--- launch\n").dropFirst().map { block in
             block.split(separator: "\n").first { $0.hasPrefix("CODEX_HOME=") }.map { String($0.dropFirst("CODEX_HOME=".count)) }
-        }
+        }.prefix(complete).map { $0 }
     }
 
     /// The working directory of each launch so far.

@@ -116,6 +116,8 @@ struct FakeClaude {
 
     /// The account-related variables (`CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`) each launch had, when set.
     func launchEnvironments() -> [[String: String]] {
+        // Only launches whose pid is logged: the script writes the env block before the pid, so a launch still being logged is skipped.
+        let complete = launchPIDs().count
         guard let log = try? String(contentsOf: directory.appending(path: "env.log"), encoding: .utf8) else { return [] }
         return log.components(separatedBy: "--- launch\n").dropFirst().map { block in
             var environment: [String: String] = [:]
@@ -124,7 +126,7 @@ struct FakeClaude {
                 environment[String(line[..<equals])] = String(line[line.index(after: equals)...])
             }
             return environment
-        }
+        }.prefix(complete).map { $0 }
     }
 
     /// The `--mcp-config` file of each launch that had one, copied as the launch read it (the daemon removes the

@@ -606,6 +606,12 @@ struct ClaudeAdapter {
         controlRequest(requestID, ["subtype": .string("initialize")])
     }
 
+    /// Asks for the plan's usage windows without a turn. `skip_behaviors` leaves out the local transcript scan the
+    /// `/usage` dialog adds (slow, unused here). Claude fetches `api/oauth/usage` itself, so no token passes through us.
+    static func getUsage(requestID: String) -> Data {
+        controlRequest(requestID, ["subtype": .string("get_usage"), "skip_behaviors": .bool(true)])
+    }
+
     static func getSettings(requestID: String) -> Data {
         controlRequest(requestID, ["subtype": .string("get_settings")])
     }
@@ -660,6 +666,26 @@ struct ClaudeAdapter {
     static func plan(fromInitialize payload: JSONValue) -> String? {
         guard let raw = payload["account"]?["subscriptionType"]?.stringValue else { return nil }
         return AccountUsage.sanitizedPlan(raw)
+    }
+
+    /// The windows of a `get_usage` answer: `rate_limits.five_hour` / `seven_day` carry `utilization` as 0-100 and an ISO 8601
+    /// `resets_at`. nil when `rate_limits` is null (API key, no profile scope, or the usage endpoint refused: it answers 429
+    /// readily) or holds neither window.
+    static func usage(fromGetUsage payload: JSONValue) -> ProbedUsage? {
+        let limits = payload["rate_limits"]
+        let fiveHour = percentWindow(limits?["five_hour"], minutes: fiveHourMinutes)
+        let sevenDay = percentWindow(limits?["seven_day"], minutes: sevenDayMinutes)
+        guard fiveHour != nil || sevenDay != nil else { return nil }
+        return ProbedUsage(fiveHour: fiveHour, sevenDay: sevenDay)
+    }
+
+    private static func percentWindow(_ window: JSONValue?, minutes: Int) -> UsageWindow? {
+        guard let percent = window?["utilization"]?.doubleValue else { return nil }
+        let resets = window?["resets_at"]?.stringValue.flatMap { string in
+            (try? Date(string, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)))
+                ?? (try? Date(string, strategy: .iso8601))
+        }
+        return UsageWindow(utilization: min(max(percent / 100, 0), 1), resetsAt: resets, durationMinutes: minutes)
     }
 
     /// The model and effort a `get_settings` answer says are applied.

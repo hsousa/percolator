@@ -241,12 +241,13 @@ import Testing
     func aProbeRunsCatalogProbe() async throws {
         let r = try CatalogProbeTests.Rig()
         defer { r.temp.remove() }
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [CatalogProbeTests.opus], mode: "default", plan: "Claude Pro", commands: ["compact"], details: [.init(name: "compact", description: "Compact")])])
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [CatalogProbeTests.opus], mode: "default", plan: "Claude Pro", commands: ["compact"], details: [.init(name: "compact", description: "Compact")]), "#control " + CatalogProbeTests.usageAnswer])
         let result = await provider.probe(r.configuration, timeout: .seconds(10), registry: r.registry)
         #expect(result == CatalogProbeResult(
-            models: [CatalogProbeTests.opus], plan: "Claude Pro", commands: ["compact"], commandDetails: [.init(name: "compact", description: "Compact")]
+            models: [CatalogProbeTests.opus], plan: "Claude Pro", commands: ["compact"], commandDetails: [.init(name: "compact", description: "Compact")],
+            usage: ClaudeAdapter.usage(fromGetUsage: try CatalogProbeTests.payload(CatalogProbeTests.usageAnswer))
         ))
-        #expect(r.fake.stdinLines() == [CatalogProbeTests.initializeLine])
+        #expect(r.fake.stdinLines() == [CatalogProbeTests.initializeLine, CatalogProbeTests.usageLine])
         #expect(r.registry.live.isEmpty)
         let missing = ProcessConfiguration(
             executable: r.temp.url.appending(path: "missing"), arguments: [], environment: [:], currentDirectory: r.temp.url

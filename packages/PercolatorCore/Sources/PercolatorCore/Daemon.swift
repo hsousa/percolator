@@ -262,7 +262,8 @@ public final class Daemon: Sendable {
         let probers = DaemonProbers(
             accounts: CatalogProber(
                 enabled: catalogProbe, provider: accountsProvider, timeout: catalogProbeTimeout, registry: registry, accounts: accounts,
-                hostCache: hostCache, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: paths.root
+                hostCache: hostCache, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: paths.root,
+                usageRefreshInterval: DaemonProbers.claudeUsageRefreshInterval
             ),
             accountsProvider: accountsProvider.id, providers: providers
         )
@@ -787,6 +788,9 @@ public final class Daemon: Sendable {
 /// catalog, plan and usage under `default:codex` or the account's id; only while codex is available). A sign-in is probed
 /// by its account's provider's prober; a provider without one isn't probed.
 struct DaemonProbers: Sendable {
+    /// Claude's usage endpoint answers 429 readily and is undocumented: asked far less often than Codex's local RPC.
+    static let claudeUsageRefreshInterval: Duration = .seconds(1800)
+
     let accounts: CatalogProber
     let codex: CatalogProber?
     private let byProvider: [ProviderID: CatalogProber]

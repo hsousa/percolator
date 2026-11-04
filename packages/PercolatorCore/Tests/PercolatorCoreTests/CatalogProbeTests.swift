@@ -9,6 +9,8 @@ import Testing
 @Suite struct CatalogProbeTests {
     static let opus = ModelInfo(value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", effortLevels: ["low", "high"])
     static let initializeLine = #"{"request":{"subtype":"initialize"},"request_id":"percolator-ctl-1","type":"control_request"}"#
+    static let usageLine = #"{"request":{"skip_behaviors":true,"subtype":"get_usage"},"request_id":"percolator-ctl-2","type":"control_request"}"#
+    static let usageAnswer = #"{"session":{},"subscription_type":"team","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":42.5,"resets_at":"2026-11-04T23:00:00.000000+00:00"},"seven_day":{"utilization":7,"resets_at":"2026-11-09T10:00:00Z"}}}"#
     // swiftlint:disable:next force_try
     static let emptyConfig = ResolvedConfig(try! JSONDecoder().decode(PercolatorConfig.self, from: Data("{}".utf8)))
 
@@ -72,6 +74,28 @@ import Testing
         #expect(ClaudeAdapter.plan(fromInitialize: try Self.payload(#"{"account":{"subscriptionType":"⁦\#(exact)⁩"}}"#)) == exact)
     }
 
+    @Test func getUsageWindowsAreFractionsWithTheirResetsAndFixedLengths() throws {
+        let usage = try #require(ClaudeAdapter.usage(fromGetUsage: try Self.payload(Self.usageAnswer)))
+        #expect(usage.fiveHour == UsageWindow(
+            utilization: 0.425, resetsAt: Date(timeIntervalSince1970: 1_793_833_200), durationMinutes: ClaudeAdapter.fiveHourMinutes
+        ))
+        #expect(usage.sevenDay?.utilization == 0.07)
+        #expect(usage.sevenDay?.resetsAt == Date(timeIntervalSince1970: 1_794_218_400))
+        #expect(usage.sevenDay?.durationMinutes == ClaudeAdapter.sevenDayMinutes)
+    }
+
+    @Test func getUsageWithoutWindowsIsNilAndHostileValuesAreTamed() throws {
+        #expect(ClaudeAdapter.usage(fromGetUsage: try Self.payload(#"{"rate_limits":null,"rate_limits_available":true}"#)) == nil)
+        #expect(ClaudeAdapter.usage(fromGetUsage: try Self.payload(#"{"rate_limits_available":false}"#)) == nil)
+        #expect(ClaudeAdapter.usage(fromGetUsage: try Self.payload(#"{"rate_limits":{"five_hour":null,"seven_day":{"utilization":null}}}"#)) == nil)
+        #expect(ClaudeAdapter.usage(fromGetUsage: try Self.payload(#"{"rate_limits":"x"}"#)) == nil)
+        let clamped = ClaudeAdapter.usage(fromGetUsage: try Self.payload(#"{"rate_limits":{"five_hour":{"utilization":250,"resets_at":"soon"},"seven_day":{"utilization":-3}}}"#))
+        #expect(clamped?.fiveHour?.utilization == 1)
+        #expect(clamped?.fiveHour?.resetsAt == nil)
+        #expect(clamped?.sevenDay?.utilization == 0)
+        #expect(ClaudeAdapter.usage(fromGetUsage: try Self.payload(#"{"rate_limits":{"seven_day":{"utilization":10}}}"#))?.fiveHour == nil)
+    }
+
     @Test func theProbeSwitchIsAlwaysOnInReleaseAndOffInDebugOnlyForZero() {
         #expect(CatalogProbeSwitch.isEnabled(environment: [:], debug: false))
         #expect(CatalogProbeSwitch.isEnabled(environment: ["PERCOLATOR_CATALOG_PROBE": "0"], debug: false))
@@ -90,14 +114,61 @@ import Testing
         let details: [SlashCommandDetail] = [.init(name: "ptr:issue", description: "Work an issue", argumentHint: "<n>")]
         try r.fake.enqueue([
             "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro", commands: ["compact", "ptr:issue"], details: details),
+            "#control " + Self.usageAnswer,
         ])
         let result = await r.probe().run(r.configuration)
         #expect(result == CatalogProbeResult(
-            models: [Self.opus], plan: "Claude Pro", commands: ["compact", "ptr:issue"], commandDetails: [.init(name: "compact")] + details
+            models: [Self.opus], plan: "Claude Pro", commands: ["compact", "ptr:issue"], commandDetails: [.init(name: "compact")] + details,
+            usage: ClaudeAdapter.usage(fromGetUsage: try Self.payload(Self.usageAnswer))
         ))
-        #expect(r.fake.stdinLines() == [Self.initializeLine])
+        #expect(result?.usage?.fiveHour?.utilization == 0.425)
+        #expect(r.fake.stdinLines() == [Self.initializeLine, Self.usageLine])
         #expect(r.fake.launches() == [ClaudeLaunch.streamArguments])
         #expect(r.fake.launchDirectories() == [r.temp.url.canonicalized.path])
+        try Self.expectLaunchedOnceAndGone(r.fake)
+        #expect(r.registry.live.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedUsageKeepsTheCatalogAndPlanWithoutUsage() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro"),
+            "#control-error Request failed with status code 429",
+        ])
+        let result = await r.probe().run(r.configuration)
+        #expect(result?.models == [Self.opus])
+        #expect(result?.plan == "Claude Pro")
+        #expect(result?.usage == nil)
+        try Self.expectLaunchedOnceAndGone(r.fake)
+        #expect(r.registry.live.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aNullRateLimitsAnswerIsNoUsage() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro"),
+            "#control " + #"{"rate_limits_available":true,"rate_limits":null}"#,
+        ])
+        let result = await r.probe().run(r.configuration)
+        #expect(result?.plan == "Claude Pro")
+        #expect(result?.usage == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSilentUsageAnswerTimesOutButKeepsTheCatalog() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro"),
+            "#control-silent",
+        ])
+        let result = await r.probe(timeout: .seconds(2)).run(r.configuration)
+        #expect(result?.models == [Self.opus])
+        #expect(result?.usage == nil)
         try Self.expectLaunchedOnceAndGone(r.fake)
         #expect(r.registry.live.isEmpty)
     }

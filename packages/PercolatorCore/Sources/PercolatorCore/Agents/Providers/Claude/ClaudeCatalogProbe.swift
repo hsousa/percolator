@@ -3,7 +3,7 @@ import os
 import PercolatorProtocol
 
 /// A token-free look at what Claude offers: starts `claude -p` the way an agent's launch does (binary, environment with
-/// the account overlay and config `env`), asks `initialize`, and ends the process. No prompt is ever written, so no turn
+/// the account overlay and config `env`), asks `initialize` and `get_usage`, and ends the process. No prompt is ever written, so no turn
 /// runs and nothing is spent.
 struct CatalogProbe: Sendable {
     static let defaultTimeout: Duration = CatalogProber.defaultTimeout
@@ -62,6 +62,15 @@ struct CatalogProbe: Sendable {
         } catch {
             outcome = .failure(ProviderFailure(message: "Couldn't send initialize: \(error)"))
         }
+        // Claude reads the plan's windows from its usage endpoint; without an answer the probe still stands.
+        var usage: ProbedUsage?
+        if case .success = outcome {
+            let usageID = await channel.newRequestID()
+            if (try? process.write(ClaudeAdapter.getUsage(requestID: usageID))) != nil,
+               case .success(let payload) = await channel.await(usageID) {
+                usage = ClaudeAdapter.usage(fromGetUsage: payload)
+            }
+        }
         process.closeInput()
         await process.terminate(grace: Self.terminateGrace)
         reader.cancel()
@@ -69,7 +78,8 @@ struct CatalogProbe: Sendable {
         case .success(let payload):
             return CatalogProbeResult(
                 models: ClaudeAdapter.catalog(fromInitialize: payload), plan: ClaudeAdapter.plan(fromInitialize: payload),
-                commands: ClaudeAdapter.commands(fromInitialize: payload), commandDetails: ClaudeAdapter.commandDetails(fromInitialize: payload)
+                commands: ClaudeAdapter.commands(fromInitialize: payload), commandDetails: ClaudeAdapter.commandDetails(fromInitialize: payload),
+                usage: usage
             )
         case .failure(let failure):
             Self.logger.info("initialize probe got no answer: \(failure.message, privacy: .public)")

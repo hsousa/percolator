@@ -1,0 +1,91 @@
+import Foundation
+
+/// Simulator surface wire models (#24). Device ids are CoreSimulator UDIDs; host qualification comes from the
+/// `SessionID` every request carries.
+public enum SimulatorBootState: String, Codable, Hashable, Sendable, CaseIterable {
+    case shutdown = "Shutdown", booting = "Booting", booted = "Booted", shuttingDown = "Shutting Down", unknown
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
+}
+
+public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
+    public var udid: String
+    public var name: String
+    public var runtime: String
+    public var state: SimulatorBootState
+    public var isAvailable: Bool
+    public var id: String { udid }
+
+    public init(udid: String, name: String, runtime: String, state: SimulatorBootState, isAvailable: Bool) {
+        self.udid = udid; self.name = name; self.runtime = runtime; self.state = state; self.isAvailable = isAvailable
+    }
+}
+
+/// A live setting the controls panel can change. `value` strings: toggles `"on"`/`"off"`; `appearance`
+/// `"light"`/`"dark"`; `contentSize` a simctl content-size category; `colorFilter` `"none"|"grayscale"|"protanopia"|
+/// "deuteranopia"|"tritanopia"`; `liquidGlass` `"clear"|"tinted"`; `locationSet` `"<lat>,<lon>"`; `locationClear` `""`.
+public enum SimulatorSetting: String, Codable, Hashable, Sendable, CaseIterable {
+    case appearance, contentSize, increaseContrast
+    case reduceMotion, reduceTransparency, buttonShapes, voiceOver, colorFilter, liquidGlass
+    case locationSet, locationClear
+}
+
+public struct SimulatorDeviceParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public init(sessionID: SessionID, udid: String) { self.sessionID = sessionID; self.udid = udid }
+}
+
+public struct SimulatorControlParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public var setting: SimulatorSetting
+    public var value: String
+    public init(sessionID: SessionID, udid: String, setting: SimulatorSetting, value: String) {
+        self.sessionID = sessionID; self.udid = udid; self.setting = setting; self.value = value
+    }
+}
+
+public struct SimulatorTouch: Codable, Hashable, Sendable {
+    public enum Phase: String, Codable, Hashable, Sendable, CaseIterable { case down, move, up }
+    public var phase: Phase
+    /// Normalised 0–1 in the displayed orientation.
+    public var x: Double
+    public var y: Double
+    public var pointer: Int
+    public init(phase: Phase, x: Double, y: Double, pointer: Int) {
+        self.phase = phase; self.x = x; self.y = y; self.pointer = pointer
+    }
+}
+
+public struct SimulatorInputParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    /// Monotonic per attachment; a batch whose `seq` is not greater than the last applied one is dropped.
+    public var seq: UInt64
+    public var events: [SimulatorTouch]
+    public init(sessionID: SessionID, udid: String, seq: UInt64, events: [SimulatorTouch]) {
+        self.sessionID = sessionID; self.udid = udid; self.seq = seq; self.events = events
+    }
+}
+
+public struct SimulatorScreenshotParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    /// When set, the daemon also commits the PNG to this agent's attachment store.
+    public var attachTo: AgentID?
+    public init(sessionID: SessionID, udid: String, attachTo: AgentID?) {
+        self.sessionID = sessionID; self.udid = udid; self.attachTo = attachTo
+    }
+}
+
+public struct SimulatorScreenshot: Codable, Hashable, Sendable {
+    /// At most `AttachmentLimits.maxReadBytes`: a larger capture comes back as a downscaled PNG copy, while the committed
+    /// attachment (`attachmentID`) keeps the full-resolution bytes.
+    public var png: Data
+    public var attachmentID: AttachmentID?
+    public init(png: Data, attachmentID: AttachmentID?) { self.png = png; self.attachmentID = attachmentID }
+}

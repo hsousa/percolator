@@ -52,12 +52,15 @@ public struct RequestHandler: RequestHandling {
     let linkPreviews: LinkPreviewService?
     /// Nil: this daemon doesn't report Full Disk Access (tests).
     let fullDiskAccess: FullDiskAccessProbe?
+    /// Nil: simulators aren't available (tests that build a bare handler).
+    let simulators: SimulatorService?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
         diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, slots: (any SlotSubscribing)? = nil,
         accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
-        linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil
+        linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil,
+        simulators: SimulatorService? = nil
     ) {
         self.manager = manager
         self.store = store
@@ -73,6 +76,7 @@ public struct RequestHandler: RequestHandling {
         self.shutdown = shutdown
         self.linkPreviews = linkPreviews
         self.fullDiskAccess = fullDiskAccess
+        self.simulators = simulators
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -150,6 +154,9 @@ public struct RequestHandler: RequestHandling {
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))
             case .slotsPrioritize, .slotsCancel:
                 return try await handleSlots(request)
+            case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
+                .simulatorInput, .simulatorScreenshot:
+                return try await handleSimulator(request)
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):
@@ -259,6 +266,24 @@ public struct RequestHandler: RequestHandling {
         default:
             return false
         }
+    }
+
+    /// `simulator.*` requests (`route` hands over only those). Plain request/response; tool scopes never reach this
+    /// (`allows` names none).
+    private func handleSimulator(_ request: Request) async throws -> Response {
+        guard let simulators else { return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available")) }
+        switch request {
+        case .simulatorList: return .simulators(try await simulators.list())
+        case .simulatorBoot(let params): try await simulators.boot(params)
+        case .simulatorShutdown(let params): try await simulators.shutdown(params)
+        case .simulatorAttach(let params): try await simulators.attach(params)
+        case .simulatorDetach(let params): try await simulators.detach(params)
+        case .simulatorControl(let params): try await simulators.control(params)
+        case .simulatorInput(let params): try await simulators.input(params)
+        case .simulatorScreenshot(let params): return .simulatorScreenshot(try await simulators.screenshot(params))
+        default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a simulator request"))
+        }
+        return .accepted
     }
 
     /// `files.*` one-shot requests, split out of `route` to keep it within the lint length limit.

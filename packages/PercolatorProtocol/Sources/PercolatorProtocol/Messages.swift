@@ -387,6 +387,10 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case portRefused
         /// Added in 56 (#259): the connection already has `PortWire.maxStreams` open port streams.
         case portLimit
+        /// Added in 60 (#24): the simulator, Xcode or the needed private capability isn't available.
+        case simulatorUnavailable
+        /// Added in 60 (#24): the simulator worker crashed twice; `simulator.recover` (a later plan) relaunches it.
+        case workerFuse
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

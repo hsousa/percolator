@@ -128,6 +128,18 @@ import PercolatorProtocol
         #expect(await rig.f.store.snapshot == before)
     }
 
+    /// The read loop's topic gate keys on `simulatorSessionID`: every `simulator.*` request must name a session, or a new
+    /// kind added to `Request` but not to that switch would skip the gate.
+    @Test func everySimulatorRequestNamesItsSession() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let simulatorSamples = Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }
+        #expect(simulatorSamples.count == 8)
+        for request in simulatorSamples {
+            #expect(request.simulatorSessionID == rig.mine.id, "\(request.method)")
+        }
+    }
+
     @Test func requestsWithoutAScopeAreRoutedAsBefore() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
@@ -240,10 +252,18 @@ import PercolatorProtocol
             .portOpen(PortOpenParams(port: 80)),
             .portClose(PortCloseParams(streamID: 0x8000_0001)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting])),
+            .simulatorList(SessionTarget(sessionID: session)),
+            .simulatorBoot(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorShutdown(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorAttach(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorDetach(SimulatorDeviceParams(sessionID: session, udid: "UDID")),
+            .simulatorControl(SimulatorControlParams(sessionID: session, udid: "UDID", setting: .appearance, value: "dark")),
+            .simulatorInput(SimulatorInputParams(sessionID: session, udid: "UDID", seq: 1, events: [])),
+            .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "UDID", attachTo: nil)),
         ]
     }
 
-    static let kindCount = 91
+    static let kindCount = 99
 
     /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
     /// `kindCount`, and add a sample to `samples`.
@@ -340,6 +360,14 @@ import PercolatorProtocol
         case .portOpen: 88
         case .portClose: 89
         case .notificationsSubscribe: 90
+        case .simulatorList: 91
+        case .simulatorBoot: 92
+        case .simulatorShutdown: 93
+        case .simulatorAttach: 94
+        case .simulatorDetach: 95
+        case .simulatorControl: 96
+        case .simulatorInput: 97
+        case .simulatorScreenshot: 98
         }
     }
 }

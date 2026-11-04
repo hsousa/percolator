@@ -254,3 +254,18 @@ extension DaemonServer {
         return result
     }
 }
+
+extension Request {
+    /// The session a `simulator.*` request names; nil for any other request.
+    var simulatorSessionID: SessionID? {
+        switch self {
+        case .simulatorList(let target): target.sessionID
+        case .simulatorBoot(let params), .simulatorShutdown(let params), .simulatorAttach(let params),
+             .simulatorDetach(let params): params.sessionID
+        case .simulatorControl(let params): params.sessionID
+        case .simulatorInput(let params): params.sessionID
+        case .simulatorScreenshot(let params): params.sessionID
+        default: nil
+        }
+    }
+}

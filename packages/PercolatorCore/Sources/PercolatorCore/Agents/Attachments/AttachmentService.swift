@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 /// The request side of the store: which agent's directory a request means, the finish pipeline and reads.
-struct AttachmentService: Sendable {
+struct AttachmentService: SimulatorAttaching {
     let store: AttachmentStore
     let locate: @Sendable (AgentID) async -> (project: ProjectID, session: SessionID)?
     /// Bytes free for important use on the volume holding a path (nil = unreadable, the upload goes on). Tests inject one.
@@ -57,6 +57,26 @@ struct AttachmentService: Sendable {
             throw error
         }
         return try await store.commit(upload: upload.file, in: upload.location, id: examined.0, name: upload.name, mimeType: upload.mimeType, kind: examined.1, size: upload.size)
+    }
+
+    /// Commits in-memory `data` (e.g. a simulator screenshot) as if uploaded for `agent`: staged in `.uploads/` (0600, written
+    /// through the staged inode so the mode holds), then hashed and classified like `finish`, so the id equals an upload of
+    /// the same bytes and a repeat dedups. The stored kind is classified from the bytes.
+    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentID {
+        let (location, session) = try await location(for: agent)
+        try checkDiskSpace(for: Int64(data.count), name: name, in: location)
+        let file = try store.makeUploadFile(in: location)
+        do {
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: data)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+        let upload = ConnectionUploads.Finished(agent: agent, session: session, location: location, name: name, mimeType: mimeType,
+                                            size: Int64(data.count), file: file)
+        return try await finish(upload).id
     }
 
     @concurrent private static func examine(_ file: URL) async throws -> (AttachmentID, AttachmentKind) {

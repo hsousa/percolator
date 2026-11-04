@@ -1,0 +1,155 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+
+/// `simulator.*` over a real daemon socket, with a fake simctl and worker.
+@Suite struct DaemonSimulatorTests {
+    private static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
+
+    private struct Rig {
+        let temp: TempDir
+        let daemon: Daemon
+        let client: DaemonClient
+        let session: SessionID
+        let agent: AgentID
+
+        func stop() async {
+            await client.close()
+            await daemon.stop()
+            temp.remove()
+        }
+    }
+
+    private static func start(_ simctl: FakeSimctl, worker: StubWorker = StubWorker()) async throws -> Rig {
+        let temp = try TempDir()
+        let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+            simctl: simctl, simWorkerFactory: { _ in worker }
+        )
+        try await daemon.start()
+        let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        guard case .project(let project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
+              let home = project.homeSessionID,
+              let agent = await daemon.manager.store.session(home)?.agents.first?.id else {
+            throw SetupFailed()
+        }
+        return Rig(temp: temp, daemon: daemon, client: client, session: home, agent: agent)
+    }
+
+    private struct SetupFailed: Error {}
+
+    /// Runs `body` over a fresh rig, torn down (awaited) on every path, thrown errors included.
+    private static func run(_ simctl: FakeSimctl, worker: StubWorker = StubWorker(), _ body: (Rig) async throws -> Void) async throws {
+        let rig = try await start(simctl, worker: worker)
+        do { try await body(rig) } catch {
+            await rig.stop()
+            throw error
+        }
+        await rig.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func listsBootsAndScreenshotsOverTheWire() async throws {
+        let simctl = FakeSimctl(script: [
+            .success(Data(SimulatorProviderTests.listJSON.utf8)),
+            .success(Data()),
+            .success(Self.png),
+        ])
+        try await Self.run(simctl) { rig in
+        guard case .simulators(let devices) = try await rig.client.request(.simulatorList(SessionTarget(sessionID: rig.session))) else {
+            Issue.record("list"); return
+        }
+        #expect(devices.map(\.udid) == ["A1", "B2"])
+        let device = SimulatorDeviceParams(sessionID: rig.session, udid: "B2")
+        #expect(try await rig.client.request(.simulatorBoot(device)) == .accepted)
+        guard case .simulatorScreenshot(let shot) = try await rig.client.request(
+            .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.session, udid: "B2", attachTo: nil))) else {
+            Issue.record("shot"); return
+        }
+        #expect(shot.png == Self.png)
+        #expect(shot.attachmentID == nil)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func inputBeforeAttachIsUnavailableAndAfterAttachIsAccepted() async throws {
+        let worker = StubWorker()
+        try await Self.run(FakeSimctl(script: []), worker: worker) { rig in
+        let touch = SimulatorTouch(phase: .down, x: 0.5, y: 0.5, pointer: 0)
+        let input = SimulatorInputParams(sessionID: rig.session, udid: "B2", seq: 1, events: [touch])
+        guard case .failure(let error) = try await rig.client.request(.simulatorInput(input)) else { Issue.record("expected failure"); return }
+        #expect(error.code == .simulatorUnavailable)
+        let device = SimulatorDeviceParams(sessionID: rig.session, udid: "B2")
+        #expect(try await rig.client.request(.simulatorAttach(device)) == .accepted)
+        #expect(try await rig.client.request(.simulatorInput(input)) == .accepted)
+        #expect(await worker.requests.count == 1)
+        #expect(try await rig.client.request(.simulatorDetach(device)) == .accepted)
+        #expect(await worker.stopped)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aScreenshotAttachedToAnAgentIsReadableThroughAttachmentRead() async throws {
+        try await Self.run(FakeSimctl(script: [.success(Self.png)])) { rig in
+        guard case .simulatorScreenshot(let shot) = try await rig.client.request(
+            .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.session, udid: "B2", attachTo: rig.agent))),
+            let id = shot.attachmentID else {
+            Issue.record("expected an attachment id"); return
+        }
+        guard case .attachmentData(let read) = try await rig.client.request(.attachmentRead(AttachmentReadParams(agentID: rig.agent, id: id))) else {
+            Issue.record("read failed"); return
+        }
+        #expect(read.data == Self.png)
+        #expect(read.info.mimeType == "image/png")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aScreenshotForAnUnknownAgentIsRefusedBeforeAnythingIsCaptured() async throws {
+        let simctl = FakeSimctl(script: [.success(Self.png)])
+        try await Self.run(simctl) { rig in
+            let stranger = AgentID(host: rig.agent.host, local: "nobody")
+            guard case .failure(let error) = try await rig.client.request(
+                .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.session, udid: "B2", attachTo: stranger))) else {
+                Issue.record("expected failure"); return
+            }
+            #expect(error.code == .notFound)
+            #expect(simctl.calls.isEmpty)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func toolScopedConnectionsAreDeniedEverySimulatorRequest() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        var opened: DaemonClient?
+        do {
+            let scope = try rig.scope(of: rig.mine)
+            let token = await rig.tokens.mint(scope: scope)
+            let (client, response) = try await ToolConnectionTests.hello(rig, kind: .tool, token: token)
+            opened = client
+            guard case .welcome = response else { Issue.record("expected welcome"); await client.close(); await rig.teardown(); return }
+            let device = SimulatorDeviceParams(sessionID: rig.mine.id, udid: "B2")
+            let requests: [Request] = [
+                .simulatorList(SessionTarget(sessionID: rig.mine.id)), .simulatorBoot(device), .simulatorShutdown(device),
+                .simulatorAttach(device), .simulatorDetach(device),
+                .simulatorControl(SimulatorControlParams(sessionID: rig.mine.id, udid: "B2", setting: .appearance, value: "dark")),
+                .simulatorInput(SimulatorInputParams(sessionID: rig.mine.id, udid: "B2", seq: 1, events: [])),
+                .simulatorScreenshot(SimulatorScreenshotParams(sessionID: rig.mine.id, udid: "B2", attachTo: nil)),
+            ]
+            for request in requests {
+                guard case .failure(let error) = try await client.request(request) else { Issue.record("\(request.method) passed"); continue }
+                #expect(error.message.contains("not allowed for this tool"), "\(request.method): \(error.message)")
+            }
+        } catch {
+            await opened?.close()
+            await rig.teardown()
+            throw error
+        }
+        await opened?.close()
+        await rig.teardown()
+    }
+}

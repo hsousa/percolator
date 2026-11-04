@@ -105,6 +105,8 @@ public final class Daemon: Sendable {
     /// Internal for tests (watch counts).
     let diffs: DiffService
     let files: FileService
+    /// Internal for tests. Simulator host surface (`Simulators/`).
+    let simulators: SimulatorService
     /// Keeps `Session.git` current for live sessions.
     let gitStatus: GitStatusService
     private let gitStatusEnabled: Bool
@@ -190,7 +192,8 @@ public final class Daemon: Sendable {
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [],
         systemAccountStatus: Bool = false, gitStatus: Bool = false, linkPreviews linkPreviewsOverride: LinkPreviewService? = nil,
-        fullDiskAccess: FullDiskAccessProbe? = nil, xcslotBinary: URL? = XcslotHelper.url
+        fullDiskAccess: FullDiskAccessProbe? = nil, xcslotBinary: URL? = XcslotHelper.url,
+        simctl: (any SimctlRunning)? = nil, simWorkerFactory: (@Sendable (String) -> any SimWorking)? = nil
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -282,11 +285,19 @@ public final class Daemon: Sendable {
         let shutdownRequests = ShutdownRequests()
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
         let files = FileService(store: store, watches: watches, hub: hub)
+        let simulators = SimulatorService(
+            simctl: simctl ?? ProcessSimctlRunner(),
+            workerFactory: simWorkerFactory ?? { udid in
+                guard let url = SimWorkerExecutable.url else { return UnavailableWorker() }
+                return SimWorkerClient(executable: url, udid: udid)
+            },
+            attachments: attachmentService)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
-            fullDiskAccess: fullDiskAccess
+            fullDiskAccess: fullDiskAccess, simulators: simulators
         )
+        self.simulators = simulators
         self.shutdownRequests = shutdownRequests
         self.toolTokens = toolTokens
         self.instanceLock = instanceLock
@@ -701,6 +712,8 @@ public final class Daemon: Sendable {
         await remoteListener.stop()
         // No tool connection (an agent's percolator-mcp) is admitted or served from here on.
         await toolTokens.revokeAll()
+        // Before the server drains: attached simulator workers stop and no new input reaches them.
+        await simulators.shutdownAll()
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()

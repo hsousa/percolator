@@ -119,6 +119,16 @@ public enum Request: Sendable, Equatable {
     case hostCheckAccess
     /// `port.open`: dial the host's own loopback port; answered `.portOpened`. Added in 56 (#259).
     case portOpen(PortOpenParams)
+    /// Simulator surface (#24), added in 60. `simulator.list` answers `.simulators`, `simulator.screenshot` answers
+    /// `.simulatorScreenshot`, the rest `.accepted`.
+    case simulatorList(SessionTarget)
+    case simulatorBoot(SimulatorDeviceParams)
+    case simulatorShutdown(SimulatorDeviceParams)
+    case simulatorAttach(SimulatorDeviceParams)
+    case simulatorDetach(SimulatorDeviceParams)
+    case simulatorControl(SimulatorControlParams)
+    case simulatorInput(SimulatorInputParams)
+    case simulatorScreenshot(SimulatorScreenshotParams)
     /// `port.close`: end a port stream; answered `.accepted`. Added in 56 (#259).
     case portClose(PortCloseParams)
     /// `slots.subscribe`: follow the machine-wide build/test queue; answered with `.slotSnapshot`, then `slots` envelopes. Added in 46 (#192).
@@ -218,6 +228,14 @@ public enum Request: Sendable, Equatable {
         case .daemonShutdown: "daemon.shutdown"
         case .hostCheckAccess: "host.checkAccess"
         case .portOpen: "port.open"
+        case .simulatorList: "simulator.list"
+        case .simulatorBoot: "simulator.boot"
+        case .simulatorShutdown: "simulator.shutdown"
+        case .simulatorAttach: "simulator.attach"
+        case .simulatorDetach: "simulator.detach"
+        case .simulatorControl: "simulator.control"
+        case .simulatorInput: "simulator.input"
+        case .simulatorScreenshot: "simulator.screenshot"
         case .portClose: "port.close"
         case .slotsSubscribe: "slots.subscribe"
         case .slotsUnsubscribe: "slots.unsubscribe"
@@ -303,6 +321,12 @@ public enum Request: Sendable, Equatable {
         case .slotsPrioritize(let params): try container.encode(params, forKey: key)
         case .slotsCancel(let params): try container.encode(params, forKey: key)
         case .portOpen(let params): try container.encode(params, forKey: key)
+        case .simulatorList(let params): try container.encode(params, forKey: key)
+        case .simulatorBoot(let params), .simulatorShutdown(let params), .simulatorAttach(let params),
+             .simulatorDetach(let params): try container.encode(params, forKey: key)
+        case .simulatorControl(let params): try container.encode(params, forKey: key)
+        case .simulatorInput(let params): try container.encode(params, forKey: key)
+        case .simulatorScreenshot(let params): try container.encode(params, forKey: key)
         case .portClose(let params): try container.encode(params, forKey: key)
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
@@ -396,6 +420,14 @@ public enum Request: Sendable, Equatable {
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "host.checkAccess": .hostCheckAccess
         case "port.open": .portOpen(try container.decode(PortOpenParams.self, forKey: key))
+        case "simulator.list": .simulatorList(try container.decode(SessionTarget.self, forKey: key))
+        case "simulator.boot": .simulatorBoot(try container.decode(SimulatorDeviceParams.self, forKey: key))
+        case "simulator.shutdown": .simulatorShutdown(try container.decode(SimulatorDeviceParams.self, forKey: key))
+        case "simulator.attach": .simulatorAttach(try container.decode(SimulatorDeviceParams.self, forKey: key))
+        case "simulator.detach": .simulatorDetach(try container.decode(SimulatorDeviceParams.self, forKey: key))
+        case "simulator.control": .simulatorControl(try container.decode(SimulatorControlParams.self, forKey: key))
+        case "simulator.input": .simulatorInput(try container.decode(SimulatorInputParams.self, forKey: key))
+        case "simulator.screenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshotParams.self, forKey: key))
         case "port.close": .portClose(try container.decode(PortCloseParams.self, forKey: key))
         case "slots.subscribe": .slotsSubscribe
         case "slots.unsubscribe": .slotsUnsubscribe
@@ -440,6 +472,10 @@ public enum Response: Sendable, Equatable {
     case browserTab(BrowserTabID)
     /// `port.open`'s answer. Added in 56 (#259).
     case portOpened(PortOpened)
+    /// `simulator.list`'s answer. Added in 60 (#24).
+    case simulators([SimulatorDevice])
+    /// `simulator.screenshot`'s answer. Added in 60 (#24).
+    case simulatorScreenshot(SimulatorScreenshot)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -505,6 +541,8 @@ public enum Response: Sendable, Equatable {
         case .linkPreview(let value): try put("linkPreview", value)
         case .browserTab(let value): try put("browserTab", value)
         case .portOpened(let value): try put("portOpened", value)
+        case .simulators(let value): try put("simulators", value)
+        case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
@@ -556,6 +594,8 @@ public enum Response: Sendable, Equatable {
         case "linkPreview": .linkPreview(try container.decode(LinkPreview.self, forKey: key))
         case "browserTab": .browserTab(try container.decode(BrowserTabID.self, forKey: key))
         case "portOpened": .portOpened(try container.decode(PortOpened.self, forKey: key))
+        case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
+        case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))

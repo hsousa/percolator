@@ -57,6 +57,22 @@ extension DaemonServer {
         return notSubscribed(session)
     }
 
+    /// Why a `simulator.*` request is refused before it runs, or nil. A remote connection needs the request's session topic
+    /// (like `diff.subscribe`); a screenshot's `attachTo` agent must belong to the request's session, for every connection,
+    /// so nothing is captured for an agent of another session.
+    static func simulatorRefusal(
+        _ request: Request, attachments: AttachmentService?, kind: ConnectionKind, topics: Set<SessionID>
+    ) async -> ProtocolError? {
+        guard let session = request.simulatorSessionID else { return nil }
+        if kind.isRemote, !topics.contains(session) { return notSubscribed(session) }
+        guard case .simulatorScreenshot(let params) = request, let agent = params.attachTo else { return nil }
+        guard let attachments else { return unavailable }
+        guard let owner = try? await attachments.session(of: agent), owner == session else {
+            return ProtocolError(code: .notFound, message: "No such agent \(agent) in session \(session)")
+        }
+        return nil
+    }
+
     /// The off-loop part of `attachment.finish`: hash, classify, commit.
     static func finishing(_ finished: ConnectionUploads.Finished, _ attachments: AttachmentService?) -> @Sendable () async -> Response {
         {

@@ -18,6 +18,8 @@ enum ImageNormalizer {
     struct Limits: Sendable {
         var maxEncodedBytes: Int
         var maxLongEdge: Int
+        /// False: the result is always PNG (a downscale keeps shrinking instead of falling back to JPEG).
+        var allowJPEG = true
     }
 
     struct Encoded: Equatable, Sendable {
@@ -108,11 +110,11 @@ enum ImageNormalizer {
 
     /// `image` as PNG, or as JPEG (q 0.85) when it is opaque and PNG is over the limit or the source was a JPEG.
     private static func fitting(_ image: CGImage, _ input: Source, _ limits: Limits) -> Encoded? {
-        if input.preferJPEG, let jpeg = data(image, .jpeg, quality: 0.85), jpeg.count <= limits.maxEncodedBytes {
+        if limits.allowJPEG, input.preferJPEG, let jpeg = data(image, .jpeg, quality: 0.85), jpeg.count <= limits.maxEncodedBytes {
             return Encoded(mediaType: "image/jpeg", data: jpeg)
         }
         if let png = data(image, .png), png.count <= limits.maxEncodedBytes { return Encoded(mediaType: "image/png", data: png) }
-        if input.opaque, let jpeg = data(image, .jpeg, quality: 0.85), jpeg.count <= limits.maxEncodedBytes {
+        if limits.allowJPEG, input.opaque, let jpeg = data(image, .jpeg, quality: 0.85), jpeg.count <= limits.maxEncodedBytes {
             return Encoded(mediaType: "image/jpeg", data: jpeg)
         }
         return nil

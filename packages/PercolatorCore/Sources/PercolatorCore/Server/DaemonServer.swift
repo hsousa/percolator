@@ -876,6 +876,17 @@ public final class DaemonServer: @unchecked Sendable {
                             continue
                         }
                         attachmentWork = Self.reading(params, attachments)
+                    case _ where request.method.hasPrefix("simulator."):
+                        // Handled off the read loop below; refused here when the topic or the screenshot's agent doesn't fit.
+                        // Fails closed: a `simulator.*` request `simulatorSessionID` doesn't name a session for is refused, not ungated.
+                        if request.simulatorSessionID == nil {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "simulator request without a session")), id: id, on: connection)
+                            continue
+                        }
+                        if let refusal = await Self.simulatorRefusal(request, attachments: attachments, kind: kind, topics: topics) {
+                            try await send(.failure(refusal), id: id, on: connection)
+                            continue
+                        }
                     case .portOpen(let params):
                         // Host-level, so no topic; a paired or invited remote device may use it (it has full authority).
                         Task { await openPort(params, requestID: id, tunnel: tunnel, on: connection) }

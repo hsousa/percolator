@@ -1,0 +1,304 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+
+actor RecordingAttacher: SimulatorAttaching {
+    struct Item: Sendable {
+        let data: Data
+        let name: String
+        let mimeType: String
+        let agent: AgentID
+    }
+    nonisolated let fixedID = AttachmentID(hashing: Data("fixed".utf8))
+    private(set) var ingested: [Item] = []
+    func ingest(data: Data, name: String, mimeType: String, agent: AgentID) async throws -> AttachmentID {
+        ingested.append(Item(data: data, name: name, mimeType: mimeType, agent: agent))
+        return fixedID
+    }
+}
+
+final class FactoryCalls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func bump() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
+}
+
+@Suite struct SimulatorServiceTests {
+    private let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+    static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
+
+    private func make(simctl: FakeSimctl = FakeSimctl(responses: []), worker: StubWorker = StubWorker(),
+                      attach: RecordingAttacher = RecordingAttacher()) -> SimulatorService {
+        SimulatorService(simctl: simctl, workerFactory: { _ in worker }, attachments: attach)
+    }
+
+    private func device(_ udid: String = "A1") -> SimulatorDeviceParams { SimulatorDeviceParams(sessionID: session, udid: udid) }
+
+    private func batch(_ seq: UInt64, _ x: Double, y: Double = 0.5, pointer: Int = 0, count: Int = 1) -> SimulatorInputParams {
+        SimulatorInputParams(sessionID: session, udid: "A1", seq: seq,
+                             events: Array(repeating: SimulatorTouch(phase: .down, x: x, y: y, pointer: pointer), count: count))
+    }
+
+    @Test func attachStartsAWorkerAndDetachStopsIt() async throws {
+        let worker = StubWorker()
+        let service = make(worker: worker)
+        try await service.attach(device())
+        #expect(await service.isAttached("A1"))
+        try await service.detach(device())
+        #expect(await service.isAttached("A1") == false)
+        #expect(await worker.stopped)
+    }
+
+    @Test func inputDropsStaleBatchesAndAppliesInOrder() async throws {
+        let worker = StubWorker()
+        let service = make(worker: worker)
+        try await service.attach(device())
+        try await service.input(batch(2, 0.2))
+        try await service.input(batch(1, 0.9)) // stale: dropped
+        try await service.input(batch(2, 0.8)) // equal: dropped
+        try await service.input(batch(3, 0.3))
+        let requests = await worker.requests.filter { $0.op == "touch" }
+        #expect(requests.compactMap { $0.args["x"] } == ["0.200000", "0.300000"])
+        #expect(requests[0].args == ["phase": "down", "x": "0.200000", "y": "0.500000", "pointer": "0"])
+    }
+
+    @Test func concurrentBatchesDoNotInterleave() async throws {
+        let worker = StubWorker(holdFirstTouch: true)
+        let service = make(worker: worker)
+        try await service.attach(device())
+        // Batch 1 is provably running (suspended inside the worker) before batch 2 is sent, so batch 2 queues behind it.
+        let first = Task { try await service.input(batch(1, 0.1, count: 5)) }
+        await worker.waitUntilHeld()
+        let second = Task { try await service.input(batch(2, 0.2, count: 5)) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while await service.pendingInputBatches(udid: "A1") < 2 {
+            if ContinuousClock.now >= deadline { Issue.record("batch 2 never queued"); break }
+            await Task.yield()
+        }
+        await worker.release()
+        try await first.value
+        try await second.value
+        let xs = await worker.requests.compactMap { $0.args["x"] }
+        #expect(xs == Array(repeating: "0.100000", count: 5) + Array(repeating: "0.200000", count: 5))
+    }
+
+    @Test func smallCoordinatesNeverUseExponentForm() async throws {
+        let worker = StubWorker()
+        let service = make(worker: worker)
+        try await service.attach(device())
+        try await service.input(batch(1, 0.00001, y: 1e-7))
+        let args = try #require(await worker.requests.first?.args)
+        #expect(args["x"] == "0.000010" && args["y"] == "0.000000")
+    }
+
+    @Test func failedDownStillSendsUpAndDoesNotPoisonTheChain() async throws {
+        let worker = StubWorker(failingPhases: ["down"])
+        let service = make(worker: worker)
+        try await service.attach(device())
+        let events = [SimulatorTouch(phase: .down, x: 0.1, y: 0.1, pointer: 0),
+                      SimulatorTouch(phase: .move, x: 0.2, y: 0.2, pointer: 0),
+                      SimulatorTouch(phase: .up, x: 0.3, y: 0.3, pointer: 0)]
+        await #expect(throws: (any Error).self) {
+            try await service.input(SimulatorInputParams(sessionID: session, udid: "A1", seq: 1, events: events))
+        }
+        #expect(await worker.requests.compactMap { $0.args["phase"] } == ["down", "up"])
+        try await service.input(SimulatorInputParams(sessionID: session, udid: "A1", seq: 2, events: [
+            SimulatorTouch(phase: .move, x: 0.4, y: 0.4, pointer: 0)]))
+        #expect(await worker.requests.compactMap { $0.args["phase"] } == ["down", "up", "move"])
+    }
+
+    @Test func attachingTwiceCreatesOneWorker() async throws {
+        let calls = FactoryCalls()
+        let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in calls.bump(); return StubWorker() },
+                                       attachments: RecordingAttacher())
+        try await service.attach(device())
+        try await service.attach(device())
+        #expect(calls.value == 1)
+    }
+
+    @Test func oversizedSimctlOutputIsSimulatorUnavailable() async {
+        let service = make(simctl: FakeSimctl(failures: [SimctlError.outputTooLarge]))
+        do {
+            _ = try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+            Issue.record("accepted")
+        } catch let error as ProtocolError {
+            #expect(error.code == .simulatorUnavailable && error.message == "simctl output was too large")
+        } catch { Issue.record("unexpected \(error)") }
+    }
+
+    @Test func inputRequiresAttachment() async {
+        let service = make()
+        await #expect(throws: ProtocolError.self) { try await service.input(batch(1, 0.5)) }
+    }
+
+    @Test func invalidEventsAreRefusedBeforeAnythingIsSent() async throws {
+        let worker = StubWorker()
+        let service = make(worker: worker)
+        try await service.attach(device())
+        let bad: [SimulatorInputParams] = [
+            batch(1, 1.5), batch(1, -0.1), batch(1, .nan), batch(1, .infinity),
+            batch(1, 0.5, y: 2), batch(1, 0.5, y: .nan),
+            batch(1, 0.5, pointer: 10), batch(1, 0.5, pointer: -1),
+            batch(1, 0.5, count: 65)
+        ]
+        for params in bad {
+            do {
+                try await service.input(params)
+                Issue.record("accepted \(params.events.first.map(String.init(describing:)) ?? "")")
+            } catch let error as ProtocolError {
+                #expect(error.code == .invalidRequest)
+            }
+        }
+        #expect(await worker.requests.isEmpty)
+        // A refused batch doesn't consume its seq.
+        try await service.input(batch(1, 0.5, count: 64))
+        #expect(await worker.requests.count == 64)
+    }
+
+    @Test func detachResetsTheSequence() async throws {
+        let worker = StubWorker()
+        let service = make(worker: worker)
+        try await service.attach(device())
+        try await service.input(batch(5, 0.5))
+        try await service.detach(device())
+        try await service.attach(device())
+        try await service.input(batch(1, 0.4))
+        #expect(await worker.requests.compactMap { $0.args["x"] } == ["0.500000", "0.400000"])
+    }
+
+    @Test func attachedWorkerServesTheControlService() async throws {
+        let worker = StubWorker()
+        let service = make(worker: worker)
+        try await service.attach(device())
+        try await service.control(SimulatorControlParams(sessionID: session, udid: "A1", setting: .reduceMotion, value: "on"))
+        #expect(await worker.requests.map(\.op) == ["axSet"])
+    }
+
+    @Test func shutdownStopsTheWorkerEvenWhenSimctlFails() async throws {
+        let worker = StubWorker()
+        let service = make(simctl: FakeSimctl(failures: [SimctlError.failed(status: 1, message: "nope")]), worker: worker)
+        try await service.attach(device())
+        await #expect(throws: ProtocolError.self) { try await service.shutdown(device()) }
+        #expect(await worker.stopped)
+        #expect(await service.isAttached("A1") == false)
+    }
+
+    @Test func screenshotReturnsPNGWithoutAttaching() async throws {
+        let simctl = FakeSimctl(responses: [Self.png])
+        let attach = RecordingAttacher()
+        let result = try await make(simctl: simctl, attach: attach).screenshot(
+            SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+        #expect(result.png == Self.png)
+        #expect(result.attachmentID == nil)
+        #expect(simctl.calls == [["io", "A1", "screenshot", "--type=png", "-"]])
+        #expect(await attach.ingested.isEmpty)
+    }
+
+    @Test func screenshotAttachCommitsToTheAgentStore() async throws {
+        let attach = RecordingAttacher()
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        let result = try await make(simctl: FakeSimctl(responses: [Self.png]), attach: attach).screenshot(
+            SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: agent))
+        #expect(result.attachmentID == attach.fixedID)
+        let item = try #require(await attach.ingested.first)
+        #expect(item.agent == agent && item.mimeType == "image/png" && item.data == Self.png)
+        #expect(item.name.wholeMatch(of: /Simulator \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\.png/) != nil)
+    }
+
+    @Test func nonPNGOutputIsRefused() async {
+        for output in [Data(), Data("not a png at all".utf8)] {
+            let service = make(simctl: FakeSimctl(responses: [output]))
+            do {
+                _ = try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+                Issue.record("accepted")
+            } catch let error as ProtocolError {
+                #expect(error.code == .simulatorUnavailable)
+            } catch { Issue.record("unexpected \(error)") }
+        }
+    }
+
+    @Test func screenshotFailureIsSimulatorUnavailable() async {
+        let service = make(simctl: FakeSimctl(failures: [SimctlError.timedOut]))
+        do {
+            _ = try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+            Issue.record("accepted")
+        } catch let error as ProtocolError {
+            #expect(error.code == .simulatorUnavailable)
+        } catch { Issue.record("unexpected \(error)") }
+    }
+
+    @Test func badUDIDIsRefused() async {
+        let service = make()
+        await #expect(throws: ProtocolError.self) {
+            _ = try await service.screenshot(SimulatorScreenshotParams(sessionID: session, udid: "--evil", attachTo: nil))
+        }
+    }
+
+    @Test func shutdownAllStopsEveryWorker() async throws {
+        let worker = StubWorker()
+        let service = make(worker: worker)
+        try await service.attach(device())
+        await service.shutdownAll()
+        #expect(await worker.stopped)
+        #expect(await service.isAttached("A1") == false)
+    }
+
+    @Test func attachAfterShutdownAllThrowsAndInsertsNothing() async throws {
+        let service = make()
+        await service.shutdownAll()
+        do {
+            try await service.attach(device())
+            Issue.record("expected a throw")
+        } catch let error as ProtocolError {
+            #expect(error.code == .simulatorUnavailable)
+        }
+        #expect(await service.isAttached("A1") == false)
+    }
+
+    /// An opaque 2000x2000 PNG of incompressible noise: ~12 MB, over the 8 MiB inline cap, under simctl's 16 MiB output cap.
+    private static func noisyPNG(side: Int = 2000) throws -> Data {
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        for i in pixels.indices {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            pixels[i] = i % 4 == 3 ? 255 : UInt8(truncatingIfNeeded: state)
+        }
+        let image = try #require(pixels.withUnsafeMutableBytes { raw in
+            CGContext(data: raw.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        })
+        let out = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        try #require(CGImageDestinationFinalize(destination))
+        return out as Data
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anOversizedScreenshotIsDownscaledInlineButStoredInFull() async throws {
+        let original = try Self.noisyPNG()
+        #expect(original.count > Int(AttachmentLimits.maxReadBytes))
+        let attach = RecordingAttacher()
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        let result = try await make(simctl: FakeSimctl(responses: [original]), attach: attach).screenshot(
+            SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: agent))
+        #expect(result.png.count <= Int(AttachmentLimits.maxReadBytes))
+        #expect(result.png.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+        let source = try #require(CGImageSourceCreateWithData(result.png as CFData, nil))
+        #expect(CGImageSourceGetType(source) as String? == UTType.png.identifier)
+        #expect(CGImageSourceGetCount(source) == 1)
+        let item = try #require(await attach.ingested.first)
+        #expect(item.data == original)
+        #expect(result.attachmentID == attach.fixedID)
+    }
+
+    @Test func aScreenshotWithinTheCapIsReturnedUntouched() async throws {
+        let result = try await make(simctl: FakeSimctl(responses: [Self.png])).screenshot(
+            SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+        #expect(result.png == Self.png)
+    }
+}

@@ -353,6 +353,47 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aTerminalThatKeepsPrintingIsNotRewrittenEveryTickButOnceItGoesQuiet() async throws {
+        let f = try await ManagerFixture.make(flushInterval: .milliseconds(50), flushMaxStaleness: .seconds(3600))
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
+        let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
+        #expect(await TerminalProbe.eventually { store.exists(info.id) })
+        await f.terminals.flushForTesting()
+        let before = try #require(store.read(info.id)).endOffset
+        for _ in 0 ..< 30 {
+            f.terminals.hub.append(Data("tick\n".utf8), to: info.id)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(store.read(info.id)?.endOffset == before)
+        let target = try #require(f.terminals.hub.snapshot(info.id)).endOffset
+        #expect(target > before)
+        #expect(await TerminalProbe.eventually { flushedOffset(store, info.id) >= target })
+        await f.terminals.shutdown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aTerminalThatNeverGoesQuietIsStillWrittenAfterTheStalenessBound() async throws {
+        let f = try await ManagerFixture.make(flushInterval: .milliseconds(50), flushMaxStaleness: .milliseconds(200))
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
+        let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
+        #expect(await TerminalProbe.eventually { store.exists(info.id) })
+        let before = store.read(info.id)?.endOffset ?? 0
+        let streaming = Task {
+            while !Task.isCancelled {
+                f.terminals.hub.append(Data("tick\n".utf8), to: info.id)
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        #expect(await TerminalProbe.eventually { flushedOffset(store, info.id) > before })
+        streaming.cancel()
+        await f.terminals.shutdown()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func closeRemovesTheFileAndALaterFlushDoesNotBringItBack() async throws {
         let f = try await ManagerFixture.make(flushInterval: .milliseconds(50))
         defer { f.temp.remove() }

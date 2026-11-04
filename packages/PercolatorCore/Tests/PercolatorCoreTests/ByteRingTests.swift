@@ -65,6 +65,19 @@ struct ByteRingTests {
         #expect(ring.read(from: 0) == (100, Data([1])))
     }
 
+    @Test func storageGrowsWithUseAndStopsAtCapacity() {
+        var ring = ByteRing(capacity: 1 << 20)
+        #expect(ring.allocatedBytes == 0)
+        ring.append(Data(repeating: 7, count: 100))
+        #expect(ring.allocatedBytes == 100)
+        ring.append(Data(repeating: 8, count: 1 << 21))
+        #expect(ring.allocatedBytes == 1 << 20)
+        #expect(ring.count == 1 << 20)
+        ring.append(Data([9]))
+        #expect(ring.allocatedBytes == 1 << 20)
+        #expect(ring.read(from: 0).data.last == 9)
+    }
+
     @Test func manySmallAppendsEqualModel() {
         var generator = SeededGenerator(seed: 42)
         for capacity in [1, 3, 16, 100] {

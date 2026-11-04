@@ -51,6 +51,7 @@ actor TerminalSupervisor: TerminalAttaching {
     private let paths: PercolatorPaths?
     private let scrollbackCapacity: Int
     private let flushInterval: Duration
+    private let flushMaxStaleness: Duration
     private let subscriberPendingLimit: Int
     private let now: @Sendable () -> Date
     private var entries: [TerminalID: Entry] = [:]
@@ -62,6 +63,11 @@ actor TerminalSupervisor: TerminalAttaching {
     private var pendingRestore: Set<TerminalID> = []
     private var flushed: [TerminalID: UInt64] = [:]
     private var flushTask: Task<Void, Never>?
+    /// Idle-flush bookkeeping: the end offset seen at the previous tick, and when a terminal first became dirty.
+    private var observed: [TerminalID: UInt64] = [:]
+    private var dirtySince: [TerminalID: ContinuousClock.Instant] = [:]
+    /// The periodic tick's off-actor file writes; synchronous flushes (exit, shutdown) wait for it so an older snapshot can't land after a newer one.
+    private var inFlightWrites: Task<[TerminalID: UInt64], Never>?
     /// Test seam: runs after a terminal is persisted and before the shutdown re-check, where `open` can be overtaken.
     var afterPersist: (@Sendable () async -> Void)?
     /// Test seams: after `restoreAll` queued its terminals and before it starts the first; after a teardown marked its entry closing.
@@ -83,6 +89,7 @@ actor TerminalSupervisor: TerminalAttaching {
         registry: ProcessGroupRegistry = .shared,
         paths: PercolatorPaths? = nil,
         flushInterval: Duration = TerminalSupervisor.flushInterval,
+        flushMaxStaleness: Duration = TerminalSupervisor.flushMaxStaleness,
         scrollbackCapacity: Int = TerminalOutputHub.defaultScrollbackCapacity,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         now: @escaping @Sendable () -> Date = { Date() }
@@ -94,6 +101,7 @@ actor TerminalSupervisor: TerminalAttaching {
         self.registry = registry
         self.paths = paths
         self.flushInterval = flushInterval
+        self.flushMaxStaleness = flushMaxStaleness
         self.scrollbackCapacity = scrollbackCapacity
         self.subscriberPendingLimit = subscriberPendingLimit
         self.now = now
@@ -404,7 +412,7 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         entry.info.state = .exited
         entries[id] = entry
-        flushDirty()
+        await flushNow()
         let exitCode = entry.info.exitCode, signal = entry.info.signal
         do {
             try await store.updateSession(entry.sessionID) { session in
@@ -500,6 +508,8 @@ actor TerminalSupervisor: TerminalAttaching {
         hub.remove(id)
         entries[id] = nil
         flushed[id] = nil
+        observed[id] = nil
+        dirtySince[id] = nil
         entry.scrollback?.remove(id)
         if let failure { throw Self.protocolError(failure) }
     }
@@ -512,7 +522,7 @@ actor TerminalSupervisor: TerminalAttaching {
         flushTask = nil
         pendingRestore.removeAll()
         // A local file write per terminal, bounded in total so it can't eat the shutdown deadline.
-        flushDirty(deadline: ContinuousClock.now + Self.shutdownFlushBudget)
+        await flushNow(deadline: ContinuousClock.now + Self.shutdownFlushBudget)
         let all = Array(entries.values)
         await withTaskGroup(of: Void.self) { group in
             for entry in all {
@@ -578,7 +588,7 @@ actor TerminalSupervisor: TerminalAttaching {
 
 extension TerminalSupervisor {
     func setAfterPersistForTesting(_ hook: (@Sendable () async -> Void)?) { afterPersist = hook }
-    func flushForTesting() { flushDirty() }
+    func flushForTesting() async { await flushNow() }
     /// Pauses or resumes the terminal's PTY writer, so its input queue can't drain between frames.
     func setWriterPausedForTesting(_ id: TerminalID, _ paused: Bool) { entries[id]?.process?.setWriterPaused(paused) }
     func setAfterRestoreQueuedForTesting(_ hook: (@Sendable () async -> Void)?) { afterRestoreQueued = hook }
@@ -589,6 +599,8 @@ extension TerminalSupervisor {
 
 extension TerminalSupervisor {
     static let flushInterval: Duration = .seconds(5)
+    /// A terminal that never goes quiet (`tail -f`) is still written at least this often.
+    static let flushMaxStaleness: Duration = .seconds(60)
     static let shutdownFlushBudget: Duration = .seconds(2)
     /// Each starts with `TerminalModeReset`: the program before it may have died with its modes on.
     static let restoredMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: daemon restarted, terminal restored]\u{1B}[0m\r\n"
@@ -607,9 +619,64 @@ extension TerminalSupervisor {
             do {
                 try store.write(id, endOffset: snapshot.endOffset, data: snapshot.data)
                 flushed[id] = snapshot.endOffset
+                observed[id] = nil
+                dirtySince[id] = nil
             } catch {
                 Self.logger.error("Couldn't save scrollback of \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
+        }
+    }
+
+    /// A synchronous flush of everything dirty, after any in-flight periodic write has landed.
+    fileprivate func flushNow(deadline: ContinuousClock.Instant? = nil) async {
+        if let pending = inFlightWrites { _ = await pending.value }
+        flushDirty(deadline: deadline)
+    }
+
+    /// The periodic tick. Writes a dirty terminal only once its stream was quiet for a whole tick, or after `flushMaxStaleness`
+    /// of continuous output, so a chatty terminal costs one ring rewrite a minute rather than one per tick. The ring is copied
+    /// on the actor; the file write runs off it, so terminal requests aren't stalled behind disk I/O.
+    fileprivate func flushIdle() async {
+        guard inFlightWrites == nil else { return }
+        let instant = ContinuousClock.now
+        var jobs: [(id: TerminalID, store: ScrollbackStore, endOffset: UInt64, data: Data)] = []
+        for (id, entry) in entries where !entry.closing {
+            guard let store = entry.scrollback, let snapshot = hub.snapshot(id), flushed[id] != snapshot.endOffset else {
+                observed[id] = nil
+                dirtySince[id] = nil
+                continue
+            }
+            let since = dirtySince[id] ?? instant
+            dirtySince[id] = since
+            let quiet = observed[id] == snapshot.endOffset
+            observed[id] = snapshot.endOffset
+            if quiet || instant - since >= flushMaxStaleness { jobs.append((id, store, snapshot.endOffset, snapshot.data)) }
+        }
+        guard !jobs.isEmpty else { return }
+        let writes = Task.detached { () -> [TerminalID: UInt64] in
+            var done: [TerminalID: UInt64] = [:]
+            for job in jobs {
+                do {
+                    try job.store.write(job.id, endOffset: job.endOffset, data: job.data)
+                    done[job.id] = job.endOffset
+                } catch {
+                    Self.logger.error("Couldn't save scrollback of \(job.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            return done
+        }
+        inFlightWrites = writes
+        let done = await writes.value
+        inFlightWrites = nil
+        for (id, endOffset) in done {
+            guard let entry = entries[id], !entry.closing else {
+                // Closed while the write ran: removal wins.
+                jobs.first { $0.id == id }?.store.remove(id)
+                continue
+            }
+            flushed[id] = max(flushed[id] ?? 0, endOffset)
+            observed[id] = nil
+            dirtySince[id] = nil
         }
     }
 
@@ -620,7 +687,7 @@ extension TerminalSupervisor {
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
                 if Task.isCancelled { return }
-                await self?.flushDirty()
+                await self?.flushIdle()
             }
         }
     }
@@ -718,6 +785,9 @@ extension TerminalSupervisor {
         guard pendingRestore.remove(id) != nil, !shuttingDown else { return }
         let scrollback = scrollbackStore(session.projectID)
         if let persisted = scrollback?.read(id) {
+            if persisted.data.count > scrollbackCapacity {
+                Self.logger.warning("Scrollback of \(id, privacy: .public) is \(persisted.data.count) bytes, over the \(self.scrollbackCapacity)-byte ring: keeping the newest")
+            }
             // `open` takes the offset of the first seed byte; the persisted one is the end.
             hub.open(id, capacity: scrollbackCapacity, endOffset: persisted.endOffset - UInt64(persisted.data.count), seed: persisted.data)
         } else {

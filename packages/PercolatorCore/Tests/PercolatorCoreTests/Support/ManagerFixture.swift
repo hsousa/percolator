@@ -33,6 +33,7 @@ struct ManagerFixture {
         terminalEnvironment: (@Sendable () async -> [String: String])? = nil,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         flushInterval: Duration = TerminalSupervisor.flushInterval,
+        flushMaxStaleness: Duration = TerminalSupervisor.flushMaxStaleness,
         conversationIdleTimeout: Duration = .seconds(600),
         transcriptPollInterval: Duration = .milliseconds(20),
         conversationCut: @escaping ConversationHub.WindowCut = { ConversationWindow.latest(of: $0) },
@@ -87,7 +88,7 @@ struct ManagerFixture {
             store: store,
             configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()),
             environment: terminalEnvironment ?? { ["PATH": "/usr/bin:/bin", "HOME": home] },
-            shell: shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, subscriberPendingLimit: subscriberPendingLimit,
+            shell: shell.executable, registry: registry, paths: paths, flushInterval: flushInterval, flushMaxStaleness: flushMaxStaleness, subscriberPendingLimit: subscriberPendingLimit,
             now: { now }
         )
         let manager = SessionManager(

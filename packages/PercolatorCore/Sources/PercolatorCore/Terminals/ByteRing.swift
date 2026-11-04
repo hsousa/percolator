@@ -2,6 +2,8 @@ import Foundation
 
 /// Fixed-capacity scrollback addressed by absolute stream offset: keeps the newest `capacity` bytes, and
 /// `endOffset` counts every byte ever appended (plus the starting offset), so clients can resume by offset.
+/// Storage grows on demand up to `capacity` (a quiet or exited terminal holds only what it printed); while it is
+/// short of capacity `head == 0` and `storage.count == count`.
 struct ByteRing: Sendable {
     let capacity: Int
     private var storage: [UInt8]
@@ -12,9 +14,12 @@ struct ByteRing: Sendable {
     init(capacity: Int, endOffset: UInt64 = 0) {
         precondition(capacity > 0, "capacity must be positive")
         self.capacity = capacity
-        self.storage = [UInt8](repeating: 0, count: capacity)
+        self.storage = []
         self.endOffset = endOffset
     }
+
+    /// Bytes of backing storage in use (grows with `count` until the ring first fills).
+    var allocatedBytes: Int { storage.count }
 
     var startOffset: UInt64 { endOffset - UInt64(count) }
 
@@ -22,6 +27,12 @@ struct ByteRing: Sendable {
         guard !bytes.isEmpty else { return }
         endOffset += UInt64(bytes.count)
         var slice = bytes[...]
+        if count + slice.count <= capacity, storage.count == count {
+            storage.append(contentsOf: slice)
+            count += slice.count
+            return
+        }
+        if storage.count < capacity { storage.append(contentsOf: repeatElement(0, count: capacity - storage.count)) }
         if slice.count > capacity {
             slice = slice.suffix(capacity)
             head = 0

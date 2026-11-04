@@ -50,12 +50,15 @@ public enum FrameCodec {
 public struct FrameDecoder: Sendable {
     private var buffer: [UInt8] = []
     /// Index of the first unconsumed byte; consumed bytes are dropped in bulk, not per frame.
-    private var readIndex = 0
+    private(set) var readIndex = 0
     private static let compactThreshold = 64 * 1024
 
     public init() {}
 
+    /// Test-visible (internal): `bufferedByteCount`, `readIndex`, `bufferCount`, `bufferCapacity` pin compaction and shrink.
     var bufferedByteCount: Int { buffer.count - readIndex }
+    var bufferCount: Int { buffer.count }
+    var bufferCapacity: Int { buffer.capacity }
 
     public mutating func append(_ data: Data) throws -> [Frame] {
         buffer.append(contentsOf: data)

@@ -96,7 +96,66 @@ import Testing
         let first = try decoder.append(wire.prefix(cut))
         #expect(first == [big, small])
         #expect(decoder.bufferedByteCount == cut - (try FrameCodec.encode(big).count + FrameCodec.encode(small).count))
+        // The consumed prefix (>= 64 KiB and >= half the buffer) was dropped in bulk.
+        #expect(decoder.readIndex == 0)
+        #expect(decoder.bufferCount == decoder.bufferedByteCount)
         #expect(try decoder.append(wire.dropFirst(cut)) == [big])
+    }
+
+    @Test func doesNotCompactBelowTheThreshold() throws {
+        var decoder = FrameDecoder()
+        let frame = Frame(kind: .data, payload: Data(repeating: 1, count: 10_000))
+        let wire = try FrameCodec.encode(frame) + FrameCodec.encode(frame)
+        // One full frame plus all but the last byte of the second: consumed prefix is far below 64 KiB.
+        #expect(try decoder.append(wire.dropLast()) == [frame])
+        #expect(decoder.readIndex > 0)
+        #expect(decoder.bufferCount == decoder.readIndex + decoder.bufferedByteCount)
+        #expect(try decoder.append(wire.suffix(1)) == [frame])
+        #expect(decoder.readIndex == 0)
+        #expect(decoder.bufferedByteCount == 0)
+    }
+
+    @Test func doesNotCompactWhenConsumedPrefixIsUnderHalfTheBuffer() throws {
+        var decoder = FrameDecoder()
+        let first = Frame(kind: .data, payload: Data(repeating: 1, count: 100_000))
+        let second = Frame(kind: .data, payload: Data(repeating: 1, count: 300_000))
+        let wire = try FrameCodec.encode(first) + FrameCodec.encode(second)
+        // Consumed prefix >= 64 KiB but < half of the buffer: no compaction yet.
+        #expect(try decoder.append(wire.dropLast()) == [first])
+        #expect(decoder.readIndex > 0)
+        #expect(try decoder.append(wire.suffix(1)) == [second])
+        #expect(decoder.readIndex == 0)
+    }
+
+    @Test func dropsCapacityOfAHugeFrameAfterDrain() throws {
+        var decoder = FrameDecoder()
+        let huge = Frame(kind: .data, payload: Data(repeating: 2, count: 2 << 20))
+        #expect(try decoder.append(FrameCodec.encode(huge)) == [huge])
+        #expect(decoder.bufferedByteCount == 0)
+        #expect(decoder.bufferCapacity <= 1 << 20)
+    }
+
+    @Test func keepsCapacityOfSmallFramesAfterDrain() throws {
+        var decoder = FrameDecoder()
+        let frame = Frame(kind: .data, payload: Data(repeating: 2, count: 1000))
+        let wire = try FrameCodec.encode(frame)
+        #expect(try decoder.append(wire) == [frame])
+        #expect(decoder.bufferedByteCount == 0)
+        #expect(decoder.bufferCapacity >= wire.count)
+    }
+
+    @Test func badHeaderAfterValidFramesLosesThemAndStaysFailed() throws {
+        var decoder = FrameDecoder()
+        let good = Frame(kind: .data, payload: Data([1, 2, 3]))
+        let wire = try FrameCodec.encode(good) + FrameCodec.encode(good) + Data([0, 0, 0, 0])
+        // Pinned current behaviour: the throw discards the frames decoded earlier in the same append
+        // (callers treat a decode error as fatal for the connection)...
+        #expect(throws: FrameError.emptyFrame) { try decoder.append(wire) }
+        // ...the good frames are consumed, the bad header stays buffered...
+        #expect(decoder.bufferedByteCount == 4)
+        // ...and the decoder is poisoned: every later append hits the same header again.
+        #expect(throws: FrameError.emptyFrame) { try decoder.append(try FrameCodec.encode(good)) }
+        #expect(decoder.bufferedByteCount == 4 + (try FrameCodec.encode(good).count))
     }
 
     @Test func bodyCodecRoundTripsAndRejectsBadInput() throws {

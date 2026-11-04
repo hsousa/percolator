@@ -39,7 +39,8 @@ final class PTYProcess: Sendable {
     static let finalDrainBytes = 2 * 1024 * 1024
     static let finalDrainTime: Duration = .seconds(1)
     /// How long `waitForExit` waits for output to drain after the child exits, when a stray holder keeps the slave open.
-    private static let drainGrace: Duration = .seconds(2)
+    static let defaultDrainGrace: Duration = .seconds(2)
+    private let drainGrace: Duration
 
     private struct Input {
         var pending = Data()
@@ -58,8 +59,9 @@ final class PTYProcess: Sendable {
     private let outputDrained = Mutex(false)
     private let writerFinished = Mutex(false)
 
-    private init(group: ProcessGroup, master: Int32) {
+    private init(group: ProcessGroup, master: Int32, drainGrace: Duration) {
         self.group = group
+        self.drainGrace = drainGrace
         self.master = Mutex(master)
     }
 
@@ -200,6 +202,7 @@ final class PTYProcess: Sendable {
         registry: ProcessGroupRegistry = .shared,
         helper: URL? = PTYSpawnHelper.url,
         onDescriptors: (([Int32]) throws -> Void)? = nil,
+        drainGrace: Duration = defaultDrainGrace,
         onOutput: @escaping @Sendable (Data) -> Void
     ) throws -> PTYProcess {
         guard let helper else { throw ManagedProcessError.spawnHelperMissing }
@@ -233,7 +236,7 @@ final class PTYProcess: Sendable {
         let tty: dev_t? = fstat(descriptors.slave, &slaveStat) == 0 ? slaveStat.st_rdev : nil
         close(descriptors.slave)
 
-        let process = PTYProcess(group: ProcessGroup(pid: childPID, registry: registry, tty: tty), master: descriptors.master)
+        let process = PTYProcess(group: ProcessGroup(pid: childPID, registry: registry, tty: tty), master: descriptors.master, drainGrace: drainGrace)
         Thread.detachNewThread { process.readLoop(onOutput) }
         Thread.detachNewThread { process.writeLoop() }
         process.group.startReaper { [process] _ in process.closeInput() }
@@ -380,7 +383,7 @@ final class PTYProcess: Sendable {
     func waitForExit() async -> Termination {
         let termination = await group.waitForExit()
         closeInput()
-        let deadline = ContinuousClock.now + Self.drainGrace
+        let deadline = ContinuousClock.now + drainGrace
         while !outputDrained.withLock({ $0 }), ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
         }

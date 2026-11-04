@@ -241,6 +241,8 @@ import Testing
         previous.observe(ProcessGroupLedger(url: paths.processGroupsFile))
         let orphan = try await launchGroup(registry: previous, in: temp.url)
         let group = orphan.pid
+        // The ledger now holds the group; detach it so the Daemon's ledger is the only writer to the file.
+        previous.observe(nil)
 
         // Another test's group in a different registry is untouched: only the ledger's file decides.
         let bystanderRegistry = ProcessGroupRegistry()

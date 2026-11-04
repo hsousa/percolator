@@ -35,7 +35,7 @@ struct FakeShell {
             pid) print -r -- $$ ;;
             'spew '*) repeat ${line#spew } print -r -- "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ;;
             member) sleep 30 </dev/null >/dev/null 2>&1 & print -r -- "MEMBER:$!" ;;
-            holder) perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0]/holder.pid"); print $f $$; close $f; exec "sleep", "30"' "${0:h}" <&0 >&1 2>&2 & ;;
+            holder) perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0]/holder.tmp"); print $f $$; close $f; rename "$ARGV[0]/holder.tmp", "$ARGV[0]/holder.pid"; exec "sleep", "30"' "${0:h}" <&0 >&1 2>&2 & ;;
             'exit '*) exit ${line#exit } ;;
           esac
         done

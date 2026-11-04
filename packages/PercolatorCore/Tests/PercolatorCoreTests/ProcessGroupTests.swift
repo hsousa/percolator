@@ -126,7 +126,7 @@ private func seen(_ fds: [Int32]) -> [Seen] { fds.map(Seen.init) }
 
 private struct Injected: Error {}
 
-/// Serialised so descriptor numbers aren't reused by tests in this suite between a close and the check.
+/// Serialised to limit descriptor-number reuse within this suite; `Seen` identifies descriptors robustly across suites.
 @Suite(.serialized) struct SpawnHardeningTests {
     static let shell = URL(fileURLWithPath: "/bin/sh")
     static let truePath = URL(fileURLWithPath: "/usr/bin/true")
@@ -205,13 +205,16 @@ private struct Injected: Error {}
     }
 
     /// Holds the gate on another thread, runs `operation`, and checks it could not finish before the gate was released.
-    /// The negative half is a short timeout racing the operation's completion (a gated operation never wins the race).
-    private func expectGated(_ operation: @escaping @Sendable () async -> Void) async {
+    /// `operation` must call its `started` argument right before the gated call; the 500 ms negative window opens only then,
+    /// so an operation that is slow to begin cannot pass vacuously (a gated operation never wins the race).
+    private func expectGated(_ operation: @escaping @Sendable (_ started: @Sendable () -> Void) async -> Void) async {
         let release = Self.holdGate()
         let events = Mutex<[String]>([])
         let finished = DispatchSemaphore(value: 0)
-        let task = Task.detached {
-            await operation()
+        let started = DispatchSemaphore(value: 0)
+        // A plain Task keeps the test's task-locals, so #expect/Issue.record inside `operation` attribute to this test.
+        let task = Task {
+            await operation { started.signal() }
             events.withLock { $0.append("operation finished") }
             finished.signal()
         }
@@ -220,6 +223,9 @@ private struct Injected: Error {}
         // global queue's worker limit is reached too, so nothing would ever run the release.
         let finishedEarly = await withCheckedContinuation { continuation in
             Thread.detachNewThread {
+                if started.wait(timeout: .now() + .seconds(60)) == .timedOut {
+                    events.withLock { $0.append("never started") }
+                }
                 let early = finished.wait(timeout: .now() + .milliseconds(500)) == .success
                 events.withLock { $0.append("gate released") }
                 release.signal()
@@ -232,14 +238,16 @@ private struct Injected: Error {}
     }
 
     @Test func processRunnerWaitsForTheGate() async {
-        await expectGated {
+        await expectGated { started in
+            started()
             let result = try? await ProcessRunner().run(Self.truePath, arguments: [], currentDirectory: nil)
             #expect(result?.status == 0)
         }
     }
 
     @Test func managedProcessLaunchWaitsForTheGate() async {
-        await expectGated {
+        await expectGated { started in
+            started()
             guard let process = try? ManagedProcess.launch(Self.configuration(), registry: ProcessGroupRegistry()) else {
                 Issue.record("launch failed")
                 return
@@ -251,13 +259,19 @@ private struct Injected: Error {}
 
     @Test func concurrentSpawnsAllSucceed() async throws {
         let registry = ProcessGroupRegistry()
+        let reported = Mutex<[Seen]>([])
         await withTaskGroup(of: Void.self) { group in
             for _ in 0 ..< 40 {
                 group.addTask {
-                    guard let process = try? ManagedProcess.launch(Self.configuration(), registry: registry) else {
+                    // `onPipes` reports cumulatively after each pipe; the last call lists all six.
+                    let own = Mutex<[Seen]>([])
+                    guard let process = try? ManagedProcess.launch(Self.configuration(), registry: registry, onPipes: { fds in
+                        own.withLock { $0 = seen(fds) }
+                    }) else {
                         Issue.record("launch failed")
                         return
                     }
+                    reported.withLock { $0 += own.withLock { $0 } }
                     for await _ in process.output {}
                     _ = await process.waitForExit()
                 }
@@ -267,5 +281,11 @@ private struct Injected: Error {}
                 }
             }
         }
+        let fds = reported.withLock { $0 }
+        #expect(fds.count == 40 * 6)
+        // The stdin write end closes in ManagedProcess.deinit, which can run just after waitForExit returns (a reader thread may
+        // hold the last reference), so poll; a genuinely leaked descriptor stays open and fails after the timeout.
+        #expect(await TerminalProbe.eventually { fds.allSatisfy { $0.isClosed } })
+        #expect(registry.live.isEmpty)
     }
 }

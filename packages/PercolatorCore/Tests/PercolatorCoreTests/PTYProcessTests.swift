@@ -33,10 +33,10 @@ private struct Injected: Error {}
 
 /// Launches on a dedicated thread. `launch` waits on `SpawnGate`, and a test blocking a cooperative-pool thread there can
 /// (with enough tests in flight) starve the dispatch queue the gate tests release from.
-private func launchPTY(_ configuration: PTYConfiguration, registry: ProcessGroupRegistry = ProcessGroupRegistry(), onDescriptors: (@Sendable ([Int32]) throws -> Void)? = nil, onOutput: @escaping @Sendable (Data) -> Void) async throws -> PTYProcess {
+private func launchPTY(_ configuration: PTYConfiguration, registry: ProcessGroupRegistry = ProcessGroupRegistry(), onDescriptors: (@Sendable ([Int32]) throws -> Void)? = nil, drainGrace: Duration = PTYProcess.defaultDrainGrace, onOutput: @escaping @Sendable (Data) -> Void) async throws -> PTYProcess {
     try await withCheckedThrowingContinuation { continuation in
         Thread.detachNewThread {
-            continuation.resume(with: Result { try PTYProcess.launch(configuration, registry: registry, onDescriptors: onDescriptors, onOutput: onOutput) })
+            continuation.resume(with: Result { try PTYProcess.launch(configuration, registry: registry, onDescriptors: onDescriptors, drainGrace: drainGrace, onOutput: onOutput) })
         }
     }
 }
@@ -114,13 +114,13 @@ private final class Counter: Sendable {
             (self.dir, self.shell, self.registry, self.probe, self.process) = (dir, shell, registry, probe, process)
         }
 
-        static func make(ignoreTerm: Bool = false, size: PTYSize = PTYSize(cols: 100, rows: 30), arguments: [String] = ["-l", "-i"], environment: [String: String] = ["PATH": "/usr/bin:/bin", "GREETING": "hello"]) async throws -> Harness {
+        static func make(ignoreTerm: Bool = false, size: PTYSize = PTYSize(cols: 100, rows: 30), arguments: [String] = ["-l", "-i"], environment: [String: String] = ["PATH": "/usr/bin:/bin", "GREETING": "hello"], drainGrace: Duration = PTYProcess.defaultDrainGrace) async throws -> Harness {
             let dir = try TempDir()
             let shell = try FakeShell(directory: dir.url, ignoreTerm: ignoreTerm)
             let configuration = PTYConfiguration(executable: shell.executable, arguments: arguments, environment: environment, currentDirectory: dir.url, size: size)
             let probe = TerminalProbe()
             let registry = ProcessGroupRegistry()
-            let process = try await launchPTY(configuration, registry: registry, onOutput: probe.sink)
+            let process = try await launchPTY(configuration, registry: registry, drainGrace: drainGrace, onOutput: probe.sink)
             return Harness(dir: dir, shell: shell, registry: registry, probe: probe, process: process)
         }
 
@@ -364,14 +364,19 @@ private final class Counter: Sendable {
     @Test func terminateStopsAWellBehavedChildWithTerm() async throws {
         let h = try await Harness.make()
         await h.probe.waitFor("READY")
+        let started = ContinuousClock.now
         let result = await h.process.terminate(grace: .seconds(10))
-        // zsh may die from the signal or exit(128+n) from its own handler; either way no KILL escalation was needed.
-        #expect(result != .signaled(SIGKILL))
+        // terminate sends SIGHUP then SIGTERM back-to-back. Non-interactive zsh dies from SIGTERM (signaled 15), or from SIGHUP
+        // first and reports exit 1 (SIGHUP alone), or exit(128+n) from its own handler. The large grace means KILL escalation fails this.
+        let accepted: [Termination] = [.signaled(SIGTERM), .signaled(SIGHUP), .exited(1), .exited(128 + SIGTERM), .exited(128 + SIGHUP)]
+        #expect(accepted.contains(result), "result \(result)")
+        #expect(ContinuousClock.now - started < .seconds(5))
         h.dir.remove()
     }
 
     @Test func escapedHolderDoesNotBlockWaitForExit() async throws {
-        let h = try await Harness.make()
+        // A grace far above the bound below: only actually waiting it out fails the test.
+        let h = try await Harness.make(drainGrace: .seconds(30))
         await h.probe.waitFor("READY")
         h.command("holder")
         #expect(await TerminalProbe.eventually { FileManager.default.fileExists(atPath: h.shell.holderPIDFile.path) })
@@ -381,8 +386,8 @@ private final class Counter: Sendable {
         let elapsed = ContinuousClock.now - started
         #expect(result == .exited(0))
         // The escaped sleep keeps the slave open, so output never reaches EOF. The reader's idle check (leader reaped, group
-        // empty) must end the drain within a few polls; without it only the 2 s grace would, so 1.8 s tells them apart.
-        #expect(elapsed < .seconds(1.8), "elapsed \(elapsed)")
+        // empty) must end the drain within a few polls; without it only the (injected, 30 s) grace would.
+        #expect(elapsed < .seconds(10), "elapsed \(elapsed)")
         // The escaped child really holds the slave: the pty is still referenced by it, so it is alive until cleanup.
         let holder = (try? String(contentsOf: h.shell.holderPIDFile, encoding: .utf8)).flatMap { pid_t($0) }
         #expect(holder.map { kill($0, 0) == 0 } == true)

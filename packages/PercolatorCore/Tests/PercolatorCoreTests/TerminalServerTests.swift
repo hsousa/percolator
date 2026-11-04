@@ -172,6 +172,7 @@ private final class GatedTransport: FrameTransport, @unchecked Sendable {
         var counting = false
         var armedSends = 0
         var waiters: [CheckedContinuation<Void, Never>] = []
+        var log: [String] = []
     }
     private let state = Mutex(State())
 
@@ -201,7 +202,19 @@ private final class GatedTransport: FrameTransport, @unchecked Sendable {
         for waiter in waiters { waiter.resume() }
     }
 
+    /// Every send in order as `enter:<tag>` (called) and `exit:<tag>` (returned); tags: `data<stream>`, `stream<stream>` (a subscribe response).
+    var log: [String] { state.withLock { $0.log } }
+
+    private static func tag(_ frame: Frame) -> String? {
+        if frame.kind == .data { return TerminalData(frame: frame).map { "data\($0.streamID)" } }
+        guard case let .response(_, .terminalStream(subscription))? = try? Envelope(frame: frame) else { return nil }
+        return "stream\(subscription.streamID)"
+    }
+
     func send(_ frame: Frame) async throws {
+        let tag = Self.tag(frame)
+        if let tag { state.withLock { $0.log.append("enter:\(tag)") } }
+        defer { if let tag { state.withLock { $0.log.append("exit:\(tag)") } } }
         guard state.withLock({ state in
             if state.counting { state.armedSends += 1 }
             return state.armed
@@ -231,6 +244,16 @@ private struct Rig {
         try await server.start()
         let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
         return Rig(f: f, server: server, socket: socket, terminal: info)
+    }
+
+    /// Runs `body`, then tears the rig down however it ends.
+    static func with(_ body: (Rig) async throws -> Void) async throws {
+        let rig = try await make()
+        do { try await body(rig) } catch {
+            await rig.teardown()
+            throw error
+        }
+        await rig.teardown()
     }
 
     func teardown() async {
@@ -370,30 +393,34 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func resubscribingReplacesTheStreamWithoutStaleFrames() async throws {
-        // `spew 20000` is ~1.3 MB, past the default limit: a client slower than the shell (a loaded machine) would be
-        // dropped with an overflow, which is not what this test is about.
-        let rig = try await Rig.make(pendingLimit: 8 * 1024 * 1024)
-        let id = rig.terminal.id
-        let client = try await RawClient.connect(rig.socket)
-        _ = try await client.subscribe(id, stream: 1)
-        await client.waitUntilReady(stream: 1)
-        try await client.input("spew 20000\n", stream: 1)
-        let (response, _) = try await client.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 2)))
-        guard case let .terminalStream(subscription) = response else { Issue.record("expected stream, got \(response)"); return }
-        #expect(subscription.streamID == 2)
-        try await client.input("echo END\n", stream: 2)
-        // Everything after the new response, up to END, belongs to the new stream.
-        var text = ""
-        while let item = await client.next() {
-            guard case let .data(frame) = item else { Issue.record("unexpected item \(item)"); break }
-            #expect(frame.streamID == 2)
-            text += String(decoding: frame.bytes, as: UTF8.self)
-            if text.hasSuffix("END\r\n") { break }
+        try await Rig.with { rig in
+            let id = rig.terminal.id
+            let transport = GatedTransport()
+            rig.server.adopt(transport)
+            try transport.receive(1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
+            try transport.receive(2, .terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 1)))
+            #expect(await TerminalProbe.eventually { transport.log.contains("exit:stream1") })
+            // The peer stops reading: stream 1's forwarder is blocked inside a send, with more output queued behind it.
+            transport.arm()
+            _ = await rig.f.terminals.write(Data("echo OLD1\n".utf8), to: id)
+            #expect(await TerminalProbe.eventually { transport.armedSends >= 1 })
+            _ = await rig.f.terminals.write(Data("echo OLD2\n".utf8), to: id)
+            try transport.receive(3, .terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 2)))
+            // The response must wait for the blocked stream-1 send: it cannot go out while that send is in flight.
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(!transport.log.contains("enter:stream2"))
+            transport.release()
+            #expect(await TerminalProbe.eventually { transport.log.contains("exit:stream2") })
+            _ = await rig.f.terminals.write(Data("echo END\n".utf8), to: id)
+            #expect(await TerminalProbe.eventually { transport.log.drop { $0 != "exit:stream2" }.contains("exit:data2") })
+
+            // No stream-1 send was in flight or began once the response went out.
+            let log = transport.log
+            let response = try #require(log.firstIndex(of: "enter:stream2"))
+            #expect(!log[response...].contains("enter:data1"))
+            #expect(!log[response...].contains("exit:data1"))
+            #expect(await TerminalProbe.eventually { rig.f.terminals.hub.subscriberCount(id) == 1 })
         }
-        #expect(text.hasSuffix("END\r\n"))
-        #expect(await TerminalProbe.eventually { rig.f.terminals.hub.subscriberCount(id) == 1 })
-        client.close()
-        await rig.teardown()
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -405,9 +432,12 @@ private struct Rig {
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(rig.terminal.id, stream: 1)
         let (response, _) = try await client.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: other.id, streamID: 1)))
-        guard case let .failure(error) = response else { Issue.record("expected failure, got \(response)"); return }
-        #expect(error.code == .invalidRequest)
-        #expect(rig.f.terminals.hub.subscriberCount(other.id) == 0)
+        if case let .failure(error) = response {
+            #expect(error.code == .invalidRequest)
+            #expect(rig.f.terminals.hub.subscriberCount(other.id) == 0)
+        } else {
+            Issue.record("expected failure, got \(response)")
+        }
         client.close()
         await rig.teardown()
     }

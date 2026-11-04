@@ -6,6 +6,8 @@ import Testing
 
 @testable import PercolatorCore
 
+/// The time limit turns a hung `drain` (a lost wake-up or end) into a failure instead of a stuck CI job.
+@Suite(.timeLimit(.minutes(1)))
 struct TerminalOutputHubTests {
     static let host = HostID(rawValue: "h")
     static let id = TerminalID(host: host, local: "t1")
@@ -28,11 +30,11 @@ struct TerminalOutputHubTests {
         }
     }
 
-    @Test func replayThenLiveContiguous() async {
+    @Test func replayThenLiveContiguous() async throws {
         let hub = TerminalOutputHub()
         hub.open(Self.id, capacity: 1024)
         hub.append(Data("hello ".utf8), to: Self.id)
-        let replay = try! #require(hub.subscribe(Self.id))
+        let replay = try #require(hub.subscribe(Self.id))
         #expect(replay.replayStart == 0)
         #expect(replay.replay == Data("hello ".utf8))
         #expect(replay.replayEnd == 6)
@@ -77,13 +79,16 @@ struct TerminalOutputHubTests {
         hub.append(Data(repeating: 7, count: 100), to: Self.id)
         replay.subscriber.signal()
         var sizes: [Int] = []
+        var starts: [UInt64] = []
         await replay.subscriber.drain(maxChunk: 30) { delivery in
-            if case .bytes(_, let data) = delivery {
+            if case .bytes(let start, let data) = delivery {
+                starts.append(start)
                 sizes.append(data.count)
                 if sizes.reduce(0, +) >= 100 { replay.subscriber.cancel() }
             }
         }
         #expect(sizes == [30, 30, 30, 10])
+        #expect(starts == [0, 30, 60, 90])
     }
 
     @Test func replayAndLiveHaveNoGapUnderConcurrentWriter() async throws {
@@ -158,6 +163,25 @@ struct TerminalOutputHubTests {
         #expect(deliveries == [.ended(.exited)])
     }
 
+    @Test func reopenEndsOldSubscribersAndStartsFresh() async throws {
+        let hub = TerminalOutputHub()
+        hub.open(Self.id)
+        hub.append(Data("old".utf8), to: Self.id)
+        let old = try #require(hub.subscribe(Self.id))
+        #expect(hub.subscriberCount(Self.id) == 1)
+        hub.open(Self.id)
+        var deliveries: [TerminalDelivery] = []
+        await old.subscriber.drain(maxChunk: 100) { deliveries.append($0) }
+        #expect(deliveries == [.ended(.closed)])
+        let snapshot = try #require(hub.snapshot(Self.id))
+        #expect(snapshot.data.isEmpty)
+        #expect(snapshot.endOffset == 0)
+        #expect(hub.subscriberCount(Self.id) == 0)
+        let fresh = try #require(hub.subscribe(Self.id))
+        #expect(fresh.replay.isEmpty)
+        #expect(fresh.replayEnd == 0)
+    }
+
     @Test func removeEndsSubscribersClosedAndForgetsChannel() async throws {
         let hub = TerminalOutputHub()
         hub.open(Self.id)
@@ -181,9 +205,11 @@ struct TerminalOutputHubTests {
         #expect(deliveries.isEmpty)
     }
 
-    @Test func concurrentAppendSubscribeUnsubscribeDoesNotDeadlock() async {
+    @Test func concurrentAppendSubscribeUnsubscribeDoesNotDeadlock() async throws {
         let hub = TerminalOutputHub()
         hub.open(Self.id, capacity: 4096)
+        // A long-lived subscriber with room for everything must see every byte once, in order.
+        let watcher = try #require(hub.subscribe(Self.id, pendingLimit: 1 << 20))
         await Task.detached {
             DispatchQueue.concurrentPerform(iterations: 16) { worker in
                 if worker < 8 {
@@ -201,5 +227,16 @@ struct TerminalOutputHubTests {
         hub.finish(Self.id, .exited)
         #expect(hub.subscriberCount(Self.id) == 0)
         #expect(hub.snapshot(Self.id)?.endOffset == 16000)
+        var deliveries: [TerminalDelivery] = []
+        await watcher.subscriber.drain(maxChunk: 100) { deliveries.append($0) }
+        var next: UInt64 = 0
+        var received = 0
+        for case .bytes(let start, let data) in deliveries {
+            #expect(start == next)
+            next += UInt64(data.count)
+            received += data.count
+        }
+        #expect(received == 16000)
+        #expect(deliveries.last == .ended(.exited))
     }
 }

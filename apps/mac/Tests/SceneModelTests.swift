@@ -704,6 +704,23 @@ import Testing
         ]
     }
 
+    @Test func aCreateOpensOnlyWhileItsSheetIsStillUp() {
+        let (created, _) = Self.created()
+        let project = Self.session.projectID
+        let model = SceneModel()
+        model.newSessionProject = project
+        model.didCreate(created, prompt: nil, from: project)
+        #expect(model.selectedSessionID == created.session.id)
+
+        // A late success after the window switched host (the sheet was dropped): the other host's session isn't selected.
+        let late = Self.modelHoldingHostState()
+        late.selectHost(.local)
+        let selected = late.selectedSessionID
+        late.didCreate(created, prompt: "Fix it", from: project)
+        #expect(late.selectedSessionID == selected && late.selectedSessionID != created.session.id)
+        #expect(late.startErrors.isEmpty && late.state.drafts.isEmpty)
+    }
+
     @Test func theForkSheetIsWindowModal() throws {
         let model = SceneModel()
         let request = try #require(ForkRequest(

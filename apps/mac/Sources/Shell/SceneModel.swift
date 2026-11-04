@@ -448,6 +448,13 @@ final class SceneModel {
         startErrors[agent] = UserMessage.text(for: error)
     }
 
+    /// New Session's sheet for `project` made `created`: opened like a created session only while that sheet is still the
+    /// one up. A host switch drops `newSessionProject`, so a late answer never selects another host's session in this window.
+    func didCreate(_ created: CreatedSession, prompt: String?, from project: ProjectID) {
+        guard newSessionProject == project else { return }
+        didCreate(created, prompt: prompt)
+    }
+
     /// The fork sheet for `request` made `created`: opened like a created session only while that sheet is still the one
     /// up. A host switch (or the source going away) drops `forkingSession`, so a late answer never selects another host's
     /// session in this window.

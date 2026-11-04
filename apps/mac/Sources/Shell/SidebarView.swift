@@ -210,7 +210,7 @@ struct SidebarView: View {
                 project: project, host: host, providers: store.providers, accounts: store.accounts,
                 globalDefaults: store.defaultAccountIDs
             ) { created, prompt in
-                scene.didCreate(created, prompt: prompt)
+                scene.didCreate(created, prompt: prompt, from: project.id)
             }
         }
         .sheet(item: $renaming) { session in

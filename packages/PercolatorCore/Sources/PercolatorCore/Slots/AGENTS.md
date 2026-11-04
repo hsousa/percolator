@@ -2,7 +2,7 @@
 
 Files: `SlotMonitor` (+`SlotWatcher`), `SlotSessionMapper`. Store/format: `packages/PercolatorSlots/AGENTS.md`. Spec §2 `docs/superpowers/specs/2026-11-02-build-slot-queue-design.md`.
 
-- Read-only: never enqueues/admits. Writes only `priority` (`slots.prioritize`); `snapshot()` still sweeps stale tickets (store semantics).
+- Read-only: never enqueues/admits. Writes only `priority` (`slots.prioritize`); `snapshot()` still sweeps stale tickets under an existing pool `.lock` (store semantics; a pool without `.lock` reads empty, unswept: `packages/PercolatorSlots/AGENTS.md`).
 - Store root `SlotStore.defaultRoot` from the daemon's injected `environment` (tests: temp `XCSLOT_HOME`), else `ProcessInfo` (never the login shell), resolved once (single-flight) on first `slots.*` use, never in `Daemon.init` (an injected env may never answer: `DaemonProviderWireTests`).
 - LaunchAgent daemon: `XCSLOT_HOME` comes from its own (launchd) environment, not the user's shell rc; a home set only in `.zshrc` makes CLI and daemon see different stores (set it via `launchctl setenv` or leave the default). Liveness `.pidAlive` iff DEBUG and `PERCOLATOR_SLOTS_PID_LIVENESS=1`, else `.flock`. Budgets use the daemon process's env + `config.json`.
 - Every store call blocks on flock → runs on `SlotMonitor.io` serial DispatchQueue via continuation, never on the cooperative pool. Mapping (realpath, volume case check) runs there too.

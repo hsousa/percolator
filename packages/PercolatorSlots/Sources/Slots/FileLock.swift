@@ -49,6 +49,20 @@ enum FileLock {
         return try body()
     }
 
+    /// Like `withLock` but never creates `path`: nil when it does not exist (read-only observers must not re-create
+    /// what a deleter is removing). Other open failures throw.
+    static func withExistingLock<T>(at path: String, _ body: () throws -> T) throws -> T? {
+        let fd: Int32
+        do {
+            fd = try open(path, flags: O_RDWR)
+        } catch SlotError.system(_, ENOENT) {
+            return nil
+        }
+        defer { close(fd) }
+        try lock(fd)
+        return try body()
+    }
+
     static func writeAll(_ fd: Int32, _ data: Data) throws {
         try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
             guard var base = buffer.baseAddress else { return }

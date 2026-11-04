@@ -73,11 +73,15 @@ private func address(_ literal: String) -> AddressPolicy.Address {
         #expect(await !AddressPolicy.resolvesPublic("example.com") { _ in nil })
     }
 
-    @Test func cancellationReturnsFalsePromptly() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func cancellationReturnsFalsePromptly() async throws {
+        // A local limiter: the shared one is coupled to other tests' real lookups.
+        let limiter = AddressPolicy.LookupLimiter(limit: 1)
         let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
         let (entered, signal) = AsyncStream<Void>.makeStream()
         let task = Task {
-            await AddressPolicy.resolvesPublic("example.com") { _ in
+            await AddressPolicy.resolvesPublic("example.com", limiter: limiter) { _ in
                 signal.yield()
                 release.wait()
                 return [.v4([8, 8, 8, 8])]
@@ -89,8 +93,8 @@ private func address(_ literal: String) -> AddressPolicy.Address {
         task.cancel()
         let result = await task.value
         #expect(result == false)
-        #expect(clock.now - start < .seconds(1))
-        release.signal()
+        // The blocked lookup is released only by the deferred signal, after this: a return that waited for it would hang to the time limit.
+        #expect(clock.now - start < TestTiming.prompt)
     }
 
     @Test func cancelledBeforeStartNeverResolves() async {

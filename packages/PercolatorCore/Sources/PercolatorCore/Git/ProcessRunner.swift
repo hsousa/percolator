@@ -116,17 +116,10 @@ public struct ProcessRunner: CommandRunning {
         /// killed by its deadline rather than by cancellation. Returns once signalling is over (or its task is cancelled).
         @Sendable func terminate(timedOut: Bool) async {
             for signal in [SIGTERM, SIGKILL] {
-                let signalled = flags.state.withLock { state -> Bool in
-                    // The group outlives its leader while a member holds a pipe, so keep signalling until both pipes
-                    // close; the pid alone is never signalled after its exit (it may be reused).
-                    if ownGroup {
-                        guard !(state.exited && state.drained) else { return false }
-                        if timedOut { state.timedOut = true } else { state.cancelled = true }
-                        return killpg(pid, signal) == 0
+                let signalled = flags.state.withLock { state in
+                    Self.signal(&state, signal: signal, ownGroup: ownGroup, timedOut: timedOut) { sig in
+                        ownGroup ? killpg(pid, sig) : kill(pid, sig)
                     }
-                    guard !state.exited else { return false }
-                    if timedOut { state.timedOut = true } else { state.cancelled = true }
-                    return kill(pid, signal) == 0
                 }
                 guard signalled, (try? await Task.sleep(for: Self.killGrace)) != nil else { return }
             }
@@ -160,6 +153,23 @@ public struct ProcessRunner: CommandRunning {
         )
     }
 
+    /// One signalling step. The group outlives its leader while a member holds a pipe, so it is signalled until both
+    /// pipes close; the pid alone is never signalled after its exit (it may be reused). A timeout/cancel is recorded only
+    /// when `send` (returns the `killpg`/`kill` result) reached a process: a group that is already gone means the command
+    /// finished on its own and only its drain or exit handler was late, so its result stands. Returns whether it was delivered.
+    static func signal(
+        _ state: inout RunFlags.State, signal: Int32, ownGroup: Bool, timedOut: Bool, send: (Int32) -> Int32
+    ) -> Bool {
+        if ownGroup {
+            guard !(state.exited && state.drained) else { return false }
+        } else {
+            guard !state.exited else { return false }
+        }
+        guard send(signal) == 0 else { return false }
+        if timedOut { state.timedOut = true } else { state.cancelled = true }
+        return true
+    }
+
     /// How long a timed-out command has between SIGTERM and SIGKILL.
     static let killGrace: Duration = .seconds(1)
 
@@ -173,6 +183,7 @@ public struct ProcessRunner: CommandRunning {
 }
 
 /// What `ProcessRunner.run` shares with its termination handler and timeout.
-private final class RunFlags: Sendable {
-    let state = Mutex((exited: false, drained: false, timedOut: false, cancelled: false))
+final class RunFlags: Sendable {
+    typealias State = (exited: Bool, drained: Bool, timedOut: Bool, cancelled: Bool)
+    let state = Mutex<State>((exited: false, drained: false, timedOut: false, cancelled: false))
 }

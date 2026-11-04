@@ -62,7 +62,7 @@ enum ShimsCommand {
         _ = _NSGetExecutablePath(nil, &size)
         var buffer = [CChar](repeating: 0, count: Int(size))
         guard _NSGetExecutablePath(&buffer, &size) == 0 else { return nil }
-        let raw = String(cString: buffer)
+        guard let raw = buffer.withUnsafeBufferPointer({ $0.baseAddress.map { String(cString: $0) } }) else { return nil }
         guard let resolved = realpath(raw, nil) else { return raw }
         defer { free(resolved) }
         return String(cString: resolved)

@@ -284,10 +284,14 @@ struct FakeCodex {
         return nil
     }
 
-    /// The arguments of each launch so far.
+    /// The arguments of each launch that has finished logging (its pid is written after argv, so a launch whose argv is still
+    /// being written is not returned: the script logs `--- launch` first, then one line per argument).
     func launches() -> [[String]] {
+        // Pids first: a launch that completes between the two reads must not be cut to the argv read before it finished.
+        let complete = launchPIDs().count
         guard let log = try? String(contentsOf: directory.appending(path: "argv.log"), encoding: .utf8) else { return [] }
-        return log.components(separatedBy: "--- launch\n").dropFirst().map { $0.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).dropLast() }.map(Array.init)
+        let parsed = log.components(separatedBy: "--- launch\n").dropFirst().map { $0.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).dropLast() }.map(Array.init)
+        return Array(parsed.prefix(complete))
     }
 
     /// The `CODEX_HOME` each launch had (nil: unset).

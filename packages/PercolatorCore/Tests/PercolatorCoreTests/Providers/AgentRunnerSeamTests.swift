@@ -75,16 +75,16 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)))
     func anAwaitedStepTimesOutOnItsOwnTimeout() async throws {
-        // The channel's own timeout (10 s) would outlast the check below.
-        let f = try Fixture(steps: [.request(.threadStart, awaited: true, timeout: .milliseconds(200))])
+        // The channel default is pushed far past the time limit, so only the step's own timeout can end the wait.
+        let f = try Fixture(steps: [.request(.threadStart, awaited: true, timeout: .milliseconds(200))], controlTimeout: .seconds(600))
         defer { f.temp.remove() }
         try f.fake.enqueue(["#control-silent", "#hang"])
-        try f.fake.enqueue(FakeLine.textTurn(sessionID: Self.sessionID, reply: "again"))
         var updates = f.log.stream.makeAsyncIterator()
         let clock = ContinuousClock()
         let started = clock.now
         let error = await #expect(throws: ProtocolError.self) { try await f.start("hi") }
-        #expect(clock.now - started < .seconds(5))
+        // 200 ms step + spawn + terminate grace (3 s) + drain (2 s), with room for load; ignoring the step timeout would hang to the time limit.
+        #expect(clock.now - started < .seconds(30))
         #expect(error == ProtocolError(code: .launchFailed, message: "Couldn't start Stub: timeout"))
         #expect(await updates.collect(until: Self.isExit).count == 1)
         #expect(f.hub.conversation(AgentRunnerTests.agent).items.isEmpty)

@@ -143,6 +143,7 @@ import Testing
         defer { if sleeper.isRunning { sleeper.terminate() } }
         let tickets = rig.store.root.appending(path: "pools/xcode/tickets", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tickets, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: tickets.deletingLastPathComponent().appending(path: ".lock").path, contents: nil)  // like enqueue
         let ticket = #"{"seq":7,"pid":\#(sleeper.processIdentifier),"pool":"xcode","worktree":"\#(rig.projectPath)","label":"tests"}"#
         try Data(ticket.utf8).write(to: tickets.appending(path: "7-\(sleeper.processIdentifier).json"))
 

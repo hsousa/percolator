@@ -74,7 +74,7 @@ final class TestDaemon: @unchecked Sendable {
     private var process: Process?
     private var logHandle: FileHandle?
     /// The `xcslot` store the daemon watches (`XCSLOT_HOME`; tickets under `<slotHome>/v1`). Liveness is "pid alive"
-    /// there (`PERCOLATOR_SLOTS_PID_LIVENESS=1`, DEBUG daemons only): `enqueueSlot` writes tickets without holding locks.
+    /// there (`PERCOLATOR_SLOTS_PID_LIVENESS=1`, DEBUG daemons only): `enqueueSlot` writes tickets without holding locks (it creates the pool `.lock` file: a pool without one reads empty).
     var slotHome: URL { home.appending(path: "xcslot", directoryHint: .isDirectory) }
     /// The `/bin/sleep` owners `enqueueSlot` spawned; killed by `stop()`.
     private var slotOwners: [Process] = []
@@ -542,6 +542,11 @@ final class TestDaemon: @unchecked Sendable {
         let poolDir = slotHome.appending(path: "v1/pools/\(pool)", directoryHint: .isDirectory)
         let tickets = poolDir.appending(path: "tickets", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tickets, withIntermediateDirectories: true)
+        // A pool without `.lock` reads empty (snapshots never create it), so make it as `enqueue` does.
+        let lock = poolDir.appending(path: ".lock")
+        if !FileManager.default.fileExists(atPath: lock.path) {
+            _ = FileManager.default.createFile(atPath: lock.path, contents: nil)
+        }
         let seqFile = poolDir.appending(path: "seq")
         let last = (try? String(contentsOf: seqFile, encoding: .utf8))
             .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0

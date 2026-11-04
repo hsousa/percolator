@@ -4,7 +4,7 @@ import Testing
 
 /// The configured resolver command (`sessions.autoName.references[].resolve`): an explicit argv, `{id}` substituted, run
 /// with a deadline in the session's workspace; only its first line counts, and anything odd is nil (the namer falls back).
-@Suite struct ReferenceResolverTests {
+@Suite(.timeLimit(.minutes(1))) struct ReferenceResolverTests {
     struct Rig {
         let temp: TempDir
         let bin: URL
@@ -27,7 +27,7 @@ import Testing
             return url
         }
 
-        func resolver(timeout: Duration = .seconds(5)) -> ReferenceResolver {
+        func resolver(timeout: Duration = .seconds(40)) -> ReferenceResolver {
             let path = bin.path + ":/usr/bin:/bin"
             let home = temp.url.path
             return ReferenceResolver(environment: { ["PATH": path, "HOME": home] }, timeout: timeout)

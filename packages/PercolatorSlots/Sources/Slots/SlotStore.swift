@@ -53,13 +53,23 @@ public struct SlotStore: Sendable {
         }
     }
 
-    /// Every pool directory with a valid name, ordered by `PoolRank`; stale tickets are deleted on the way. Budgets use
+    /// Every pool directory with a valid name, ordered by `PoolRank`; stale tickets are deleted on the way. Never creates files. Budgets use
     /// this process's environment; an expired priority is reported as nil.
     public func snapshot() throws -> StoreSnapshot {
         let environment = ProcessInfo.processInfo.environment
         var pools: [StoreSnapshot.Pool] = []
         for name in try poolNames() {
-            let (live, priority) = try FileLock.withLock(at: lockPath(name)) { (try scan(name), readPriority(name)) }
+            // Read-only: never creates `.lock`, and never sweeps without it (a sweep belongs under the lock: enqueue's
+            // temp file is unlocked between its O_EXCL create and flock). No lock yet (enqueue hasn't made it, or the pool
+            // is being deleted) → the pool is reported empty if its dir exists, skipped if gone.
+            let locked = try FileLock.withExistingLock(at: lockPath(name)) { (try scan(name), readPriority(name)) }
+            let (live, priority): ([Ticket], Priority?)
+            if let locked {
+                (live, priority) = locked
+            } else {
+                guard FileManager.default.fileExists(atPath: poolDir(name).path) else { continue }
+                (live, priority) = ([], nil)
+            }
             let now = Date()
             let active = priority.flatMap { $0.isActive(now: now) ? $0 : nil }
             pools.append(StoreSnapshot.Pool(

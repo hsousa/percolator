@@ -13,8 +13,12 @@ import PercolatorProtocol
 
     private static let quick: @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .milliseconds(5)) }
 
-    private func waitUntil(_ condition: @MainActor () -> Bool) async {
-        for _ in 0 ..< 500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    /// Polls until `condition` holds or `timeout` passes (generous: only main-actor starvation under load makes it long);
+    /// returns whether it held, so call sites `#require` it and a timeout reads as one.
+    private func waitUntil(timeout: Duration = .seconds(30), _ condition: @MainActor () -> Bool) async -> Bool {
+        let end = ContinuousClock.now + timeout
+        while !condition(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(10)) }
+        return condition()
     }
 
     private static func summary() -> DiffSummary {
@@ -23,7 +27,7 @@ import PercolatorProtocol
 
     // MARK: Diff
 
-    @Test func diffJoinsBeforeItsFirstSubscribeAndLeavesOnStop() async {
+    @Test func diffJoinsBeforeItsFirstSubscribeAndLeavesOnStop() async throws {
         let source = FakeDiffSource()
         let (events, feed) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(), events))
@@ -31,7 +35,7 @@ import PercolatorProtocol
         topics.probe = { source.followCalls }
         let diff = DiffSession(session: Self.session, source: { source }, sleep: Self.quick, topic: SessionTopic(topics, session: Self.session))
         diff.start()
-        await waitUntil { diff.phase == .live }
+        try #require(await waitUntil { diff.phase == .live })
         #expect(topics.calls == [.follow(Self.session)])
         #expect(topics.probed == [0])
         feed.finish()
@@ -40,7 +44,7 @@ import PercolatorProtocol
         #expect(topics.calls == [.follow(Self.session), .unfollow(Self.session)])
     }
 
-    @Test func diffRejoinsOnNotSubscribedAndRetriesUntilLive() async {
+    @Test func diffRejoinsOnNotSubscribedAndRetriesUntilLive() async throws {
         let source = FakeDiffSource()
         let (events, feed) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.failure(Self.notSubscribed))
@@ -49,7 +53,7 @@ import PercolatorProtocol
         topics.probe = { source.followCalls }
         let diff = DiffSession(session: Self.session, source: { source }, sleep: Self.quick, topic: SessionTopic(topics, session: Self.session))
         diff.start()
-        await waitUntil { diff.phase == .live }
+        try #require(await waitUntil { diff.phase == .live })
         #expect(diff.phase == .live)
         #expect(source.followCalls == 2)
         // Joined once; the refusal re-joined (after the first subscribe, before the retry).
@@ -59,7 +63,7 @@ import PercolatorProtocol
         await diff.stop()
     }
 
-    @Test func diffStoppedWhileItsJoinIsPendingNeverSubscribesAndStillLeaves() async {
+    @Test func diffStoppedWhileItsJoinIsPendingNeverSubscribesAndStillLeaves() async throws {
         let source = FakeDiffSource()
         let topics = FakeTopics()
         let hold = Hold()
@@ -74,26 +78,26 @@ import PercolatorProtocol
         #expect(topics.calls == [.follow(Self.session), .unfollow(Self.session)])
     }
 
-    @Test func diffOfAnUnknownSessionIsUnavailableWithoutRejoiningAndLeavesOnStop() async {
+    @Test func diffOfAnUnknownSessionIsUnavailableWithoutRejoiningAndLeavesOnStop() async throws {
         let source = FakeDiffSource()
         source.enqueue(.failure(ProtocolError(code: .notFound, message: "No such session")))
         let topics = FakeTopics()
         let diff = DiffSession(session: Self.session, source: { source }, sleep: Self.quick, topic: SessionTopic(topics, session: Self.session))
         diff.start()
-        await waitUntil { diff.phase != .loading }
+        try #require(await waitUntil { diff.phase != .loading })
         #expect(diff.phase == .unavailable("No such session"))
         #expect(topics.calls == [.follow(Self.session)])
         await diff.stop()
         #expect(topics.calls == [.follow(Self.session), .unfollow(Self.session)])
     }
 
-    @Test func diffWithoutATopicSubscribesAsBefore() async {
+    @Test func diffWithoutATopicSubscribesAsBefore() async throws {
         let source = FakeDiffSource()
         let (events, feed) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(), events))
         let diff = DiffSession(session: Self.session, source: { source }, sleep: Self.quick)
         diff.start()
-        await waitUntil { diff.phase == .live }
+        try #require(await waitUntil { diff.phase == .live })
         #expect(diff.phase == .live)
         feed.finish()
         await diff.stop()
@@ -101,7 +105,7 @@ import PercolatorProtocol
 
     // MARK: Files
 
-    @Test func filesRejoinsOnNotSubscribedAndGoesLive() async {
+    @Test func filesRejoinsOnNotSubscribedAndGoesLive() async throws {
         let source = FakeFilesSource()
         source.setTree(["": []])
         let (events, feed) = AsyncStream.makeStream(of: FilesChanged.self)
@@ -111,7 +115,7 @@ import PercolatorProtocol
         topics.probe = { source.followCalls }
         let files = FilesSession(session: Self.session, source: { source }, sleep: Self.quick, topic: SessionTopic(topics, session: Self.session))
         files.start()
-        await waitUntil { files.phase == .live }
+        try #require(await waitUntil { files.phase == .live })
         #expect(files.phase == .live)
         #expect(topics.calls == [.follow(Self.session), .rejoin(Self.session)])
         #expect(topics.probed == [0, 1])
@@ -120,7 +124,7 @@ import PercolatorProtocol
         #expect(topics.calls.last == .unfollow(Self.session))
     }
 
-    @Test func filesOfAnArchivedSessionStaysUnavailableAndKeepsItsTopicUntilStop() async {
+    @Test func filesOfAnArchivedSessionStaysUnavailableAndKeepsItsTopicUntilStop() async throws {
         let source = FakeFilesSource()
         source.setTree(["": []])
         let (events, feed) = AsyncStream.makeStream(of: FilesChanged.self)
@@ -129,10 +133,10 @@ import PercolatorProtocol
         let topics = FakeTopics()
         let files = FilesSession(session: Self.session, source: { source }, sleep: Self.quick, topic: SessionTopic(topics, session: Self.session))
         files.start()
-        await waitUntil { files.phase == .live }
+        try #require(await waitUntil { files.phase == .live })
         // Archived while followed: the stream ends, the next follow says `invalidRequest`.
         feed.finish()
-        await waitUntil { files.phase == .unavailable("main is archived") }
+        try #require(await waitUntil { files.phase == .unavailable("main is archived") })
         #expect(files.phase == .unavailable("main is archived"))
         #expect(topics.calls == [.follow(Self.session)])
         await files.stop()
@@ -141,7 +145,7 @@ import PercolatorProtocol
 
     // MARK: Agent
 
-    @Test func agentJoinsItsResolvedSessionAndResolvesAgainAfterNotSubscribed() async {
+    @Test func agentJoinsItsResolvedSessionAndResolvesAgainAfterNotSubscribed() async throws {
         let source = FakeAgentSource()
         let (events, feed) = FakeAgentSource.makeStream()
         source.enqueue(.failure(Self.notSubscribed))
@@ -155,7 +159,7 @@ import PercolatorProtocol
             source.follows >= 1 ? Self.session : nil
         })
         agent.start()
-        await waitUntil { agent.phase == .live }
+        try #require(await waitUntil { agent.phase == .live })
         #expect(agent.phase == .live)
         #expect(topics.calls == [.follow(Self.session)])
         #expect(topics.probed == [1])
@@ -164,7 +168,7 @@ import PercolatorProtocol
         #expect(topics.calls == [.follow(Self.session), .unfollow(Self.session)])
     }
 
-    @Test func agentRejoinsAHeldTopicOnNotSubscribed() async {
+    @Test func agentRejoinsAHeldTopicOnNotSubscribed() async throws {
         let source = FakeAgentSource()
         let (events, feed) = FakeAgentSource.makeStream()
         source.enqueue(.failure(Self.notSubscribed))
@@ -172,7 +176,7 @@ import PercolatorProtocol
         let topics = FakeTopics()
         let agent = AgentSession(agent: Self.agent, source: { source }, sleep: Self.quick, topic: SessionTopic(topics, session: Self.session))
         agent.start()
-        await waitUntil { agent.phase == .live }
+        try #require(await waitUntil { agent.phase == .live })
         #expect(topics.calls == [.follow(Self.session), .rejoin(Self.session)])
         feed.finish()
         await agent.stop()
@@ -180,7 +184,7 @@ import PercolatorProtocol
 
     // MARK: Terminal
 
-    @Test func terminalJoinsBeforeAttachingRejoinsOnNotSubscribedAndLeavesOnStop() async {
+    @Test func terminalJoinsBeforeAttachingRejoinsOnNotSubscribedAndLeavesOnStop() async throws {
         let source = FakeTerminalSource()
         let (events, feed) = AsyncStream.makeStream(of: TerminalEvent.self)
         source.enqueue(.failure(Self.notSubscribed))
@@ -191,7 +195,7 @@ import PercolatorProtocol
             terminal: FakeTerminalSource.terminal, source: { source }, sleep: Self.quick, topic: SessionTopic(topics, session: Self.session)
         )
         terminal.start()
-        await waitUntil { terminal.phase == .live }
+        try #require(await waitUntil { terminal.phase == .live })
         #expect(terminal.phase == .live)
         #expect(topics.calls == [.follow(Self.session), .rejoin(Self.session)])
         #expect(topics.probed == [0, 1])

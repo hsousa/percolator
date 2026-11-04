@@ -4,6 +4,49 @@ import Testing
 @testable import PercolatorCore
 
 @Suite struct ProcessRunnerTests {
+    private func step(
+        exited: Bool = false, drained: Bool = false, ownGroup: Bool, timedOut: Bool, result: Int32
+    ) -> (delivered: Bool, state: RunFlags.State, sent: [Int32]) {
+        var state: RunFlags.State = (exited: exited, drained: drained, timedOut: false, cancelled: false)
+        var sent: [Int32] = []
+        let delivered = ProcessRunner.signal(&state, signal: SIGTERM, ownGroup: ownGroup, timedOut: timedOut) {
+            sent.append($0)
+            return result
+        }
+        return (delivered, state, sent)
+    }
+
+    @Test(arguments: [true, false])
+    func aSignalThatReachesNothingRecordsNoTimeoutOrCancel(ownGroup: Bool) {
+        let timeout = step(ownGroup: ownGroup, timedOut: true, result: -1)
+        #expect(!timeout.delivered && !timeout.state.timedOut && !timeout.state.cancelled)
+        let cancel = step(ownGroup: ownGroup, timedOut: false, result: -1)
+        #expect(!cancel.delivered && !cancel.state.timedOut && !cancel.state.cancelled)
+    }
+
+    @Test(arguments: [true, false])
+    func aDeliveredSignalRecordsTheTimeoutOrCancel(ownGroup: Bool) {
+        let timeout = step(ownGroup: ownGroup, timedOut: true, result: 0)
+        #expect(timeout.delivered && timeout.state.timedOut && !timeout.state.cancelled && timeout.sent == [SIGTERM])
+        let cancel = step(ownGroup: ownGroup, timedOut: false, result: 0)
+        #expect(cancel.delivered && cancel.state.cancelled && !cancel.state.timedOut)
+    }
+
+    @Test func anExitedAndDrainedGroupIsNeverSignalled() {
+        let r = step(exited: true, drained: true, ownGroup: true, timedOut: true, result: 0)
+        #expect(!r.delivered && r.sent.isEmpty && !r.state.timedOut)
+    }
+
+    @Test func anExitedGroupWithAnOpenPipeIsStillSignalled() {
+        let r = step(exited: true, drained: false, ownGroup: true, timedOut: true, result: 0)
+        #expect(r.delivered && r.sent == [SIGTERM] && r.state.timedOut)
+    }
+
+    @Test func anExitedPidIsNeverSignalledWithoutItsOwnGroup() {
+        let r = step(exited: true, ownGroup: false, timedOut: true, result: 0)
+        #expect(!r.delivered && r.sent.isEmpty && !r.state.timedOut)
+    }
+
     @Test func runsWithAnExplicitEnvironment() async throws {
         let result = try await ProcessRunner().run(
             URL(fileURLWithPath: "/usr/bin/env"), arguments: [], currentDirectory: nil, environment: ["ONLY": "this"], timeout: nil

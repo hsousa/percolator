@@ -401,7 +401,10 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         #expect(initial.jobs.count == 1)
         let (pushes, task) = SlotRig.collect(events)
         defer { task.cancel() }
-        try FileManager.default.removeItem(at: rig.store.root)
+        // Detach atomically: path-based reads from the monitor's snapshots see ENOENT at once, instead of a half-deleted tree.
+        let gone = rig.temp.url.appending(path: "gone-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: rig.store.root, to: gone)
+        try FileManager.default.removeItem(at: gone)
         #expect(await slotEventually { await pushes.last.map { $0.pools.isEmpty && $0.jobs.isEmpty } == true })
         // A store made again afterwards is watched again.
         let again = try rig.enqueue(in: rig.projectPath)
@@ -443,6 +446,7 @@ func slotExited(_ process: Process, timeout: Duration = .seconds(20)) async -> B
         let store = SlotStore(root: rig.store.root, liveness: .pidAlive)
         let tickets = store.root.appending(path: "pools/xcode/tickets", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tickets, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: tickets.deletingLastPathComponent().appending(path: ".lock").path, contents: nil)  // like enqueue
         try Data(#"{"seq":5,"pid":1,"pool":"xcode"}"#.utf8).write(to: tickets.appending(path: "5-1.json"))
         #expect(try store.snapshot().pools.first?.waiting.map(\.pid) == [1])
         let recorder = SignalRecorder()

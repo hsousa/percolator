@@ -73,7 +73,11 @@ import Testing
         #expect(root.ticketFiles() == ["1-\(pid).json"])
         // A waiting job reclaims the crashed holder's slot.
         let next = try enqueue()
-        #expect(try next.tryAdmit(budget: 1, now: Date()) == .admitted)
+        let admission = try next.tryAdmit(budget: 1, now: Date())
+        // Diagnostics for a rare failure under load (liveness probe falling back to the pid): what the store and the
+        // abandoned ticket's lock looked like.
+        let abandoned = root.ticketsDir().appending(path: "1-\(pid).json")
+        #expect(admission == .admitted, "admission \(admission); abandoned ticket probe \(probeLock(abandoned)); files \(root.ticketFiles()); snapshot (sweeps, so last) \(String(describing: try? store.snapshot()))")
         #expect(root.ticketFiles() == ["2-\(pid).json"])
         next.abandonForTesting()
         #expect(try store.snapshot().pools.map(\.running) == [[]])
@@ -194,6 +198,46 @@ import Testing
         #expect(xcode.running.map(\.seq) == [1] && xcode.waiting.map(\.seq) == [2])
         #expect(snapshot.pools.first { $0.name == "vm" }?.budget == 2)
         _ = (custom, alpha, x2, vm)
+    }
+
+    @Test func snapshotNeverCreatesALock() throws {
+        let poolDir = root.url.appending(path: "pools/xcode")
+        try FileManager.default.createDirectory(at: poolDir.appending(path: "tickets"), withIntermediateDirectories: true)
+        let lock = poolDir.appending(path: ".lock")
+        #expect(try store.snapshot().pools.map(\.name) == ["xcode"])
+        #expect(try store.snapshot().pools.first?.running.isEmpty == true)
+        #expect(!FileManager.default.fileExists(atPath: lock.path))
+        // Once someone enqueued, the lock exists and snapshot uses it as before.
+        let held = try enqueue()
+        #expect(FileManager.default.fileExists(atPath: lock.path))
+        #expect(try store.snapshot().pools.first?.waiting.count == 1)
+        held.release()
+    }
+
+    @Test func snapshotWithoutLockSweepsNothing() throws {
+        let tickets = root.ticketsDir()
+        try FileManager.default.createDirectory(at: tickets, withIntermediateDirectories: true)
+        let dead = tickets.appending(path: "1-99999.json"), temp = tickets.appending(path: ".tmp-x")
+        try Data("{}".utf8).write(to: dead)
+        try Data("x".utf8).write(to: temp)
+        let pool = try #require(try store.snapshot().pools.first)
+        #expect(pool.running.isEmpty && pool.waiting.isEmpty && pool.priority == nil)
+        #expect(root.ticketFiles() == [".tmp-x", "1-99999.json"])
+        #expect(!FileManager.default.fileExists(atPath: root.url.appending(path: "pools/xcode/.lock").path))
+    }
+
+    @Test func snapshotSkipsAPoolDirDeletedUnderIt() throws {
+        let held = try enqueue()
+        held.release()
+        try FileManager.default.removeItem(at: root.url.appending(path: "pools"))
+        #expect(try store.snapshot() == StoreSnapshot(pools: []))
+        #expect(!FileManager.default.fileExists(atPath: root.url.appending(path: "pools").path))
+    }
+
+    @Test func existingLockNeverCreatesTheFile() throws {
+        let path = root.url.appending(path: "nolock").path
+        #expect(try FileLock.withExistingLock(at: path) { 1 } == nil)
+        #expect(!FileManager.default.fileExists(atPath: path))
     }
 
     @Test func emptyRootSnapshotIsEmpty() throws {

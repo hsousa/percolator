@@ -24,6 +24,9 @@ final class TempRoot: Sendable {
     @discardableResult
     func writeTicket(_ name: String, _ contents: Data, pool: String = "xcode") -> URL {
         try! FileManager.default.createDirectory(at: ticketsDir(pool), withIntermediateDirectories: true)
+        // Like enqueue: pools have a `.lock`.
+        let lock = ticketsDir(pool).deletingLastPathComponent().appending(path: ".lock")
+        if !FileManager.default.fileExists(atPath: lock.path) { FileManager.default.createFile(atPath: lock.path, contents: nil) }
         let file = ticketsDir(pool).appending(path: name)
         try! contents.write(to: file)
         return file
@@ -66,3 +69,12 @@ func eventually(within seconds: Double = 5, _ condition: () -> Bool) async -> Bo
 }
 
 let testIdentity = WorkspaceIdentity(project: "proj", worktree: "/r/main")
+
+/// Failure-message helper: what opening and `flock(LOCK_EX|LOCK_NB)`-ing `url` does right now (the lock is released again).
+func probeLock(_ url: URL) -> String {
+    let fd = open(url.path, O_RDONLY | O_CLOEXEC)
+    guard fd >= 0 else { return "open errno \(errno)" }
+    defer { close(fd) }
+    if flock(fd, LOCK_EX | LOCK_NB) == 0 { return "free" }
+    return "flock errno \(errno)"
+}

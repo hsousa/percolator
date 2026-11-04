@@ -35,6 +35,7 @@ import Testing
         let store = SlotStore(root: SlotStore.defaultRoot(environment: ["XCSLOT_HOME": xcslot.path]), liveness: .pidAlive)
         let tickets = store.root.appending(path: "pools/xcode/tickets", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tickets, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: tickets.deletingLastPathComponent().appending(path: ".lock").path, contents: nil)  // like enqueue
         let (initial, events) = try await client.followSlots()
         #expect(initial.jobs.isEmpty)
 

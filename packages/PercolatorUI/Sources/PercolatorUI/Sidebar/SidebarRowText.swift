@@ -119,16 +119,6 @@ enum SidebarRowText {
         count == 1 ? String(localized: "1 file", bundle: #bundle) : String(localized: "\(count) files", bundle: #bundle)
     }
 
-    /// The `+a −d` colours: diff green/red, or white on a selected (accent-filled) row.
-    struct DiffTone: Equatable {
-        var added: Color
-        var removed: Color
-    }
-
-    static func diffTone(selected: Bool) -> DiffTone {
-        selected ? DiffTone(added: .white, removed: .white) : DiffTone(added: .diffAdded, removed: .diffRemoved)
-    }
-
     /// Compact elapsed time: "28s", "4m", "1h", "1h 5m". Never negative (a clock behind the daemon's shows 0s).
     static func elapsed(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds.rounded(.down)))
@@ -148,7 +138,7 @@ enum SidebarRowText {
     }
 
     private static func stateWords(_ glyph: SidebarModel.GlyphState) -> String? {
-        glyph == .idle ? nil : String(localized: StatusGlyphStyle(state: glyph, selected: false).label)
+        glyph == .idle ? nil : String(localized: StatusGlyphStyle(state: glyph).label)
     }
 
     /// Only a working turn shows its elapsed time: it is the only state that re-reads it (`ElapsedSchedule.ticks`), so a
@@ -158,11 +148,19 @@ enum SidebarRowText {
         return elapsed(now.timeIntervalSince(start))
     }
 
-    /// The tooltip: the state, with a working turn's elapsed time ("Working 28s"); nil while idle.
+    /// The tooltip: the state, with a working turn's elapsed time ("Working 28s"), then the queue slot's full text on its own
+    /// line; nil while idle without a slot.
     static func help(_ content: SidebarRowContent, now: Date) -> String? {
-        guard let state = stateWords(content.glyph) else { return nil }
-        guard let elapsed = elapsedText(content, now: now) else { return state }
-        return String(localized: "\(state) \(elapsed)", bundle: #bundle)
+        var lines: [String] = []
+        if let state = stateWords(content.glyph) {
+            if let elapsed = elapsedText(content, now: now) {
+                lines.append(String(localized: "\(state) \(elapsed)", bundle: #bundle))
+            } else {
+                lines.append(state)
+            }
+        }
+        if let slot = content.slot { lines.append(SlotChipPresentation(status: slot, now: now).label) }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     /// "Account: <label>", with ", needs attention" when it does.
@@ -189,7 +187,7 @@ enum SidebarRowText {
             || content.sharedWorkspace
     }
 
-    /// Name, state, elapsed time, pending tool, the queue chip's full text, "N running task(s)", "Provider: <name>", "Account: <label>", "Another
+    /// Name, state, elapsed time, pending tool, the queue slot's full text, "N running task(s)", "Provider: <name>", "Account: <label>", "Another
     /// session uses this folder", branch, change summary.
     static func accessibilityLabel(_ content: SidebarRowContent, provider: String?, now: Date) -> String {
         var parts = [content.name]

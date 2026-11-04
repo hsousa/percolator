@@ -22,7 +22,7 @@ struct IconTileButton: View {
             // Keyed on the value (a grouped-Form duplicate keeps its first value otherwise); the popover's owner
             // (this button) is never recreated, so an external change doesn't close the popover.
             ProjectTile(
-                icon: icon, tint: ProjectTint.shown(project.settings), selected: false,
+                icon: icon, tint: ProjectTint.shown(project.settings),
                 image: data.map { ProjectTileImage(project: project.id, data: $0) })
                 .id(value)
         }

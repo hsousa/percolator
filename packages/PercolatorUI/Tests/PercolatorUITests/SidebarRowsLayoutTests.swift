@@ -30,7 +30,7 @@ struct SidebarRowsLayoutTests {
     }
 
     @Test func sessionTitleLinesUpWithTheProjectNameInBothHeaderModes() throws {
-        let row = try frames(SidebarSessionRowView(content: content(), selected: false, respond: { _ in }), width: 300)
+        let row = try frames(SidebarSessionRowView(content: content(), respond: { _ in }), width: 300)
         let title = try #require(row[.title])
         #expect(abs(title.minX - SidebarMetrics.sessionTextInset) < 0.5, "row title \(title)")
 
@@ -62,13 +62,13 @@ struct SidebarRowsLayoutTests {
     @Test func aNarrowRowTruncatesItsTitleButNotTheGlyphOrTheButtons() throws {
         let pending = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash", count: 2)
         let view = SidebarSessionRowView(
-            content: content(long, glyph: .waitingApproval, tasks: 3, pending: pending), selected: false, respond: { _ in }
+            content: content(long, glyph: .waitingApproval, tasks: 3, pending: pending), respond: { _ in }
         )
         let narrow = try frames(view, width: 200)
         let title = try #require(narrow[.title])
         let glyph = try #require(narrow[.glyph])
         let buttons = try #require(narrow[.approvalButtons])
-        let idealGlyph = fittingSize(StatusGlyph(.waitingApproval, selected: false))
+        let idealGlyph = fittingSize(StatusGlyph(.waitingApproval))
         let idealButtons = fittingSize(ApprovalButtons(summary: pending) { _ in })
         let idealTitle = fittingSize(Text(verbatim: long))
         #expect(title.width < idealTitle.width, "title \(title) should truncate (ideal \(idealTitle))")
@@ -89,7 +89,7 @@ struct SidebarRowsLayoutTests {
     @Test(arguments: [219.0, 220.0, 221.0])
     func approvalButtonsWrapExactlyAtTheWrapWidth(width: Double) throws {
         let pending = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash")
-        let view = SidebarSessionRowView(content: content(glyph: .waitingApproval, pending: pending), selected: false, respond: { _ in })
+        let view = SidebarSessionRowView(content: content(glyph: .waitingApproval, pending: pending), respond: { _ in })
         let parts = try frames(view, width: width)
         let tool = try #require(parts[.approvalTool])
         let buttons = try #require(parts[.approvalButtons])
@@ -104,13 +104,13 @@ struct SidebarRowsLayoutTests {
     @Test func noApprovalPartForAQuestionOrWithoutAResponder() throws {
         let question = PendingRequestSummary(requestID: "q", kind: .question, tool: "AskUserQuestion")
         let asking = try frames(
-            SidebarSessionRowView(content: content(glyph: .waitingQuestion, pending: question), selected: false, respond: { _ in }),
+            SidebarSessionRowView(content: content(glyph: .waitingQuestion, pending: question), respond: { _ in }),
             width: 300
         )
         #expect(asking[.approvalButtons] == nil && asking[.glyph] != nil)
         let approval = PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash")
         let noResponder = try frames(
-            SidebarSessionRowView(content: content(glyph: .waitingApproval, pending: approval), selected: false),
+            SidebarSessionRowView(content: content(glyph: .waitingApproval, pending: approval)),
             width: 300
         )
         #expect(noResponder[.approvalButtons] == nil && noResponder[.approvalTool] != nil)

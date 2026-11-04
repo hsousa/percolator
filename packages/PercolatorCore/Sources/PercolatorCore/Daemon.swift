@@ -778,9 +778,9 @@ struct DaemonProbers: Sendable {
     let codex: CatalogProber?
     private let byProvider: [ProviderID: CatalogProber]
 
-    init(accounts: CatalogProber, accountsProvider: ProviderID, providers: AgentProviders) {
+    init(accounts: CatalogProber, accountsProvider: ProviderID, providers: AgentProviders, usageRefreshInterval: Duration = .seconds(600)) {
         self.accounts = accounts
-        codex = providers[.codex].map { accounts.sibling(probing: $0, scope: .everyAccountWhileAvailable) }
+        codex = providers[.codex].map { accounts.sibling(probing: $0, scope: .everyAccountWhileAvailable, usageRefreshInterval: usageRefreshInterval) }
         var byProvider = [accountsProvider: accounts]
         if let codex { byProvider[.codex] = codex }
         self.byProvider = byProvider

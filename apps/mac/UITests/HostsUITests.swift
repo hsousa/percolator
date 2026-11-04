@@ -150,4 +150,17 @@ final class HostsUITests: PercolatorUITestCase {
         let devices = try await remote.pairedDevices()
         XCTAssertEqual(devices.count, 1)
     }
+
+    func testFooterGearOpensHostSettingsAndPlusOpensAddHost() async throws {
+        launchApp()
+        XCTAssertTrue(homeHeader().waitForExistence(timeout: 20))
+
+        element("host-add-button").click()
+        XCTAssertTrue(element("add-host-name").waitForExistence(timeout: 10), "the + opened no Add Host sheet")
+        element("add-host-cancel").click()
+        XCTAssertTrue(element("add-host-name").waitForNonExistence(timeout: 10))
+
+        element("host-settings-button").click()
+        XCTAssertTrue(element("hosts-pane").waitForExistence(timeout: 10), "the gear didn't open the Hosts tab")
+    }
 }

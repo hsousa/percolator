@@ -54,6 +54,20 @@ import Testing
         #expect(idle == "snt-1")
     }
 
+    @Test func helpCarriesTheSlotLabelAndIsNilOnlyWithoutStateAndSlot() throws {
+        let holder = Self.job("xcode:1", state: .running, worktree: "/w/snt-2", session: nil, label: "test --ui", admittedAgo: 360)
+        let snapshot = SlotSnapshot(revision: 1, pools: [], jobs: [holder, Self.job("xcode:2", state: .waiting, position: 2)])
+        let slot = try #require(SlotStatus.of(Self.mine, in: snapshot))
+        let label = "Queued · 2nd, behind snout/snt-2 (test --ui, 6m)"
+        let idle = SidebarRowContent(name: "snt-1", glyph: .idle, slot: slot)
+        #expect(SidebarRowText.help(idle, now: Self.now) == label)
+        let working = SidebarRowContent(name: "snt-1", glyph: .working, turnStartedAt: Self.now.addingTimeInterval(-28), slot: slot)
+        #expect(SidebarRowText.help(working, now: Self.now) == "Working 28s\n\(label)")
+        let stopped = SidebarRowContent(name: "snt-1", glyph: .stopped, slot: slot)
+        #expect(SidebarRowText.help(stopped, now: Self.now) == "Stopped\n\(label)")
+        #expect(SidebarRowText.help(SidebarRowContent(name: "snt-1", glyph: .idle), now: Self.now) == nil)
+    }
+
     // MARK: Summary
 
     @Test func theSummaryCountsRunningAndWaitingAndIsNilWhenIdle() {
@@ -93,6 +107,7 @@ import Testing
         #expect(pool.title == "xcode")
         #expect(pool.text == "3 of 4")
         #expect(pool.fraction == 0.75)
+        #expect(pool.accessibilityLabel == "Xcode, 3 of 4")
         #expect(SlotPoolPresentation(pool: SlotPool(name: "vm", budget: 2, used: 5)).fraction == 1)
         #expect(SlotPoolPresentation(pool: SlotPool(name: "vm", budget: 0, used: 0)).fraction == 0)
     }
@@ -110,5 +125,30 @@ import Testing
         #expect(model(nil).slotText == nil)
         let snapshot = SlotSnapshot(revision: 1, pools: [], jobs: [Self.job("xcode:1", state: .waiting, position: 1)])
         #expect(model(SlotStatus.of(Self.mine, in: snapshot)).slotText == "Queued · 1st")
+    }
+}
+
+@Suite struct SlotPoolNameTests {
+    @Test func displayNames() {
+        #expect(SlotPoolPresentation.displayName(forPool: "xcode") == "Xcode")
+        #expect(SlotPoolPresentation.displayName(forPool: "vm") == "VMs")
+        #expect(SlotPoolPresentation.displayName(forPool: "android") == "Android")
+        #expect(SlotPoolPresentation.displayName(forPool: "my-pool") == "My-pool")
+        #expect(SlotPoolPresentation.displayName(forPool: "") == "")
+    }
+}
+
+@Suite struct SlotPoolTagTests {
+    @Test func jobsAreTaggedWithTheirPoolsDisplayName() {
+        let now = SlotPresentationTests.now
+        let row = SlotJobPresentation(job: SlotPresentationTests.job("vm:1", state: .running, admittedAgo: 5, pool: "vm"), now: now)
+        #expect(row.accessibilityLabel == "\(row.title), \(row.detail), VMs")
+        #expect(SlotJobPresentation(job: SlotPresentationTests.job("vm:1", state: .running, admittedAgo: 5, pool: "vm"), now: now).poolTag == "VMs")
+        #expect(SlotJobPresentation(job: SlotPresentationTests.job("xcode:1", state: .running, admittedAgo: 5), now: now).poolTag == "Xcode")
+    }
+
+    @Test func aPoolMeterShowsTheDisplayNameButKeepsTheRawTitle() {
+        let pool = SlotPoolPresentation(pool: SlotPool(name: "vm", budget: 2, used: 1))
+        #expect(pool.title == "vm" && pool.displayTitle == "VMs")
     }
 }

@@ -128,8 +128,6 @@ struct SessionWorkspaceView: View {
                 .help("Add a tab (⌘T for a terminal, or a browser tab while one has focus; ⌘D for the diff; ⇧⌘E for files)")
                 .accessibilityIdentifier("toolbar-add")
             }
-            SlotQueueToolbarItem(slots: host.slots, scene: scene)
-            ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
                 Button("Toggle Bottom Panel", systemImage: "rectangle.bottomhalf.inset.filled") {
                     Task { await actions.setCollapsed(.bottom, !layout.bottomCollapsed, in: session) }

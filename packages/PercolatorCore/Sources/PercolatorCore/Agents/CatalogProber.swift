@@ -37,6 +37,8 @@ actor CatalogProber {
     private let environment: @Sendable () async -> [String: String]
     private let home: URL
     private let now: @Sendable () -> Date
+    /// Between usage-only re-probes after the startup pass; nil = none (Claude has no no-turn usage source, #295).
+    private let usageRefreshInterval: Duration?
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var stopped = false
 
@@ -45,7 +47,7 @@ actor CatalogProber {
         registry: ProcessGroupRegistry,
         accounts: AccountStore, hostCache: any HostCaching,
         config: @escaping @Sendable () -> ResolvedConfig, environment: @escaping @Sendable () async -> [String: String],
-        home: URL, now: @escaping @Sendable () -> Date = { Date() }
+        home: URL, now: @escaping @Sendable () -> Date = { Date() }, usageRefreshInterval: Duration? = nil
     ) {
         self.enabled = enabled
         self.provider = provider
@@ -58,20 +60,62 @@ actor CatalogProber {
         self.environment = environment
         self.home = home
         self.now = now
+        self.usageRefreshInterval = usageRefreshInterval
     }
 
     /// A prober with this one's settings (switch, timeout, registry, accounts, cache, config, environment, home) for
     /// another provider and scope.
-    nonisolated func sibling(probing provider: any AgentProvider, scope: Scope) -> CatalogProber {
+    nonisolated func sibling(probing provider: any AgentProvider, scope: Scope, usageRefreshInterval: Duration? = nil) -> CatalogProber {
         CatalogProber(
             enabled: enabled, provider: provider, scope: scope, timeout: timeout, registry: registry, accounts: accounts, hostCache: hostCache,
-            config: config, environment: environment, home: home, now: now
+            config: config, environment: environment, home: home, now: now, usageRefreshInterval: usageRefreshInterval
         )
     }
 
-    /// Starts the startup probe in the background (skipped when the provider's CLI can't be found).
+    /// Starts the startup probe in the background (skipped when the provider's CLI can't be found), then, with a
+    /// `usageRefreshInterval`, the repeating usage-only refresh (`refreshUsageNow` each interval) until `shutdown`.
     func startAtLaunch() {
-        spawn { await $0.probeAll() }
+        spawn {
+            await $0.probeAll()
+            await $0.refreshUsageRepeatedly()
+        }
+    }
+
+    /// Re-probes usage every `usageRefreshInterval` until cancelled. A failing pass never ends the loop.
+    private func refreshUsageRepeatedly() async {
+        guard let interval = usageRefreshInterval else { return }
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: interval) } catch { return }
+            if Task.isCancelled { return }
+            await refreshUsageNow()
+        }
+    }
+
+    /// One usage-only pass (the loop's body): the default account, then the stored ones that don't need a new sign-in
+    /// (same cap and order as `probeAll`), each recording only plan and usage (the catalog and commands stay). No
+    /// account is skipped for a running agent: its live `account/rateLimits/updated` events and this read agree.
+    func refreshUsageNow() async {
+        guard await isAvailable() else { return }
+        _ = await probe(Account.defaultID, usageOnly: true)
+        for account in await storedTargets() {
+            if Task.isCancelled { break }
+            _ = await probe(account.id, usageOnly: true)
+        }
+    }
+
+    private func storedTargets() async -> [Account] {
+        Array(await accounts.list().filter { owns($0) && !$0.needsReauth }.prefix(Self.maxStoredAccounts))
+    }
+
+    /// Whether the CLI resolves (and, `.everyAccountWhileAvailable`, reports itself available).
+    private func isAvailable() async -> Bool {
+        let config = config()
+        let defaultEnvironment = provider.launchEnvironment(base: await environment(), config: config, accountOverlay: [:])
+        guard provider.resolveBinary(config: config, environment: defaultEnvironment) != nil else { return false }
+        if scope == .everyAccountWhileAvailable {
+            return await provider.info(config: config, environment: defaultEnvironment).available
+        }
+        return true
     }
 
     /// Probes `account` once in the background (a sign-in just succeeded).
@@ -132,8 +176,7 @@ actor CatalogProber {
         }
         var probed = 1
         var answered = await probe(Account.defaultID) ? 1 : 0
-        let stored = await accounts.list().filter { owns($0) && !$0.needsReauth }.prefix(Self.maxStoredAccounts)
-        for account in stored {
+        for account in await storedTargets() {
             if Task.isCancelled { break }
             probed += 1
             if await probe(account.id) { answered += 1 }
@@ -147,7 +190,7 @@ actor CatalogProber {
     /// probed provider: the default account's always, a stored account's only while the cache has none for that provider
     /// (the host-wide ones are the default account's). Returns false when the CLI gave no answer.
     @discardableResult
-    func probe(_ account: AccountID) async -> Bool {
+    func probe(_ account: AccountID, usageOnly: Bool = false) async -> Bool {
         // An id the store doesn't have is the overlay's to refuse.
         if account != Account.defaultID, let stored = await accounts.account(account), !owns(stored) { return false }
         guard !Task.isCancelled, let overlay = try? await provider.accountOverlay(for: account, store: accounts) else { return false }
@@ -158,15 +201,17 @@ actor CatalogProber {
         let configuration = provider.probeConfiguration(binary: binary, config: config, baseEnvironment: base, accountOverlay: overlay, home: home)
         guard let result = await provider.probe(configuration, timeout: timeout, registry: registry) else { return false }
         // Under the provider probed: another provider's catalog and commands are never touched.
-        let providerID = provider.id
-        let hasCatalog = await hostCache.hasCatalog(provider: providerID)
-        let hasCommands = await hostCache.hasSlashCommands(provider: providerID)
-        if account == Account.defaultID || !hasCatalog {
-            await hostCache.recordCatalog(result.models, provider: providerID)
-        }
-        if scope == .everyAccount, account == Account.defaultID || !hasCommands {
-            await hostCache.recordSlashCommands(result.commands, provider: providerID)
-            await hostCache.recordSlashCommandDetails(result.commandDetails, provider: providerID)
+        if !usageOnly {
+            let providerID = provider.id
+            let hasCatalog = await hostCache.hasCatalog(provider: providerID)
+            let hasCommands = await hostCache.hasSlashCommands(provider: providerID)
+            if account == Account.defaultID || !hasCatalog {
+                await hostCache.recordCatalog(result.models, provider: providerID)
+            }
+            if scope == .everyAccount, account == Account.defaultID || !hasCommands {
+                await hostCache.recordSlashCommands(result.commands, provider: providerID)
+                await hostCache.recordSlashCommandDetails(result.commandDetails, provider: providerID)
+            }
         }
         let key = account == Account.defaultID ? systemAccount : account
         if result.planRead { await hostCache.recordPlan(result.plan, account: key, at: now()) }

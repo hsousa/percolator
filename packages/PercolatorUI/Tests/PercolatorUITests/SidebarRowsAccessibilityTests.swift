@@ -31,7 +31,7 @@ struct SidebarRowsAccessibilityTests {
     @Test(arguments: [false, true])
     func aSessionRowsLeafCarriesItsIdAndLabelWithOrWithoutButtons(withButtons: Bool) {
         let row = SidebarSessionRowView(
-            content: content(pending: withButtons ? approval : nil), providerBadge: badge, selected: false,
+            content: content(pending: withButtons ? approval : nil), providerBadge: badge,
             rowID: "session-row-fix-login", respond: { _ in }
         )
         #expect(row.leaf.identifier == "session-row-fix-login")
@@ -41,7 +41,7 @@ struct SidebarRowsAccessibilityTests {
         #expect(text.contains("Bash") == withButtons, "\(text)")
         // A responder (the buttons) changes nothing on the leaf.
         let noButtons = SidebarSessionRowView(
-            content: content(pending: withButtons ? approval : nil), providerBadge: badge, selected: false,
+            content: content(pending: withButtons ? approval : nil), providerBadge: badge,
             rowID: "session-row-fix-login"
         )
         #expect(row.leaf == noButtons.leaf)
@@ -80,7 +80,7 @@ struct SidebarRowsAccessibilityTests {
     func anAccountWorthNamingJoinsTheRowsLabel(needsAttention: Bool) {
         var content = content()
         content.account = SidebarAccountBadge(label: "Work", needsAttention: needsAttention, providerName: "Claude")
-        let row = SidebarSessionRowView(content: content, selected: false, rowID: "session-row-fix-login")
+        let row = SidebarSessionRowView(content: content, rowID: "session-row-fix-login")
         let text = label(row.leaf)
         #expect(text.contains(needsAttention ? "Account: Work, needs attention" : "Account: Work"), "\(text)")
         #expect(text.contains("needs attention") == needsAttention, "\(text)")
@@ -88,17 +88,17 @@ struct SidebarRowsAccessibilityTests {
             SidebarRowText.accountHelp(content.account!)
                 == (needsAttention ? "This account needs attention: sign in again or pick another" : "Claude account: Work")
         )
-        #expect(!label(SidebarSessionRowView(content: self.content(), selected: false).leaf).contains("Account:"))
+        #expect(!label(SidebarSessionRowView(content: self.content()).leaf).contains("Account:"))
     }
 
     @Test func theSharedFolderMarkerShowsInTheSubtitleAndJoinsTheLabel() {
         var shared = SidebarRowContent(name: "fix-login", glyph: .idle)
         #expect(!SidebarRowText.showsSubtitle(shared, provider: nil, showsDetails: true))
-        #expect(!label(SidebarSessionRowView(content: shared, selected: false).leaf).contains("uses this folder"))
+        #expect(!label(SidebarSessionRowView(content: shared).leaf).contains("uses this folder"))
         shared.sharedWorkspace = true
         #expect(SidebarRowText.showsSubtitle(shared, provider: nil, showsDetails: true), "the marker alone makes a subtitle")
         #expect(!SidebarRowText.showsSubtitle(shared, provider: nil, showsDetails: false), "a minimal header has none")
-        let text = label(SidebarSessionRowView(content: shared, selected: false, rowID: "session-row-fix-login").leaf)
+        let text = label(SidebarSessionRowView(content: shared, rowID: "session-row-fix-login").leaf)
         #expect(text.contains("Another session uses this folder"), "\(text)")
     }
 }

@@ -12,15 +12,12 @@ public enum ProviderAssets {
 
 /// A provider's mark: its template image tinted by the surrounding foreground style, else the letter symbol. A fixed
 /// 14pt square, so showing or hiding it never shifts the name. Decorative: the provider's name carries the label.
-/// `monochrome` (a selected sidebar row) draws it as a white template whatever the surrounding foreground style.
 public struct ProviderMark: View {
     public static let size: CGFloat = 14
     private let icon: ProviderIcon
-    private let monochrome: Bool
 
-    public init(icon: ProviderIcon, monochrome: Bool = false) {
+    public init(icon: ProviderIcon) {
         self.icon = icon
-        self.monochrome = monochrome
     }
 
     /// What gets drawn: the bundled template image when the provider names one the catalog has, else its letter symbol.
@@ -29,31 +26,14 @@ public struct ProviderMark: View {
         case symbol(String)
     }
 
-    /// The drawing and whether it is forced white (template rendering) instead of taking the foreground style.
-    struct Rendering: Equatable {
-        var drawing: Drawing
-        var forcesWhite: Bool
-    }
-
     nonisolated static func drawing(for icon: ProviderIcon) -> Drawing {
         if let name = icon.assetName, ProviderAssets.contains(name) { return .asset(name) }
         return .symbol(icon.symbol)
     }
 
-    nonisolated static func rendering(for icon: ProviderIcon, monochrome: Bool) -> Rendering {
-        Rendering(drawing: drawing(for: icon), forcesWhite: monochrome)
-    }
-
     public var body: some View {
-        let rendering = Self.rendering(for: icon, monochrome: monochrome)
-        Group {
-            // The plain mark must inherit the row's foreground style, which no explicit style here can stand for.
-            if rendering.forcesWhite {
-                image(rendering.drawing).scaledToFit().foregroundStyle(.white)
-            } else {
-                image(rendering.drawing).scaledToFit()
-            }
-        }
+        // Inherits the surrounding foreground style.
+        image(Self.drawing(for: icon)).scaledToFit()
         .frame(width: Self.size, height: Self.size)
         .accessibilityHidden(true)
     }

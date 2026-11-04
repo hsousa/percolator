@@ -1,0 +1,64 @@
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// The sidebar footer's build queue card: a summary line ("Build queue" … "1 running · 2 waiting") that expands in
+/// place to the `SlotQueueList`. Draws nothing while the daemon reports no pools.
+public struct BuildQueueCard: View {
+    private let snapshot: SlotSnapshot
+    private let onRunNext: (SlotJob) -> Void
+    private let onCancel: (SlotJob) -> Void
+    @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(snapshot: SlotSnapshot, onRunNext: @escaping (SlotJob) -> Void, onCancel: @escaping (SlotJob) -> Void) {
+        self.snapshot = snapshot
+        self.onRunNext = onRunNext
+        self.onCancel = onCancel
+    }
+
+    /// The card shows once there is a pool to meter.
+    public nonisolated static func isVisible(_ snapshot: SlotSnapshot) -> Bool { !snapshot.pools.isEmpty }
+
+    /// The summary's right-hand text.
+    static func summaryText(for snapshot: SlotSnapshot) -> String {
+        SlotQueueSummary(snapshot: snapshot).line ?? String(localized: "Idle", bundle: #bundle)
+    }
+
+    public var body: some View {
+        card.animation(Motion.toggle(reduceMotion: reduceMotion), value: Self.isVisible(snapshot))
+    }
+
+    @ViewBuilder private var card: some View {
+        if Self.isVisible(snapshot) {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Button {
+                    withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: SidebarFooterMetrics.columnSpacing) {
+                        Image(systemName: "hammer")
+                            .foregroundStyle(.secondary)
+                            .frame(width: SidebarFooterMetrics.markWidth)
+                        Text("Build queue", bundle: #bundle).fontWeight(.medium)
+                        Spacer(minLength: Spacing.s)
+                        Text(verbatim: Self.summaryText(for: snapshot)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    }
+                    .font(.caption)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(Text(expanded ? "Expanded" : "Collapsed", bundle: #bundle))
+                .accessibilityIdentifier("footer-queue")
+                if expanded {
+                    SlotQueueList(snapshot: snapshot, onRunNext: onRunNext, onCancel: onCancel)
+                        .transition(.opacity)
+                }
+            }
+            .padding(.horizontal, Spacing.m)
+            .padding(.vertical, Spacing.s)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(FooterCardStyle.fill, in: RoundedRectangle(cornerRadius: FooterCardStyle.cornerRadius))
+            .transition(.opacity)
+        }
+    }
+}

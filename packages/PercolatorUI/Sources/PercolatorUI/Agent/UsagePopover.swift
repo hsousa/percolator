@@ -11,9 +11,6 @@ struct UsagePopover: View {
     static let horizontalPadding: CGFloat = 18
     /// Between items in one section, and around the divider.
     static let itemSpacing: CGFloat = 14
-    /// The percent column's minimum width, so the details line up.
-    static let percentWidth: CGFloat = 34
-
     let model: StatusBarModel
 
     var body: some View {
@@ -48,7 +45,7 @@ struct UsagePopover: View {
     }
 
     private var context: some View {
-        item(
+        UsageItem(
             title: StatusBarModel.contextTitle, detail: model.contextDetail, percent: model.gaugeText,
             percentStyle: model.contextLevel.percentStyle,
             meter: UsageMeter(fraction: model.contextFraction ?? 0, elapsed: nil, fill: model.contextLevel.fillStyle)
@@ -60,21 +57,46 @@ struct UsagePopover: View {
     }
 
     private func windowItem(_ row: StatusBarModel.WindowRow, id: String) -> some View {
-        item(
+        UsageItem(window: row)
+            // A group exposes no AX value to every reader, so the label carries the figures too ("5-hour limit, 21%, …").
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
+            .accessibilityValue(Text(verbatim: row.spoken))
+            .accessibilityIdentifier(id)
+    }
+}
+
+/// One popover item: a line (the title; the detail and the percent at the right) over a full-width bar. Shared by the
+/// session's `UsagePopover` and the sidebar footer's `AccountUsagePopover`.
+struct UsageItem: View {
+    /// The percent column's minimum width, so the details line up.
+    static let percentWidth: CGFloat = 34
+
+    let title: String
+    let detail: String
+    let percent: String
+    let percentStyle: AnyShapeStyle
+    let meter: UsageMeter
+
+    /// A limit window's item: dash and tertiary bar with no tick past its reset.
+    init(window row: StatusBarModel.WindowRow) {
+        self.init(
             title: row.title, detail: row.resetText, percent: row.percentText,
             percentStyle: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.percentStyle,
             meter: UsageMeter(
                 fraction: row.barFraction, elapsed: row.isPastReset ? nil : row.elapsed,
-                fill: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.fillStyle)
-        )
-        // A group exposes no AX value to every reader, so the label carries the figures too ("5-hour limit, 21%, …").
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
-        .accessibilityValue(Text(verbatim: row.spoken))
-        .accessibilityIdentifier(id)
+                fill: row.isPastReset ? AnyShapeStyle(.tertiary) : row.level.fillStyle))
     }
 
-    private func item(title: String, detail: String, percent: String, percentStyle: AnyShapeStyle, meter: UsageMeter) -> some View {
+    init(title: String, detail: String, percent: String, percentStyle: AnyShapeStyle, meter: UsageMeter) {
+        self.title = title
+        self.detail = detail
+        self.percent = percent
+        self.percentStyle = percentStyle
+        self.meter = meter
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
                 Text(verbatim: title).fontWeight(.medium).foregroundStyle(.primary).layoutPriority(1)
@@ -93,7 +115,6 @@ struct UsagePopover: View {
 /// A usage bar: the fill up to `fraction` and, when known, a 2 pt tick at `elapsed` (how much of the window has passed).
 struct UsageMeter: View {
     static let height: CGFloat = 6
-    static let cornerRadius: CGFloat = 3
     static let tickWidth: CGFloat = 2
     /// How far the tick reaches past the bar, above and below.
     static let tickOverhang: CGFloat = 3
@@ -102,14 +123,15 @@ struct UsageMeter: View {
     let fraction: Double
     let elapsed: Double?
     let fill: AnyShapeStyle
+    var barHeight: CGFloat = UsageMeter.height
 
     var body: some View {
-        RoundedRectangle(cornerRadius: Self.cornerRadius)
+        RoundedRectangle(cornerRadius: barHeight / 2)
             .fill(.quaternary)
-            .frame(height: Self.height)
+            .frame(height: barHeight)
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
-                    RoundedRectangle(cornerRadius: Self.cornerRadius).fill(fill).frame(width: proxy.size.width * min(1, max(0, fraction)))
+                    RoundedRectangle(cornerRadius: barHeight / 2).fill(fill).frame(width: proxy.size.width * min(1, max(0, fraction)))
                     if let elapsed {
                         RoundedRectangle(cornerRadius: Self.tickWidth / 2)
                             .fill(.primary.opacity(Self.tickOpacity))

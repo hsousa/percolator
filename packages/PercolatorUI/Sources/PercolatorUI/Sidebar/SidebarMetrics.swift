@@ -6,8 +6,6 @@ public enum SidebarMetrics {
     /// The project tile, in both header modes, so the project name never moves when the header changes mode.
     public static let tile: CGFloat = 30
     public static let tileCornerRadius: CGFloat = 8
-    /// The white ring round a selected image tile.
-    public static let tileRing: CGFloat = 1.5
     /// The hairline around a project image.
     public static let tileHairline: CGFloat = 1
     public static let headerHorizontalPadding: CGFloat = Spacing.s
@@ -24,8 +22,12 @@ public enum SidebarMetrics {
     /// The selected row's fill (`SidebarSelectionBackground`): corner radius and side inset, as the native highlight.
     public static let selectionCornerRadius: CGFloat = 10
     public static let selectionInset: CGFloat = 8
-    /// A selected symbol tile's translucent-white fill.
-    public static let selectedTileOpacity: Double = 0.25
+    /// Accent wash behind the selected row (active window), the ring on an attention row, and the grey wash of an
+    /// inactive window.
+    public static let selectionFillOpacity: Double = 0.16
+    public static let selectionRingOpacity: Double = 0.45
+    public static let selectionRing: CGFloat = 1
+    public static let inactiveSelectionOpacity: Double = 0.2
 }
 
 /// The parts of a sidebar row whose frames the layout tests read (anchors only: nothing is measured at run time).

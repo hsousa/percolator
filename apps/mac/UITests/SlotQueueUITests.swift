@@ -11,7 +11,14 @@ final class SlotQueueUITests: PercolatorUITestCase {
         return path
     }
 
-    func testTheQueueShowsInTheSidebarToolbarAndStatusBarAndRunsNextAndCancels() async throws {
+    /// Clicks the footer's queue card header open (value Collapsed → Expanded).
+    private func expandQueue(_ queue: XCUIElement) {
+        if (queue.value as? String) != "Expanded" { queue.click() }
+        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Expanded'"), object: queue)
+        XCTAssertEqual(XCTWaiter().wait(for: [expanded], timeout: 5), .completed, "the queue card didn't expand")
+    }
+
+    func testTheQueueShowsInTheSidebarAndStatusBarAndRunsNextAndCancels() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature", "other"])
         let feature = seed.sessions[1]
         let other = seed.sessions[2]
@@ -36,14 +43,16 @@ final class SlotQueueUITests: PercolatorUITestCase {
         let statusQueued = NSPredicate(format: "label CONTAINS 'Queued · 1st' OR value CONTAINS 'Queued · 1st'")
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: statusQueued, object: status)], timeout: 10), .completed)
 
-        // The toolbar button counts the queue and opens it.
-        let button = element("toolbar-slots")
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
-        button.click()
-        XCTAssertTrue(element("slots-popover").waitForExistence(timeout: 5))
+        // The queue lives in the sidebar footer now: the toolbar has no button for it.
+        XCTAssertFalse(element("toolbar-slots").exists, "the toolbar still has the queue button")
+        let queue = element("footer-queue")
+        XCTAssertTrue(queue.waitForExistence(timeout: 10))
+        expandQueue(queue)
         XCTAssertTrue(element("slots-row-\(running.id)").waitForExistence(timeout: 5))
         XCTAssertTrue(element("slots-row-\(waiting.id)").exists)
-        XCTAssertTrue(element("slots-pool-xcode").exists)
+        let pool = element("slots-pool-xcode")
+        XCTAssertTrue(pool.exists)
+        XCTAssertTrue(pool.label.contains("Xcode") && pool.label.contains(" of "), "pool meter label: \(pool.label)")
         // A running job has no Run next.
         XCTAssertFalse(element("slots-run-next-\(running.id)").exists)
 
@@ -54,23 +63,23 @@ final class SlotQueueUITests: PercolatorUITestCase {
             self.daemon.slotPriority().flatMap { $0.contains(worktreeName) ? $0 : nil }
         }
 
-        // Cancelling a running job closes the popover and asks first, from the toolbar button; confirming stops its
-        // owner, and the job leaves the queue.
-        XCTAssertTrue(element("slots-popover").exists, "Run next closed the popover")
+        // Cancelling a running job asks first; cancelling the question keeps it, confirming stops its owner, and the
+        // job leaves the queue.
+        element("slots-cancel-\(running.id)").click()
+        XCTAssertTrue(element("slots-stop-confirm").waitForExistence(timeout: 5), "stopping a running job didn't ask first")
+        element("slots-stop-cancel").click()
+        waitUntilGone("slots-stop-confirm", timeout: 5)
+        XCTAssertTrue(element("slots-row-\(running.id)").exists, "declining the stop removed the job")
         element("slots-cancel-\(running.id)").click()
         let confirm = element("slots-stop-confirm")
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "stopping a running job didn't ask first")
-        waitUntilGone("slots-popover", timeout: 5)
         confirm.click()
         let process = running.process
         _ = try await daemon.poll("the running job's owner to exit", timeout: .seconds(10)) { process.isRunning ? nil : true }
-        button.click()
-        XCTAssertTrue(element("slots-popover").waitForExistence(timeout: 5))
         XCTAssertTrue(element("slots-row-\(waiting.id)").waitForExistence(timeout: 5))
         waitUntilGone("slots-row-\(running.id)", timeout: 10)
 
         // The waiting job is still queued, now first with nothing ahead.
-        app.typeKey(.escape, modifierFlags: [])
         let nothingAhead = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS 'Queued · 1st' AND NOT (label CONTAINS 'behind')"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [nothingAhead], timeout: 10), .completed, "row label is \"\(row.label)\"")

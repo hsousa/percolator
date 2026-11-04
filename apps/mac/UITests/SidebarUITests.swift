@@ -141,4 +141,57 @@ final class SidebarUITests: PercolatorUITestCase {
         let working = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'demo, Working'"), object: header)
         XCTAssertEqual(XCTWaiter().wait(for: [working], timeout: 20), .completed, "the used home's header is not full: \"\(header.label)\"")
     }
+
+    /// The sidebar footer: the host row, the providers card and the build queue card (only once the daemon reports
+    /// pools, i.e. a job is queued).
+    func testTheFooterShowsHostProvidersAndQueue() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        launchApp()
+
+        XCTAssertTrue(element("sidebar-footer").waitForExistence(timeout: 20))
+        let host = element("host-button")
+        XCTAssertTrue(host.waitForExistence(timeout: 10))
+        XCTAssertEqual(host.value as? String, "This Mac")
+        XCTAssertTrue(element("footer-providers").waitForExistence(timeout: 20))
+        let accounts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'footer-account-'"))
+        XCTAssertTrue(accounts.firstMatch.waitForExistence(timeout: 10), "no account row in the providers card")
+        XCTAssertFalse(element("footer-queue").exists, "the queue card shows without a queue")
+
+        guard case let .worktree(path, _, _, _) = seed.sessions[1].workspace else { return XCTFail("not a worktree") }
+        _ = try daemon.enqueueSlot(worktree: path, label: "build", admitted: true)
+        let queue = element("footer-queue")
+        XCTAssertTrue(queue.waitForExistence(timeout: 20))
+        XCTAssertEqual(queue.value as? String, "Collapsed")
+        queue.click()
+        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Expanded'"), object: queue)
+        XCTAssertEqual(XCTWaiter().wait(for: [expanded], timeout: 5), .completed)
+        XCTAssertTrue(element("slots-pool-xcode").waitForExistence(timeout: 5))
+    }
+
+    /// An expanded queue scrolls inside the footer's height cap instead of pushing the session list out. (The harness
+    /// has no small-window launch option, so this runs at the default window size with enough sessions to matter.)
+    func testTheFooterNeverCoversTheList() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "a", "b", "c", "d"])
+        launchApp()
+
+        XCTAssertTrue(element("session-row-d").waitForExistence(timeout: 20))
+        guard case let .worktree(path, _, _, _) = seed.sessions[1].workspace else { return XCTFail("not a worktree") }
+        for index in 0..<3 {
+            _ = try daemon.enqueueSlot(worktree: path, label: "job \(index)", admitted: index == 0)
+        }
+        let queue = element("footer-queue")
+        XCTAssertTrue(queue.waitForExistence(timeout: 20))
+        // Select a row near the bottom first: expanding the queue must scroll it back into view.
+        element("session-row-d").click()
+        queue.click()
+        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Expanded'"), object: queue)
+        XCTAssertEqual(XCTWaiter().wait(for: [expanded], timeout: 5), .completed)
+        let selected = element("session-row-d")
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: selected)
+        XCTAssertEqual(XCTWaiter().wait(for: [visible], timeout: 5), .completed, "the selected row is covered by the footer")
+
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'session-row-'"))
+        let hittable = rows.allElementsBoundByIndex.filter { $0.isHittable }
+        XCTAssertGreaterThanOrEqual(hittable.count, 3, "the footer covers the session list")
+    }
 }

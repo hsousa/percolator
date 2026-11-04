@@ -30,7 +30,7 @@ public enum ProjectIcon: Equatable, Sendable {
     }
 }
 
-/// How a project tile looks. Pure, so the selected and unselected treatments are tested without drawing.
+/// How a project tile looks. Pure, so it is tested without drawing. Selection never changes it.
 struct ProjectTileStyle: Equatable, Sendable {
     static let defaultSymbol = "folder.fill"
 
@@ -38,7 +38,6 @@ struct ProjectTileStyle: Equatable, Sendable {
         /// The project's tint (`#RRGGBB`, drawn with `ProjectTint.color(hex:)`).
         case tint(String)
         case gray
-        case translucentWhite
         /// The image's own colours.
         case image
     }
@@ -47,26 +46,21 @@ struct ProjectTileStyle: Equatable, Sendable {
     let fill: Fill
     let glyph: Glyph
     let glyphIsWhite: Bool
-    let ring: Bool
 
-    init(icon: ProjectIcon, tint: String?, selected: Bool, hasImage: Bool = false) {
+    init(icon: ProjectIcon, tint: String?, hasImage: Bool = false) {
         switch icon {
         case .image(let token) where hasImage:
             fill = .image
             glyph = .image(token)
             glyphIsWhite = false
-            ring = selected
         case .symbol, .default, .image:
             if case .symbol(let name) = icon { glyph = .symbol(name) } else { glyph = .symbol(Self.defaultSymbol) }
-            if selected {
-                fill = .translucentWhite
-            } else if let tint, !ProjectTint.isDefault(tint) {
+            if let tint, !ProjectTint.isDefault(tint) {
                 fill = .tint(tint)
             } else {
                 fill = .gray
             }
             glyphIsWhite = true
-            ring = false
         }
     }
 }
@@ -122,9 +116,9 @@ enum ProjectIconImages {
     }
 }
 
-/// The project's 30pt tile: tinted (or gray) with a white glyph; selected, translucent white; an image keeps its
-/// colours (aspect fill, clipped to the tile, hairline edge) and gets a white ring when selected. Without image bytes
-/// (loading, removed, failed) an `.image` icon is the default tile. Decorative.
+/// The project's 30pt tile: tinted (or gray) with a white glyph; an image keeps its colours
+/// (aspect fill, clipped to the tile, hairline edge). Without image bytes (loading, removed,
+/// failed) an `.image` icon is the default tile. Decorative.
 public struct ProjectTile: View {
     private let style: ProjectTileStyle
     private let image: NSImage?
@@ -133,7 +127,7 @@ public struct ProjectTile: View {
 
     /// `accessibilityID` makes the tile an element of its own (value = `ProjectIcon.accessibilityValue`); nil keeps it hidden.
     @MainActor
-    public init(icon: ProjectIcon, tint: String?, selected: Bool, image tileImage: ProjectTileImage? = nil, accessibilityID: String? = nil) {
+    public init(icon: ProjectIcon, tint: String?, image tileImage: ProjectTileImage? = nil, accessibilityID: String? = nil) {
         self.accessibilityID = accessibilityID
         accessibilityText = icon.accessibilityValue
         if case .image(let token) = icon, let tileImage {
@@ -141,7 +135,7 @@ public struct ProjectTile: View {
         } else {
             image = nil
         }
-        style = ProjectTileStyle(icon: icon, tint: tint, selected: selected, hasImage: image != nil)
+        style = ProjectTileStyle(icon: icon, tint: tint, hasImage: image != nil)
     }
 
     public var body: some View {
@@ -152,9 +146,6 @@ public struct ProjectTile: View {
             .clipShape(shape)
             .overlay {
                 if image != nil { shape.strokeBorder(.separator, lineWidth: SidebarMetrics.tileHairline) }
-            }
-            .overlay {
-                shape.strokeBorder(.white, lineWidth: SidebarMetrics.tileRing).opacity(style.ring ? 1 : 0)
             }
             .modifier(TileAccessibility(identifier: accessibilityID, value: accessibilityText))
     }
@@ -178,7 +169,6 @@ public struct ProjectTile: View {
         switch style.fill {
         case .tint(let hex): AnyShapeStyle(ProjectTint.color(hex: hex))
         case .gray: AnyShapeStyle(Color.gray)
-        case .translucentWhite: AnyShapeStyle(Color.white.opacity(SidebarMetrics.selectedTileOpacity))
         case .image: AnyShapeStyle(.quaternary)
         }
     }

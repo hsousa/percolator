@@ -11,7 +11,6 @@ private struct SidebarSessionRow: View {
     let row: SidebarModel.Row
     let store: DaemonStore
     let slots: SlotQueue
-    let selected: Bool
     let respond: ((PermissionDecision) -> Void)?
     @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
 
@@ -23,7 +22,7 @@ private struct SidebarSessionRow: View {
                 slot: slots.status(for: row.id)
             ),
             providerBadge: providerBadge(for: session, store: store, modeRaw: providerBadgeMode),
-            selected: selected, rowID: "session-row-\(row.name)", respond: respond
+            rowID: "session-row-\(row.name)", respond: respond
         )
     }
 }
@@ -101,6 +100,9 @@ struct SidebarView: View {
     let host: HostScope
     @State private var showsAddProject = false
     @State private var renaming: Session?
+    @State private var sidebarHeight: CGFloat = 0
+    /// The footer scroll area's height; a change re-reveals the selected row (the List shrinks from the bottom).
+    @State private var footerHeight: CGFloat = 0
     /// The grouping just chosen and not yet confirmed by the daemon's `projects.order` event, so the toggle shows the
     /// choice at once instead of snapping back until the event arrives.
     @State private var pendingGrouping: ProjectGrouping?
@@ -114,7 +116,11 @@ struct SidebarView: View {
     private static let headerInsets = EdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0)
 
     var body: some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) { HostButton(scene: scene) }
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SidebarFooter(scene: scene, host: host, sidebarHeight: sidebarHeight, onHeightChange: { footerHeight = $0 })
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sidebarHeight = $0 }
     }
 
     @ViewBuilder
@@ -144,7 +150,8 @@ struct SidebarView: View {
             filter: scene.state.sidebarFilter,
             groupByParent: store.projectGrouping.groupByParent, collapsedGroups: scene.state.collapsedParentPaths
         )
-        return List(selection: $scene.selectedSessionID) {
+        return ScrollViewReader { proxy in
+        List(selection: $scene.selectedSessionID) {
             // A collapsed group lists only its header; the sections of its other projects have nothing to show.
             ForEach(model.sections.filter { !$0.isCollapsed || $0.groupHeader != nil }) { section in
                 // Not a `Section`: a macOS sidebar List puts ~16pt between sections, twice the tile-to-name gap.
@@ -160,11 +167,14 @@ struct SidebarView: View {
                             .transition(.opacity)
                         ForEach(section.rows) { row in
                             SidebarSessionRow(
-                                row: row, store: store, slots: host.slots, selected: scene.selectedSessionID == row.id,
+                                row: row, store: store, slots: host.slots,
                                 respond: respond(to: row, store: store)
                             )
                             .listRowInsets(Self.rowInsets)
-                            .listRowBackground(SidebarSelectionBackground(selected: scene.selectedSessionID == row.id))
+                            .background(NativeSelectionSuppressor().accessibilityHidden(true))
+                            .listRowBackground(SidebarSelectionBackground(
+                                selected: scene.selectedSessionID == row.id, needsAttention: SidebarRowStyle.needsAttention(row.glyph)
+                            ))
                             .tag(row.id)
                             .contextMenu { rowMenu(row, store: store) }
                             .transition(.opacity)
@@ -192,6 +202,13 @@ struct SidebarView: View {
                 )
             }
         }
+        .onChange(of: footerHeight) {
+            // The List shrinks from the bottom when the footer grows: keep the selected row in view (nil anchor =
+            // minimal scroll, nothing when it is already visible).
+            guard let selected = scene.selectedSessionID else { return }
+            let target: AnyHashable = model.sections.first { $0.home?.id == selected }.map { AnyHashable($0.id) } ?? AnyHashable(selected)
+            proxy.scrollTo(target)
+        }
         .toolbar {
             ToolbarItem { groupToggle(store: store) }
             ToolbarItem {
@@ -218,6 +235,7 @@ struct SidebarView: View {
         }
         // The archive confirmations are the window's (`SceneModel.confirmingArchive`), presented by `RootView`.
         .reportsPresentation("sidebar-add-project", isPresented: showsAddProject)
+        }
     }
 
     // MARK: Pieces
@@ -282,6 +300,7 @@ struct SidebarView: View {
     private func headerRow(_ section: SidebarModel.ProjectSection) -> some View {
         header(section)
             .listRowInsets(Self.headerInsets)
+            .background(NativeSelectionSuppressor().accessibilityHidden(true))
             .listRowBackground(SidebarSelectionBackground(selected: section.home.map { scene.selectedSessionID == $0.id } ?? false))
             .tag(section.headerTag)
             .selectionDisabled(section.home == nil)

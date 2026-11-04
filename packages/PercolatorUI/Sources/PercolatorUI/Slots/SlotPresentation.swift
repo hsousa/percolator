@@ -51,13 +51,18 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
     /// Running: `test --ui · ×2 · running 6m`; waiting: `3rd · build · ×1 · waiting 2m`.
     public let detail: String
     public let isRunning: Bool
+    /// The job's pool for people: "VMs", "Xcode".
+    public let poolTag: String
     /// Run next applies to a waiting job whose worktree maps to a session.
     public let canRunNext: Bool
+    /// `<title>, <detail>, <pool>`.
+    public var accessibilityLabel: String { "\(title), \(detail), \(poolTag)" }
 
     public init(job: SlotJob, now: Date) {
         id = job.id
         title = job.displayName
         isRunning = job.state == .running
+        poolTag = SlotPoolPresentation.displayName(forPool: job.pool)
         canRunNext = job.state == .waiting && job.sessionID != nil
         let weight = "×\(job.weight)"
         if isRunning {
@@ -74,16 +79,31 @@ public struct SlotJobPresentation: Equatable, Sendable, Identifiable {
 /// A pool's budget meter. Pure.
 public struct SlotPoolPresentation: Equatable, Sendable, Identifiable {
     public let title: String
+    /// The pool's name for people (`title` stays the raw name for ids).
+    public var displayTitle: String { Self.displayName(forPool: title) }
     /// `3 of 4`.
     public let text: String
     /// Used over budget, 0...1.
     public let fraction: Double
 
     public var id: String { title }
+    /// The meter as one spoken phrase: "Xcode, 1 of 2".
+    public var accessibilityLabel: String { "\(displayTitle), \(text)" }
 
     public init(pool: SlotPool) {
         title = pool.name
         text = String(localized: "\(pool.used) of \(pool.budget)", bundle: #bundle)
         fraction = pool.budget > 0 ? min(1, max(0, Double(pool.used) / Double(pool.budget))) : 0
+    }
+}
+
+extension SlotPoolPresentation {
+    /// A pool's name for people: `xcode` is "Xcode", `vm` "VMs", any other name has its first letter capitalized.
+    public static func displayName(forPool name: String) -> String {
+        switch name {
+        case "xcode": "Xcode"
+        case "vm": String(localized: "VMs", bundle: #bundle)
+        default: name.prefix(1).uppercased() + name.dropFirst()
+        }
     }
 }

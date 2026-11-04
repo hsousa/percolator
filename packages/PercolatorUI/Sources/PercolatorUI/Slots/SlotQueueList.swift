@@ -27,8 +27,10 @@ public struct SlotQueueList: View {
 
     private func content(now: Date) -> some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            ForEach(snapshot.pools, id: \.name) { pool in
-                meter(SlotPoolPresentation(pool: pool))
+            Grid(alignment: .leading, horizontalSpacing: Spacing.m, verticalSpacing: Spacing.m) {
+                ForEach(snapshot.pools, id: \.name) { pool in
+                    meter(SlotPoolPresentation(pool: pool))
+                }
             }
             if !snapshot.pools.isEmpty, !snapshot.jobs.isEmpty { Divider() }
             ForEach(snapshot.jobs) { job in
@@ -40,15 +42,23 @@ public struct SlotQueueList: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: snapshot.pools.map(\.name))
     }
 
+    /// One `GridRow` per pool: name | bar | "used of budget", so every pool's bar has the same x and width.
     private func meter(_ pool: SlotPoolPresentation) -> some View {
-        HStack(spacing: Spacing.m) {
-            Text(verbatim: pool.title).font(.caption.weight(.semibold))
+        GridRow {
+            Text(verbatim: pool.displayTitle).font(.caption.weight(.semibold)).lineLimit(1)
+                .footerAnchor("slots-pool-\(pool.title)", .label)
             ProgressView(value: pool.fraction)
                 .progressViewStyle(.linear)
                 .controlSize(.small)
-            Text(verbatim: pool.text).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .gridColumnAlignment(.leading)
+                .frame(maxWidth: .infinity)
+                .footerAnchor("slots-pool-\(pool.title)", .bar)
+            Text(verbatim: pool.text).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                .gridColumnAlignment(.trailing)
+                .footerAnchor("slots-pool-\(pool.title)", .percent)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: pool.accessibilityLabel))
         .accessibilityIdentifier("slots-pool-\(pool.title)")
     }
 
@@ -58,7 +68,15 @@ public struct SlotQueueList: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: presentation.title).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: Spacing.s) {
+                    Text(verbatim: presentation.title).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: presentation.poolTag)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, Spacing.s)
+                        .background(.quaternary, in: Capsule())
+                        .fixedSize()
+                }
                 Text(verbatim: presentation.detail)
                     .font(.caption)
                     .monospacedDigit()
@@ -88,7 +106,7 @@ public struct SlotQueueList: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: "\(presentation.title), \(presentation.detail)"))
+        .accessibilityLabel(Text(verbatim: presentation.accessibilityLabel))
         .accessibilityIdentifier("slots-row-\(presentation.id)")
     }
 }

@@ -106,9 +106,9 @@ struct HostButtonModel {
     }
 }
 
-/// The pill at the bottom of the sidebar: the host this window shows, its status and the other hosts' activity; it
-/// opens a popover to switch hosts, add one or manage them.
-struct HostButton: View {
+/// The host row at the bottom of the sidebar footer: the host this window shows, its status and the other hosts'
+/// activity (the name area opens a popover to switch hosts or manage them), plus add-host and host-settings buttons.
+struct HostFooterRow: View {
     let scene: SceneModel
     @Environment(AppModel.self) private var app
     @Environment(\.openSettings) private var openSettings
@@ -117,28 +117,40 @@ struct HostButton: View {
     var body: some View {
         let model = HostButtonModel(hosts: app.hosts, selected: scene.selectedHost)
         if model.isVisible {
-            Button { showsPopover = true } label: { pill(model) }
-                .buttonStyle(.plain)
-                .padding(Spacing.m)
-                .help("Switch host")
-                .accessibilityIdentifier("host-button")
-                .accessibilityValue(model.title)
-                .popover(isPresented: $showsPopover, arrowEdge: .top) { popover(model) }
+            HStack(spacing: Spacing.s) {
+                Button { showsPopover = true } label: { nameRow(model) }
+                    .buttonStyle(.plain)
+                    .help("Switch host")
+                    .accessibilityIdentifier("host-button")
+                    .accessibilityValue(model.title)
+                    .popover(isPresented: $showsPopover, arrowEdge: .top) { popover(model) }
+                Button("Add Host", systemImage: "plus") { scene.showsAddHost = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Add a host")
+                    .accessibilityIdentifier("host-add-button")
+                Button("Host Settings", systemImage: "gearshape") {
+                    app.settingsTab = .hosts
+                    openSettings()
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Host settings")
+                .accessibilityIdentifier("host-settings-button")
+            }
+            .padding(.horizontal, Spacing.l)
+            .padding(.vertical, Spacing.m)
         }
     }
 
-    private func pill(_ model: HostButtonModel) -> some View {
+    private func nameRow(_ model: HostButtonModel) -> some View {
         HStack(spacing: Spacing.m) {
             dot(model.dot)
-            Text(verbatim: model.title).lineLimit(1)
-            Spacer(minLength: 0)
+            Text(verbatim: model.title).fontWeight(.semibold).lineLimit(1)
             ActivityBadge(activity: model.badge)
-            Image(systemName: "chevron.up.chevron.down").imageScale(.small).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, Spacing.l)
-        .padding(.vertical, Spacing.s)
-        .background(.quaternary, in: Capsule())
-        .contentShape(Capsule())
+        .contentShape(Rectangle())
     }
 
     private func popover(_ model: HostButtonModel) -> some View {

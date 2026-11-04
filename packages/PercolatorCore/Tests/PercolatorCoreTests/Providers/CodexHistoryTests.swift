@@ -1163,4 +1163,130 @@ enum CodexRecorded {
         #expect(await cache.plans.isEmpty)
         #expect(await cache.usage.isEmpty)
     }
+
+    // MARK: Periodic usage refresh (#275)
+
+    func refreshProber(
+        _ rig: Rig, accounts: AccountStore, cache: any HostCaching, enabled: Bool = true, interval: Duration? = nil
+    ) -> CatalogProber {
+        let fake = rig.fake
+        let base = ["PATH": "/usr/bin:/bin", "HOME": rig.temp.url.path]
+        return CatalogProber(
+            enabled: enabled, timeout: .seconds(10), registry: rig.registry, accounts: accounts, hostCache: cache,
+            config: {
+                var config = CatalogProbeTests.emptyConfig
+                config.codexBinaryPath = fake.executable.path
+                config.env = fake.environment
+                return config
+            },
+            environment: { base }, home: rig.temp.url, now: { ManagerFixture.now }
+        ).sibling(probing: rig.provider, scope: .everyAccountWhileAvailable, usageRefreshInterval: interval)
+    }
+
+    /// Polls until `condition` holds (deterministic wait; the test's time limit bounds it).
+    func waitUntil(_ condition: () async -> Bool) async {
+        while !(await condition()) { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aUsageRefreshPassRecordsCodexUsageForDefaultAndStoredCodexAccountsOnly() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let accounts = try await accounts(rig)
+        let work = try await accounts.create(label: "Codex work", provider: .codex)
+        _ = try await accounts.create(label: "Claude work")
+        let cache = RecordingHostCache()
+        try rig.fake.enqueue(try Self.accountProbe(plan: "plus", used: 20))
+        try rig.fake.enqueue(try Self.accountProbe(plan: "pro", used: 70))
+        await refreshProber(rig, accounts: accounts, cache: cache).refreshUsageNow()
+        #expect(rig.fake.launchPIDs().count == 2, "never Claude's account")
+        let usage = await cache.usage
+        #expect(usage.map(\.account) == [Account.systemID(for: .codex), work.id])
+        #expect(usage.map { $0.fiveHour?.utilization } == [0.2, 0.7])
+        #expect(await cache.plans.map(\.plan) == ["plus", "pro"])
+        #expect(!usage.contains { $0.account == Account.defaultID })
+        rig.expectEveryLaunchGone()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aUsageRefreshPassSkipsAnAccountNeedingSignInAndKeepsTheCatalog() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let accounts = try await accounts(rig)
+        let stale = try await accounts.create(label: "Codex old", provider: .codex)
+        _ = try await accounts.update(stale.id) { $0.needsReauth = true }
+        let cache = RecordingHostCache()
+        try rig.fake.enqueue(try Self.accountProbe(plan: "plus", used: 20))
+        await refreshProber(rig, accounts: accounts, cache: cache).refreshUsageNow()
+        #expect(rig.fake.launchPIDs().count == 1)
+        #expect(await cache.usage.map(\.account) == [Account.systemID(for: .codex)])
+        #expect(await cache.catalogRecords.isEmpty, "usage only: no catalog")
+        #expect(await cache.commandRecords.isEmpty)
+        rig.expectEveryLaunchGone()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFailingProbeDoesNotStopLaterAccountsOrTheNextPass() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let accounts = try await accounts(rig)
+        let work = try await accounts.create(label: "Codex work", provider: .codex)
+        let cache = RecordingHostCache()
+        let prober = refreshProber(rig, accounts: accounts, cache: cache)
+        try rig.fake.enqueue(["#request initialize", "#exit 3"])
+        try rig.fake.enqueue(try Self.accountProbe(plan: "pro", used: 50))
+        await prober.refreshUsageNow()
+        #expect(await cache.usage.map(\.account) == [work.id], "the default failed, the stored one went on")
+        try rig.fake.enqueue(try Self.accountProbe(plan: "plus", used: 30))
+        try rig.fake.enqueue(try Self.accountProbe(plan: "pro", used: 55))
+        await prober.refreshUsageNow()
+        #expect(await cache.usage.count == 3)
+        rig.expectEveryLaunchGone()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theRefreshLoopRepeatsAndStopsAtShutdown() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let cache = RecordingHostCache()
+        for used in [10, 20, 30, 40, 50] { try rig.fake.enqueue(try Self.accountProbe(plan: "plus", used: used)) }
+        let prober = refreshProber(rig, accounts: try await accounts(rig), cache: cache, interval: .milliseconds(20))
+        await prober.startAtLaunch()
+        await waitUntil { await cache.usage.count >= 3 }
+        await prober.shutdown()
+        let launched = rig.fake.launchPIDs().count
+        let recorded = await cache.usage.count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.fake.launchPIDs().count == launched, "no probe after shutdown")
+        #expect(await cache.usage.count == recorded)
+        #expect(await cache.catalogRecords.count == 1, "only the startup pass records the catalog")
+        rig.expectEveryLaunchGone()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDisabledProberRunsNoRefreshLoop() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let cache = RecordingHostCache()
+        try rig.fake.enqueue(try Self.accountProbe(plan: "plus", used: 10))
+        let prober = refreshProber(rig, accounts: try await accounts(rig), cache: cache, enabled: false, interval: .milliseconds(10))
+        await prober.startAtLaunch()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.fake.launchPIDs().isEmpty)
+        #expect(await cache.usage.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aUsageRefreshPassProbesAtMostSixteenStoredAccounts() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let accounts = try await accounts(rig)
+        for index in 0..<18 { _ = try await accounts.create(label: "Codex \(index)", provider: .codex) }
+        let cache = RecordingHostCache()
+        for _ in 0..<(1 + CatalogProber.maxStoredAccounts) { try rig.fake.enqueue(try Self.accountProbe(plan: "plus", used: 5)) }
+        await refreshProber(rig, accounts: accounts, cache: cache).refreshUsageNow()
+        #expect(rig.fake.launchPIDs().count == 1 + CatalogProber.maxStoredAccounts)
+        #expect(await cache.usage.count == 1 + CatalogProber.maxStoredAccounts)
+        rig.expectEveryLaunchGone()
+    }
 }

@@ -190,10 +190,10 @@ public struct StatusBarModel: Equatable, Sendable {
 
         let usage = input.usage
         fiveHour = usage?.fiveHour.map {
-            Self.row($0, fallbackTitle: Self.fiveHourTitle, fallbackLength: Self.fiveHourWindow, now: now, locale: locale, timeZone: timeZone)
+            Self.windowRow($0, fallbackTitle: Self.fiveHourTitle, fallbackLength: Self.fiveHourWindow, now: now, locale: locale, timeZone: timeZone)
         }
         sevenDay = usage?.sevenDay.map {
-            Self.row($0, fallbackTitle: Self.sevenDayTitle, fallbackLength: Self.sevenDayWindow, now: now, locale: locale, timeZone: timeZone)
+            Self.windowRow($0, fallbackTitle: Self.sevenDayTitle, fallbackLength: Self.sevenDayWindow, now: now, locale: locale, timeZone: timeZone)
         }
         hasWindows = fiveHour != nil || sevenDay != nil
         limitsHeader = Self.limitsHeader(plan: usage?.plan, stripClaude: isClaude)
@@ -375,7 +375,8 @@ public struct StatusBarModel: Equatable, Sendable {
         return String(localized: "\(String(minutes))-minute limit", bundle: #bundle)
     }
 
-    private static func row(
+    /// One usage window as a popover row; the sidebar footer builds its rows with it too.
+    public static func windowRow(
         _ window: UsageWindow, fallbackTitle: String, fallbackLength: TimeInterval, now: Date, locale: Locale, timeZone: TimeZone
     ) -> WindowRow {
         let title = windowTitle(minutes: window.durationMinutes, fallback: fallbackTitle)
@@ -391,7 +392,7 @@ public struct StatusBarModel: Equatable, Sendable {
 
     /// "Updated just now" under a minute, else "Updated 4 min ago", "Updated 1 hr ago", "Updated 1 day ago": the largest
     /// unit only, floored (1 h 59 min is "1 hr", never rounded up to "2 hr").
-    private static func updatedText(_ date: Date, now: Date, locale: Locale) -> String {
+    static func updatedText(_ date: Date, now: Date, locale: Locale) -> String {
         let minutes = Int(max(0, now.timeIntervalSince(date)) / 60)
         guard minutes >= 1 else { return String(localized: "Updated just now", bundle: #bundle) }
         let unit = if minutes >= 1440 { 1440 } else if minutes >= 60 { 60 } else { 1 }

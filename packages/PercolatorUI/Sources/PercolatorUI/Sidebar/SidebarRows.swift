@@ -3,7 +3,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// A sidebar session row: title (tail-truncated, bold when unread), build/test queue chip, running-tasks capsule, state glyph; subtitle of
+/// A sidebar session row: title (tail-truncated, bold when unread), build/test queue glyph, running-tasks capsule, state glyph; subtitle of
 /// provider mark, live branch and `+a −d`/`clean`; and, while an approval waits, the tool with Allow / Deny. No state
 /// wording in the row: the state and the turn's elapsed time are in the tooltip and the accessibility label.
 ///
@@ -16,33 +16,30 @@ import SwiftUI
 public struct SidebarSessionRowView: View {
     private let content: SidebarRowContent
     private let providerBadge: ProviderBadge.Label?
-    private let selected: Bool
     private let leadingInset: CGFloat
     private let rowID: String?
     private let respond: ((PermissionDecision) -> Void)?
-    @Environment(\.appearsActive) private var appearsActive
 
     public init(
-        content: SidebarRowContent, providerBadge: ProviderBadge.Label? = nil, selected: Bool,
+        content: SidebarRowContent, providerBadge: ProviderBadge.Label? = nil,
         leadingInset: CGFloat = SidebarMetrics.sessionTextInset, rowID: String? = nil,
         respond: ((PermissionDecision) -> Void)? = nil
     ) {
         self.content = content
         self.providerBadge = providerBadge
-        self.selected = selected
         self.leadingInset = leadingInset
         self.rowID = rowID
         self.respond = respond
     }
 
     public init(
-        row: SidebarModel.Row, fallbackBranch: String? = nil, providerBadge: ProviderBadge.Label? = nil, selected: Bool,
+        row: SidebarModel.Row, fallbackBranch: String? = nil, providerBadge: ProviderBadge.Label? = nil,
         leadingInset: CGFloat = SidebarMetrics.sessionTextInset, rowID: String? = nil,
         respond: ((PermissionDecision) -> Void)? = nil
     ) {
         self.init(
             content: SidebarRowContent(row: row, fallbackBranch: fallbackBranch), providerBadge: providerBadge,
-            selected: selected, leadingInset: leadingInset, rowID: rowID, respond: respond
+            leadingInset: leadingInset, rowID: rowID, respond: respond
         )
     }
 
@@ -53,7 +50,7 @@ public struct SidebarSessionRowView: View {
         let style = SidebarRowStyle(content: content)
         SidebarRowLines(
             content: content, title: content.name, titleWeight: style.titleWeight, providerBadge: providerBadge,
-            selected: emphasized, showsDetails: true,
+            showsDetails: true,
             approvalInlineWidth: SidebarMetrics.approvalWrapWidth - leadingInset - SidebarMetrics.headerHorizontalPadding,
             leaf: leaf,
             respond: respond
@@ -61,13 +58,8 @@ public struct SidebarSessionRowView: View {
         .padding(.leading, leadingInset)
         .padding(.trailing, SidebarMetrics.headerHorizontalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .environment(\.backgroundProminence, emphasized ? .increased : .standard)
         .accessibilityElement(children: .contain)
     }
-
-    /// Selected on the accent fill of `SidebarSelectionBackground` (drawn only while the window is active), so the
-    /// text inverts with it as the List's own highlight would have made it.
-    private var emphasized: Bool { selected && appearsActive }
 }
 
 /// A project's header. Full (its home is alive): the tile centred against two lines, the project name with the home's
@@ -87,7 +79,6 @@ public struct SidebarProjectHeaderView: View {
     private let onNewSession: () -> Void
     private let respond: ((PermissionDecision) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.appearsActive) private var appearsActive
 
     public init(
         projectName: String, icon: ProjectIcon, iconImage: ProjectTileImage? = nil, tint: String?, home: SidebarRowContent?,
@@ -141,12 +132,12 @@ public struct SidebarProjectHeaderView: View {
         let content = content
         HStack(alignment: .sidebarTwoLines, spacing: Spacing.m) {
             ProjectTile(
-                icon: icon, tint: tint, selected: emphasized, image: iconImage, accessibilityID: "project-tile-\(projectName)"
+                icon: icon, tint: tint, image: iconImage, accessibilityID: "project-tile-\(projectName)"
             )
                 .sidebarAnchor(.tile)
             SidebarRowLines(
                 content: content, title: projectName, titleWeight: .semibold, providerBadge: providerBadge,
-                selected: emphasized, showsDetails: isFull,
+                showsDetails: isFull,
                 approvalInlineWidth: SidebarMetrics.approvalWrapWidth - SidebarMetrics.sessionTextInset
                     - SidebarMetrics.headerHorizontalPadding,
                 leaf: leaf,
@@ -167,12 +158,8 @@ public struct SidebarProjectHeaderView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsNewSession)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: isFull)
-        .environment(\.backgroundProminence, emphasized ? .increased : .standard)
         .accessibilityElement(children: .contain)
     }
-
-    /// Selected on the accent fill (`SidebarSelectionBackground`), which only an active window shows.
-    private var emphasized: Bool { selected && appearsActive }
 }
 
 extension VerticalAlignment {
@@ -198,7 +185,6 @@ private struct SidebarRowLines<Accessory: View>: View {
     let title: String
     let titleWeight: Font.Weight
     let providerBadge: ProviderBadge.Label?
-    let selected: Bool
     let showsDetails: Bool
     let approvalInlineWidth: CGFloat
     let leaf: SidebarRowLeaf
@@ -220,8 +206,7 @@ private struct SidebarRowLines<Accessory: View>: View {
                 titleLine
                 if SidebarRowText.showsSubtitle(content, provider: providerBadge, showsDetails: showsDetails) {
                     SidebarSubtitle(
-                        git: git, provider: subtitleProvider, account: subtitleAccount, shared: content.sharedWorkspace,
-                        selected: selected
+                        git: git, provider: subtitleProvider, account: subtitleAccount, shared: content.sharedWorkspace
                     )
                         .sidebarAnchor(.subtitle)
                         .transition(.opacity)
@@ -265,7 +250,7 @@ private struct SidebarRowLines<Accessory: View>: View {
                     .anchorPreference(key: AccessorySlot.self, value: .bounds) { $0 }
             }
             if showsDetails, let slot = content.slot {
-                SlotChip(status: slot)
+                SlotGlyph(status: slot)
                     .fixedSize()
                     .transition(.opacity.combined(with: .scale))
             }
@@ -275,7 +260,7 @@ private struct SidebarRowLines<Accessory: View>: View {
                     .transition(.opacity.combined(with: .scale))
             }
             if showsDetails {
-                StatusGlyph(content.glyph, selected: selected)
+                StatusGlyph(content.glyph)
                     .sidebarAnchor(.glyph)
             }
         }
@@ -285,35 +270,33 @@ private struct SidebarRowLines<Accessory: View>: View {
 extension SidebarRowLines where Accessory == EmptyView {
     init(
         content: SidebarRowContent, title: String, titleWeight: Font.Weight, providerBadge: ProviderBadge.Label?,
-        selected: Bool, showsDetails: Bool, approvalInlineWidth: CGFloat, leaf: SidebarRowLeaf,
+        showsDetails: Bool, approvalInlineWidth: CGFloat, leaf: SidebarRowLeaf,
         respond: ((PermissionDecision) -> Void)?
     ) {
         self.init(
-            content: content, title: title, titleWeight: titleWeight, providerBadge: providerBadge, selected: selected,
+            content: content, title: title, titleWeight: titleWeight, providerBadge: providerBadge,
             showsDetails: showsDetails, approvalInlineWidth: approvalInlineWidth, leaf: leaf, respond: respond
         ) { EmptyView() }
     }
 }
 
-/// Provider mark, account (when worth naming), branch (middle-truncated first when narrow), ↑/↓, `+a −d` (white on a
-/// selected row), `n files` or `clean`.
+/// Provider mark, account (when worth naming), branch (middle-truncated first when narrow), ↑/↓, `+a −d`, `n files` or `clean`.
 private struct SidebarSubtitle: View {
     let git: SidebarRowText.Git?
     let provider: ProviderBadge.Label?
     let account: SidebarAccountBadge?
     let shared: Bool
-    let selected: Bool
 
     var body: some View {
         HStack(spacing: Spacing.xs) {
             if let provider {
-                ProviderMark(icon: provider.icon, monochrome: selected)
+                ProviderMark(icon: provider.icon)
                     .help(Text("Provider: \(provider.name)", bundle: #bundle))
             }
             if let account {
                 HStack(spacing: 2) {
                     Image(systemName: account.needsAttention ? "exclamationmark.triangle.fill" : "person.crop.circle")
-                        .foregroundStyle(account.needsAttention && !selected ? AnyShapeStyle(Color.statusWaiting) : AnyShapeStyle(HierarchicalShapeStyle.secondary))
+                        .foregroundStyle(account.needsAttention ? AnyShapeStyle(Color.statusWaiting) : AnyShapeStyle(HierarchicalShapeStyle.secondary))
                     Text(verbatim: account.label)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -330,9 +313,8 @@ private struct SidebarSubtitle: View {
                 if let ahead = git.ahead { Text(verbatim: ahead).fixedSize() }
                 if let behind = git.behind { Text(verbatim: behind).fixedSize() }
                 if let added = git.added, let removed = git.removed {
-                    let tone = SidebarRowText.diffTone(selected: selected)
-                    Text(verbatim: added).foregroundStyle(tone.added).fixedSize()
-                    Text(verbatim: removed).foregroundStyle(tone.removed).fixedSize()
+                    Text(verbatim: added).foregroundStyle(Color.diffAdded).fixedSize()
+                    Text(verbatim: removed).foregroundStyle(Color.diffRemoved).fixedSize()
                 } else if let files = git.files {
                     Text(verbatim: files).fixedSize()
                 } else if git.isClean {
@@ -440,7 +422,7 @@ struct SidebarRowLeaf: ViewModifier, Equatable {
     let value: String?
 
     func body(content view: Content) -> some View {
-        TimelineView(ElapsedSchedule(ticking: ElapsedSchedule.ticks(content))) { context in
+        TimelineView(ElapsedSchedule(content)) { context in
             view
                 .accessibilityElement(children: .ignore)
                 .modifier(RowHelp(text: SidebarRowText.help(content, now: context.date)))

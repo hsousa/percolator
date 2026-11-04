@@ -8,11 +8,33 @@ import Testing
 /// The sidebar row's pure style and timing seams: colours, weight, dimming, `+` visibility, the spinner's pause and the
 /// elapsed-time schedule.
 struct SidebarRowStyleTests {
-    // MARK: Diff colours
+    // MARK: Selection
 
-    @Test func aSelectedRowDrawsItsDiffStatWhite() {
-        #expect(SidebarRowText.diffTone(selected: true) == .init(added: .white, removed: .white))
-        #expect(SidebarRowText.diffTone(selected: false) == .init(added: .diffAdded, removed: .diffRemoved))
+    @Test(arguments: [
+        (SidebarModel.GlyphState.waitingApproval, true), (.waitingQuestion, true), (.unread, true),
+        (.idle, false), (.working, false), (.limited, false), (.stopped, false), (.missing, false), (.creating, false),
+    ])
+    func onlyWaitingAndUnreadNeedAttention(glyph: SidebarModel.GlyphState, expected: Bool) {
+        #expect(SidebarRowStyle.needsAttention(glyph) == expected)
+    }
+
+    @Test func everyGlyphStateIsClassified() {
+        let attention = SidebarModel.GlyphState.allCases.filter { SidebarRowStyle.needsAttention($0) }
+        #expect(Set(attention) == [.waitingApproval, .waitingQuestion, .unread])
+    }
+
+    @Test func theRingNeedsAttentionAndAnActiveWindow() {
+        #expect(SidebarRowStyle.showsSelectionRing(needsAttention: true, appearsActive: true))
+        #expect(!SidebarRowStyle.showsSelectionRing(needsAttention: true, appearsActive: false))
+        #expect(!SidebarRowStyle.showsSelectionRing(needsAttention: false, appearsActive: true))
+        #expect(!SidebarRowStyle.showsSelectionRing(needsAttention: false, appearsActive: false))
+    }
+
+    @Test func selectionMetricsAreTheDesignValues() {
+        #expect(SidebarMetrics.selectionFillOpacity == 0.16)
+        #expect(SidebarMetrics.selectionRingOpacity == 0.45)
+        #expect(SidebarMetrics.selectionRing == 1)
+        #expect(SidebarMetrics.inactiveSelectionOpacity == 0.2)
     }
 
     // MARK: Row style
@@ -58,6 +80,36 @@ struct SidebarRowStyleTests {
         #expect(entries(ElapsedSchedule(ticking: true), mode: .normal) == (0..<5).map { start.addingTimeInterval(Double($0)) })
         #expect(
             entries(ElapsedSchedule(ticking: true), mode: .lowFrequency) == (0..<5).map { start.addingTimeInterval(Double($0) * 60) }
+        )
+    }
+
+    @Test func aSlotKeepsTheHelpTimelineTickingEvery30Seconds() {
+        let slotted = ElapsedSchedule(ticking: false, hasSlot: true)
+        let thirty = (0..<5).map { start.addingTimeInterval(Double($0) * 30) }
+        #expect(entries(slotted, mode: .normal) == thirty)
+        #expect(entries(slotted, mode: .lowFrequency) == thirty)
+        #expect(entries(ElapsedSchedule(ticking: false, hasSlot: false), mode: .normal) == [start])
+        // A working turn keeps its own 1 s / 60 s rhythm.
+        #expect(entries(ElapsedSchedule(ticking: true, hasSlot: true), mode: .normal).dropFirst().first == start.addingTimeInterval(1))
+        #expect(
+            entries(ElapsedSchedule(ticking: true, hasSlot: true), mode: .lowFrequency).dropFirst().first == start.addingTimeInterval(60)
+        )
+    }
+
+    @Test func theScheduleForARowFollowsItsTurnAndSlot() throws {
+        let started = Date(timeIntervalSinceReferenceDate: 1)
+        let snapshot = SlotSnapshot(revision: 1, pools: [], jobs: [
+            SlotJob(
+                id: "xcode:1", pool: "xcode", weight: 1, state: .running, position: nil, project: "p", worktree: "/w/a",
+                sessionID: SlotPresentationTests.mine, label: "build", command: "xcodebuild", enqueuedAt: started, admittedAt: started
+            ),
+        ])
+        let slot = try #require(SlotStatus.of(SlotPresentationTests.mine, in: snapshot))
+        #expect(ElapsedSchedule(SidebarRowContent(name: "a", glyph: .idle, slot: slot)) == ElapsedSchedule(ticking: false, hasSlot: true))
+        #expect(ElapsedSchedule(SidebarRowContent(name: "a", glyph: .idle)) == ElapsedSchedule(ticking: false, hasSlot: false))
+        #expect(
+            ElapsedSchedule(SidebarRowContent(name: "a", glyph: .working, turnStartedAt: started, slot: slot))
+                == ElapsedSchedule(ticking: true, hasSlot: true)
         )
     }
 

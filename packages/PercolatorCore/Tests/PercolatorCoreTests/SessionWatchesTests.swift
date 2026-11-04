@@ -70,8 +70,8 @@ import PercolatorProtocol
         #expect(watching.sharedGitDirs == [[common]])
     }
 
-    /// FSEvents refusing the folder: the listeners stay registered (nothing arrives), the session counts as watched until
-    /// the last release; nothing is pushed (as DiffService before #226). A later acquire after that retries.
+    /// FSEvents refusing the folder: the listeners stay registered (and are polled, see below), the session counts as
+    /// watched until the last release; a later acquire after that retries FSEvents.
     @Test func aRefusedStreamIsKeptUntilTheLastReleaseAndThenRetried() {
         let watching = RefusingWatching()
         let watches = SessionWatches(watching: watching)
@@ -127,9 +127,140 @@ extension SessionWatchesTests {
     }
 }
 
+/// A refused stream is polled (#253): every `pollInterval` each listener hears a `rescan` batch until the last release.
+/// `activePolls` counts poll tasks until their loop exits, so "nothing left running" is checked without wall-clock waits.
+extension SessionWatchesTests {
+    static let poll = Duration.milliseconds(20)
+    static let rescan = FileEvents(paths: [], rescan: true)
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedStreamIsPolledWithRescansForEveryListener() async {
+        let watches = SessionWatches(watching: RefusingWatching(), pollInterval: Self.poll)
+        let first = Mutex<[FileEvents]>([])
+        let second = Mutex<[FileEvents]>([])
+        let one = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { events in first.withLock { $0.append(events) } }
+        let two = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { events in second.withLock { $0.append(events) } }
+        defer {
+            watches.release(Self.a, token: one)
+            watches.release(Self.a, token: two)
+        }
+        #expect(watches.activePolls == 1)
+        #expect(await pollUntil { first.withLock { $0.count } >= 3 && second.withLock { $0.count } >= 3 })
+        #expect(first.withLock { $0 }.allSatisfy { $0 == Self.rescan })
+        #expect(second.withLock { $0 }.allSatisfy { $0 == Self.rescan })
+    }
+
+    /// Only the last release ends the polling: the listener still registered keeps hearing it until then.
+    @Test(.timeLimit(.minutes(1)))
+    func pollingStopsAtTheLastRelease() async {
+        let watches = SessionWatches(watching: RefusingWatching(), pollInterval: Self.poll)
+        let heard = Mutex(0)
+        let one = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in }
+        let two = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in heard.withLock { $0 += 1 } }
+        watches.release(Self.a, token: one)
+        let afterFirst = heard.withLock { $0 }
+        #expect(await pollUntil { heard.withLock { $0 } >= afterFirst + 2 })
+        #expect(watches.activePolls == 1)
+        watches.release(Self.a, token: two)
+        #expect(await pollUntil { watches.activePolls == 0 })
+        #expect(watches.count == 0)
+    }
+
+    /// The last release cancels a poll still sleeping: it ends at once (the interval is an hour, so ending on its own at
+    /// the next tick can't pass), having delivered nothing.
+    @Test(.timeLimit(.minutes(1)))
+    func theLastReleaseCancelsAPendingPollAtOnce() async {
+        let watches = SessionWatches(watching: RefusingWatching(), pollInterval: .seconds(3600))
+        let heard = Mutex(0)
+        let token = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in heard.withLock { $0 += 1 } }
+        #expect(watches.activePolls == 1)
+        watches.release(Self.a, token: token)
+        #expect(await pollUntil { watches.activePolls == 0 })
+        #expect(heard.withLock { $0 } == 0)
+        #expect(watches.count == 0)
+    }
+
+    /// A reacquire after the last release polls for the new generation only: the old poll is gone, the old listener
+    /// hears nothing more, one poll runs.
+    @Test(.timeLimit(.minutes(1)))
+    func aReacquiredRefusedStreamPollsOnlyItsNewListeners() async {
+        let watching = RefusingWatching()
+        let watches = SessionWatches(watching: watching, pollInterval: Self.poll)
+        let old = Mutex(0)
+        let fresh = Mutex(0)
+        let token = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in old.withLock { $0 += 1 } }
+        #expect(await pollUntil { old.withLock { $0 } >= 1 })
+        watches.release(Self.a, token: token)
+        #expect(await pollUntil { watches.activePolls == 0 })
+        let oldHeard = old.withLock { $0 }
+        let next = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in fresh.withLock { $0 += 1 } }
+        defer { watches.release(Self.a, token: next) }
+        #expect(watching.started.withLock { $0 } == 2)
+        #expect(watches.activePolls == 1)
+        #expect(await pollUntil { fresh.withLock { $0 } >= 3 })
+        #expect(old.withLock { $0 } == oldHeard)
+        #expect(watches.activePolls == 1)
+    }
+
+    @Test func aLiveStreamIsNeverPolled() {
+        let watching = FakeWatching()
+        let watches = SessionWatches(watching: watching, pollInterval: Self.poll)
+        let heard = Mutex<[FileEvents]>([])
+        let token = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { events in heard.withLock { $0.append(events) } }
+        defer { watches.release(Self.a, token: token) }
+        #expect(watches.activePolls == 0)
+        watching.fire(["/tmp/w/x"])
+        #expect(heard.withLock { $0 } == [FileEvents(paths: ["/tmp/w/x"])])
+    }
+
+    /// A refused stream whose entry was released while it was starting is stopped and polls nothing.
+    @Test func aRefusedStreamReleasedWhileStartingStartsNoPoll() {
+        let watching = ScriptedWatching(refusing: true)
+        let watches = SessionWatches(watching: watching, pollInterval: Self.poll)
+        let token = UUID()
+        watching.onFirstWatch { watches.release(Self.a, token: token) }
+        _ = watches.acquire(Self.a, token: token, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in }
+        #expect(watching.stopped == [0])
+        #expect(watches.activePolls == 0)
+        #expect(watches.count == 0)
+    }
+
+    /// A refused stream still starting when its entry was released and replaced is never installed, so it starts no poll;
+    /// the newer (also refused) generation's single poll reaches only its own listener and ends at its last release.
+    @Test(.timeLimit(.minutes(1)))
+    func aStaleRefusedStreamStartsNoPoll() async throws {
+        let watching = ScriptedWatching(refusing: true)
+        let watches = SessionWatches(watching: watching, pollInterval: Self.poll)
+        let stale = Mutex(0)
+        let fresh = Mutex(0)
+        let token = UUID()
+        let newer = Mutex<UUID?>(nil)
+        watching.onFirstWatch {
+            watches.release(Self.a, token: token)
+            let next = watches.acquire(Self.a, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in fresh.withLock { $0 += 1 } }
+            newer.withLock { $0 = next }
+        }
+        _ = watches.acquire(Self.a, token: token, root: Self.root, gitDirs: [], sharedGitDirs: []) { _ in stale.withLock { $0 += 1 } }
+        #expect(watching.started == 2)
+        #expect(watching.stopped == [0])
+        #expect(watches.activePolls == 1)
+        #expect(await pollUntil { fresh.withLock { $0 } >= 3 })
+        #expect(stale.withLock { $0 } == 0)
+        let next = try #require(newer.withLock { $0 })
+        watches.release(Self.a, token: next)
+        #expect(await pollUntil { watches.activePolls == 0 })
+    }
+}
+
 /// A `FileWatching` that runs a hook inside its first `watch` (before it returns) and keeps every stream's callback,
-/// stopped or not, so a test can fire a stale stream.
+/// stopped or not, so a test can fire a stale stream. `refusing`: every handle reports `isWatching == false`.
 private final class ScriptedWatching: FileWatching, Sendable {
+    private let refusing: Bool
+
+    init(refusing: Bool = false) {
+        self.refusing = refusing
+    }
+
     private struct State {
         var hook: (@Sendable () -> Void)?
         var callbacks: [@Sendable (FileEvents) -> Void] = []
@@ -155,27 +286,13 @@ private final class ScriptedWatching: FileWatching, Sendable {
             return (state.callbacks.count - 1, state.hook)
         }
         hook?()
-        return Handle(owner: self, index: index)
+        return Handle(owner: self, index: index, isWatching: !refusing)
     }
 
     private struct Handle: FileWatchHandle {
         let owner: ScriptedWatching
         let index: Int
+        let isWatching: Bool
         func stop() { owner.state.withLock { $0.stopped.append(index) } }
-    }
-}
-
-/// A `FileWatching` whose every watch FSEvents refused (`isWatching == false`).
-private final class RefusingWatching: FileWatching, Sendable {
-    let started = Mutex(0)
-
-    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
-        started.withLock { $0 += 1 }
-        return Refused()
-    }
-
-    private struct Refused: FileWatchHandle {
-        func stop() {}
-        var isWatching: Bool { false }
     }
 }

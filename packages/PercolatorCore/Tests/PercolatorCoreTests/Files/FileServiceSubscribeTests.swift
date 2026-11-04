@@ -86,6 +86,19 @@ private func eventually(timeout: Duration = .seconds(60), _ condition: @Sendable
         #expect(await iterator.next() == FilesChanged(sessionID: session, dirs: [], overflow: true))
     }
 
+    /// FSEvents refused the workspace (#253): the poll's rescans reach the subscriber as `overflow` batches (re-list all).
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedWatchIsPolledAsOverflowBatches() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let watches = SessionWatches(watching: RefusingWatching(), pollInterval: .milliseconds(30))
+        let files = FileService(store: f.store, watches: watches, hub: nil, coalesce: .milliseconds(30))
+        let session = try #require(try await f.manager.addProject(path: f.repo.path).homeSessionID)
+        let events = try await files.subscribe(session)
+        let overflow = FilesChanged(sessionID: session, dirs: [], overflow: true)
+        #expect(await firstElements(2, of: events) == [overflow, overflow])
+    }
+
     /// FSEvents coalesced or lost events under some folder (must-scan, dropped, root changed): loaded subfolders may be
     /// stale too, so the batch is an overflow even with a single path.
     @Test(.timeLimit(.minutes(1)))

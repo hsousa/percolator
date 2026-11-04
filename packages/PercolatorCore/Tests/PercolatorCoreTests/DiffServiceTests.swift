@@ -155,6 +155,24 @@ private struct Rig {
         #expect(update.files.map(\.path) == ["README.md"])
     }
 
+    /// FSEvents refused the workspace (#253): the session is polled, so a change still reaches the subscriber.
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedWatchIsPolledAndAChangeIsStillPushed() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let service = DiffService(
+            store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+            watches: SessionWatches(watching: RefusingWatching(), pollInterval: .milliseconds(30)), debounce: .milliseconds(20)
+        )
+        let session = try await f.rootSession()
+        let (_, events) = try await service.subscribe(session.id)
+        try GitFixture.write("changed\n", to: "README.md", in: f.repo)
+
+        let update = try #require(await firstElements(1, of: events)?.first)
+        #expect(update.revision == 2)
+        #expect(update.files.map(\.path) == ["README.md"])
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func subscribersShareOneWatcherAndTheLastOneToLeaveStopsIt() async throws {
         let rig = try await Rig.make()

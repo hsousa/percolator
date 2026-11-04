@@ -401,17 +401,6 @@ import Testing
     }
 }
 
-private struct RefusingWatching: FileWatching {
-    struct Handle: FileWatchHandle {
-        func stop() {}
-        var isWatching: Bool { false }
-    }
-
-    func watch(_ root: URL, gitDirs: [URL], sharedGitDirs: [URL], onChange: @escaping @Sendable (FileEvents) -> Void) -> any FileWatchHandle {
-        Handle()
-    }
-}
-
 /// Counts callbacks and waits on them by condition (see `FileWatcherTests`' `ChangeCounter`, #188).
 private final class CallCounter: Sendable {
     private let calls = Atomic<Int>(0)

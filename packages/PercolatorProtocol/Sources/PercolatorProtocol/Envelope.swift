@@ -88,6 +88,8 @@ public enum Request: Sendable, Equatable {
     case portsSubscribe(SessionTarget)
     /// Added in 54 (#257). Result: .accepted.
     case portsUnsubscribe(SessionTarget)
+    /// `notifications.subscribe`: replace this connection's host-notification subscription (empty kinds = off); answered `.accepted`, then `notification` envelopes. Added in 59 (#177).
+    case notificationsSubscribe(NotificationsSubscribeParams)
     case accountList
     case accountCreate(AccountCreateParams)
     case accountRename(AccountRenameParams)
@@ -190,6 +192,7 @@ public enum Request: Sendable, Equatable {
         case .filesUnsubscribe: "files.unsubscribe"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
+        case .notificationsSubscribe: "notifications.subscribe"
         case .accountList: "account.list"
         case .accountCreate: "account.create"
         case .accountRename: "account.rename"
@@ -281,6 +284,7 @@ public enum Request: Sendable, Equatable {
         case .filesSearch(let params): try container.encode(params, forKey: key)
         case .filesSubscribe(let params), .filesUnsubscribe(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
+        case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
         case .accountList: break
         case .accountCreate(let params): try container.encode(params, forKey: key)
         case .accountRename(let params): try container.encode(params, forKey: key)
@@ -366,6 +370,7 @@ public enum Request: Sendable, Equatable {
         case "files.unsubscribe": .filesUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "notifications.subscribe": .notificationsSubscribe(try container.decode(NotificationsSubscribeParams.self, forKey: key))
         case "account.list": .accountList
         case "account.create": .accountCreate(try container.decode(AccountCreateParams.self, forKey: key))
         case "account.rename": .accountRename(try container.decode(AccountRenameParams.self, forKey: key))
@@ -725,6 +730,8 @@ public enum Envelope: Sendable, Equatable {
     case ports(PortsSnapshot)
     /// A port stream the daemon ended on its own, pushed to the connection that owns it. Added in 56 (#259).
     case portClosed(PortClosed)
+    /// A host notification, pushed to connections subscribed with `notifications.subscribe`. Added in 59 (#177).
+    case notification(HostNotification)
 }
 
 extension Envelope: Codable {
@@ -779,6 +786,8 @@ extension Envelope: Codable {
             self = .ports(try container.decode(PortsSnapshot.self, forKey: .payload))
         case "portClosed":
             self = .portClosed(try container.decode(PortClosed.self, forKey: .payload))
+        case "notification":
+            self = .notification(try container.decode(HostNotification.self, forKey: .payload))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown envelope type \(type)")
         }
@@ -833,6 +842,9 @@ extension Envelope: Codable {
         case let .portClosed(closed):
             try container.encode("portClosed", forKey: .type)
             try container.encode(closed, forKey: .payload)
+        case let .notification(notification):
+            try container.encode("notification", forKey: .type)
+            try container.encode(notification, forKey: .payload)
         }
     }
 }

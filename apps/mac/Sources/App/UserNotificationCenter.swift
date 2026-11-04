@@ -68,8 +68,9 @@ final class UserNotificationCenter: NSObject, @unchecked Sendable {
     }
 }
 
-extension UserNotificationCenter: NotificationPosting {
-    func requestAuthorization() async {
+extension UserNotificationCenter {
+    /// Asks for permission (the system prompts once), then answers `allowsNotifications()`.
+    func requestAuthorization() async -> Bool {
         do {
             let granted = try await center.requestAuthorization(options: [.alert, .sound])
             let status = await center.notificationSettings().authorizationStatus.rawValue
@@ -77,7 +78,17 @@ extension UserNotificationCenter: NotificationPosting {
         } catch {
             log.error("authorization failed: \(error)")
         }
+        return await allowsNotifications()
     }
+
+    /// False once the person turned Percolator's notifications off in System Settings (or declined the prompt); true
+    /// while undecided too (the prompt may still be up).
+    func allowsNotifications() async -> Bool {
+        await center.notificationSettings().authorizationStatus != .denied
+    }
+}
+
+extension UserNotificationCenter: NotificationPosting {
 
     func post(_ content: NotificationContent) async {
         let body = UNMutableNotificationContent()
@@ -154,7 +165,6 @@ extension UserNotificationCenter: UNUserNotificationCenterDelegate {
 
 /// Used under UI tests and hosted unit tests: no permission prompts, nothing posted.
 struct NullNotificationCenter: NotificationPosting {
-    func requestAuthorization() async {}
     func post(_ content: NotificationContent) async {}
     func removeDelivered(host: HostRef, session: SessionID) async {}
     func removeAllDelivered(host: HostRef) async {}

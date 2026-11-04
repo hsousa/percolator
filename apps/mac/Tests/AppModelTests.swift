@@ -72,9 +72,9 @@ import Testing
 
     @MainActor final class Counter { var value = 0 }
 
-    /// Two hosts reporting the same SessionID (HostIDs aren't unique across Macs): viewing it on one host neither
-    /// suppresses the other's notification nor marks the other's session seen.
-    @Test func viewingASessionOnOneHostLeavesTheSameIDOnAnotherHostAlone() async throws {
+    /// Two hosts reporting the same SessionID (HostIDs aren't unique across Macs): viewing it on one host reads only
+    /// that host's session (removes only its delivered notification) and is in only that host's viewing set.
+    @Test func viewingASessionOnOneHostReadsOnlyThatHostsSession() async throws {
         let hosts = HostScopeFixtures.hosts()
         let remote = try hosts.addHost(name: "Studio", url: HostScopeFixtures.url("studio"))
         let model = AppModel(options: HostScopeFixtures.options(), hosts: hosts)
@@ -84,17 +84,26 @@ import Testing
         remoteScope.notifications.useCenter(center)
 
         model.setViewing(UUID(), Self.here)
-        let running = NotificationControllerTests.session(status: .running)
-        let waiting = NotificationControllerTests.session(status: .waiting, unread: true)
-        for scope in [model.local, remoteScope] { await scope.notifications.sync(running) }
-        for scope in [model.local, remoteScope] { await scope.notifications.sync(waiting) }
+        // Every host re-read (This Mac's, then the remote's): only This Mac's is read.
+        await model.viewingRead?.value
+        #expect(center.removed == [HostSession(host: .local, session: NotificationControllerTests.id)])
+        // Each host's controller (and so its store's filter) sees only what windows show on that host.
+        #expect(model.viewingSessions == [Self.here])
+    }
 
-        // Only the remote's is news (This Mac's is on screen), and it names its host.
-        #expect(center.posted.map(\.host) == [remote.ref])
-        // (The fixture's stores have no projects: no project name.)
-        #expect(center.posted.first?.title == "Studio · main")
-        // Only This Mac's is read.
-        #expect(Set(center.removed) == [HostSession(host: .local, session: NotificationControllerTests.id)])
+    @Test func viewingWindowsAnswerPerHost() {
+        let viewing = ViewingWindows()
+        let studio = HostRef.remote("h-studio")
+        viewing.set(UUID(), Self.here)
+        viewing.set(UUID(), HostSession(host: studio, session: NotificationControllerTests.otherID))
+        #expect(viewing.sessions(on: .local) == [NotificationControllerTests.id])
+        #expect(viewing.sessions(on: studio) == [NotificationControllerTests.otherID])
+    }
+
+    /// Hosted unit tests have no real centre: nothing would be posted, so no host is asked for any kind.
+    @Test func withoutARealCentreNoKindIsAskedFor() {
+        let model = AppModel(options: HostScopeFixtures.options(), hosts: HostScopeFixtures.hosts())
+        #expect(model.notificationSettings.kinds.isEmpty)
     }
 
     @Test func removingAHostClearsItsDeliveredNotificationsOnly() async throws {

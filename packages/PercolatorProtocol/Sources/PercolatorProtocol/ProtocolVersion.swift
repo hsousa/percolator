@@ -55,6 +55,7 @@
 /// 56: port.open/port.close, the portOpened result, the portClosed envelope, PortWire (data frames with the top stream-id bit are port bytes; `offset` is a credit counter), ProtocolError.Code.portRefused/portLimit (#259)
 /// 57: every wire/persisted date encodes as ISO 8601 with fractional seconds (`...:00.250Z`) (ms precision; decode also accepts whole-second) (#36)
 /// 58: SlashCommandDetail, Snapshot.slashCommandDetails, slashCommands event details (#269)
+/// 59: notifications.subscribe (NotificationsSubscribeParams, answered accepted), the notification envelope (HostNotification, HostNotificationApproval), NotificationKind (#177)
 public enum ProtocolVersion {
-    public static let current = 58
+    public static let current = 59
 }

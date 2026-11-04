@@ -239,10 +239,11 @@ import PercolatorProtocol
             .portsUnsubscribe(SessionTarget(sessionID: session)),
             .portOpen(PortOpenParams(port: 80)),
             .portClose(PortCloseParams(streamID: 0x8000_0001)),
+            .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting])),
         ]
     }
 
-    static let kindCount = 90
+    static let kindCount = 91
 
     /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
     /// `kindCount`, and add a sample to `samples`.
@@ -338,6 +339,7 @@ import PercolatorProtocol
         case .portsUnsubscribe: 87
         case .portOpen: 88
         case .portClose: 89
+        case .notificationsSubscribe: 90
         }
     }
 }

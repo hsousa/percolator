@@ -59,6 +59,8 @@ public actor DaemonClient {
     var filesStreams: [SessionID: FilesSubscription] = [:]
     /// `ports.subscribe` streams by session (`DaemonClient+Ports.swift`); each snapshot replaces the last.
     var portsStreams: [SessionID: AsyncStream<PortsSnapshot>.Continuation] = [:]
+    /// The one `notifications.subscribe` stream (`DaemonClient+Notifications.swift`, #177).
+    var notificationStream: AsyncStream<HostNotification>.Continuation?
     /// Port tunnel routing (`DaemonClient+PortTunnel.swift`, #259; not `ports.subscribe`).
     var portTunnels = PortTunnelRouting()
     private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
@@ -817,6 +819,7 @@ public actor DaemonClient {
         case let .filesChanged(change): deliverFiles(change)
         case let .ports(snapshot): deliverPorts(snapshot)
         case let .portClosed(closed): receivePortClosed(closed)
+        case let .notification(notification): deliverNotification(notification)
         case .request:
             break
         }
@@ -882,6 +885,7 @@ public actor DaemonClient {
         slotStream = nil
         finishFilesStreams()
         finishPortsStreams()
+        finishNotificationStream()
         finishPortTunnels()
         let terminals = terminalStreams.values
         terminalStreams.removeAll()

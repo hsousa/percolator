@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorProtocol
 import Synchronization
+import Testing
 @testable import PercolatorClient
 
 /// A connection the test drives by hand: it yields the events the test emits and records the requests it gets.
@@ -13,15 +14,20 @@ final class ScriptedLink: DaemonLink, Sendable {
     private let responder: @Sendable (Request) -> Response
     private let beforeAnswering: @Sendable (Request) async -> Void
     private let closeHold: Hold?
+    private let throwsAfterDrop: Bool
+    private let droppedFlag = Mutex(false)
 
     /// `beforeAnswering` runs after the responder chose its answer and before it is returned (to let events overtake it).
-    /// `closeHold` keeps `close()` suspended (after `closed` turns true) until the test releases it.
+    /// `closeHold` keeps `close()` suspended (after `closed` turns true) until the test releases it. `throwsAfterDrop`: a
+    /// request still unanswered when the link drops throws `connectionClosed` (like `DaemonClient`).
     init(welcome: Welcome, responder: @escaping @Sendable (Request) -> Response = { _ in .accepted },
-         beforeAnswering: @escaping @Sendable (Request) async -> Void = { _ in }, closeHold: Hold? = nil) {
+         beforeAnswering: @escaping @Sendable (Request) async -> Void = { _ in }, closeHold: Hold? = nil,
+         throwsAfterDrop: Bool = false) {
         self.welcome = welcome
         self.responder = responder
         self.beforeAnswering = beforeAnswering
         self.closeHold = closeHold
+        self.throwsAfterDrop = throwsAfterDrop
         (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
     }
 
@@ -33,12 +39,17 @@ final class ScriptedLink: DaemonLink, Sendable {
     func emit(_ seq: UInt64, _ event: Event) { continuation.yield(SequencedEvent(seq: seq, event: event)) }
 
     /// The connection is lost: the event stream ends.
-    func drop() { continuation.finish() }
+    func drop() {
+        droppedFlag.withLock { $0 = true }
+        continuation.finish()
+        finishNotifications()
+    }
 
     func request(_ request: Request) async throws -> Response {
         recorded.withLock { $0.append(request) }
         let response = responder(request)
         await beforeAnswering(request)
+        if throwsAfterDrop, droppedFlag.withLock({ $0 }) { throw ClientError.connectionClosed }
         return response
     }
 
@@ -46,6 +57,42 @@ final class ScriptedLink: DaemonLink, Sendable {
         closedFlag.withLock { $0 = true }
         await closeHold?.arrive()
         continuation.finish()
+        finishNotifications()
+    }
+
+    // MARK: Notifications (`DaemonClient+Notifications.swift` semantics)
+
+    private let notificationStream = Mutex<AsyncStream<HostNotification>.Continuation?>(nil)
+
+    /// Like `DaemonClient`: registered before the request (through `request`, so the responder decides), dropped if refused.
+    func follow(notifications params: NotificationsSubscribeParams) async throws -> AsyncStream<HostNotification> {
+        let (stream, continuation) = AsyncStream.makeStream(of: HostNotification.self, bufferingPolicy: .bufferingNewest(64))
+        notificationStream.withLock { $0 }?.finish()
+        notificationStream.withLock { $0 = continuation }
+        if case .failure(let error) = try await request(.notificationsSubscribe(params)) {
+            continuation.finish()
+            throw error
+        }
+        return stream
+    }
+
+    func updateNotifications(_ params: NotificationsSubscribeParams) async throws {
+        if case .failure(let error) = try await request(.notificationsSubscribe(params)) { throw error }
+    }
+
+    /// Pushes a `notification` envelope; dropped when nothing follows (like the client).
+    func notify(_ notification: HostNotification) { _ = notificationStream.withLock { $0 }?.yield(notification) }
+
+    var subscribes: [NotificationsSubscribeParams] {
+        requests.compactMap { if case .notificationsSubscribe(let params) = $0 { params } else { nil } }
+    }
+
+    private func finishNotifications() {
+        let old = notificationStream.withLock { stream in
+            defer { stream = nil }
+            return stream
+        }
+        old?.finish()
     }
 }
 
@@ -97,6 +144,36 @@ final class Hold: Sendable {
         }
         for waiter in waiters { waiter.resume() }
     }
+
+    /// Frees every waiter on either side (a `withDeadline` unpark: a regression fails instead of hanging the run).
+    func unpark() {
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.arrived = true
+            state.released = true
+            defer { state.arrivalWaiters = []; state.releaseWaiters = [] }
+            return state.arrivalWaiters + state.releaseWaiters
+        }
+        for waiter in waiters { waiter.resume() }
+    }
+}
+
+/// Runs `body` with a deadline: past `limit` it records an issue and runs `unpark` (a waiter parked on a checked
+/// continuation ignores task cancellation and the suite time limit), so a regression fails instead of hanging the run.
+@discardableResult
+func withDeadline<T>(
+    _ what: String,
+    limit: Duration = .seconds(20),
+    isolation: isolated (any Actor)? = #isolation,
+    _ body: () async throws -> T,
+    unpark: @escaping @Sendable () async -> Void
+) async rethrows -> T {
+    let timer = Task {
+        try await Task.sleep(for: limit)
+        Issue.record("\(what): not done within \(limit)")
+        await unpark()
+    }
+    defer { timer.cancel() }
+    return try await body()
 }
 
 /// Hands out queued links (or failures) one per `connect`; with nothing queued it waits until cancelled.

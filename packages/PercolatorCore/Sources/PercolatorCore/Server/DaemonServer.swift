@@ -43,6 +43,7 @@ public final class DaemonServer: @unchecked Sendable {
     private let slots: (any SlotSubscribing)?
     private let files: (any FilesServing)?
     private let ports: (any PortSubscribing)?
+    private let notifications: (any NotificationSubscribing)?
     private let portTunnel: PortTunnelConfiguration
     private let remote: RemoteService?
     private let sessions: (any SessionResolving)?
@@ -70,8 +71,8 @@ public final class DaemonServer: @unchecked Sendable {
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
          diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, ports: (any PortSubscribing)? = nil,
-         slots: (any SlotSubscribing)? = nil, remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil,
-         attachments: AttachmentService? = nil, portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(),
+         slots: (any SlotSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, remote: RemoteService? = nil,
+         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil, portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(),
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
          toolTokens: ToolTokenRegistry? = nil,
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
@@ -84,6 +85,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.slots = slots
         self.files = files
         self.ports = ports
+        self.notifications = notifications
         self.portTunnel = portTunnel
         self.remote = remote
         self.sessions = sessions
@@ -181,10 +183,10 @@ public final class DaemonServer: @unchecked Sendable {
             guard !stopped else { return false }
             // One capture list (it can't wrap: `closure_parameter_position`); captured so the task never holds `self`.
             // swiftlint:disable:next line_length
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, slots, remote, sessions, attachments, portTunnel, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, portTunnel, gate, toolTokens, streamStopTimeout, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
-                    ports: ports, slots: slots, toolTokens: toolTokens, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
+                    ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
                     connectionID: id, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
@@ -390,6 +392,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// so a long rebuild never holds up the loop.
     /// `diff.subscribe`/`diff.unsubscribe` work the same way per session (`followDiff`), so a slow first `git diff` never does.
     /// `files.subscribe`/`files.unsubscribe` likewise (`followFiles`), and `ports.subscribe`/`ports.unsubscribe` (`followPorts`).
+    /// `notifications.subscribe` likewise, one per connection (`followNotifications`).
     /// After welcome, requests run concurrently (up to maxInFlightRequests); responses may arrive out of order, and an event may precede the response to the request that caused it.
     /// Each request after hello goes to `handle(_:connection:)` with `connectionID`; once every request it sent has
     /// returned, `connectionEnded(connectionID)` runs.
@@ -398,7 +401,8 @@ public final class DaemonServer: @unchecked Sendable {
     static func serve(
         _ transport: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil,
-        ports: (any PortSubscribing)? = nil, slots: (any SlotSubscribing)? = nil, toolTokens: ToolTokenRegistry? = nil,
+        ports: (any PortSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, slots: (any SlotSubscribing)? = nil,
+        toolTokens: ToolTokenRegistry? = nil,
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
         portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(), connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
@@ -406,7 +410,7 @@ public final class DaemonServer: @unchecked Sendable {
     ) async {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
-            slots: slots, sessions: sessions, attachments: attachments, portTunnel: portTunnel, connectionID: connectionID,
+            notifications: notifications, slots: slots, sessions: sessions, attachments: attachments, portTunnel: portTunnel, connectionID: connectionID,
             streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens
         )
         switch kind {
@@ -449,6 +453,8 @@ public final class DaemonServer: @unchecked Sendable {
         var diffStreams: [SessionID: Task<Void, Never>] = [:]
         var filesStreams: [SessionID: Task<Void, Never>] = [:]
         var portsStreams: [SessionID: Task<Void, Never>] = [:]
+        // The `notifications.subscribe` subscription, its pump and request chain; host-level, one per connection.
+        let notificationsFollow = NotificationsFollow()
         // The `slots.subscribe` stream (or the unsubscribe waiting for it); machine-wide, so one per connection.
         var slotsStream: Task<Void, Never>?
         // This connection's port streams (#259); every socket goes with the connection.
@@ -483,6 +489,7 @@ public final class DaemonServer: @unchecked Sendable {
             slotsStream?.cancel()
             for task in filesStreams.values { task.cancel() }
             for task in portsStreams.values { task.cancel() }
+            notificationsFollow.cancel()
             // Each forwarder detaches its subscriber as it exits.
             for stream in terminalStreams.values { stream.task.cancel() }
             connection.cancel()
@@ -945,6 +952,9 @@ public final class DaemonServer: @unchecked Sendable {
                             await previous?.value
                             _ = try? await send(.accepted, id: id, on: connection)
                         }
+                        continue
+                    case .notificationsSubscribe(let params):
+                        try await subscribeNotifications(params, requestID: id, follow: notificationsFollow, notifications: served.notifications, on: connection)
                         continue
                     default:
                         break

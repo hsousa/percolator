@@ -77,6 +77,7 @@ import Testing
         case .filesSubscribe: "files.subscribe"
         case .filesUnsubscribe: "files.unsubscribe"
         case .portsSubscribe: "ports.subscribe"
+        case .notificationsSubscribe: "notifications.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
         case .accountList: "account.list"
         case .accountCreate: "account.create"
@@ -197,6 +198,7 @@ import Testing
         case .slots: "slots"
         case .filesChanged: "files"
         case .ports: "ports"
+        case .notification: "notification"
         case .portClosed: "portClosed"
         }
     }
@@ -357,6 +359,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
         58: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        59: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -404,6 +408,7 @@ import Testing
         56: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         57: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         58: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        59: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -420,6 +425,7 @@ import Testing
         56: ["mac", "ios", "cli", "test", "tool"],
         57: ["mac", "ios", "cli", "test", "tool"],
         58: ["mac", "ios", "cli", "test", "tool"],
+        59: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     /// How `PercolatorJSON` encodes `Date(timeIntervalSince1970: 0.25)`; pinned from version 57 (earlier versions wrote
@@ -427,6 +433,7 @@ import Testing
     static let dateEncodings: [Int: String] = [
         57: "1970-01-01T00:00:00.250Z",
         58: "1970-01-01T00:00:00.250Z",
+        59: "1970-01-01T00:00:00.250Z",
     ]
 
     @Test func currentVersionMatchesItsPinnedDateEncoding() throws {
@@ -443,6 +450,15 @@ import Testing
             let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(hello)) as? [String: Any]
             #expect(json?["clientKind"] as? String == kind.rawValue)
         }
+    }
+
+    /// `NotificationKind` raw values (`notifications.subscribe` kinds, `notification` events) per version (#177).
+    static let notificationKindSurfaces: [Int: [String]] = [
+        59: ["waiting", "finished", "stopped", "limitReached", "limitReset"],
+    ]
+
+    @Test func currentVersionMatchesItsPinnedNotificationKinds() {
+        #expect(Self.notificationKindSurfaces[ProtocolVersion.current] == NotificationKind.allCases.map(\.rawValue))
     }
 
     static func allRequests() -> [Request] {
@@ -531,6 +547,7 @@ import Testing
             .hostCheckAccess,
             .portOpen(PortOpenParams(port: 80)),
             .portClose(PortCloseParams(streamID: 0x8000_0001)),
+            .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting], viewing: [session.id])),
             .slotsSubscribe, .slotsUnsubscribe,
             .slotsPrioritize(SlotPrioritizeParams(sessionID: SlotsWireTests.session, minutes: 30)),
             .slotsCancel(SlotCancelParams(jobID: "build:1")),
@@ -612,6 +629,7 @@ import Testing
             .filesChanged(FilesChanged(sessionID: session.id, dirs: [""])),
             .ports(PortsSnapshot(sessionID: session.id, servers: [])),
             .portClosed(PortClosed(streamID: 0x8000_0001, reason: .eof)),
+            .notification(NotificationsWireTests.sample),
         ]
     }
 
@@ -718,6 +736,9 @@ import Testing
         58: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
              "browserTab", "portOpened", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        59: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "portOpened", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -778,6 +799,7 @@ import Testing
         56: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         57: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         58: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
+        59: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -838,6 +860,7 @@ import Testing
         56: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed"],
         57: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed"],
         58: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed"],
+        59: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -882,6 +905,7 @@ import Testing
         56: [96, 96, 96],
         57: [96, 96, 96],
         58: [96, 96, 96],
+        59: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -925,6 +949,7 @@ import Testing
         56: ["expired": 1, "used": 2, "invalid": 3],
         57: ["expired": 1, "used": 2, "invalid": 3],
         58: ["expired": 1, "used": 2, "invalid": 3],
+        59: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -1027,6 +1052,7 @@ import Testing
         56: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         57: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         58: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
+        59: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1044,7 +1070,7 @@ import Testing
             Set(Self.agentEventSurfaces.keys), Set(Self.errorCodeSurfaces.keys), Set(Self.handshakeMessageLengths.keys),
             Set(Self.invitedHandshakeMessageLengths.keys), Set(Self.invitationRefusalBytes.keys), Set(Self.surfaceKinds.keys),
             Set(Self.accountUsageFieldSurfaces.keys), Set(Self.messageFieldSurfaces.keys), Set(Self.providerFieldSurfaces.keys),
-            Set(Self.conversationItemSurfaces.keys), Set(Self.clientKindSurfaces.keys),
+            Set(Self.conversationItemSurfaces.keys), Set(Self.clientKindSurfaces.keys), Set(Self.notificationKindSurfaces.keys),
         ]
         for versions in pinned {
             for version in versions { #expect(version <= ProtocolVersion.current) }
@@ -1111,5 +1137,6 @@ extension WireSurfaceTests {
         56: [64, 96, 96],
         57: [64, 96, 96],
         58: [64, 96, 96],
+        59: [64, 96, 96],
     ]
 }

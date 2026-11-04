@@ -234,6 +234,7 @@ public final class HostConnection {
             store = makeStore(connector)
             statusContinuation.yield((generation, .connecting))
             if wanted { store.start() }
+            await old.close() // stopped already; ends its notification stream
         }
     }
 
@@ -257,6 +258,7 @@ public final class HostConnection {
             store = makeStore(connector)
             statusContinuation.yield((generation, .connecting))
             store.start()
+            await old.close() // stopped already; ends its notification stream
         }
     }
 
@@ -275,7 +277,7 @@ public final class HostConnection {
             wanted = false
             statusTask?.cancel()
             statusContinuation.finish()
-            await store.stop()
+            await store.close()
         }
     }
 

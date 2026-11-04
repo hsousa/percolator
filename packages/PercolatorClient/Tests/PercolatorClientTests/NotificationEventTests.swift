@@ -1,0 +1,102 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorClient
+
+@Suite struct NotificationEventTests {
+    static let host = HostID(rawValue: "h")
+    static let project = Project(id: ProjectID(host: host, local: "p"), name: "demo", path: "/", isGitRepository: false)
+    static let agent = AgentID(host: host, local: "a")
+    static let resets = Date(timeIntervalSince1970: 5_000)
+
+    static func session(_ local: String = "s", name: String = "main", pending: PendingRequestSummary? = nil, exit: AgentExit? = nil) -> Session {
+        var agent = Agent(id: Self.agent, conversationID: nil, previousConversationIDs: [], lastExit: exit)
+        agent.pendingRequest = pending
+        return Session(
+            id: SessionID(host: host, local: local), projectID: project.id, name: name, workspace: .root, status: .idle,
+            agents: [agent], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0))
+    }
+
+    static func event(
+        _ kind: NotificationKind, session: String = "s", approval: HostNotificationApproval? = nil, limitKind: AgentLimit.Kind? = nil,
+        resetsAt: Date? = nil
+    ) -> HostNotification {
+        HostNotification(
+            id: "n1", sessionID: SessionID(host: host, local: session), kind: kind, approval: approval, limitKind: limitKind, resetsAt: resetsAt)
+    }
+
+    private func map(_ event: HostNotification, _ sessions: [Session], projects: [Project] = [project]) -> SessionNotification? {
+        NotificationEvent.map(event, sessions: Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) }), projects: projects)
+    }
+
+    @Test func anUnknownSessionMapsToNil() {
+        #expect(map(Self.event(.finished, session: "gone"), [Self.session()]) == nil)
+    }
+
+    @Test func finishedNamesTheSessionAndProject() {
+        let session = Self.session()
+        #expect(map(Self.event(.finished), [session]) == SessionNotification(
+            sessionID: session.id, kind: .finished, sessionName: "main", projectName: "demo", detail: nil))
+    }
+
+    @Test func aHomeIsNamedHome() {
+        let session = Self.session()
+        var project = Self.project
+        project.homeSessionID = session.id
+        #expect(map(Self.event(.finished), [session], projects: [project])?.sessionName == "Home")
+    }
+
+    @Test func aMissingProjectLeavesTheProjectNameEmpty() {
+        #expect(map(Self.event(.finished), [Self.session()], projects: [])?.projectName == "")
+    }
+
+    @Test func stoppedCarriesTheExitMessage() {
+        let exit = AgentExit(reason: .crashed, message: "Claude exited with status 2", at: Date(timeIntervalSince1970: 0))
+        let result = map(Self.event(.stopped), [Self.session(exit: exit)])
+        #expect(result?.kind == .stopped)
+        #expect(result?.detail == "Claude exited with status 2")
+    }
+
+    @Test func waitingOnAnApprovalCarriesToolAndDetailFromTheMirror() {
+        let pending = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: "ls -la")
+        let session = Self.session(pending: pending)
+        let result = map(Self.event(.waiting, approval: HostNotificationApproval(agent: Self.agent, request: "r1")), [session])
+        #expect(result == SessionNotification(
+            sessionID: session.id, kind: .waiting, sessionName: "main", projectName: "demo", detail: "ls -la",
+            approval: ApprovalRef(agent: Self.agent, request: "r1"), tool: "Bash"))
+    }
+
+    @Test func aMirrorLackingTheRequestKeepsTheApprovalWithoutToolOrDetail() {
+        // The mirror still shows an older request (or none): the event's approval is the truth, the mirror only adds text.
+        let older = PendingRequestSummary(requestID: "r0", kind: .approval, tool: "Edit", detail: "old")
+        for session in [Self.session(), Self.session(pending: older)] {
+            let result = map(Self.event(.waiting, approval: HostNotificationApproval(agent: Self.agent, request: "r1")), [session])
+            #expect(result?.approval == ApprovalRef(agent: Self.agent, request: "r1"))
+            #expect(result?.tool == nil)
+            #expect(result?.detail == nil)
+        }
+    }
+
+    @Test func aQuestionHasNoApproval() {
+        let pending = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion", detail: "Which?")
+        let result = map(Self.event(.waiting), [Self.session(pending: pending)])
+        #expect(result?.kind == .waiting)
+        #expect(result?.approval == nil)
+        #expect(result?.tool == nil)
+        #expect(result?.detail == nil)
+    }
+
+    @Test func limitReachedCarriesKindAndReset() {
+        let result = map(Self.event(.limitReached, limitKind: .weekly, resetsAt: Self.resets), [Self.session()])
+        #expect(result?.kind == .limitReached)
+        #expect(result?.limitKind == .weekly)
+        #expect(result?.resetsAt == Self.resets)
+    }
+
+    @Test func limitResetCarriesTheClearedKind() {
+        let result = map(Self.event(.limitReset, limitKind: .session), [Self.session()])
+        #expect(result?.kind == .limitReset)
+        #expect(result?.limitKind == .session)
+        #expect(result?.resetsAt == nil)
+    }
+}

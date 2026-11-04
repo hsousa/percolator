@@ -14,6 +14,8 @@ extension DaemonServer {
         let diffs: (any DiffSubscribing)?
         let files: (any FilesServing)?
         let ports: (any PortSubscribing)?
+        /// Host notifications (#177); nil: `notifications.subscribe` is refused.
+        let notifications: (any NotificationSubscribing)?
         let slots: (any SlotSubscribing)?
         let sessions: (any SessionResolving)?
         let attachments: AttachmentService?

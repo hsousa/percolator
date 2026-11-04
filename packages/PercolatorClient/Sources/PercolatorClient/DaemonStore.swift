@@ -159,6 +159,9 @@ public final class DaemonStore {
     @ObservationIgnored var topicTails: [SessionID: Task<Void, Never>] = [:]
     /// False for a daemon that gates no stream on a topic (This Mac's): holds are counted, nothing is sent.
     @ObservationIgnored let joinsTopics: Bool
+    @ObservationIgnored var notifications = NotificationSync()
+    /// Backs `notificationEvents` (`DaemonStore+Notifications.swift`, #177); finished by `close()` or deinit.
+    @ObservationIgnored let notificationStream = AsyncStream.makeStream(of: SessionNotification.self, bufferingPolicy: .bufferingNewest(64))
     @ObservationIgnored private let connector: any DaemonConnecting
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
@@ -205,6 +208,7 @@ public final class DaemonStore {
         self.sleep = sleep
         self.onVersionMismatch = onVersionMismatch
     }
+    deinit { notificationStream.continuation.finish() }
 
     /// Sessions by creation time (the daemon's order).
     public var sessions: [Session] { Self.byCreation(sessionsByID.values) }
@@ -341,6 +345,7 @@ public final class DaemonStore {
                 adopt(link)
                 let connectedAt = now()
                 linkOwner = loop
+                syncNotifications() // after Welcome, before the refresh: subscribing later loses news a slow refresh spans (no replay)
                 // A daemon that answers nothing (or never) here must not break the connection or stall its events.
                 await refreshRemoteBounded()
                 for await sequenced in link.events { apply(sequenced) }
@@ -420,6 +425,7 @@ public final class DaemonStore {
     private func adopt(_ link: any DaemonLink) {
         let welcome = link.welcome
         self.link = link
+        notifications.link += 1
         stopAnnounced = false
         hostID = welcome.hostID
         projects = welcome.snapshot.projects

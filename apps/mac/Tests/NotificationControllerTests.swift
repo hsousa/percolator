@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
@@ -14,18 +15,15 @@ final class FakeCenter: NotificationPosting, Sendable {
         var pairings: [PairingNotificationContent] = []
         var removedPairings: [String] = []
         var removedHosts: [HostRef] = []
-        var authorizations = 0
     }
 
     private let state = Mutex(State())
     var posted: [NotificationContent] { state.withLock { $0.posted } }
     var removed: [HostSession] { state.withLock { $0.removed } }
-    var authorizations: Int { state.withLock { $0.authorizations } }
     var pairings: [PairingNotificationContent] { state.withLock { $0.pairings } }
     var removedPairings: [String] { state.withLock { $0.removedPairings } }
     var removedHosts: [HostRef] { state.withLock { $0.removedHosts } }
 
-    func requestAuthorization() async { state.withLock { $0.authorizations += 1 } }
     func post(_ content: NotificationContent) async { state.withLock { $0.posted.append(content) } }
     func removeDelivered(host: HostRef, session: SessionID) async {
         state.withLock { $0.removed.append(HostSession(host: host, session: session)) }
@@ -39,6 +37,7 @@ final class FakeCenter: NotificationPosting, Sendable {
     static let host = HostID(rawValue: "h")
     static let project = Project(id: ProjectID(host: host, local: "p"), name: "demo", path: "/", isGitRepository: false)
     static let id = SessionID(host: host, local: "s")
+    static let allKinds = Set(NotificationKind.allCases)
 
     static func session(status: SessionStatus = .idle, unread: Bool = false) -> [SessionID: Session] {
         [id: Session(
@@ -47,71 +46,182 @@ final class FakeCenter: NotificationPosting, Sendable {
         )]
     }
 
-    @MainActor final class Rig {
-        let center: FakeCenter
-        let host: HostRef
+    /// Observable, so changing `viewing` or `kinds` reaches the controller's filter loop like the app's inputs do.
+    @MainActor @Observable final class Rig {
+        @ObservationIgnored let center: FakeCenter
+        @ObservationIgnored let host: HostRef
         var hostName: String?
         var viewing: Set<SessionID> = []
+        var kinds: Set<NotificationKind> = NotificationControllerTests.allKinds
+        /// The store's mirror: one session by default.
+        var sessions: [SessionID: Session] = NotificationControllerTests.session()
         var marked: [SessionID] = []
-        lazy var controller = NotificationController(
+        /// What the controller handed the store's filter, in order.
+        var filters: [Filter] = []
+        @ObservationIgnored lazy var controller = NotificationController(
             center: center, host: host, hostName: { [unowned self] in hostName },
-            projects: { [NotificationControllerTests.project] }, viewing: { [unowned self] in viewing },
+            projects: { [NotificationControllerTests.project] }, sessions: { [unowned self] in sessions },
+            viewing: { [unowned self] in viewing }, kinds: { [unowned self] in kinds },
             markSeen: { [unowned self] in marked.append($0) }
         )
+
+        struct Filter: Equatable {
+            let kinds: Set<NotificationKind>
+            let viewing: Set<SessionID>
+        }
 
         init(center: FakeCenter = FakeCenter(), host: HostRef = .local, hostName: String? = nil) {
             self.center = center
             self.host = host
             self.hostName = hostName
         }
+
+        /// Follows `events` with a filter that records what it is handed.
+        func follow(_ events: AsyncStream<SessionNotification>) {
+            controller.follow(events: events) { [unowned self] kinds, viewing in
+                filters.append(Filter(kinds: kinds, viewing: viewing))
+                return true
+            }
+        }
     }
 
-    @Test func nothingIsPostedForTheBaselineAndAWaitingTransitionPostsOnce() async {
+    // MARK: Events (#177)
+
+    @Test func anEventForAnUnviewedSessionPostsOnce() async {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        #expect(rig.center.posted.isEmpty)
-        await rig.controller.sync(Self.session(status: .waiting))
-        await rig.controller.sync(Self.session(status: .waiting))
-        #expect(rig.center.posted.count == 1)
+        let (events, continuation) = AsyncStream.makeStream(of: SessionNotification.self)
+        rig.follow(events)
+        continuation.yield(Self.notification(.waiting))
+        #expect(await HostScopeFixtures.eventually { rig.center.posted.count == 1 })
         #expect(rig.center.posted[0].sessionID == Self.id)
-        #expect(rig.center.posted[0].title.contains("main"))
+        #expect(rig.center.posted[0].title == "demo · main")
+        #expect(rig.center.posted[0].body == "Waiting for you.")
+        // Nothing else arrives: one event, one post.
+        continuation.yield(Self.notification(.finished))
+        #expect(await HostScopeFixtures.eventually { rig.center.posted.count == 2 })
+        #expect(rig.center.posted.map(\.body) == ["Waiting for you.", "Finished."])
+        rig.controller.stop()
+    }
+
+    @Test func theFilterCarriesTheViewingSetAndAChangeResendsIt() async {
+        let rig = Rig()
+        rig.viewing = [Self.id]
+        rig.follow(AsyncStream { _ in })
+        #expect(await HostScopeFixtures.eventually { rig.filters == [Rig.Filter(kinds: Self.allKinds, viewing: [Self.id])] })
+        rig.viewing = []
+        #expect(await HostScopeFixtures.eventually { rig.filters.last == Rig.Filter(kinds: Self.allKinds, viewing: []) })
+        rig.viewing = [Self.id, Self.otherID]
+        #expect(await HostScopeFixtures.eventually { rig.filters.last?.viewing == [Self.id, Self.otherID] })
+        #expect(rig.controller.isSendingFilter)
+        rig.controller.stop()
+        #expect(!rig.controller.isSendingFilter)
+        // Stopped: a change sends nothing, not even after a while.
+        let sent = rig.filters.count
+        rig.viewing = []
+        #expect(await !HostScopeFixtures.eventually(timeout: .milliseconds(200)) { rig.filters.count != sent })
+    }
+
+    @Test func theFilterLoopEndsOnceItsTargetIsGone() async {
+        let rig = Rig()
+        let calls = Mutex(0)
+        rig.controller.follow(events: AsyncStream { _ in }) { _, _ in
+            calls.withLock { $0 += 1 }
+            // The store is gone: no more filters.
+            return false
+        }
+        #expect(await HostScopeFixtures.eventually { calls.withLock { $0 } == 1 })
+        rig.viewing = [Self.id]
+        #expect(await HostScopeFixtures.eventually { !rig.controller.isSendingFilter })
+        #expect(calls.withLock { $0 } == 1)
+        rig.controller.stop()
+    }
+
+    @Test func kindsFollowTheSettingsAndDisabledOnesAreNotRequested() async {
+        let rig = Rig()
+        rig.kinds = [.waiting, .finished]
+        rig.follow(AsyncStream { _ in })
+        #expect(await HostScopeFixtures.eventually { rig.filters.first?.kinds == [.waiting, .finished] })
+        // Turned off (the system's setting): none asked for.
+        rig.kinds = []
+        #expect(await HostScopeFixtures.eventually { rig.filters.last?.kinds == [] })
+        #expect(!rig.filters.contains { $0.kinds.contains(.stopped) })
+        rig.controller.stop()
+    }
+
+    @Test func theSettingsAskForEveryKindOnlyWhileTheSystemAllowsNotifications() {
+        let settings = NotificationSettings(allowed: false)
+        #expect(settings.kinds.isEmpty)
+        settings.update(allowed: true)
+        #expect(settings.kinds == Self.allKinds)
+        settings.update(allowed: false)
+        #expect(settings.kinds.isEmpty)
     }
 
     @Test func aSessionBeingViewedIsNotPostedAndItsUnreadIsClearedInstead() async {
         let rig = Rig()
         rig.viewing = [Self.id]
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.session(status: .idle, unread: true))
+        // The filter lags a turn behind the viewing set: an event already in flight is dropped here too.
+        await rig.controller.receive(Self.notification(.finished))
         #expect(rig.center.posted.isEmpty)
+        await rig.controller.sessionsChanged(Self.session(status: .idle, unread: true))
         #expect(rig.marked == [Self.id])
         #expect(rig.center.removed.contains(HostSession(host: .local, session: Self.id)))
     }
 
     @Test func aFinishedTurnInTheBackgroundPostsAndKeepsUnread() async {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.session(status: .idle, unread: true))
+        await rig.controller.receive(Self.notification(.finished))
+        await rig.controller.sessionsChanged(Self.session(status: .idle, unread: true))
         #expect(rig.center.posted.count == 1)
         #expect(rig.marked.isEmpty)
+        #expect(rig.center.removed.isEmpty)
+    }
+
+    @Test func aNotificationForASessionTheMirrorLacksIsNotPosted() async {
+        let rig = Rig()
+        rig.sessions = [:]
+        await rig.controller.receive(Self.notification(.waiting))
+        #expect(rig.center.posted.isEmpty)
     }
 
     @Test func startingToViewAnUnreadSessionClearsItAndItsDeliveredNotification() async {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .idle, unread: true))
+        await rig.controller.sessionsChanged(Self.session(status: .idle, unread: true))
         rig.viewing = [Self.id]
         await rig.controller.viewingChanged(Self.session(status: .idle, unread: true))
         #expect(rig.marked == [Self.id])
         #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
     }
 
-    @Test func changesWhileDisconnectedAreBaselineNotNewsAfterReconnecting() async {
+    @Test func stoppingEndsTheEventConsumerForGood() async {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        rig.controller.resetBaseline()
-        await rig.controller.sync(Self.session(status: .waiting, unread: true))
-        #expect(rig.center.posted.isEmpty)
-        await rig.controller.sync(Self.session(status: .stopped))
-        #expect(rig.center.posted.count == 1)
+        let ended = Mutex(false)
+        let (events, continuation) = AsyncStream.makeStream(of: SessionNotification.self)
+        continuation.onTermination = { _ in ended.withLock { $0 = true } }
+        rig.follow(events)
+        #expect(rig.controller.isFollowingEvents)
+        continuation.yield(Self.notification(.waiting))
+        #expect(await HostScopeFixtures.eventually { rig.center.posted.count == 1 })
+        rig.controller.stop()
+        #expect(!rig.controller.isFollowingEvents)
+        // The iterator was cancelled: the stream terminated (no consumer left parked on it).
+        #expect(await HostScopeFixtures.eventually { ended.withLock { $0 } })
+        // Never a second iterator, not even after stop.
+        rig.follow(AsyncStream { _ in })
+        #expect(!rig.controller.isFollowingEvents)
+    }
+
+    @Test func aSecondFollowIsIgnored() async {
+        let rig = Rig()
+        let (first, firstContinuation) = AsyncStream.makeStream(of: SessionNotification.self)
+        let (second, secondContinuation) = AsyncStream.makeStream(of: SessionNotification.self)
+        rig.follow(first)
+        rig.follow(second)
+        secondContinuation.yield(Self.notification(.stopped))
+        firstContinuation.yield(Self.notification(.finished))
+        #expect(await HostScopeFixtures.eventually { rig.center.posted.count == 1 })
+        #expect(rig.center.posted.map(\.body) == ["Finished."])
+        rig.controller.stop()
     }
 
     // MARK: Removed sessions (#242)
@@ -128,46 +238,42 @@ final class FakeCenter: NotificationPosting, Sendable {
         return sessions
     }
 
-    @Test(arguments: [SessionStatus.waiting, .idle])
-    func aRemovedSessionsDeliveredNotificationsGoAndOthersStay(status: SessionStatus) async {
+    @Test(arguments: [SessionNotification.Kind.waiting, .finished])
+    func aRemovedSessionsDeliveredNotificationsGoAndOthersStay(kind: SessionNotification.Kind) async {
         let rig = Rig()
-        await rig.controller.sync(Self.twoSessions(status: .running))
-        // A waiting (or finished) notification is delivered for `id`.
-        await rig.controller.sync(Self.twoSessions(status: status, unread: true))
+        await rig.controller.sessionsChanged(Self.twoSessions(status: .running))
+        await rig.controller.receive(Self.notification(kind))
         #expect(rig.center.posted.map(\.sessionID) == [Self.id])
+        await rig.controller.sessionsChanged(Self.twoSessions(status: .waiting, unread: true))
         #expect(rig.center.removed.isEmpty)
         // Its project is removed: the session leaves the store, the other one stays.
-        var remaining = Self.twoSessions(status: status, unread: true)
+        var remaining = Self.twoSessions(status: .waiting, unread: true)
         remaining[Self.id] = nil
-        await rig.controller.sync(remaining)
+        await rig.controller.sessionsChanged(remaining)
         #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
-        await rig.controller.sync(remaining)
+        await rig.controller.sessionsChanged(remaining)
         #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
     }
 
-    @Test func aDisconnectPurgesNothingAndAReconnectPurgesOnlySessionsTheWelcomeLacks() async {
+    @Test func aReconnectPurgesOnlySessionsTheWelcomeLacks() async {
         let rig = Rig()
-        await rig.controller.sync(Self.twoSessions(status: .running))
-        await rig.controller.sync(Self.twoSessions(status: .waiting))
-        // A disconnect only resets the baseline (`observe` never syncs while not connected); a Welcome with the same
-        // sessions removes nothing.
-        rig.controller.resetBaseline()
-        #expect(rig.center.removed.isEmpty)
-        await rig.controller.sync(Self.twoSessions(status: .waiting))
+        await rig.controller.sessionsChanged(Self.twoSessions(status: .waiting))
+        // A Welcome with the same sessions removes nothing (a disconnect itself never reaches the controller).
+        await rig.controller.sessionsChanged(Self.twoSessions(status: .waiting))
         #expect(rig.center.removed.isEmpty)
         // The project went while disconnected: the next Welcome lacks its session.
-        rig.controller.resetBaseline()
         var remaining = Self.twoSessions(status: .waiting)
         remaining[Self.id] = nil
-        await rig.controller.sync(remaining)
+        await rig.controller.sessionsChanged(remaining)
         #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
     }
 
     @Test func aVanishedSessionsApprovalIsRemovedOnce() async {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.waitingSession(PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash")))
-        await rig.controller.sync([:])
+        rig.sessions = Self.approval("r1")
+        await rig.controller.sessionsChanged(Self.approval("r1"))
+        await rig.controller.receive(Self.approvalNotification("r1"))
+        await rig.controller.sessionsChanged([:])
         #expect(rig.center.removed == [HostSession(host: .local, session: Self.id)])
     }
 
@@ -291,8 +397,7 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func aRemoteControllerPostsWithItsHostAndReadsWithIt() async {
         let rig = Rig(host: Self.studio, hostName: "Studio")
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.session(status: .waiting))
+        await rig.controller.receive(Self.notification(.waiting))
         #expect(rig.center.posted.map(\.host) == [Self.studio])
         #expect(rig.center.posted.first?.title == "Studio · demo · main")
         rig.viewing = [Self.id]
@@ -302,9 +407,8 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func aRenamedHostIsNamedByItsCurrentName() async {
         let rig = Rig(host: Self.studio, hostName: "Studio")
-        await rig.controller.sync(Self.session(status: .running))
         rig.hostName = "Attic"
-        await rig.controller.sync(Self.session(status: .waiting))
+        await rig.controller.receive(Self.notification(.waiting))
         #expect(rig.center.posted.first?.title == "Attic · demo · main")
     }
 
@@ -320,10 +424,16 @@ final class FakeCenter: NotificationPosting, Sendable {
         return sessions
     }
 
+    /// A waiting push for approval `request` (`Bash · touch x`), as `DaemonStore` maps it.
+    static func approvalNotification(_ request: String, detail: String? = "touch x") -> SessionNotification {
+        SessionNotification(
+            sessionID: id, kind: .waiting, sessionName: "main", projectName: "demo", detail: detail,
+            approval: ApprovalRef(agent: agentID, request: request), tool: "Bash")
+    }
+
     @Test func aWaitOnAnApprovalPostsWithTheRequestTheCategoryAndTheToolInTheBody() async throws {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.waitingSession(PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: "touch x")))
+        await rig.controller.receive(Self.approvalNotification("r1"))
         let posted = try #require(rig.center.posted.first)
         #expect(posted.approval == ApprovalRef(agent: Self.agentID, request: "r1"))
         #expect(posted.categoryIdentifier == "approval")
@@ -336,8 +446,7 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func aWaitOnAQuestionPostsWithoutActions() async throws {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.waitingSession(PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion")))
+        await rig.controller.receive(Self.notification(.waiting))
         let posted = try #require(rig.center.posted.first)
         #expect(posted.approval == nil)
         #expect(posted.categoryIdentifier == nil)
@@ -352,6 +461,29 @@ final class FakeCenter: NotificationPosting, Sendable {
         let content = NotificationContent.make(from: note, host: .local, hostName: nil)
         #expect(content.body.contains("Edit"))
         #expect(content.approval != nil)
+    }
+
+    @Test func allowAndDenyOnAPostedEventReachTheResponder() async throws {
+        let rig = Rig(host: Self.studio, hostName: "Studio")
+        rig.sessions = Self.approval("r1")
+        await rig.controller.receive(Self.approvalNotification("r1"))
+        let posted = try #require(rig.center.posted.first)
+        let answerer = FakeAnswerer()
+        answerer.modelsPending = true
+        answerer.current = "r1"
+        let responder = ApprovalResponder(resolve: { $0 == Self.studio ? answerer : nil }, center: rig.center)
+        for (action, allow) in [("approval.deny", false), ("approval.allow", true)] {
+            guard case .respond(let host, let session, _, let request, let decided)? =
+                NotificationAction(userInfo: posted.userInfo, actionIdentifier: action) else {
+                Issue.record("no respond action for \(action)")
+                return
+            }
+            #expect(decided == allow)
+            await responder.respond(host: host, session: session, request: request, allow: decided)
+        }
+        // The first tap answered it (deny); the second found it answered.
+        #expect(answerer.answers.map(\.2) == [.deny(message: nil)])
+        #expect(rig.center.removed == [HostSession(host: Self.studio, session: Self.id), HostSession(host: Self.studio, session: Self.id)])
     }
 
     private static func info(_ extra: [String: String] = [:]) -> [AnyHashable: Any] {
@@ -496,56 +628,98 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     private static let sessionKey = HostSession(host: .local, session: id)
 
-    @Test func anApprovalAnsweredElsewhereRemovesItsDeliveredNotificationOnce() async {
+    /// A rig whose delivered notification is the Allow / Deny for `request`.
+    private static func delivered(_ request: String) async -> Rig {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.approval("r1"))
+        rig.sessions = approval(request)
+        await rig.controller.sessionsChanged(approval(request))
+        await rig.controller.receive(approvalNotification(request))
+        return rig
+    }
+
+    @Test func anApprovalAnsweredElsewhereRemovesItsDeliveredNotificationOnce() async {
+        let rig = await Self.delivered("r1")
         #expect(rig.center.removed.isEmpty)
-        await rig.controller.sync(Self.session(status: .idle))
-        await rig.controller.sync(Self.session(status: .idle))
+        await rig.controller.sessionsChanged(Self.session(status: .idle))
+        await rig.controller.sessionsChanged(Self.session(status: .idle))
         #expect(rig.center.removed == [Self.sessionKey])
     }
 
     @Test func aWaitingSessionWhoseApprovalWasAnsweredRemovesItToo() async {
-        let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.approval("r1"))
-        await rig.controller.sync(Self.waitingSession(nil))
+        let rig = await Self.delivered("r1")
+        await rig.controller.sessionsChanged(Self.waitingSession(nil))
         #expect(rig.center.removed == [Self.sessionKey])
     }
 
-    @Test func aReplacingApprovalPostsTheNewOneAndLeavesNoRemovalAfterIt() async {
-        let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.approval("A"))
-        await rig.controller.sync(Self.approval("B"))
+    @Test func aReplacingApprovalPushedFirstPostsTheNewOneAndRemovesNothing() async {
+        let rig = await Self.delivered("A")
+        rig.sessions = Self.approval("B")
+        await rig.controller.receive(Self.approvalNotification("B"))
+        await rig.controller.sessionsChanged(Self.approval("B"))
         #expect(rig.center.posted.map { $0.approval?.request } == ["A", "B"])
         #expect(rig.center.removed.isEmpty)
     }
 
-    @Test func anUnchangedWaitRemovesNothing() async {
+    @Test func aReplacingApprovalSeenBeforeItsPushRemovesTheOldOneThenPostsTheNew() async {
+        let rig = await Self.delivered("A")
+        // The upsert overtakes the push: A's actions are gone at once, B's notification follows.
+        await rig.controller.sessionsChanged(Self.approval("B"))
+        #expect(rig.center.removed == [Self.sessionKey])
+        rig.sessions = Self.approval("B")
+        await rig.controller.receive(Self.approvalNotification("B"))
+        await rig.controller.sessionsChanged(Self.approval("B"))
+        #expect(rig.center.posted.map { $0.approval?.request } == ["A", "B"])
+        #expect(rig.center.removed == [Self.sessionKey])
+    }
+
+    @Test func anApprovalPushThatOvertakesItsUpsertIsKeptUntilTheMirrorShowedItAndThenStopsShowingIt() async {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(Self.approval("r1"))
-        await rig.controller.sync(Self.approval("r1"))
+        // The push lands first: the mirror still shows the session running, without request R.
+        rig.sessions = Self.session(status: .running)
+        await rig.controller.receive(Self.approvalNotification("R"))
+        #expect(rig.center.posted.count == 1)
+        // Another change (or an earlier pending upsert) reads a mirror that doesn't show R yet: not an answer.
+        await rig.controller.sessionsChanged(Self.session(status: .running))
+        #expect(rig.center.removed.isEmpty)
+        // R's upsert arrives, then R is answered elsewhere: removed once.
+        await rig.controller.sessionsChanged(Self.approval("R"))
+        #expect(rig.center.removed.isEmpty)
+        await rig.controller.sessionsChanged(Self.session(status: .idle))
+        await rig.controller.sessionsChanged(Self.session(status: .idle))
+        #expect(rig.center.removed == [Self.sessionKey])
+    }
+
+    @Test func anUnchangedWaitRemovesNothing() async {
+        let rig = await Self.delivered("r1")
+        await rig.controller.sessionsChanged(Self.approval("r1"))
+        await rig.controller.sessionsChanged(Self.approval("r1"))
         #expect(rig.center.removed.isEmpty)
     }
 
     @Test func aQuestionWaitNeverRemovesAnything() async {
         let rig = Rig()
         let question = Self.waitingSession(PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion"))
-        await rig.controller.sync(Self.session(status: .running))
-        await rig.controller.sync(question)
-        await rig.controller.sync(Self.session(status: .idle))
+        rig.sessions = question
+        await rig.controller.sessionsChanged(question)
+        await rig.controller.receive(Self.notification(.waiting))
+        await rig.controller.sessionsChanged(Self.session(status: .idle))
+        #expect(rig.center.removed.isEmpty)
+    }
+
+    @Test func aLaterNotificationReplacingAnApprovalLeavesNothingToRemove() async {
+        let rig = await Self.delivered("r1")
+        // The session stopped: its notification replaces the approval's (same identifier), no actions any more.
+        await rig.controller.receive(Self.notification(.stopped))
+        await rig.controller.sessionsChanged(Self.session(status: .stopped))
         #expect(rig.center.removed.isEmpty)
     }
 
     @Test func theNullCenterIsUnaffectedByStaleRemoval() async {
         let controller = NotificationController(
-            host: .local, hostName: { nil }, projects: { [Self.project] }, viewing: { [] }, markSeen: { _ in })
-        await controller.sync(Self.session(status: .running))
-        await controller.sync(Self.approval("r1"))
-        await controller.sync(Self.session(status: .idle))
+            host: .local, hostName: { nil }, projects: { [Self.project] }, sessions: { Self.approval("r1") },
+            viewing: { [] }, kinds: { Self.allKinds }, markSeen: { _ in })
+        await controller.receive(Self.approvalNotification("r1"))
+        await controller.sessionsChanged(Self.session(status: .idle))
     }
 
     @Test func aStaleTapWithANewerRequestPendingLeavesTheNewNotification() async {
@@ -597,7 +771,6 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func aLongJobThatFinishesPostsItsOwnNotification() async {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
         await rig.controller.syncSlots(Self.slots(Self.longJob), isLive: true, now: Self.now)
         #expect(rig.center.posted.isEmpty)
         await rig.controller.syncSlots(Self.slots(), isLive: true, now: Self.now)
@@ -614,7 +787,6 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func aShortJobOrAViewedSessionPostsNothing() async {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
         var short = Self.longJob
         short.enqueuedAt = Self.now.addingTimeInterval(-300)
         await rig.controller.syncSlots(Self.slots(short), isLive: true, now: Self.now)
@@ -627,7 +799,6 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func aQueueThatStopsBeingLiveIsBaselineNotEverythingFinished() async {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
         await rig.controller.syncSlots(Self.slots(Self.longJob), isLive: true, now: Self.now)
         // Disconnected: the queue empties without being live.
         await rig.controller.syncSlots(.empty, isLive: false, now: Self.now)
@@ -638,7 +809,6 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func aRemoteHostsSlotNoticeNamesTheHost() async {
         let rig = Rig(host: Self.studio, hostName: "Studio")
-        await rig.controller.sync(Self.session(status: .running))
         await rig.controller.syncSlots(Self.slots(Self.longJob), isLive: true, now: Self.now)
         await rig.controller.syncSlots(Self.slots(), isLive: true, now: Self.now)
         #expect(rig.center.posted.first?.title == "Studio · demo")
@@ -647,7 +817,7 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func aSlotNoticeForASessionTheMirrorDoesntKnowIsSkipped() async {
         let rig = Rig()
-        // No sessions synced: the finished job's session is unknown.
+        rig.sessions = [:]
         await rig.controller.syncSlots(Self.slots(Self.longJob), isLive: true, now: Self.now)
         await rig.controller.syncSlots(Self.slots(), isLive: true, now: Self.now)
         #expect(rig.center.posted.isEmpty)
@@ -655,7 +825,6 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func observingAQueuePostsWhenALongJobFinishes() async throws {
         let rig = Rig()
-        await rig.controller.sync(Self.session(status: .running))
         var job = Self.longJob
         // Real clock: the observed path stamps `now` itself.
         job.enqueuedAt = Date().addingTimeInterval(-900)

@@ -8,6 +8,21 @@ public protocol DaemonLink: Sendable {
     var events: AsyncStream<SequencedEvent> { get }
     func request(_ request: Request) async throws -> Response
     func close() async
+    /// Host notifications (`DaemonClient.follow(notifications:)`): stream registered before the subscribe, ends with the link.
+    func follow(notifications params: NotificationsSubscribeParams) async throws -> AsyncStream<HostNotification>
+    /// A new filter for the live subscription (`DaemonClient.updateNotifications`).
+    func updateNotifications(_ params: NotificationsSubscribeParams) async throws
+}
+
+extension DaemonLink {
+    /// Links that carry no notifications (test fakes) refuse; the store logs it and carries on.
+    public func follow(notifications params: NotificationsSubscribeParams) async throws -> AsyncStream<HostNotification> {
+        throw ClientError.unexpectedResponse
+    }
+
+    public func updateNotifications(_ params: NotificationsSubscribeParams) async throws {
+        throw ClientError.unexpectedResponse
+    }
 }
 
 /// Opens a connection and completes the handshake. A `ProtocolError` with code `versionMismatch` means the daemon is
@@ -28,6 +43,14 @@ public struct DaemonClientLink: DaemonLink {
     public var events: AsyncStream<SequencedEvent> { client.events }
     public func request(_ request: Request) async throws -> Response { try await client.request(request) }
     public func close() async { await client.close() }
+
+    public func follow(notifications params: NotificationsSubscribeParams) async throws -> AsyncStream<HostNotification> {
+        try await client.follow(notifications: params)
+    }
+
+    public func updateNotifications(_ params: NotificationsSubscribeParams) async throws {
+        try await client.updateNotifications(params)
+    }
 }
 
 /// Connects to the daemon's Unix socket (the Debug or Release one, by `PercolatorHome`).

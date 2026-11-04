@@ -1,0 +1,151 @@
+import Foundation
+import PercolatorProtocol
+
+/// One `notifications.subscribe` (#177): its id and the notifications it wants (`bufferingNewest(64)`).
+public struct NotificationSubscription: Sendable {
+    public let id: UUID
+    public let events: AsyncStream<HostNotification>
+}
+
+/// What the server asks for host notifications. `kinds` empty delivers nothing; sessions in `viewing` are skipped for
+/// that subscriber only.
+public protocol NotificationSubscribing: Sendable {
+    func subscribe(kinds: Set<NotificationKind>, viewing: Set<SessionID>) async -> NotificationSubscription
+    func update(_ id: UUID, kinds: Set<NotificationKind>, viewing: Set<SessionID>) async
+    func unsubscribe(_ id: UUID) async
+}
+
+/// Turns session changes into host notifications (#177). Owns the baseline: subscribes to the hub, then seeds from
+/// `initialSessions` (sessions + the hub seq they reflect; hub events at or below it are dropped), then runs
+/// `NotificationPolicy` on each `session.upserted` against the last state it saw of that session. A session first seen
+/// is baseline. `project.removed` drops its sessions. The baseline moves with or without subscribers. A hub stream cut
+/// off for falling behind is subscribed again and re-seeded (changes in the gap are baseline).
+actor HostNotifier: NotificationSubscribing {
+    typealias Seed = @Sendable () async -> (sessions: [Session], seq: UInt64)
+
+    private struct Subscriber {
+        var kinds: Set<NotificationKind>
+        var viewing: Set<SessionID>
+        let continuation: AsyncStream<HostNotification>.Continuation
+    }
+
+    private let hub: EventHub
+    private let initialSessions: Seed
+    private let now: @Sendable () -> Date
+    private let makeID: @Sendable () -> String
+    private let hubCapacity: Int
+    /// Each session's last seen state and when it was recorded (the policy's `previousAt`).
+    private var baseline: [SessionID: (session: Session, at: Date)] = [:]
+    private var subscribers: [UUID: Subscriber] = [:]
+    private var task: Task<Void, Never>?
+    /// Highest hub seq the baseline reflects (seed watermark or last applied event).
+    private var appliedSeq: UInt64 = 0
+    private var settledWaiters: [(seq: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+
+    init(
+        hub: EventHub, initialSessions: @escaping Seed, now: @escaping @Sendable () -> Date = Date.init,
+        id: @escaping @Sendable () -> String = { UUID().uuidString }, hubCapacity: Int = EventHub.defaultCapacity
+    ) {
+        self.hub = hub
+        self.initialSessions = initialSessions
+        self.now = now
+        self.makeID = id
+        self.hubCapacity = hubCapacity
+    }
+
+    /// Subscribes to the hub now (before the seed is read, so no change falls in between) and follows it. Idempotent.
+    func start() {
+        guard task == nil else { return }
+        let events = hub.subscribe(capacity: hubCapacity)
+        task = Task { await self.follow(events) }
+    }
+
+    /// Stops following and finishes every subscription.
+    func stop() {
+        task?.cancel()
+        task = nil
+        let ending = subscribers.values.map(\.continuation)
+        subscribers = [:]
+        for continuation in ending { continuation.finish() }
+        for waiter in settledWaiters { waiter.continuation.resume() }
+        settledWaiters = []
+    }
+
+    func subscribe(kinds: Set<NotificationKind>, viewing: Set<SessionID>) -> NotificationSubscription {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: HostNotification.self, bufferingPolicy: .bufferingNewest(64))
+        continuation.onTermination = { [weak self] _ in Task { await self?.remove(id) } }
+        subscribers[id] = Subscriber(kinds: kinds, viewing: viewing, continuation: continuation)
+        return NotificationSubscription(id: id, events: stream)
+    }
+
+    func update(_ id: UUID, kinds: Set<NotificationKind>, viewing: Set<SessionID>) {
+        subscribers[id]?.kinds = kinds
+        subscribers[id]?.viewing = viewing
+    }
+
+    func unsubscribe(_ id: UUID) {
+        subscribers.removeValue(forKey: id)?.continuation.finish()
+    }
+
+    /// Internal for tests.
+    var subscriberCount: Int { subscribers.count }
+
+    /// Returns once the baseline reflects hub seq `seq` (or the notifier stopped). Test hook.
+    func settled(through seq: UInt64) async {
+        guard appliedSeq < seq, task != nil else { return }
+        await withCheckedContinuation { settledWaiters.append((seq, $0)) }
+    }
+
+    private func remove(_ id: UUID) {
+        subscribers[id] = nil
+    }
+
+    private func follow(_ first: AsyncStream<SequencedEvent>) async {
+        var events = first
+        while !Task.isCancelled {
+            let seed = await initialSessions()
+            guard !Task.isCancelled else { return }
+            let seededAt = now()
+            baseline = Dictionary(seed.sessions.map { ($0.id, (session: $0, at: seededAt)) }, uniquingKeysWith: { _, last in last })
+            markApplied(seed.seq)
+            for await sequenced in events where sequenced.seq > seed.seq {
+                apply(sequenced.event)
+                markApplied(sequenced.seq)
+            }
+            guard !Task.isCancelled else { return }
+            // The hub cut this stream off (fell behind): subscribe again before re-seeding.
+            events = hub.subscribe(capacity: hubCapacity)
+        }
+    }
+
+    private func apply(_ event: Event) {
+        switch event {
+        case .sessionUpserted(let session):
+            let at = now()
+            defer { baseline[session.id] = (session, at) }
+            guard let old = baseline[session.id] else { return }
+            let notifications = NotificationPolicy.notifications(
+                from: [session.id: old.session], at: old.at, to: [session.id: session], now: at, id: makeID)
+            for notification in notifications { deliver(notification) }
+        case .projectRemoved(let removal):
+            baseline = baseline.filter { $0.value.session.projectID != removal.projectID }
+        default:
+            break
+        }
+    }
+
+    private func deliver(_ notification: HostNotification) {
+        for subscriber in subscribers.values
+        where subscriber.kinds.contains(notification.kind) && !subscriber.viewing.contains(notification.sessionID) {
+            subscriber.continuation.yield(notification)
+        }
+    }
+
+    private func markApplied(_ seq: UInt64) {
+        appliedSeq = max(appliedSeq, seq)
+        let ready = settledWaiters.filter { $0.seq <= appliedSeq }
+        settledWaiters.removeAll { $0.seq <= appliedSeq }
+        for waiter in ready { waiter.continuation.resume() }
+    }
+}

@@ -48,6 +48,9 @@ final class AppModel {
     /// Window -> the host and session it shows while it is the active window.
     private let viewing = ViewingWindows()
     var viewingSessions: Set<HostSession> { viewing.all }
+    /// The notification kinds every host is asked for (the system's permission for this app).
+    let notificationSettings: NotificationSettings
+    @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     /// The system notification centre with this app as its delegate; nil under UI tests and hosted unit tests.
     private(set) var systemNotifications: UserNotificationCenter?
     /// Which of This Mac's pairing requests to prompt for, and in which window.
@@ -113,11 +116,17 @@ final class AppModel {
             onLocalVersionMismatch: Self.versionMismatchHook(replacer: replacer)
         )
         let viewing = self.viewing
-        local = HostScope(connection: self.hosts.local, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: .local) })
+        // The real centre only outside UI tests: no permission prompt, and nothing posted (so nothing asked of the
+        // hosts), under the harness.
+        let postsNotifications = options.connectsToDaemon && !options.isUITesting
+        let settings = NotificationSettings(allowed: postsNotifications)
+        notificationSettings = settings
+        local = HostScope(
+            connection: self.hosts.local, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: .local) },
+            kinds: { settings.kinds })
         // The delegate is set at launch, not in `start()` (a window's `.task`): a click on a notification
-        // that launched the app arrives right after launch and is lost without one. The real centre only
-        // outside UI tests: no permission prompt, and nothing posted, under the harness.
-        if options.connectsToDaemon, !options.isUITesting {
+        // that launched the app arrives right after launch and is lost without one.
+        if postsNotifications {
             let center = UserNotificationCenter(
                 onOpen: { [weak self] host, id in self?.showSession(host: host, session: id) },
                 onOpenPairing: { [weak self] id in self?.showPairingPrompt(id) },
@@ -128,6 +137,7 @@ final class AppModel {
             systemNotifications = center
             local.notifications.useCenter(center)
             pairingNotifier.useCenter(center)
+            followNotificationPermission(center)
         }
         reconcileScopes()
         followHosts()
@@ -311,7 +321,10 @@ final class AppModel {
             remoteScopes[connection.ref]?.stop()
             let viewing = self.viewing
             let ref = connection.ref
-            let scope = HostScope(connection: connection, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: ref) })
+            let settings = notificationSettings
+            let scope = HostScope(
+                connection: connection, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: ref) },
+                kinds: { settings.kinds })
             if let systemNotifications { scope.notifications.useCenter(systemNotifications) }
             remoteScopes[connection.ref] = scope
             if hasStarted { scope.start() }
@@ -413,6 +426,17 @@ final class AppModel {
     /// The prompt saw its request expire while This Mac was disconnected: hidden for good.
     func pairingLapsed(_ id: String) { pairingState.lapse(id) }
 
+    /// Asks for permission once at launch, then re-reads it whenever the app becomes active (the person may have
+    /// turned notifications on or off in System Settings): `notificationSettings` follows, and with it every host's
+    /// filter.
+    private func followNotificationPermission(_ center: UserNotificationCenter) {
+        let settings = notificationSettings
+        Task { settings.update(allowed: await center.requestAuthorization()) }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in Task { @MainActor in settings.update(allowed: await center.allowsNotifications()) } }
+    }
+
     /// A pairing notification was clicked: bring a window forward; being the active window, it shows the prompt.
     func showPairingPrompt(_ id: String) {
         reopenPairing(id)
@@ -477,8 +501,11 @@ final class AppModel {
     func setViewing(_ window: UUID, _ shown: HostSession?) {
         viewing.set(window, shown)
         let scopes = self.scopes
-        Task { for scope in scopes { await scope.notifications.viewingChanged(scope.store.sessionsByID) } }
+        viewingRead = Task { for scope in scopes { await scope.notifications.viewingChanged(scope.store.sessionsByID) } }
     }
+
+    /// The last `setViewing`'s re-read of every host (tests await it to see every host settled).
+    @ObservationIgnored private(set) var viewingRead: Task<Void, Never>?
 
     /// The person confirmed the banner's Replace. Checked again here: the alert may have stayed up while the daemon was
     /// replaced elsewhere, and a matching daemon (or a replace already running) must not be restarted.
@@ -620,7 +647,8 @@ enum SettingsTab: Hashable, Sendable {
 
 /// Which host and session each window is showing, shared with the notification controllers (which are built before
 /// `AppModel`'s initialiser can capture `self`). Keyed by host: equal session ids on two hosts are different sessions.
-@MainActor
+/// Observed: each controller re-sends its store's notification filter when its host's set changes.
+@MainActor @Observable
 final class ViewingWindows {
     private var shownByWindow: [UUID: HostSession] = [:]
     var all: Set<HostSession> { Set(shownByWindow.values) }

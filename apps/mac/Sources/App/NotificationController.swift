@@ -244,7 +244,6 @@ struct PairingNotificationContent: Equatable, Sendable {
 
 /// What the controller needs from the system's notification centre. `UserNotificationCenter` is the real one.
 protocol NotificationPosting: Sendable {
-    func requestAuthorization() async
     /// One notification per session per host at a time: a later one for the same session replaces the earlier (a slot
     /// notice replaces only a slot notice).
     func post(_ content: NotificationContent) async
@@ -287,11 +286,13 @@ final class PairingNotifier {
     }
 }
 
-/// Turns one host's session changes into notifications and keeps the unread flag honest: whatever a window is
-/// showing is read. Decisions are `NotificationPolicy`'s; this only observes, posts and tells the daemon. The daemon
-/// clears `unread` only on `markSeen` or a new turn, so every snapshot re-reads what is being viewed: a turn that
-/// ends while the session is on screen flips `unread` and is cleared again here. One per host (`HostScope`): its
-/// notifications carry `host`, and `viewing` is what windows show on that host only.
+/// Posts one host's notifications and keeps the unread flag honest: whatever a window is showing is read. The daemon
+/// decides what is news (`notifications.subscribe`, #177): this consumes the store's `notificationEvents`, sends the
+/// store its filter (the kinds the person wants, the sessions windows show) whenever either changes, and from the
+/// store's sessions reads what is on screen and removes what a gone session or an approval answered elsewhere left
+/// delivered. The daemon clears `unread` only on `markSeen` or a new turn, so every snapshot re-reads what is being
+/// viewed: a turn that ends while the session is on screen flips `unread` and is cleared again here. One per host
+/// (`HostScope`): its notifications carry `host`, and `viewing` is what windows show on that host only.
 @MainActor
 final class NotificationController {
     private(set) var center: any NotificationPosting
@@ -299,15 +300,28 @@ final class NotificationController {
     /// The host's current name for a remote (read per post, so a rename shows); nil for This Mac.
     private let hostName: @MainActor () -> String?
     private let projects: @MainActor () -> [Project]
+    /// The host's sessions (the store's mirror): a notification or slot notice for a session it lacks is not posted.
+    private let sessions: @MainActor () -> [SessionID: Session]
+    /// The sessions the key window of the active app shows on this host. Observed (read inside `Observations`): a
+    /// change re-sends the store's filter.
     private let viewing: @MainActor () -> Set<SessionID>
+    /// The kinds the person wants (`NotificationSettings`); observed like `viewing`. Empty asks the daemon for none.
+    private let kinds: @MainActor () -> Set<NotificationKind>
     private let markSeen: @MainActor (SessionID) async -> Void
-    private var previous: [SessionID: Session]?
-    /// When `previous` was taken (this Mac's clock), so a limit reset is only news if that limit was in force then.
-    private var previousAt: Date?
-    /// The sessions of the last connected snapshot. Unlike `previous` a disconnect keeps it (`sync` runs only while
-    /// connected, and the store keeps its sessions meanwhile), so a session the next Welcome lacks was removed while away.
+    /// The sessions of the last connected snapshot. A disconnect keeps it (only connected snapshots are read, and the
+    /// store keeps its sessions meanwhile), so a session the next Welcome lacks was removed while away.
     private var known: Set<SessionID>?
+    /// The request each delivered Allow / Deny notification answers, by session, and whether the mirror has shown it
+    /// since (a push can overtake the upsert carrying its request: until the mirror shows it, its absence there is
+    /// lag, not an answer). Cleared with the notification (removed, read, replaced, session gone).
+    private var deliveredApprovals: [SessionID: DeliveredApproval] = [:]
     private var task: Task<Void, Never>?
+    private var eventsTask: Task<Void, Never>?
+    private var filterTask: Task<Void, Never>?
+    /// `follow(events:filter:)` ran: an `AsyncStream` takes one consumer, so never a second (not after `stop()` either).
+    private var followed = false
+    /// `stop()` ran: for good, so a later `observe(_:)` does nothing (its events could not be followed again).
+    private var stopped = false
     /// The queue's last live snapshot; nil while it isn't live (a disconnect is never "everything finished").
     private var previousSlots: SlotSnapshot?
     private var slotsTask: Task<Void, Never>?
@@ -317,36 +331,80 @@ final class NotificationController {
         host: HostRef,
         hostName: @escaping @MainActor () -> String?,
         projects: @escaping @MainActor () -> [Project],
+        sessions: @escaping @MainActor () -> [SessionID: Session],
         viewing: @escaping @MainActor () -> Set<SessionID>,
+        kinds: @escaping @MainActor () -> Set<NotificationKind>,
         markSeen: @escaping @MainActor (SessionID) async -> Void
     ) {
         self.center = center
         self.host = host
         self.hostName = hostName
         self.projects = projects
+        self.sessions = sessions
         self.viewing = viewing
+        self.kinds = kinds
         self.markSeen = markSeen
     }
 
     /// Swaps in the real centre once the app can handle its clicks.
     func useCenter(_ center: any NotificationPosting) { self.center = center }
 
-    /// Asks for permission once and follows `store`'s sessions from now on.
+    /// Follows `store` from now on: its notification events, its filter, and its sessions (reads, removals). Once:
+    /// a second call, or one after `stop()`, does nothing (a replaced store gets a new controller, `HostScope`).
     func observe(_ store: DaemonStore) {
-        guard task == nil else { return }
-        // Observing starts at once: a pending permission prompt must not delay the baseline.
+        guard task == nil, !stopped else { return }
+        // Weak: a scope dropped without `stop()` must not be kept alive (its store following) by these loops.
+        let states = Observations { [weak store] in store.map { ($0.connection, $0.sessionsByID) } }
         task = Task { [weak self] in
-            Task { await self?.center.requestAuthorization() }
-            for await (connection, sessions) in Observations({ (store.connection, store.sessionsByID) }) {
-                guard let self else { return }
-                if case .connected = connection {
-                    await self.sync(sessions)
-                } else {
-                    // The next Welcome replaces every session wholesale: what changed meanwhile is baseline, not news.
-                    self.resetBaseline()
-                }
+            for await state in states {
+                guard let self, let (connection, sessions) = state else { return }
+                // Only a connected mirror says what is gone (a disconnect keeps the sessions; the next Welcome replaces them).
+                if case .connected = connection { await self.sessionsChanged(sessions) }
             }
         }
+        follow(events: store.notificationEvents) { [weak store] kinds, viewing in
+            guard let store else { return false }
+            store.setNotificationFilter(kinds: kinds, viewing: viewing)
+            return true
+        }
+    }
+
+    /// Consumes `events` (the store's one `notificationEvents` consumer; it ends when the store closes) and hands
+    /// `filter` the kinds and the viewing set now and whenever either changes; `filter` returns false once its target
+    /// is gone, which ends that loop (as does this controller going). Once per controller; `stop()` ends both.
+    func follow(
+        events: AsyncStream<SessionNotification>,
+        filter: @escaping @MainActor (Set<NotificationKind>, Set<SessionID>) -> Bool
+    ) {
+        guard !followed else { return }
+        followed = true
+        eventsTask = Task { [weak self] in
+            for await notification in events {
+                guard let self else { return }
+                await self.receive(notification)
+            }
+        }
+        let kinds = kinds
+        let viewing = viewing
+        let inputs = Observations { (kinds(), viewing()) }
+        filterTask = Task { [weak self] in
+            defer { self?.filterTask = nil }
+            for await (kinds, viewing) in inputs {
+                guard self != nil, filter(kinds, viewing) else { return }
+            }
+        }
+    }
+
+    /// One notification the daemon pushed: posted unless a window started showing its session since the filter was
+    /// sent, or the mirror no longer has the session (removed meanwhile: a click would open nothing).
+    func receive(_ notification: SessionNotification) async {
+        let id = notification.sessionID
+        guard !viewing().contains(id), sessions()[id] != nil else { return }
+        // A later post for the session replaces the delivered one (same identifier), approval or not.
+        deliveredApprovals[id] = notification.approval.map {
+            DeliveredApproval(request: $0.request, shown: Self.approvalRequestID(in: sessions()[id]) == $0.request)
+        }
+        await center.post(NotificationContent.make(from: notification, host: host, hostName: hostName()))
     }
 
     /// Follows the host's build/test queue for "long job finished" notices (`SlotNotificationPolicy`).
@@ -374,28 +432,36 @@ final class NotificationController {
         guard !notices.isEmpty else { return }
         let name = hostName()
         let projects = projects()
+        let sessions = sessions()
         for notice in notices {
             // A session the mirror doesn't know (not synced yet, or gone) has nothing to open: skipped.
-            guard let session = previous?[notice.sessionID] else { continue }
+            guard let session = sessions[notice.sessionID] else { continue }
             let project = projects.first { $0.id == session.projectID }?.name ?? ""
             await center.post(NotificationContent.make(
                 from: notice, sessionName: session.name, projectName: project, host: host, hostName: name))
         }
     }
 
-    /// Forgets the last snapshot, so the next `sync` is a baseline again (nothing is posted for it).
-    func resetBaseline() { previous = nil }
-
     #if DEBUG
-    /// For tests: following a store (between `observe` and `stop`).
+    /// For tests: following a store's sessions (between `observe` and `stop`).
     var isObserving: Bool { task != nil }
+    /// For tests: consuming notification events (between `follow`/`observe` and `stop`).
+    var isFollowingEvents: Bool { eventsTask != nil }
+    /// For tests: sending the filter (from `follow`/`observe` until `stop` or the filter's target is gone).
+    var isSendingFilter: Bool { filterTask != nil }
     /// For tests: following a slot queue (between `observe(slots:)` and `stop`).
     var isObservingSlots: Bool { slotsTask != nil }
     #endif
 
+    /// For good: the event consumer, the filter and the session and queue loops end.
     func stop() {
+        stopped = true
         task?.cancel()
         task = nil
+        eventsTask?.cancel()
+        eventsTask = nil
+        filterTask?.cancel()
+        filterTask = nil
         slotsTask?.cancel()
         slotsTask = nil
         previousSlots = nil
@@ -406,48 +472,50 @@ final class NotificationController {
         await center.removeAllDelivered(host: host)
     }
 
-    /// Applies one new snapshot of the sessions: posts what is news, then reads what is being looked at.
-    func sync(_ current: [SessionID: Session]) async {
-        let shown = viewing()
-        let now = Date()
-        let news = NotificationPolicy.notifications(
-            from: previous, at: previousAt, to: current, projects: projects(), viewing: shown, now: now)
-        let old = previous
-        previous = current
-        previousAt = now
+    /// A connected snapshot of the sessions: removes what a gone session (its project removed) or an approval answered
+    /// elsewhere left delivered, then reads what is being looked at.
+    func sessionsChanged(_ current: [SessionID: Session]) async {
         let vanished = known.map { $0.subtracting(current.keys) } ?? []
         known = Set(current.keys)
-        await removeVanished(vanished)
-        await removeStale(from: old, to: current, posting: news, skipping: vanished)
-        let name = news.isEmpty ? nil : hostName()
-        for notification in news {
-            await center.post(NotificationContent.make(from: notification, host: host, hostName: name))
-        }
-        await read(shown, in: current)
-    }
-
-    /// Removes every delivered notification (finished, waiting, approval, limit) of a session that is gone (its project
-    /// was removed): clicking one would open a pane for nothing.
-    private func removeVanished(_ vanished: Set<SessionID>) async {
+        // Every delivered notification (finished, waiting, approval, limit) of a gone session: a click would open nothing.
         for id in vanished.sorted(by: { $0.description < $1.description }) {
+            deliveredApprovals[id] = nil
+            await center.removeDelivered(host: host, session: id)
+        }
+        await removeAnsweredApprovals(in: current)
+        await read(viewing(), in: current)
+    }
+
+    /// Removes a delivered Allow / Deny notification whose request the mirror showed and no longer shows as the
+    /// session's current approval (answered elsewhere, the session left `.waiting`, or another request came first; the
+    /// daemon pushes that one, posted anew). A request the mirror hasn't shown yet (its push overtook the upsert) stays.
+    private func removeAnsweredApprovals(in current: [SessionID: Session]) async {
+        let ids = deliveredApprovals.keys.sorted { $0.description < $1.description }
+        for id in ids {
+            // Re-read after each await: an event posted meanwhile may have replaced the delivered request.
+            guard let delivered = deliveredApprovals[id] else { continue }
+            if Self.approvalRequestID(in: current[id]) == delivered.request {
+                deliveredApprovals[id]?.shown = true
+                continue
+            }
+            guard delivered.shown else { continue }
+            deliveredApprovals[id] = nil
             await center.removeDelivered(host: host, session: id)
         }
     }
 
-    /// Removes the delivered Allow / Deny notification of a session whose approval was answered elsewhere, left
-    /// `.waiting`, or was replaced by another request (that one's own notification, posted in this sync, replaces it).
-    /// Sessions in `vanished` were cleared already.
-    private func removeStale(
-        from old: [SessionID: Session]?, to current: [SessionID: Session], posting news: [SessionNotification],
-        skipping vanished: Set<SessionID>
-    ) async {
-        guard let old else { return }
-        let reposted = Set(news.compactMap { $0.approval == nil ? nil : $0.sessionID })
-        for (id, before) in old.sorted(by: { $0.key.description < $1.key.description }) where !vanished.contains(id) {
-            guard let was = NotificationPolicy.approvalRequestID(in: before), !reposted.contains(id),
-                  NotificationPolicy.approvalRequestID(in: current[id]) != was else { continue }
-            await center.removeDelivered(host: host, session: id)
-        }
+    private struct DeliveredApproval {
+        let request: String
+        /// The mirror has shown `request` as the session's current approval since it was posted.
+        var shown: Bool
+    }
+
+    /// The request id of a waiting `session`'s first pending request (`Session.firstPendingRequest`) when that is a tool
+    /// approval; nil otherwise (not waiting, nothing pending, or a question first).
+    private static func approvalRequestID(in session: Session?) -> String? {
+        guard let session, session.status == .waiting, let first = session.firstPendingRequest,
+              first.request.kind == .approval else { return nil }
+        return first.request.requestID
     }
 
     /// A window started (or stopped) showing a session, or the app became active.
@@ -457,6 +525,7 @@ final class NotificationController {
 
     private func read(_ shown: Set<SessionID>, in current: [SessionID: Session]) async {
         for id in shown {
+            deliveredApprovals[id] = nil
             await center.removeDelivered(host: host, session: id)
             if current[id]?.unread == true { await markSeen(id) }
         }

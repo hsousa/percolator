@@ -68,12 +68,15 @@ final class HostScope {
     }
 
     /// `viewing` is the sessions windows are showing on this host (read by the notification controller; never
-    /// another host's, whose session ids may be equal). Notifications stay unposted until the app gives the
-    /// controller a centre (`notifications.useCenter`). `isUITesting`: a clicked link never opens a real browser.
+    /// another host's, whose session ids may be equal) and `kinds` the notification kinds the person wants
+    /// (`NotificationSettings`); both are observed: a change re-sends the store's notification filter. Notifications
+    /// stay unposted until the app gives the controller a centre (`notifications.useCenter`). `isUITesting`: a clicked
+    /// link never opens a real browser.
     init(
         connection: HostConnection, isUITesting: Bool,
         portForwardSettings: @escaping @Sendable () -> PortForwardSettings = { .load() },
-        viewing: @escaping @MainActor () -> Set<SessionID>
+        viewing: @escaping @MainActor () -> Set<SessionID>,
+        kinds: @escaping @MainActor () -> Set<NotificationKind> = { Set(NotificationKind.allCases) }
     ) {
         self.connection = connection
         self.isUITesting = isUITesting
@@ -94,7 +97,9 @@ final class HostScope {
             // This Mac's notifications keep their wording; a remote's name their host (its current name).
             hostName: { [weak connection] in ref == .local ? nil : (connection?.name ?? builtName) },
             projects: { store.projects },
+            sessions: { store.sessionsByID },
             viewing: viewing,
+            kinds: kinds,
             markSeen: { id in _ = try? await store.markSeen(id) }
         )
         let linkPreviews = LinkPreviewCache(fetch: { [store] url in try await store.linkPreview(url) })
@@ -117,7 +122,7 @@ final class HostScope {
         }
     }
 
-    /// Follows the host: its sessions for notifications and its build/test queue. Once the app has started.
+    /// Follows the host: its notifications (events, filter, reads) and its build/test queue. Once the app has started.
     func start() {
         notifications.observe(store)
         slots.start()

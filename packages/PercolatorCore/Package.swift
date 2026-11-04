@@ -39,6 +39,7 @@ let package = Package(
                 "Icons/AGENTS.md", "Icons/CLAUDE.md",
                 "LinkPreviews/AGENTS.md", "LinkPreviews/CLAUDE.md",
                 "MenuBar/AGENTS.md", "MenuBar/CLAUDE.md",
+                "Notifications/AGENTS.md", "Notifications/CLAUDE.md",
                 "Ports/AGENTS.md", "Ports/CLAUDE.md",
                 "Remote/AGENTS.md", "Remote/CLAUDE.md",
                 "Sessions/AGENTS.md", "Sessions/CLAUDE.md",

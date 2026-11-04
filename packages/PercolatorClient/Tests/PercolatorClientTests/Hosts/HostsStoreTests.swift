@@ -136,8 +136,12 @@ import PercolatorProtocol
         let storeB = try #require(hosts.store(for: b.ref))
         await waitUntil { isConnected(removed.store) && isConnected(storeB) }
         #expect(secrets.accounts == ["headers.\(a.id)"])
+        let events = removed.store.notificationEvents
 
         try await hosts.removeHost(a.id)
+        // Its notification stream ended with it: the app's consumer for this host returns.
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next() == nil)
         #expect(hosts.hosts.map(\.ref) == [.local, b.ref])
         #expect(hosts.connection(for: a.ref) == nil)
         #expect(linkA.closed)
@@ -365,8 +369,12 @@ import PercolatorProtocol
 
         harness.box.renew(a.id)
         harness.box.connector(a.id).enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 5)))
+        let oldEvents = connection.store.notificationEvents
         try await hosts.updateHost(a.id, url: HostFixtures.url("moved"))
         #expect(old.closed)
+        // The replaced store's notification stream ended; the new store has its own.
+        var oldIterator = oldEvents.makeAsyncIterator()
+        #expect(await oldIterator.next() == nil)
         #expect(harness.box.made[a.id] == 2)
         #expect(harness.box.urls[a.id] == HostFixtures.url("moved"))
         #expect(connection.remote?.url == HostFixtures.url("moved"))

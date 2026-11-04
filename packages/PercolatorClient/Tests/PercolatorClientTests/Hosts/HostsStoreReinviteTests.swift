@@ -279,4 +279,24 @@ import PercolatorProtocol
         #expect(host.advertisedURLs == [Self.b], "the typed route stays out")
         await hosts.stopAll()
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func reinvitingAHostClosesTheStoreItReplaces() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let known = try harness.registry.add(name: "Studio", urls: [Self.a], pinnedKey: HostFixtures.keyB)
+        let factory: HostsStore.InvitingConnectorFactory = { _, _, _ in WaitingConnector() }
+        let hosts = HostsStore(local: WaitingConnector(), registry: harness.registry, sleep: harness.gate.sleeper, connectorFactory: factory)
+        let connection = try #require(hosts.connection(for: known.ref))
+        let old = connection.store
+        let oldEvents = old.notificationEvents
+        let key = try #require(Data(base64Encoded: HostFixtures.keyB))
+        _ = try hosts.addHost(link: Self.link(key: key, token: Self.fresh, urls: [Self.a]))
+        await connection.idle()
+        #expect(connection.store !== old, "a new store took over")
+        // The replaced store's notification stream ended: the app's consumer for it returns.
+        var iterator = oldEvents.makeAsyncIterator()
+        #expect(await iterator.next() == nil)
+        await hosts.stopAll()
+    }
 }

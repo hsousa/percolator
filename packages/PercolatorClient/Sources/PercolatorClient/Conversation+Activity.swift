@@ -36,12 +36,6 @@ public struct AgentActivity: Equatable, Sendable {
 }
 
 extension Session {
-    /// The first of this session's agents' limits that is still in force at `date`, if any. A stored limit may be past
-    /// its reset until the daemon clears it, so this filters; badges built from it are as of `date` (build time).
-    public func activeLimit(at date: Date) -> AgentLimit? {
-        agents.lazy.compactMap(\.limit).first { $0.isActive(at: date) }
-    }
-
     /// How many tasks the session's agents are running.
     public var runningTasks: Int { agents.reduce(0) { $0 + ($1.runningTasks ?? 0) } }
 }

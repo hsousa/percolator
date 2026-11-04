@@ -203,22 +203,42 @@ import Testing
         let model = AppModel(options: F.options(started: true), hosts: hosts)
         let unstarted = try #require(model.scope(for: remote.ref))
         #expect(!unstarted.notifications.isObserving)
+        #expect(!unstarted.notifications.isFollowingEvents)
 
         model.start()
         #expect(model.local.notifications.isObserving)
+        #expect(model.local.notifications.isFollowingEvents)
         let before = try #require(model.scope(for: remote.ref))
         #expect(before === unstarted)
         #expect(before.notifications.isObserving)
+        #expect(before.notifications.isFollowingEvents)
 
         try await hosts.updateHost(remote.remote!.id, url: F.url("studio-2"))
         #expect(await F.eventually { model.scope(for: remote.ref) !== before })
         let after = try #require(model.scope(for: remote.ref))
         #expect(after.notifications.isObserving)
+        #expect(after.notifications.isFollowingEvents)
         #expect(!before.notifications.isObserving)
+        #expect(!before.notifications.isFollowingEvents)
 
         try await hosts.removeHost(remote.remote!.id)
         #expect(model.scopes.count == 1)
-        #expect(await F.eventually { !after.notifications.isObserving })
+        #expect(await F.eventually { !after.notifications.isObserving && !after.notifications.isFollowingEvents })
+        await hosts.stopAll()
+    }
+
+    /// `stop()` is for good: observing again follows neither the sessions nor the events.
+    @Test func observingAfterStopDoesNothing() async throws {
+        let hosts = F.hosts(local: F.Connects(host: "this-mac"))
+        let model = AppModel(options: F.options(started: true), hosts: hosts)
+        let scope = model.local
+        scope.start()
+        #expect(scope.notifications.isObserving)
+        scope.stop()
+        #expect(!scope.notifications.isObserving)
+        scope.notifications.observe(scope.store)
+        #expect(!scope.notifications.isObserving)
+        #expect(!scope.notifications.isFollowingEvents)
         await hosts.stopAll()
     }
 

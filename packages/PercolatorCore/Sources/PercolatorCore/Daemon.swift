@@ -112,6 +112,8 @@ public final class Daemon: Sendable {
     let slots: SlotMonitor
     /// Internal for tests.
     let remote: RemoteService
+    /// Host notifications to subscribed connections (#177).
+    let notifier: HostNotifier
     /// Always present: it listens nowhere while remote access is off (or has no host key), and `remote.configure`
     /// rebinds it live.
     let remoteListener: RemoteListener
@@ -308,9 +310,11 @@ public final class Daemon: Sendable {
         self.gitStatus = gitStatusService
         self.slots = slots
         self.remote = remote
+        let notifier = Self.makeNotifier(store: store, hub: hub)
+        self.notifier = notifier
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
-            ports: Self.makePorts(agents: agents, terminals: terminals), slots: slots,
+            ports: Self.makePorts(agents: agents, terminals: terminals), slots: slots, notifications: notifier,
             remote: remote, sessions: store, attachments: attachmentService, gate: gate, toolTokens: toolTokens
         )
         self.attachmentStore = attachmentService.store
@@ -323,6 +327,14 @@ public final class Daemon: Sendable {
         PortDiscovery(runner: ProcessRunner(), roots: {
             // Terminal roots first: a pid listed twice goes to the first root (`PortAttribution`).
             await terminals.processesBySession().merging(agents.processesBySession(), uniquingKeysWith: +)
+        })
+    }
+
+    /// Host notifications (#177), seeded from the store's sessions and the hub seq they reflect (`welcomeState`).
+    private static func makeNotifier(store: StateStore, hub: EventHub) -> HostNotifier {
+        HostNotifier(hub: hub, initialSessions: {
+            let state = await store.welcomeState()
+            return (state.snapshot.sessions, state.seq)
         })
     }
 
@@ -592,6 +604,9 @@ public final class Daemon: Sendable {
             await startHook.withLock { $0 }?(.beforeAttachmentSweep)
             #endif
             try unlessStopped { startAttachmentSweep() }
+            // Before serving: a `notifications.subscribe` finds the baseline following the hub. A stop that stopped the
+            // notifier before this started it is caught by the check below, whose catch stops it again.
+            await notifier.start()
             #if DEBUG
             await startHook.withLock { $0 }?(.beforeServe)
             #endif
@@ -700,6 +715,7 @@ public final class Daemon: Sendable {
         async let configsDone: Void = manager.stopConfigWatcher()
         _ = await (agentsDone, terminalsDone, diffsDone, filesDone, gitStatusDone, slotsDone, loginsDone, remoteDone, probesDone, namesDone, configsDone)
         await drained
+        await notifier.stop()
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }
         attachmentSweeper.withLock { $0?.cancel(); $0 = nil }

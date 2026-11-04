@@ -219,7 +219,7 @@ actor SlotMonitor: SlotSubscribing {
         }
         let minutes = params.minutes ?? Self.defaultPriorityMinutes
         guard minutes > 0 else { throw ProtocolError(code: .invalidRequest, message: "minutes must be positive") }
-        let workspace = AgentSupervisor.workspace(of: session, in: project)
+        let workspace = session.workspace(in: project)
         let until = Date().addingTimeInterval(TimeInterval(min(minutes, Self.maxPriorityMinutes) * 60))
         let store = await resolvedStore()
         let state = await sessions.snapshot

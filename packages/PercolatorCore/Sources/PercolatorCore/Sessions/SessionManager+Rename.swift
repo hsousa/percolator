@@ -134,7 +134,7 @@ extension SessionManager {
               let project = await store.project(session.projectID) else { return nil }
         let config = await configs.config(for: project)
         return NamingContext(
-            autoName: config.autoName, directory: AgentSupervisor.workspace(of: session, in: project), account: session.accountID,
+            autoName: config.autoName, directory: session.workspace(in: project), account: session.accountID,
             // The supervisor clears a limit when it resets, so one that is set is in force.
             limited: session.agents.contains { $0.limit != nil }
         )

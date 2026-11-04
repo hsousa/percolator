@@ -144,7 +144,7 @@ actor AgentSupervisor {
         let config = await configs.config(for: project)
         let shell = await environment()
         let agentEnvironment = provider.launchEnvironment(base: shell, config: config, accountOverlay: accountOverlay)
-        let workspace = Self.workspace(of: session, in: project)
+        let workspace = session.workspace(in: project)
         let history = HistoryContext(
             workspace: workspace, environment: agentEnvironment, config: config, registry: registry,
             binary: provider.resolveBinary(config: config, environment: agentEnvironment),
@@ -1087,13 +1087,6 @@ actor AgentSupervisor {
             Self.logger.error("Couldn't seed the status of \(agentID, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
-
-    static func workspace(of session: Session, in project: Project) -> URL {
-        switch session.workspace {
-        case .root: URL(fileURLWithPath: project.path, isDirectory: true)
-        case let .worktree(path, _, _, _): URL(fileURLWithPath: path, isDirectory: true)
-        }
-    }
 }
 
 extension AgentSupervisor: ConversationSubscribing {}
@@ -1268,7 +1261,7 @@ extension AgentSupervisor {
     ) async -> HistoryContext {
         let environment = await readingEnvironment(for: session.id, config: config, provider: provider)
         return HistoryContext(
-            workspace: Self.workspace(of: session, in: project), environment: environment, config: config, registry: registry,
+            workspace: session.workspace(in: project), environment: environment, config: config, registry: registry,
             binary: provider.resolveBinary(config: config, environment: environment), attachmentDirectory: attachmentDirectory
         )
     }
@@ -1278,7 +1271,7 @@ extension AgentSupervisor {
     private func historyContext(for agent: Agent, in session: Session, project: Project, config: ResolvedConfig) async -> HistoryContext {
         guard let provider = provider(for: agent) else {
             return HistoryContext(
-                workspace: Self.workspace(of: session, in: project), environment: await environment(), config: config, registry: registry, binary: nil
+                workspace: session.workspace(in: project), environment: await environment(), config: config, registry: registry, binary: nil
             )
         }
         return await historyContext(for: session, in: project, config: config, provider: provider, attachmentDirectory: attachmentDirectory(of: agent.id, in: session))

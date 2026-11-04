@@ -22,6 +22,27 @@ import Testing
         #expect(codes.all == [0])
     }
 
+    @Test func aStartCancelledByABegunShutdownIsNotFatal() {
+        struct Boom: Error {}
+        // The exit closures record nothing: only the claim matters here.
+        let idle = ShutdownCoordinator(timeout: 30, killGroups: {}, stop: {}, exit: { _ in })
+        // No shutdown claimed: any failure, a stop or cancellation included, is the executable's to report.
+        #expect(idle.isFatalStartFailure(DaemonError.stopped))
+        #expect(idle.isFatalStartFailure(CancellationError()))
+        #expect(idle.isFatalStartFailure(Boom()))
+        let signalled = ShutdownCoordinator(timeout: 30, killGroups: {}, stop: {}, exit: { _ in })
+        signalled.signalReceived()
+        #expect(!signalled.isFatalStartFailure(DaemonError.stopped))
+        #expect(!signalled.isFatalStartFailure(CancellationError()))
+        #expect(signalled.isFatalStartFailure(DaemonError.alreadyStarted))
+        #expect(signalled.isFatalStartFailure(Boom()))
+        let requested = ShutdownCoordinator(timeout: 30, killGroups: {}, stop: {}, exit: { _ in })
+        #expect(requested.requested(restart: false))
+        #expect(!requested.isFatalStartFailure(DaemonError.stopped))
+        #expect(!requested.isFatalStartFailure(CancellationError()))
+        #expect(requested.isFatalStartFailure(Boom()))
+    }
+
     @Test(.timeLimit(.minutes(1))) func stopThatNeverReturnsIsBoundedByTheWatchdog() async {
         let codes = Codes()
         // Ignores cancellation and never returns: a task-group bound would hang here.

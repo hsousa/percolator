@@ -134,6 +134,27 @@ import Testing
         try await f.accounts.setDefault("default:codex", provider: Self.codex)
         #expect(await f.accounts.defaultAccountID(for: Self.codex) == nil)
     }
+
+    @Test func startSystemRefreshReadsStatusBeforeShutdown() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let runner = StubRunner(status: 0, stdout: Self.signedIn)
+        let service = f.accountService(runner: runner)
+        await service.startSystemRefresh()
+        for _ in 0..<500 where runner.calls.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!runner.calls.isEmpty)
+        await service.shutdown()
+    }
+
+    @Test func startSystemRefreshIsANoOpAfterBeginShutdown() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let runner = StubRunner(status: 0, stdout: Self.signedIn)
+        let service = f.accountService(runner: runner)
+        await service.beginShutdown()
+        await service.startSystemRefresh()
+        await service.shutdown()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(runner.calls.isEmpty, "a refresh started after beginShutdown must not read the status or spawn")
+    }
 }
 
 @Suite struct SystemAccountStoreTests {

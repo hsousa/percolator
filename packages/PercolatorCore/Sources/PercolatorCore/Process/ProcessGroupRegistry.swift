@@ -51,6 +51,11 @@ final class ProcessGroupRegistry: Sendable {
         }
     }
 
+    #if DEBUG
+    /// Whether a ledger is observing (for tests).
+    var isObservedForTesting: Bool { state.withLock { $0.ledger != nil } }
+    #endif
+
     func setObserver(_ ledger: ProcessGroupLedger?) {
         state.withLock { state in
             state.ledger = ledger

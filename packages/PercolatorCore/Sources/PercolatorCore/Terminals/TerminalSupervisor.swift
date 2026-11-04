@@ -68,11 +68,13 @@ actor TerminalSupervisor: TerminalAttaching {
     private var dirtySince: [TerminalID: ContinuousClock.Instant] = [:]
     /// The periodic tick's off-actor file writes; synchronous flushes (exit, shutdown) wait for it so an older snapshot can't land after a newer one.
     private var inFlightWrites: Task<[TerminalID: UInt64], Never>?
+    #if DEBUG
     /// Test seam: runs after a terminal is persisted and before the shutdown re-check, where `open` can be overtaken.
     var afterPersist: (@Sendable () async -> Void)?
     /// Test seams: after `restoreAll` queued its terminals and before it starts the first; after a teardown marked its entry closing.
     var afterRestoreQueued: (@Sendable () async -> Void)?
     var afterClosing: (@Sendable () async -> Void)?
+    #endif
     /// Runs when an agent's terminal exits on its own (see `recordExit`); never for a close, an archive or a shutdown.
     private var onAgentTerminalExit: (@Sendable (AgentID, TerminalID) async -> Void)?
     /// Builds an agent terminal's program again when it is restored or restarted, so it never re-runs a stale binary path
@@ -154,7 +156,7 @@ actor TerminalSupervisor: TerminalAttaching {
         name: String, program: Launch, preset: String?, agent: AgentID?, size: PTYSize,
         session: Session, project: Project, config: ResolvedConfig
     ) async throws -> TerminalInfo {
-        let workspace = AgentSupervisor.workspace(of: session, in: project)
+        let workspace = session.workspace(in: project)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw ProtocolError(code: .launchFailed, message: "The workspace \(workspace.path) doesn't exist")
@@ -192,7 +194,9 @@ actor TerminalSupervisor: TerminalAttaching {
             throw Self.tooMany(stored)
         }
 
+        #if DEBUG
         await afterPersist?()
+        #endif
         // Shutdown may have run during the awaits above; it only stops processes that exist by now, so nothing may be
         // spawned after this check. Nothing suspends from here to the entry being registered.
         if shuttingDown {
@@ -334,7 +338,7 @@ actor TerminalSupervisor: TerminalAttaching {
             do { program = .direct(try await agentCommand(agent, session, project)) } catch { throw Self.protocolError(error) }
         }
         info.command = program.displayCommand
-        let workspace = AgentSupervisor.workspace(of: session, in: project)
+        let workspace = session.workspace(in: project)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw ProtocolError(code: .launchFailed, message: "The workspace \(workspace.path) doesn't exist")
@@ -495,7 +499,9 @@ actor TerminalSupervisor: TerminalAttaching {
         guard var entry = entries[id] else { return }
         entry.closing = true
         entries[id] = entry
+        #if DEBUG
         await afterClosing?()
+        #endif
         var failure: (any Error)?
         do {
             try await store.updateSession(entry.sessionID) { $0.terminals.removeAll { $0.id == id } }
@@ -586,6 +592,7 @@ actor TerminalSupervisor: TerminalAttaching {
     }
 }
 
+#if DEBUG
 extension TerminalSupervisor {
     func setAfterPersistForTesting(_ hook: (@Sendable () async -> Void)?) { afterPersist = hook }
     func flushForTesting() async { await flushNow() }
@@ -594,6 +601,7 @@ extension TerminalSupervisor {
     func setAfterRestoreQueuedForTesting(_ hook: (@Sendable () async -> Void)?) { afterRestoreQueued = hook }
     func setAfterClosingForTesting(_ hook: (@Sendable () async -> Void)?) { afterClosing = hook }
 }
+#endif
 
 // MARK: Scrollback persistence and restore
 
@@ -704,7 +712,9 @@ extension TerminalSupervisor {
             for terminal in session.terminals where entries[terminal.id] == nil { work.append((session.id, terminal.id)) }
         }
         pendingRestore.formUnion(work.map(\.terminal))
+        #if DEBUG
         await afterRestoreQueued?()
+        #endif
         var context = RestoreContext()
         for item in work { await restore(item.terminal, in: item.session, &context) }
         startFlushing()
@@ -729,7 +739,7 @@ extension TerminalSupervisor {
         var configuration: PTYConfiguration?
         var failure: String?
         var info = stored
-        let workspace = project.map { AgentSupervisor.workspace(of: session, in: $0) }
+        let workspace = project.map { session.workspace(in: $0) }
         if info.state == .running {
             var isDirectory: ObjCBool = false
             if let project, let workspace, FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue {

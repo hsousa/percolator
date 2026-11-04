@@ -22,7 +22,7 @@ enum SlotSessionMapper {
         let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let roots: [Root] = sessions.compactMap { session in
             guard session.status != .archived, let project = projectsByID[session.projectID] else { return nil }
-            let path = AgentSupervisor.workspace(of: session, in: project).canonicalized.path
+            let path = session.workspace(in: project).canonicalized.path
             let rank: Int = switch session.workspace {
             case .worktree: 0
             case .root: project.homeSessionID == session.id ? 1 : 2
@@ -57,7 +57,7 @@ enum SlotSessionMapper {
         var nested: [String] = []
         for session in sessions where session.status != .archived {
             guard let project = projectsByID[session.projectID] else { continue }
-            let path = AgentSupervisor.workspace(of: session, in: project).canonicalized.path
+            let path = session.workspace(in: project).canonicalized.path
             let inner = components(path)
             guard inner.count > outer.count,
                   zip(outer, inner).allSatisfy({ URL.pathsMatch($0, $1, caseInsensitive: ignoresCase) }),

@@ -47,6 +47,8 @@ actor AccountService {
     private let readsSystemStatus: Bool
     /// The startup read of the System accounts' sign-in state, cancelled (and its `claude` killed) at shutdown.
     private var systemRefresh: Task<Void, Never>?
+    /// Set by `beginShutdown`: a `startSystemRefresh` racing the stop (a slow `Daemon.start`) starts nothing.
+    private var shuttingDown = false
 
     init(
         store: AccountStore, state: StateStore, sessions: SessionManager, logins: any AccountLoginRunning,
@@ -116,6 +118,7 @@ actor AccountService {
 
     /// Reads the System accounts' sign-in state in the background (`Daemon.start`), after they were listed.
     func startSystemRefresh() {
+        guard !shuttingDown else { return }
         systemRefresh = Task { [weak self] in await self?.refreshSystemAccounts() }
     }
 
@@ -335,6 +338,7 @@ actor AccountService {
 
     /// Before the server drains (`Daemon.stop`): connections ending from here on don't stop sign-ins.
     func beginShutdown() async {
+        shuttingDown = true
         systemRefresh?.cancel()
         for runner in logins.values { await runner.beginShutdown() }
     }

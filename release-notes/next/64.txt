@@ -1,0 +1,1 @@
+INTERNAL: Shared process-spawn setup, moved workspace resolution to Session, and stopped a daemon start that races shutdown. (#64)

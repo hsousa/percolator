@@ -481,6 +481,6 @@ actor FileService: FilesServing {
         guard session.status != .archived else {
             throw ProtocolError(code: .invalidRequest, message: "\(session.name) is archived")
         }
-        return Workspace(root: AgentSupervisor.workspace(of: session, in: project), isGit: project.isGitRepository)
+        return Workspace(root: session.workspace(in: project), isGit: project.isGitRepository)
     }
 }

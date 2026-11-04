@@ -20,24 +20,16 @@ public final class ShutdownCoordinator: Sendable {
     /// How long a requested shutdown waits before stopping, so the request's answer and the `daemon.stopping` notice
     /// reach the local connections before they close.
     public static let defaultRequestGrace: Duration = .milliseconds(300)
-
-    /// - Parameters:
-    ///   - exit: Called with 0 once `stop` returns after a signal or a requested quit, 75 (`restartExitCode`) once it
-    ///     returns after a requested restart, 1 on a signal's timeout or a repeated signal; a requested shutdown's
-    ///     timeout exits with its requested code.
-    public convenience init(
-        timeout: TimeInterval = 10,
-        requestGrace: Duration = ShutdownCoordinator.defaultRequestGrace,
-        stop: @escaping @Sendable () async -> Void,
-        exit: @escaping @Sendable (Int32) -> Void
-    ) {
-        self.init(timeout: timeout, killGroups: { ProcessGroupRegistry.shared.killAll() }, requestGrace: requestGrace, stop: stop, exit: exit)
-    }
+    /// The bound on `stop` before a forced exit(1); percolatord's value.
+    public static let defaultTimeout: TimeInterval = 10
 
     /// - Parameters:
     ///   - killGroups: Called just before a forced `exit(1)` (timeout or repeated signal); in production it
     ///     SIGKILLs every live agent and terminal process group, so none outlives the daemon.
     ///   - requestGrace: How long a requested shutdown waits before calling `stop`.
+    ///   - exit: Called with 0 once `stop` returns after a signal or a requested quit, 75 (`restartExitCode`) once it
+    ///     returns after a requested restart, 1 on a signal's timeout or a repeated signal; a requested shutdown's
+    ///     timeout exits with its requested code.
     public init(
         timeout: TimeInterval,
         killGroups: @escaping @Sendable () -> Void,
@@ -90,6 +82,14 @@ public final class ShutdownCoordinator: Sendable {
             await stop()
             exit(code)
         }
+    }
+
+    /// Whether a failed `Daemon.start` is the executable's to report with `exit(1)`: false for the `DaemonError.stopped`
+    /// (or, from `DaemonServer.start`, `CancellationError`) a start throws once this shutdown began (a signal or request
+    /// landing mid-start), whose stop exits with its own code.
+    public func isFatalStartFailure(_ error: any Error) -> Bool {
+        let shutdownError = error is CancellationError || error as? DaemonError == .stopped
+        return !(shutdownError && begun.withLock { $0 })
     }
 
     /// Call for every termination signal. The first shutdown (signalled or requested) starts it; any later signal

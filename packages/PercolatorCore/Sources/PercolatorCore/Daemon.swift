@@ -133,7 +133,14 @@ public final class Daemon: Sendable {
     private let shutdownRequests: ShutdownRequests
     private enum Lifecycle { case fresh, started, stopped }
     /// fresh → started (`start()`) → stopped (`stop()`, also straight from fresh); `start()` runs only from fresh.
+    /// `stop()` moves it to stopped first thing (a signal can land during a slow `start`): from then on `start` installs
+    /// nothing and throws `DaemonError.stopped` at its next check.
     private let lifecycle = Mutex(Lifecycle.fresh)
+    #if DEBUG
+    /// Where `start` calls `startHook` (test seam: a `stop` landing mid-start).
+    enum StartStep: Sendable { case beforeObserve, beforeAttachmentSweep, beforeServe, afterServe }
+    private let startHook = Mutex<(@Sendable (StartStep) async -> Void)?>(nil)
+    #endif
 
     /// - Parameters:
     ///   - ledger: Persists the live process groups so the next start can reap what a crash left behind.
@@ -543,9 +550,14 @@ public final class Daemon: Sendable {
         // The instance lock is held, so no other daemon can own the groups in the ledger: they are orphans.
         // Reap before observing, so the file then describes only this daemon's groups.
         ledger?.reapOrphans()
-        registry.observe(ledger)
-        startHeartbeat()
-        startConversationSweep()
+        #if DEBUG
+        await startHook.withLock { $0 }?(.beforeObserve)
+        #endif
+        try unlessStopped {
+            registry.observe(ledger)
+            startHeartbeat()
+            startConversationSweep()
+        }
         do {
             try await manager.reconcile()
             // Every project has a home session; this backfills older state and a lost home.
@@ -576,8 +588,22 @@ public final class Daemon: Sendable {
             // No upload can be live yet; stale unsent attachments go now and then daily.
             await attachmentStore.clearUploads()
             await attachmentStore.sweep()
-            startAttachmentSweep()
+            #if DEBUG
+            await startHook.withLock { $0 }?(.beforeAttachmentSweep)
+            #endif
+            try unlessStopped { startAttachmentSweep() }
+            #if DEBUG
+            await startHook.withLock { $0 }?(.beforeServe)
+            #endif
+            // A stop already landed: never serve (the server, already stopped, would refuse with `CancellationError`).
+            try unlessStopped {}
             try await server.start()
+            #if DEBUG
+            await startHook.withLock { $0 }?(.afterServe)
+            #endif
+            // A stop landing while the server started: nothing below (system refresh, remote listener, probes) may start
+            // after it shut those down; the catch's stop tears the server down again.
+            try unlessStopped {}
             if systemAccountStatus { await accountService.startSystemRefresh() }
             // After the local socket: a remote address that can't bind is reported, never a failed start.
             await remoteListener.start()
@@ -588,6 +614,17 @@ public final class Daemon: Sendable {
             await stop()
             throw error
         }
+    }
+
+    /// Runs `install` unless `stop` has begun, else throws `DaemonError.stopped`. Under the `lifecycle` lock, which `stop`
+    /// takes first: whatever `install` sets up either precedes the stop (and is torn down by it) or never happens.
+    private func unlessStopped(_ install: () -> Void) throws {
+        let ran = lifecycle.withLock { state -> Bool in
+            guard state != .stopped else { return false }
+            install()
+            return true
+        }
+        if !ran { throw DaemonError.stopped }
     }
 
     /// Re-checks the registered process groups every `heartbeatInterval` while a ledger is recording them.
@@ -633,8 +670,8 @@ public final class Daemon: Sendable {
     /// Stops serving (waiting for in-flight requests), stops every agent, sign-in and terminal, then releases the
     /// instance lock. Agents and terminals stop concurrently with the drain, not after it: a slow in-flight request
     /// must not use up the shutdown deadline while child processes keep running. Terminals record nothing, so sessions
-    /// still list them as running on disk (as after a crash). Safe to call more than once. Final: `start()` then throws
-    /// `DaemonError.stopped`.
+    /// still list them as running on disk (as after a crash). Safe to call more than once, and during `start` (which then
+    /// throws `DaemonError.stopped` without installing anything more). Final: `start()` then throws `DaemonError.stopped`.
     public func stop() async {
         // Only the first stop holds the lock: a later one must not touch shared home state (the ledger) another daemon owns.
         let holdsLock = lifecycle.withLock { state in
@@ -670,6 +707,18 @@ public final class Daemon: Sendable {
         if holdsLock, registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()
     }
+
+    #if DEBUG
+    func setStartHookForTesting(_ hook: (@Sendable (StartStep) async -> Void)?) { startHook.withLock { $0 = hook } }
+    /// Which of the heartbeat, conversation sweep and attachment sweep tasks are installed.
+    var timersForTesting: [String] {
+        var names: [String] = []
+        if heartbeat.withLock({ $0 != nil }) { names.append("heartbeat") }
+        if sweeper.withLock({ $0 != nil }) { names.append("conversationSweep") }
+        if attachmentSweeper.withLock({ $0 != nil }) { names.append("attachmentSweep") }
+        return names
+    }
+    #endif
 
     /// The remote ports bound now, in config order (empty when remote access is off or nothing bound).
     public var remoteBoundPorts: [UInt16] {

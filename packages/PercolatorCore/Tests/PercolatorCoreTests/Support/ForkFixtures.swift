@@ -21,7 +21,7 @@ extension ManagerFixture {
     /// The session's working directory (project root or worktree).
     func workspaceURL(of session: Session) async throws -> URL {
         let project = try #require(await store.project(session.projectID))
-        return AgentSupervisor.workspace(of: session, in: project)
+        return session.workspace(in: project)
     }
 
     /// Points `session`'s first agent at the recorded fixture as `conversationID` (in its workspace's folder).

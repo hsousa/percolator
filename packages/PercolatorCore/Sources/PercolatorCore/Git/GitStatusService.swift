@@ -131,7 +131,7 @@ actor GitStatusService {
         guard watches[id] == nil, !stopped else { return }
         let watch = Watch()
         watches[id] = watch
-        let workspace = AgentSupervisor.workspace(of: session, in: project)
+        let workspace = session.workspace(in: project)
         let (gitDirs, sharedGitDirs) = await computer.externalGitDirs(of: workspace)
         guard watches[id] === watch else { return }
         let handle = watching.watch(workspace, gitDirs: gitDirs, sharedGitDirs: sharedGitDirs) { [weak self] _ in
@@ -225,7 +225,7 @@ actor GitStatusService {
     }
 
     private func compute(_ session: Session, in project: Project) async -> Outcome {
-        let workspace = AgentSupervisor.workspace(of: session, in: project)
+        let workspace = session.workspace(in: project)
         guard FileManager.default.fileExists(atPath: workspace.path) else { return .value(nil) }
         let isWorktree: Bool
         let baseRef: String

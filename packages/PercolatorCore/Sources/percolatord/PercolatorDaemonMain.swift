@@ -38,7 +38,7 @@ struct PercolatorDaemonMain {
         // `daemon.forceStop()` kills every group in the shared registry, the menu bar helper's included.
         let selfRestart = LaunchdSelfRestart.current(launchAgent: arguments.menuBarHelper != nil)
         let coordinator = ShutdownCoordinator(
-            timeout: 10, killGroups: { daemon.forceStop() },
+            timeout: ShutdownCoordinator.defaultTimeout, killGroups: { daemon.forceStop() },
             stop: {
                 await menuBar?.stop()
                 await daemon.stop()
@@ -57,19 +57,25 @@ struct PercolatorDaemonMain {
             signalSources.append(source)
         }
 
+        let started: Bool
         do {
             try await daemon.start()
+            started = true
         } catch {
-            fail(error)
+            // A signal or request mid-start: the coordinator's stop is under way and exits with its own code.
+            if coordinator.isFatalStartFailure(error) { fail(error) }
+            started = false
         }
-        // After the socket listens, so the helper's first connect finds it.
-        await menuBar?.start()
-        FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))
-        let remote = await daemon.remoteStatus
-        if remote.enabled {
-            let listening = remote.listening.isEmpty ? "nothing" : remote.listening.joined(separator: ", ")
-            let failure = remote.failure.map { " (\($0))" } ?? ""
-            FileHandle.standardError.write(Data("percolatord remote access: listening on \(listening)\(failure)\n".utf8))
+        if started {
+            // After the socket listens, so the helper's first connect finds it.
+            await menuBar?.start()
+            FileHandle.standardError.write(Data("percolatord \(PercolatorCoreVersion.current) [\(daemon.hostID)] listening on \(paths.socket.path)\n".utf8))
+            let remote = await daemon.remoteStatus
+            if remote.enabled {
+                let listening = remote.listening.isEmpty ? "nothing" : remote.listening.joined(separator: ", ")
+                let failure = remote.failure.map { " (\($0))" } ?? ""
+                FileHandle.standardError.write(Data("percolatord remote access: listening on \(listening)\(failure)\n".utf8))
+            }
         }
 
         while true {

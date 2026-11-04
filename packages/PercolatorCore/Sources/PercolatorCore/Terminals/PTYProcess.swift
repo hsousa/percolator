@@ -86,10 +86,10 @@ final class PTYProcess: Sendable {
         try SpawnGate.withLock {
             var fds = Descriptors()
             var window = winsize(ws_row: size.rows, ws_col: size.cols, ws_xpixel: 0, ws_ypixel: 0)
-            try ManagedProcess.checkSystem(openpty(&fds.master, &fds.slave, nil, nil, &window))
+            try Spawn.checkSystem(openpty(&fds.master, &fds.slave, nil, nil, &window))
             do {
                 var status: [Int32] = [-1, -1]
-                try ManagedProcess.checkSystem(pipe(&status))
+                try Spawn.checkSystem(pipe(&status))
                 // Above stdio: the spawn's file actions put the terminal on 0-2, and the helper takes nothing lower. A daemon
                 // started with its stdio closed would get them here.
                 for index in status.indices where status[index] <= STDERR_FILENO {
@@ -104,14 +104,14 @@ final class PTYProcess: Sendable {
                 }
                 (fds.statusRead, fds.statusWrite) = (status[0], status[1])
                 for fd in fds.all {
-                    try ManagedProcess.checkSystem(fcntl(fd, F_SETFD, FD_CLOEXEC))
+                    try Spawn.checkSystem(fcntl(fd, F_SETFD, FD_CLOEXEC))
                 }
-                let flags = try ManagedProcess.checkSystem(fcntl(fds.master, F_GETFL))
-                try ManagedProcess.checkSystem(fcntl(fds.master, F_SETFL, flags | O_NONBLOCK))
+                let flags = try Spawn.checkSystem(fcntl(fds.master, F_GETFL))
+                try Spawn.checkSystem(fcntl(fds.master, F_SETFL, flags | O_NONBLOCK))
                 // The slave's name from the master's ioctl (what `ptsname` does), not `ttyname_r`: with many ptys opening and
                 // closing at once (parallel test lanes) `ttyname_r` sometimes fails with ERANGE on an ample buffer (#163).
                 var path = [CChar](repeating: 0, count: 128)
-                try ManagedProcess.checkSystem(ioctl(fds.master, ptyGetName, &path))
+                try Spawn.checkSystem(ioctl(fds.master, ptyGetName, &path))
                 fds.slavePath = String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
                 try onDescriptors?(fds.pty)
             } catch {
@@ -131,41 +131,22 @@ final class PTYProcess: Sendable {
     /// Spawns the helper, which execs `configuration`'s program; `launch` then waits for that exec (`awaitExec`).
     private static func spawn(_ configuration: PTYConfiguration, helper: URL, descriptors: Descriptors) throws -> pid_t {
         let slavePath = descriptors.slavePath
-        var actions: posix_spawn_file_actions_t?
-        try ManagedProcess.check(posix_spawn_file_actions_init(&actions))
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        try ManagedProcess.check(posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path))
-        // The terminal as stdio. On macOS this open doesn't make it the controlling terminal; the helper's `TIOCSCTTY` does.
-        try ManagedProcess.check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, slavePath, O_RDWR, 0))
-        try ManagedProcess.check(posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDOUT_FILENO))
-        try ManagedProcess.check(posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDERR_FILENO))
-        // The one other descriptor the helper gets (CLOEXEC_DEFAULT closes the rest); it marks it close-on-exec itself.
-        try ManagedProcess.check(posix_spawn_file_actions_addinherit_np(&actions, descriptors.statusWrite))
-
-        var attributes: posix_spawnattr_t?
-        try ManagedProcess.check(posix_spawnattr_init(&attributes))
-        defer { posix_spawnattr_destroy(&attributes) }
-        // SETSID makes the child a session and group leader (pgid == pid), so no SETPGROUP.
-        try ManagedProcess.check(posix_spawnattr_setflags(&attributes, Int16(spawnSetSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT)))
-        var defaults = sigset_t()
-        sigemptyset(&defaults)
-        for signal in ManagedProcess.resetSignals { sigaddset(&defaults, signal) }
-        try ManagedProcess.check(posix_spawnattr_setsigdefault(&attributes, &defaults))
-        var mask = sigset_t()
-        sigemptyset(&mask)
-        try ManagedProcess.check(posix_spawnattr_setsigmask(&attributes, &mask))
-
         // The helper's argv: the status descriptor, the program, then the program's own argv (argv[0] included).
         let program = [configuration.executable.path] + configuration.arguments
-        let argv = ([helper.path, String(descriptors.statusWrite), configuration.executable.path] + program).map { strdup($0) } + [nil]
-        let envp = configuration.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer {
-            argv.forEach { free($0) }
-            envp.forEach { free($0) }
-        }
-        var pid: pid_t = 0
-        try ManagedProcess.check(posix_spawn(&pid, helper.path, &actions, &attributes, argv, envp))
-        return pid
+        let arguments = [helper.path, String(descriptors.statusWrite), configuration.executable.path] + program
+        // SETSID makes the child a session and group leader (pgid == pid), so no SETPGROUP.
+        return try Spawn.spawn(
+            path: helper.path, arguments: arguments, environment: configuration.environment,
+            flags: spawnSetSID | POSIX_SPAWN_CLOEXEC_DEFAULT,
+            configureActions: { actions in
+                try Spawn.check(posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path))
+                // The terminal as stdio. On macOS this open doesn't make it the controlling terminal; the helper's `TIOCSCTTY` does.
+                try Spawn.check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, slavePath, O_RDWR, 0))
+                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDOUT_FILENO))
+                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDERR_FILENO))
+                // The one other descriptor the helper gets (CLOEXEC_DEFAULT closes the rest); it marks it close-on-exec itself.
+                try Spawn.check(posix_spawn_file_actions_addinherit_np(&actions, descriptors.statusWrite))
+            })
     }
 
     /// How long `launch` waits for the helper to exec the program or report why it couldn't (it does nothing that blocks

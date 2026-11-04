@@ -217,7 +217,7 @@ actor DiffService: DiffSubscribing {
         guard session.status != .archived else {
             throw ProtocolError(code: .invalidRequest, message: "\(session.name) is archived")
         }
-        let workspace = AgentSupervisor.workspace(of: session, in: project)
+        let workspace = session.workspace(in: project)
         switch session.workspace {
         case .root:
             return Context(session: session, workspace: workspace, isWorktree: false, baseRef: "HEAD")

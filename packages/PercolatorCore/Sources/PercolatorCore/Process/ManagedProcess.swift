@@ -209,8 +209,6 @@ final class ManagedProcess: Sendable {
     static let defaultOutputHighWater = 32 * 1024 * 1024
     static let stderrTailLength = 8 * 1024
     static let stdoutTailLength = 8 * 1024
-    /// Signals reset to their default action in the child.
-    static let resetSignals: [Int32] = [SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGCHLD, SIGUSR1, SIGUSR2]
 
     let group: ProcessGroup
     var pid: pid_t { group.pid }
@@ -256,17 +254,6 @@ final class ManagedProcess: Sendable {
         var all: [Int32] { childEnds + parentEnds }
     }
 
-    static func check(_ rc: Int32) throws {
-        if rc != 0 { throw ManagedProcessError.spawnFailed(errno: rc) }
-    }
-
-    /// For calls that return -1 and set errno (pipe, fcntl).
-    @discardableResult
-    static func checkSystem(_ rc: Int32) throws -> Int32 {
-        if rc == -1 { throw ManagedProcessError.spawnFailed(errno: errno) }
-        return rc
-    }
-
     /// Creates the pipes and marks every end CLOEXEC under `SpawnGate`; closes whatever it opened if anything fails.
     /// `onPipes` (a test seam) is told, after each pipe is created, every descriptor opened so far; it may throw to simulate a failure.
     private static func makePipes(onPipes: (([Int32]) throws -> Void)?) throws -> Pipes {
@@ -275,28 +262,28 @@ final class ManagedProcess: Sendable {
             var opened: [Int32] = []
             do {
                 var fds: [Int32] = [-1, -1]
-                try checkSystem(pipe(&fds))
+                try Spawn.checkSystem(pipe(&fds))
                 opened += fds
                 (pipes.inRead, pipes.inWrite) = (fds[0], fds[1])
                 try onPipes?(opened)
-                try checkSystem(pipe(&fds))
+                try Spawn.checkSystem(pipe(&fds))
                 opened += fds
                 (pipes.outRead, pipes.outWrite) = (fds[0], fds[1])
                 try onPipes?(opened)
-                try checkSystem(pipe(&fds))
+                try Spawn.checkSystem(pipe(&fds))
                 opened += fds
                 (pipes.errRead, pipes.errWrite) = (fds[0], fds[1])
                 try onPipes?(opened)
                 // No end may leak into children spawned concurrently (git, other agents): a leaked read end of stdin
                 // would keep the pipe open after our child exits. The dup2 file actions make the child's own copies inheritable.
                 for fd in opened {
-                    try checkSystem(fcntl(fd, F_SETFD, FD_CLOEXEC))
+                    try Spawn.checkSystem(fcntl(fd, F_SETFD, FD_CLOEXEC))
                 }
                 // Writing after the child exits must fail with EPIPE, not raise SIGPIPE.
-                try checkSystem(fcntl(pipes.inWrite, F_SETNOSIGPIPE, 1))
+                try Spawn.checkSystem(fcntl(pipes.inWrite, F_SETNOSIGPIPE, 1))
                 // Non-blocking so a child that stops reading stdin can't wedge a writer inside write(2).
-                let flags = try checkSystem(fcntl(pipes.inWrite, F_GETFL))
-                try checkSystem(fcntl(pipes.inWrite, F_SETFL, flags | O_NONBLOCK))
+                let flags = try Spawn.checkSystem(fcntl(pipes.inWrite, F_GETFL))
+                try Spawn.checkSystem(fcntl(pipes.inWrite, F_SETFL, flags | O_NONBLOCK))
             } catch {
                 opened.forEach { close($0) }
                 throw error
@@ -306,36 +293,20 @@ final class ManagedProcess: Sendable {
     }
 
     private static func spawn(_ configuration: ProcessConfiguration, pipes: Pipes) throws -> pid_t {
-        var actions: posix_spawn_file_actions_t?
-        try check(posix_spawn_file_actions_init(&actions))
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        try check(posix_spawn_file_actions_adddup2(&actions, pipes.inRead, STDIN_FILENO))
-        try check(posix_spawn_file_actions_adddup2(&actions, pipes.outWrite, STDOUT_FILENO))
-        try check(posix_spawn_file_actions_adddup2(&actions, pipes.errWrite, STDERR_FILENO))
-        try check(posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path))
-
-        var attributes: posix_spawnattr_t?
-        try check(posix_spawnattr_init(&attributes))
-        defer { posix_spawnattr_destroy(&attributes) }
-        try check(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT)))
-        try check(posix_spawnattr_setpgroup(&attributes, 0))
-        var defaults = sigset_t()
-        sigemptyset(&defaults)
-        for signal in resetSignals { sigaddset(&defaults, signal) }
-        try check(posix_spawnattr_setsigdefault(&attributes, &defaults))
-        var mask = sigset_t()
-        sigemptyset(&mask)
-        try check(posix_spawnattr_setsigmask(&attributes, &mask))
-
-        let argv = ([configuration.executable.path] + configuration.arguments).map { strdup($0) } + [nil]
-        let envp = configuration.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer {
-            argv.forEach { free($0) }
-            envp.forEach { free($0) }
-        }
-        var pid: pid_t = 0
-        try check(posix_spawn(&pid, configuration.executable.path, &actions, &attributes, argv, envp))
-        return pid
+        try Spawn.spawn(
+            path: configuration.executable.path,
+            arguments: [configuration.executable.path] + configuration.arguments,
+            environment: configuration.environment,
+            flags: POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT,
+            configureActions: { actions in
+                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, pipes.inRead, STDIN_FILENO))
+                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, pipes.outWrite, STDOUT_FILENO))
+                try Spawn.check(posix_spawn_file_actions_adddup2(&actions, pipes.errWrite, STDERR_FILENO))
+                try Spawn.check(posix_spawn_file_actions_addchdir(&actions, configuration.currentDirectory.path))
+            },
+            configureAttributes: { attributes in
+                try Spawn.check(posix_spawnattr_setpgroup(&attributes, 0))
+            })
     }
 
     static func launch(

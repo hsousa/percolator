@@ -27,7 +27,7 @@ extension SessionManager {
         guard agent.conversationID != nil || !agent.previousConversationIDs.isEmpty else {
             throw ProtocolError(code: .forkPointNotFound, message: "This agent has no conversation yet")
         }
-        let sourceURL = AgentSupervisor.workspace(of: source, in: project)
+        let sourceURL = source.workspace(in: project)
         if case .worktree = source.workspace, !FileManager.default.fileExists(atPath: sourceURL.path) {
             throw ProtocolError(code: .worktreeMissing, message: "\(source.name)'s worktree was removed")
         }

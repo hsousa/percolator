@@ -121,6 +121,7 @@ private struct AgentTab: View {
                     projectCommands: providerInfo.slashCommands ? host.store.projects.first { $0.id == session.projectID }?.slashCommands?[provider] : nil,
                     hostCommands: providerInfo.slashCommands ? host.store.slashCommands(for: provider) : [],
                     providerID: provider.rawValue,
+                    commandDetails: providerInfo.slashCommands ? host.store.slashCommandDetails(for: provider) : [:],
                     // New Session's first prompt couldn't start: said above the composer until the next send.
                     startError: startErrorSlot.message,
                     onSent: startErrorSlot.onSent,

@@ -646,6 +646,15 @@ struct ClaudeAdapter {
         SlashCommandList.sanitized((payload["commands"]?.arrayValue ?? []).compactMap { $0["name"]?.stringValue })
     }
 
+    /// The same list with each command's `description` and `argumentHint` (a missing or non-string one is nil), through
+    /// `SlashCommandDetail.sanitized` (a name `commands(fromInitialize:)` skips is dropped here too). Empty without a list.
+    static func commandDetails(fromInitialize payload: JSONValue) -> [SlashCommandDetail] {
+        SlashCommandDetail.sanitized((payload["commands"]?.arrayValue ?? []).compactMap { entry in
+            guard let name = entry["name"]?.stringValue else { return nil }
+            return SlashCommandDetail(name: name, description: entry["description"]?.stringValue, argumentHint: entry["argumentHint"]?.stringValue)
+        })
+    }
+
     /// The account's plan an `initialize` answer reports (`account.subscriptionType`, kept raw, e.g. `"Claude Pro"`,
     /// after `AccountUsage.sanitizedPlan`); nil when it is missing, not a string, or nothing usable is left.
     static func plan(fromInitialize payload: JSONValue) -> String? {

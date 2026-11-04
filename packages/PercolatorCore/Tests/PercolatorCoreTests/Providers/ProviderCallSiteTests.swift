@@ -150,7 +150,9 @@ final class ProbedConfigurations: Sendable {
         defer { temp.remove() }
         let log = ProviderCallLog()
         var provider = StubAccountsProvider(log: log)
-        provider.probeResult = CatalogProbeResult(models: [Self.model], plan: "Stub Plan", commands: ["review"])
+        provider.probeResult = CatalogProbeResult(
+            models: [Self.model], plan: "Stub Plan", commands: ["review"], commandDetails: [.init(name: "review", description: "Stub review")]
+        )
         let cache = RecordingHostCache()
 
         #expect(await prober(provider, accounts: try await accounts(in: temp), cache: cache, home: temp.url).probe(Account.defaultID))
@@ -167,6 +169,8 @@ final class ProbedConfigurations: Sendable {
         // Under the probed provider, never Claude's.
         #expect(await cache.catalogRecords.map(\.provider) == ["stub"])
         #expect(await cache.commandRecords.map(\.provider) == ["stub"])
+        #expect(await cache.detailRecords.map(\.provider) == ["stub"])
+        #expect(await cache.detailRecords.map(\.details) == [[.init(name: "review", description: "Stub review")]])
     }
 
     @Test func aStoredAccountsProbeChecksOnlyItsOwnProvidersCache() async throws {
@@ -203,6 +207,7 @@ final class ProbedConfigurations: Sendable {
         #expect(log.contains("probe"))
         #expect(await cache.catalogs.isEmpty)
         #expect(await cache.commandLists.isEmpty)
+        #expect(await cache.detailRecords.isEmpty)
         #expect(await cache.plans.isEmpty)
     }
 

@@ -226,6 +226,60 @@ import PercolatorProtocol
         #expect(ClaudeAdapter.commands(fromInitialize: .object(["commands": .string("x")])).isEmpty)
     }
 
+    // MARK: Slash command details (#269)
+
+    @Test func slashCommandDetailsKeepDescriptionsAndHints() {
+        let payload: JSONValue = .object(["commands": .array([
+            .object(["name": .string("compact"), "description": .string("Compact"), "argumentHint": .string("")]),
+            .object(["name": .string("ptr:issue"), "description": .string(""), "argumentHint": .string("<n>")]),
+            .object(["name": .string("x")]),
+        ])])
+        #expect(ClaudeAdapter.commandDetails(fromInitialize: payload) == [
+            .init(name: "compact", description: "Compact"), .init(name: "ptr:issue", argumentHint: "<n>"), .init(name: "x"),
+        ])
+    }
+
+    @Test func slashCommandDetailsAreEmptyWithoutAUsableList() {
+        #expect(ClaudeAdapter.commandDetails(fromInitialize: .object([:])).isEmpty)
+        #expect(ClaudeAdapter.commandDetails(fromInitialize: .null).isEmpty)
+        #expect(ClaudeAdapter.commandDetails(fromInitialize: .object(["commands": .string("x")])).isEmpty)
+        #expect(ClaudeAdapter.commandDetails(fromInitialize: .object(["commands": .object(["name": .string("x")])])).isEmpty)
+    }
+
+    @Test func slashCommandDetailsIgnoreNonStringTextAndSkipUnusableEntries() {
+        let payload: JSONValue = .object(["commands": .array([
+            // Older Claude: no description or hint keys at all.
+            .object(["name": .string("old")]),
+            .object(["name": .string("typed"), "description": .number(3), "argumentHint": .object(["x": .string("y")])]),
+            .object(["name": .string("nulls"), "description": .null, "argumentHint": .array([.string("<n>")])]),
+            .object(["description": .string("no name")]),
+            .object(["name": .number(7), "description": .string("numeric name")]),
+            .string("bare"),
+            // Hostile names are dropped whole, text and all.
+            .object(["name": .string("bad\u{202E}name"), "description": .string("spoof")]),
+            .object(["name": .string("new\nline"), "description": .string("x")]),
+            .object(["name": .string("/"), "description": .string("empty")]),
+            .object(["name": .string(String(repeating: "n", count: 500)), "description": .string("long")]),
+            // A leading slash goes; the first of a duplicate name wins.
+            .object(["name": .string("/review"), "description": .string("  Review\nthe diff  "), "argumentHint": .string("\t<pr>\u{200B}")]),
+            .object(["name": .string("review"), "description": .string("second")]),
+        ])])
+        #expect(ClaudeAdapter.commandDetails(fromInitialize: payload) == [
+            .init(name: "old"), .init(name: "typed"), .init(name: "nulls"),
+            .init(name: "review", description: "Review the diff", argumentHint: "<pr>"),
+        ])
+    }
+
+    @Test func slashCommandDetailsCapTheirText() throws {
+        let long = String(repeating: "d", count: 1_000)
+        let payload: JSONValue = .object(["commands": .array([
+            .object(["name": .string("a"), "description": .string(long), "argumentHint": .string(long)]),
+        ])])
+        let detail = try #require(ClaudeAdapter.commandDetails(fromInitialize: payload).first)
+        #expect(detail.description?.utf8.count == SlashCommandDetail.maxDescriptionBytes)
+        #expect(detail.argumentHint?.utf8.count == SlashCommandDetail.maxHintBytes)
+    }
+
     @Test func appliedSettingsAndModesAreRead() {
         let settings: JSONValue = .object(["applied": .object(["model": .string("opus"), "effort": .string("xhigh")]), "effective": .object([:])])
         let applied = ClaudeAdapter.applied(fromGetSettings: settings)

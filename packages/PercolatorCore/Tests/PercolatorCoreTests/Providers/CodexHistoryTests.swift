@@ -1116,6 +1116,7 @@ enum CodexRecorded {
         #expect(usage.last?.fiveHour?.utilization == 0.6)
         #expect(!plans.contains { $0.account == Account.defaultID } && !usage.contains { $0.account == Account.defaultID }, "Claude's default is never touched")
         #expect(await cache.commandRecords.isEmpty)
+        #expect(await cache.detailRecords.isEmpty, "Codex lists no slash commands, so no details either")
         #expect(await !prober.probe("x"))
         rig.expectEveryLaunchGone()
     }

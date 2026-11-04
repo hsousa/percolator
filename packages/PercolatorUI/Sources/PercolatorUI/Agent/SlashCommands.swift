@@ -1,46 +1,61 @@
 import Foundation
+import SwiftUI
+
+/// The `/command` token the caret is in: what the popover completes and what a pick replaces.
+struct SlashToken: Equatable {
+    /// The whole token (`/` included), in the text it was found in.
+    let range: Range<String.Index>
+    /// The part after the `/` up to the caret: typing inside a word completes against its prefix.
+    let query: String
+    /// The token is the entire text (no other text in the field): only then may Return run a command.
+    let isWholeField: Bool
+}
 
 /// Pure rules for the composer's slash-command popover.
 enum SlashCommands {
-    /// The word after the slash while the whole field is a single `/word`; nil otherwise.
-    static func query(in text: String) -> String? {
-        guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return nil }
-        return String(text.dropFirst())
-    }
-
-    /// Case-insensitive prefix matches first, then substring matches, each alphabetical, without duplicates.
-    static func matches(for query: String, in commands: [String]) -> [String] {
-        let unique = Array(Set(commands)).sorted()
-        guard !query.isEmpty else { return unique }
-        let lowered = query.lowercased()
-        let prefix = unique.filter { $0.lowercased().hasPrefix(lowered) }
-        let rest = unique.filter { !$0.lowercased().hasPrefix(lowered) && $0.lowercased().contains(lowered) }
-        return prefix + rest
-    }
-
-    static func completing(_ text: String, with command: String) -> String { "/\(command) " }
-
-    /// The popover's rows for `query`: the composer's available native commands first, then the provider's `commands` (a
-    /// name that is native shows once, as native), each group in `matches(for:in:)` order. `provider` is the provider id the
-    /// non-native rows are marked with.
-    static func entries(for query: String, provider: String, commands: [String], native: [String]) -> [SlashCommandEntry] {
-        let taken = Set(native)
-        let own = matches(for: query, in: native).map { SlashCommandEntry(name: $0, isNative: true) }
-        let theirs = matches(for: query, in: commands.filter { !taken.contains($0) }).map {
-            SlashCommandEntry(name: $0, isNative: false, provider: provider)
+    /// The token at `caret` in `text` (#269): the maximal run of non-whitespace around the caret (caret inside it or
+    /// right after its last character), starting with `/` at the start of the text or after whitespace (so `a/b`, URLs,
+    /// `and/or` never count), with no other `/` in it (paths such as `/usr/bin`, `//`), the caret after its `/`. nil
+    /// otherwise, and for a caret outside `text` (a stale selection never crashes: indices are bounds-checked and
+    /// rounded down to a character).
+    static func token(in text: String, caret: String.Index) -> SlashToken? {
+        guard caret >= text.startIndex, caret <= text.endIndex else { return nil }
+        // Rounds a mid-character index (a selection from another encoding) down to its character.
+        let caret = caret == text.endIndex ? caret : text.index(caret, offsetBy: 0)
+        var start = caret
+        while start > text.startIndex {
+            let previous = text.index(before: start)
+            if text[previous].isWhitespace { break }
+            start = previous
         }
-        return own + theirs
+        var end = caret
+        while end < text.endIndex, !text[end].isWhitespace { end = text.index(after: end) }
+        guard start < end, text[start] == "/", caret > start else { return nil }
+        let body = text.index(after: start)
+        guard !text[body..<end].contains("/") else { return nil }
+        return SlashToken(
+            range: start..<end, query: String(text[body..<caret]),
+            isWholeField: start == text.startIndex && end == text.endIndex)
     }
-}
 
-/// One row of the slash-command popover.
-struct SlashCommandEntry: Equatable, Identifiable {
-    let name: String
-    /// The composer runs it itself (marked in the popover).
-    let isNative: Bool
-    /// The provider id a non-native command comes from.
-    var provider = "claude"
-    /// What the popover exposes to accessibility: `builtIn` or the provider id.
-    var accessibilityValue: String { isNative ? "builtIn" : provider }
-    var id: String { name }
+    /// The token at the field's caret: an insertion point (nil = none known yet: the end of the text); a real selection
+    /// (a non-empty range, several ranges) has none.
+    static func token(in text: String, selection: TextSelection?) -> SlashToken? {
+        guard let selection else { return token(in: text, caret: text.endIndex) }
+        guard case .selection(let range) = selection.indices, range.isEmpty else { return nil }
+        return token(in: text, caret: range.lowerBound)
+    }
+
+    /// The field once `command` is completed: `/command ` (the space ends the `/word`, so the popover goes).
+    static func completing(_ command: String) -> String { "/\(command) " }
+
+    /// `text` with `token` replaced by `/command` and one space after it (an existing space right after the token is
+    /// kept, not doubled; a newline or the end gets one), and the caret just after that space.
+    static func replacing(_ token: SlashToken, in text: String, with command: String) -> (text: String, caret: String.Index) {
+        let after = text[token.range.upperBound...]
+        let head = String(text[..<token.range.lowerBound]) + completing(command)
+        let rest = after.first == " " ? after.dropFirst() : after
+        let result = head + rest
+        return (result, result.utf8.index(result.startIndex, offsetBy: head.utf8.count))
+    }
 }

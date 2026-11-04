@@ -241,9 +241,11 @@ import Testing
     func aProbeRunsCatalogProbe() async throws {
         let r = try CatalogProbeTests.Rig()
         defer { r.temp.remove() }
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [CatalogProbeTests.opus], mode: "default", plan: "Claude Pro", commands: ["compact"])])
+        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [CatalogProbeTests.opus], mode: "default", plan: "Claude Pro", commands: ["compact"], details: [.init(name: "compact", description: "Compact")])])
         let result = await provider.probe(r.configuration, timeout: .seconds(10), registry: r.registry)
-        #expect(result == CatalogProbeResult(models: [CatalogProbeTests.opus], plan: "Claude Pro", commands: ["compact"]))
+        #expect(result == CatalogProbeResult(
+            models: [CatalogProbeTests.opus], plan: "Claude Pro", commands: ["compact"], commandDetails: [.init(name: "compact", description: "Compact")]
+        ))
         #expect(r.fake.stdinLines() == [CatalogProbeTests.initializeLine])
         #expect(r.registry.live.isEmpty)
         let missing = ProcessConfiguration(

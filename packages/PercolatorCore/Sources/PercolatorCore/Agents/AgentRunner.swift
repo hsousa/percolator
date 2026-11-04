@@ -34,6 +34,9 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     /// answer's `commands` and its init lines' `slash_commands` (either can come first); never empty. Each launch starts
     /// a new union, so the latest launch's replaces the stored list.
     case commands([String])
+    /// The descriptions and hints an `initialize` answer gave its commands (sanitized, never empty); merged into the
+    /// host's by name (`StateStore.mergeSlashCommandDetails`).
+    case commandDetails([SlashCommandDetail])
     /// The account's plan a successful `initialize` answer reported (`ParsedResponse.initialized`); nil: none.
     case plan(String?)
     /// What Claude says it runs with. Partial: only the fields Claude reported are set.
@@ -46,7 +49,7 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     /// Whether this reports status (usage, context, catalog, commands, plan, settings) rather than the turn's lifecycle.
     var isStatus: Bool {
         switch self {
-        case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .plan, .effective: true
+        case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective: true
         case .turnStarted, .waitingForUser, .resumed, .turnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks, .pendingRequest: false
         }
     }
@@ -759,9 +762,10 @@ actor AgentRunner {
     private func received(_ outcome: Result<JSONValue, ProviderFailure>, for kind: ProviderRequestKind, from source: ManagedProcess) {
         guard source === process, case .success(let payload) = outcome else { return }
         switch connection.parse(payload, for: kind) {
-        case let .initialized(models, commands, plan, mode):
+        case let .initialized(models, commands, details, plan, mode):
             if !models.isEmpty { enqueue(.catalog(models)) }
             mergeCommands(commands, from: source)
+            if !details.isEmpty { enqueue(.commandDetails(details)) }
             // Every successful answer: one without a plan clears the stored one.
             enqueue(.plan(plan))
             if let mode { enqueue(.effective(AgentSettings(permissionMode: mode))) }

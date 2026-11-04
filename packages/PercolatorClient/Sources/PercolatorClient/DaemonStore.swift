@@ -57,10 +57,11 @@ public final class DaemonStore {
     /// Each provider's host slash commands (the catalog probe's, without any project's own); a provider is missing until
     /// known. Each `slashCommands` event replaces only its provider's list (#197, #220).
     public private(set) var slashCommandsByProvider: [ProviderID: [String]] = [:]
+    /// Description and argument hint per provider's slash command (#269); a command with neither is absent. Each `slashCommands`
+    /// event replaces its provider's details (none removes the entry); a Welcome replaces all.
+    public private(set) var slashCommandDetailsByProvider: [ProviderID: [SlashCommandDetail]] = [:]
     /// The models this host's Claude offers (empty until known).
     public var modelCatalog: [ModelInfo] { modelCatalog(for: .claude) }
-    /// The host's Claude slash commands (empty until known) (#197).
-    public var slashCommands: [String] { slashCommandsByProvider[.claude] ?? [] }
 
     /// What the host says about a provider; nil is Claude, and an id the host doesn't list is `ProviderInfo.unknown`.
     public func providerInfo(for id: ProviderID?) -> ProviderInfo {
@@ -77,8 +78,6 @@ public final class DaemonStore {
 
     /// The models a provider offers on this host (nil is Claude); empty until known.
     public func modelCatalog(for id: ProviderID?) -> [ModelInfo] { modelCatalogs[id ?? .claude] ?? [] }
-    /// The host's slash commands for a provider (nil = Claude); empty until that provider's list arrives.
-    public func slashCommands(for id: ProviderID?) -> [String] { slashCommandsByProvider[id ?? .claude] ?? [] }
     /// Browser sign-ins by account, from `startAccountLogin`'s answer and the `account.loginNeedsCode`/`account.loginResult`
     /// events. Cleared on every (re)connect: a sign-in doesn't survive the daemon, and its events may have been missed.
     public private(set) var accountLogins: [AccountID: AccountLoginState] = [:]
@@ -434,6 +433,7 @@ public final class DaemonStore {
         fullDiskAccess = welcome.snapshot.fullDiskAccess
         modelCatalogs = welcome.snapshot.modelCatalogs
         slashCommandsByProvider = welcome.snapshot.slashCommands
+        slashCommandDetailsByProvider = welcome.snapshot.slashCommandDetails
         accountLogins = [:]
         pendingPairing = nil
         devices = []
@@ -461,7 +461,9 @@ public final class DaemonStore {
         case .sessionUpserted(let session): setSession(session)
         case .usageUpdated(let usage): self.usage = usage
         case .modelCatalogUpdated(let provider, let models): modelCatalogs[provider] = models
-        case .slashCommandsUpdated(let provider, let names): slashCommandsByProvider[provider] = names
+        case .slashCommandsUpdated(let provider, let names, let details):
+            slashCommandsByProvider[provider] = names
+            slashCommandDetailsByProvider[provider] = details.isEmpty ? nil : details
         case .providersUpdated(let providers): self.providers = providers
         case .accountsUpdated(let accounts):
             self.accounts = accounts

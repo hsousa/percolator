@@ -2,6 +2,7 @@ import CoreGraphics
 
 /// Spacing tokens from the design system (prefer system `padding()` defaults where they fit).
 public enum Spacing {
+    public static let xxs: CGFloat = 2
     public static let xs: CGFloat = 4
     public static let s: CGFloat = 6
     public static let m: CGFloat = 8

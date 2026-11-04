@@ -173,9 +173,10 @@ typealias ProviderResponse = JSONValue
 
 /// What a successful answer says, per `ProviderRequestKind`. A garbled payload yields the same case with nothing in it.
 enum ParsedResponse: Sendable, Equatable {
-    /// An `initialize` answer. `catalog` (entries without a value skipped) and `commands` (sanitized) may be empty;
-    /// `plan` is reported by every successful answer, so nil clears a stored plan; `permissionMode` is the mode in force.
-    case initialized(catalog: [ModelInfo], commands: [String], plan: String?, permissionMode: String?)
+    /// An `initialize` answer. `catalog` (entries without a value skipped), `commands` and `commandDetails` (their
+    /// descriptions and hints; both sanitized) may be empty; `plan` is reported by every successful answer, so nil clears
+    /// a stored plan; `permissionMode` is the mode in force.
+    case initialized(catalog: [ModelInfo], commands: [String], commandDetails: [SlashCommandDetail], plan: String?, permissionMode: String?)
     /// A `getSettings` answer: the model and effort the process applies (nil when it doesn't say).
     case settings(model: String?, effort: String?)
     /// A `setPermissionMode` answer: the mode now in force (nil when it doesn't say).

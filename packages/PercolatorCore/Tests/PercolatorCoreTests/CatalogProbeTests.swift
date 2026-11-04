@@ -87,9 +87,14 @@ import Testing
     func aProbeReturnsTheModelsAndPlanAndLeavesNoProcess() async throws {
         let r = try Rig()
         defer { r.temp.remove() }
-        try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro", commands: ["compact", "ptr:issue"])])
+        let details: [SlashCommandDetail] = [.init(name: "ptr:issue", description: "Work an issue", argumentHint: "<n>")]
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro", commands: ["compact", "ptr:issue"], details: details),
+        ])
         let result = await r.probe().run(r.configuration)
-        #expect(result == CatalogProbeResult(models: [Self.opus], plan: "Claude Pro", commands: ["compact", "ptr:issue"]))
+        #expect(result == CatalogProbeResult(
+            models: [Self.opus], plan: "Claude Pro", commands: ["compact", "ptr:issue"], commandDetails: [.init(name: "compact")] + details
+        ))
         #expect(r.fake.stdinLines() == [Self.initializeLine])
         #expect(r.fake.launches() == [ClaudeLaunch.streamArguments])
         #expect(r.fake.launchDirectories() == [r.temp.url.canonicalized.path])
@@ -324,6 +329,51 @@ import Testing
         try r.fake.enqueue(["#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["init"])])
         #expect(await prober(r, accounts: accounts, cache: stocked).probe(Account.defaultID))
         #expect(await stocked.commandLists == [["init"]])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theProbeRecordsDetailsAlongsideItsCommands() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let work = try await accounts.create(label: "Work")
+        let cache = RecordingHostCache()
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["compact"], details: [.init(name: "compact", description: "Compact")]),
+        ])
+        #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
+        #expect(await cache.detailRecords.map(\.provider) == [.claude])
+        #expect(await cache.detailRecords.map(\.details) == [[.init(name: "compact", description: "Compact")]])
+        // A stored account's probe while commands are stored records neither.
+        let stocked = RecordingHostCache()
+        await stocked.setStoredCommands(true)
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", commands: ["review"], details: [.init(name: "review", description: "R")]),
+        ])
+        #expect(await prober(r, accounts: accounts, cache: stocked).probe(work.id))
+        #expect(await stocked.detailRecords.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aProbesDetailsReachTheStateButNotTheCacheFile() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        let accounts = try await accounts(r)
+        let paths = PercolatorPaths(root: r.temp.url.appending(path: "home", directoryHint: .isDirectory))
+        try paths.createDirectories()
+        let state = StateStore(paths: paths, hub: EventHub())
+        let cache = HostCacheStore(url: paths.claudeCacheFile, state: state)
+        await cache.load()
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(
+                models: [Self.opus], mode: "default", commands: ["compact", "ptr:issue"], details: [.init(name: "ptr:issue", argumentHint: "<n>")]
+            ),
+        ])
+        #expect(await prober(r, accounts: accounts, cache: cache).probe(Account.defaultID))
+        #expect(await state.snapshot.slashCommandDetails == [.claude: [.init(name: "ptr:issue", argumentHint: "<n>")]])
+        #expect(await state.snapshot.claudeSlashCommands == ["compact", "ptr:issue"])
+        let file = String(decoding: try Data(contentsOf: paths.claudeCacheFile), as: UTF8.self)
+        #expect(!file.contains("<n>") && !file.contains("argumentHint"))
     }
 
     @Test(.timeLimit(.minutes(1)))

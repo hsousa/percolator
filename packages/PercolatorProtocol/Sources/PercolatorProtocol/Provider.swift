@@ -191,6 +191,23 @@ struct ProviderModels: Codable, Hashable, Sendable {
 struct ProviderSlashCommands: Codable, Hashable, Sendable {
     var provider: ProviderID
     var names: [String]
+    /// Absent from a daemon older than 53 and when empty.
+    var details: [SlashCommandDetail]?
 
-    var event: Event { .slashCommandsUpdated(provider: provider, names: names) }
+    var event: Event { .slashCommandsUpdated(provider: provider, names: names, details: details ?? []) }
+
+    private enum CodingKeys: String, CodingKey { case provider, names, details }
+
+    init(provider: ProviderID, names: [String], details: [SlashCommandDetail]? = nil) {
+        self.provider = provider
+        self.names = names
+        self.details = details
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(provider, forKey: .provider)
+        try container.encode(names, forKey: .names)
+        try container.encodeIfPresent(details, forKey: .details)
+    }
 }

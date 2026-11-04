@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
@@ -96,6 +99,9 @@ struct Composer: View {
     var providerID = "claude"
     /// The provider has slash commands: without them the agent's own reported list is ignored too.
     var providerSlashCommands = true
+    /// The provider's descriptions and argument hints by command name (`DaemonStore.slashCommandDetails`); a missing
+    /// entry has none. The composer's own commands describe themselves (`SlashNativeDetails`).
+    var commandDetails: [String: SlashCommandDetail] = [:]
     /// Attachments (#130); nil: no + menu, paste, drop or strip.
     let attachmentsInput: ComposerAttachmentsInput?
     @State var text: String
@@ -104,12 +110,23 @@ struct Composer: View {
     @State var notice: ComposerNotice?
     /// The text an attach or Edit left together with the notice it raised: that change doesn't dismiss it.
     @State var noticeHeldFor: String?
+    /// The field's caret/selection, which finds the `/command` token being typed anywhere in the prompt (#269).
     @State var selection: TextSelection?
     @State var importing = false
     @State var canPasteImage = false
     @State var dropTargeted = false
     @State var previewURL: URL?
+    /// The popover's highlighted row, by id (rows can change under it: live commands, details arriving); resolved to an
+    /// index when read (`SlashPopoverRules.highlightedIndex`, the first row when gone); back to the first on every text change.
+    @State private var slashHighlightID: SlashRow.ID?
+    /// The text and token Esc dismissed the popover on: it stays hidden until either changes.
+    @State private var slashDismissed: SlashDismissal?
+    /// The glass capsule's frame (global), which the surface floats the popover above.
+    @State private var slashCapsuleFrame: CGRect = .zero
+    /// The field's leading edge (global x), where the popover's rows' text lines up (an attach button may precede it).
+    @State private var slashFieldMinX: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.providerInfo) private var providerInfo
 
     init(
         session: AgentSession, isTurnActive: Bool, focus: FocusState<Bool>.Binding, isDisabled: Bool = false,
@@ -118,8 +135,10 @@ struct Composer: View {
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
         insertion: ComposerInsertion? = nil, onEmptyChange: @escaping (Bool) -> Void = { _ in },
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
-        providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil
+        providerSlashCommands: Bool = true, attachments: ComposerAttachmentsInput? = nil,
+        commandDetails: [String: SlashCommandDetail] = [:]
     ) {
+        self.commandDetails = commandDetails
         self.session = session
         self.isTurnActive = isTurnActive
         self.focus = focus
@@ -145,6 +164,11 @@ struct Composer: View {
     var attachments: ComposerAttachments { draft?.attachments ?? ComposerAttachments() }
     /// A send in flight here or in the draft, or a press the draft keeps.
     private var isBusy: Bool { isSending || draft?.isBusy == true }
+    /// The source tag's provider name: the host's display name for `providerID`, else Claude's built-in or the id itself.
+    private var providerName: String {
+        if let providerInfo, providerInfo.id.rawValue == providerID { return ProviderDisplay.name(for: providerInfo) }
+        return providerID == ProviderID.claude.rawValue ? ProviderDisplay.name(for: nil) : providerID
+    }
 
     private var hasSettingsCommands: Bool { statusBar != nil && onPick != nil }
 
@@ -154,18 +178,37 @@ struct Composer: View {
             project: projectCommands, host: hostCommands)
     }
 
-    /// The popover's entries while it shows: a `/word` is being typed, something matches and no answering notice is up.
-    private var slashMatches: [SlashCommandEntry]? {
-        guard !ComposerNotice.hidesSlashPopover(notice), let query = SlashCommands.query(in: text) else { return nil }
-        let matches = SlashCommands.entries(
-            for: query, provider: providerID, commands: knownCommands,
+    /// The `/command` token under the caret, anywhere in the prompt (`SlashCommands.token`).
+    private var slashToken: SlashToken? { SlashCommands.token(in: text, selection: selection) }
+
+    /// The popover's rows (and the token they complete) while it shows: the field is enabled, the caret is in a
+    /// `/command` token, something matches, no answering notice is up and Esc wasn't pressed on this text and token.
+    private var slashState: (rows: [SlashRow], token: SlashToken)? {
+        guard !isDisabled, !ComposerNotice.hidesSlashPopover(notice), let token = slashToken else { return nil }
+        let rows = SlashPopoverRules.rows(
+            for: token.query, provider: providerID, commands: knownCommands,
             native: SlashCommandRouter.availableNames(
-                hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil))
-        return matches.isEmpty ? nil : matches
+                hasStatus: hasSettingsCommands, canOpenTerminal: onOpenTerminal != nil, canClear: onClear != nil),
+            details: commandDetails)
+        let key = SlashDismissal(text: text, range: token.range)
+        return SlashPopoverRules.visible(rows, at: key, dismissed: slashDismissed).map { ($0, token) }
     }
 
+    private var slashRows: [SlashRow]? { slashState?.rows }
+
     var body: some View {
+        let state = slashState
+        // The popover isn't drawn here: the capsule hands it, with its global frame, to the agent surface, which floats it
+        // from a full-size layer (`SlashPopoverLayer`). Showing it never resizes or moves the composer. It stays at the
+        // field's leading edge even for a token mid-prompt; following the caret is #280 (needs the caret's rect, #270).
         attachmentHandling(capsule)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashCapsuleFrame = $0 }
+            .preference(key: SlashPopoverRequestKey.self, value: state.map { state in
+                SlashPopoverRequest(
+                    capsule: slashCapsuleFrame, fieldMinX: slashFieldMinX, rows: state.rows, providerName: providerName,
+                    highlighted: SlashPopoverRules.highlightedIndex(slashHighlightID, in: state.rows),
+                    onHover: { slashHighlightID = $0 }, onPick: { pickSlash($0, forceComplete: false) })
+            })
             .padding(Spacing.l)
             .onChange(of: text) { _, new in
                 // Typing dismisses a notice; an emptied field (sent) keeps the one the send raised.
@@ -173,8 +216,17 @@ struct Composer: View {
                     notice = nil
                     noticeHeldFor = nil
                 }
+                slashHighlightID = nil
+                if let dismissed = slashDismissed, dismissed.text != new { slashDismissed = nil }
                 scheduleDraft(new)
                 draft?.setText(new) // anything but a kept press's text cancels it
+            }
+            // A new query or token (the caret moving within or to another token) resets the highlight and ends an Esc.
+            .onChange(of: slashToken) { _, new in
+                slashHighlightID = nil
+                if let dismissed = slashDismissed, dismissed != new.map({ SlashDismissal(text: text, range: $0.range) }) {
+                    slashDismissed = nil
+                }
             }
             .onChange(of: draft?.text) { _, new in
                 // The draft sent while kept (or while this view was away) and cleared its text.
@@ -191,17 +243,9 @@ struct Composer: View {
             .onDisappear { flushDraft() }
     }
 
-    /// The glass capsule: popover, notices, the attachment strip and the field row.
+    /// The glass capsule: notice, attachment strip, failure, field and buttons.
     private var capsule: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            if let matches = slashMatches {
-                SlashCommandPopover(commands: matches) {
-                    text = SlashCommands.completing(text, with: $0)
-                    selection = TextSelection(insertionPoint: text.endIndex) // the bound caret would stay mid-word
-                }
-                .background(.regularMaterial, in: .rect(cornerRadius: 10))
-                .transition(.opacity)
-            }
             if let notice {
                 ComposerNoticeView(notice: notice, onOpenTerminal: onOpenTerminal, onChoose: { apply($0.settings) })
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -227,10 +271,15 @@ struct Composer: View {
                 }
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
-                .onSubmit(send)
+                // A handled key press never submits. Return reaches here with the popover showing only when
+                // `handleSlashKey` ignored it (a command in flight): then nothing is sent. After a pick runs, the popover
+                // stays dismissed on its text, so a later Return sends through here and `canSend` refuses while it runs.
+                .onSubmit { if slashRows == nil { send() } }
+                .onKeyPress(keys: [.upArrow, .downArrow, .tab, .return, .escape]) { handleSlashKey($0) }
                 .disabled(isDisabled)
                 .focused(focus)
                 .accessibilityIdentifier("composer-field")
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { slashFieldMinX = $0 }
                 .background { pasteMonitor }
                 if showsInterrupt {
                     if showsSendWhileBusy {
@@ -250,7 +299,6 @@ struct Composer: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: slashMatches != nil)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsInterrupt && showsSendWhileBusy)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: attachments.isEmpty)
         .padding(Spacing.l)
@@ -316,6 +364,65 @@ struct Composer: View {
         draftTask?.cancel()
         onDraftChange(next)
         text = next
+    }
+
+    /// ↑/↓ move the popover's highlight (wrapping, announced), Tab completes, Return picks (`pickSlash`; mid-prompt it
+    /// only completes), Esc dismisses it until the text or the caret's token changes. Ignored (the field's own behaviour) while no popover shows or with Shift, Control, Option or
+    /// Command held, except Shift-Return, which adds a line (`insertLineBreak`). Arrow keys carry the numeric-pad/function
+    /// flags, so only those four count.
+    private func handleSlashKey(_ press: KeyPress) -> KeyPress.Result {
+        let modifiers = press.modifiers.intersection([.shift, .control, .option, .command])
+        if press.key == .return, modifiers == .shift { return insertLineBreak() }
+        // An input method composing (marked text) owns its keys: Return/Tab commit the composition, never a pick.
+        guard let (rows, token) = slashState, modifiers.isEmpty, !fieldHasMarkedText() else { return .ignored }
+        let current = SlashPopoverRules.highlightedIndex(slashHighlightID, in: rows)
+        switch press.key {
+        case .upArrow, .downArrow:
+            let row = rows[SlashPopoverRules.moved(current, by: press.key == .upArrow ? -1 : 1, count: rows.count)]
+            slashHighlightID = row.id
+            AccessibilityNotification.Announcement("/" + row.name).post()
+        case .tab: pickSlash(rows[current], forceComplete: true)
+        case .return: return pickSlash(rows[current], forceComplete: false) ? .handled : .ignored
+        case .escape: slashDismissed = SlashDismissal(text: text, range: token.range)
+        default: return .ignored
+        }
+        return .handled
+    }
+
+    /// The focused field editor holds marked text (an input method mid-composition).
+    private func fieldHasMarkedText() -> Bool {
+        #if os(macOS)
+        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
+        #else
+        false
+        #endif
+    }
+
+    /// Shift-Return: a line break at the insertion point. A Return the field gets back from `onKeyPress` (`.ignored`)
+    /// arrives without its Shift and submits, so the field's text view is asked for the line break directly.
+    private func insertLineBreak() -> KeyPress.Result {
+        #if os(macOS)
+        NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil) ? .handled : .ignored
+        #else
+        .ignored
+        #endif
+    }
+
+    /// Replaces the caret's token with `row` (`SlashPopoverRules.pick`, the caret after it) and, when the token is the
+    /// whole field and the rules say so, runs the bare command; the popover stays dismissed on that text while it runs.
+    /// Mid-prompt a pick only completes. A run while a command is still in flight does nothing (false): `send` would
+    /// refuse it after the field was already rewritten.
+    @discardableResult
+    private func pickSlash(_ row: SlashRow, forceComplete: Bool) -> Bool {
+        guard let token = slashToken else { return false }
+        let pick = SlashPopoverRules.pick(row, token: token, in: text, forceComplete: forceComplete)
+        if pick.runs, isBusy { return false }
+        text = pick.text
+        selection = TextSelection(insertionPoint: pick.caret)
+        guard pick.runs else { return true }
+        slashDismissed = SlashDismissal(text: pick.text, range: pick.text.startIndex..<pick.text.endIndex)
+        send()
+        return true
     }
 
     private func send() {

@@ -19,11 +19,12 @@ import PercolatorProtocol
     private static func welcome(
         providers: [ProviderInfo] = [claudeInfo, codexInfo],
         catalogs: [ProviderID: [ModelInfo]] = [.claude: claudeModels, codex: codexModels],
-        commands: [ProviderID: [String]] = [.claude: ["compact"], codex: ["init"]]
+        commands: [ProviderID: [String]] = [.claude: ["compact"], codex: ["init"]],
+        details: [ProviderID: [SlashCommandDetail]] = [:]
     ) throws -> Welcome {
         try wire(Welcome(
             protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: Fixtures.host,
-            snapshot: Snapshot(projects: [], sessions: [], providers: providers, modelCatalogs: catalogs, slashCommands: commands), seq: 0))
+            snapshot: Snapshot(projects: [], sessions: [], providers: providers, modelCatalogs: catalogs, slashCommands: commands, slashCommandDetails: details), seq: 0))
     }
 
     private func connected(_ welcome: Welcome, _ handler: @escaping @Sendable (Request) -> Response = { _ in .accepted }) async -> (DaemonStore, ScriptedLink) {
@@ -169,6 +170,99 @@ import PercolatorProtocol
         await waitUntil { store.slashCommandsByProvider[Self.codex] == nil && store.connection == .connected(daemonVersion: "test") }
         #expect(store.providers == [Self.claudeInfo, Self.codexInfo])
         #expect(store.slashCommandsByProvider == [.claude: ["compact"]])
+        await store.stop()
+    }
+
+    static let compactDetail = SlashCommandDetail(name: "compact", description: "Compact the conversation", argumentHint: "[focus]")
+    static let initDetail = SlashCommandDetail(name: "init", description: "Set up AGENTS.md")
+
+    @Test(.timeLimit(.minutes(1)))
+    func theWelcomeSeedsSlashCommandDetailsKeyedByName() async throws {
+        let (store, _) = await connected(try Self.welcome(details: [.claude: [Self.compactDetail], Self.codex: [Self.initDetail]]))
+        #expect(store.slashCommandDetailsByProvider == [.claude: [Self.compactDetail], Self.codex: [Self.initDetail]])
+        #expect(store.slashCommandDetails(for: nil) == ["compact": Self.compactDetail])
+        #expect(store.slashCommandDetails(for: .claude) == ["compact": Self.compactDetail])
+        #expect(store.slashCommandDetails(for: Self.codex) == ["init": Self.initDetail])
+        #expect(store.slashCommandDetails(for: "gemini").isEmpty)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anEventWithDetailsReplacesOnlyItsProvidersDetails() async throws {
+        let (store, link) = await connected(try Self.welcome(details: [.claude: [Self.compactDetail], Self.codex: [Self.initDetail]]))
+        let review = SlashCommandDetail(name: "review", description: "Review")
+        link.emit(1, .slashCommandsUpdated(provider: Self.codex, names: ["review"], details: [review]))
+        await waitUntil { store.lastSeq == 1 }
+        #expect(store.slashCommandDetails(for: Self.codex) == ["review": review])
+        #expect(store.slashCommandDetails(for: nil) == ["compact": Self.compactDetail])
+        #expect(store.slashCommands(for: Self.codex) == ["review"])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anEventWithoutDetailsClearsOnlyThatProvidersDetails() async throws {
+        let (store, link) = await connected(try Self.welcome(details: [.claude: [Self.compactDetail], Self.codex: [Self.initDetail]]))
+        link.emit(1, .slashCommandsUpdated(provider: .claude, names: ["compact", "context"], details: []))
+        await waitUntil { store.lastSeq == 1 }
+        #expect(store.slashCommands == ["compact", "context"])
+        #expect(store.slashCommandDetails(for: nil).isEmpty)
+        #expect(store.slashCommandDetailsByProvider == [Self.codex: [Self.initDetail]])
+        #expect(store.slashCommandDetails(for: Self.codex) == ["init": Self.initDetail])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func detailsForANameAbsentFromTheNamesAreKept() async throws {
+        let (store, link) = await connected(try Self.welcome())
+        link.emit(1, .slashCommandsUpdated(provider: Self.codex, names: ["init"], details: [Self.compactDetail]))
+        await waitUntil { store.lastSeq == 1 }
+        #expect(store.slashCommandDetails(for: Self.codex) == ["compact": Self.compactDetail])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func duplicateDetailNamesDoNotTrapAndTheFirstWins() async throws {
+        let first = SlashCommandDetail(name: "dup", description: "first")
+        let second = SlashCommandDetail(name: "dup", description: "second")
+        let (store, _) = await connected(try Self.welcome(details: [.claude: [first, second]]))
+        #expect(store.slashCommandDetails(for: nil) == ["dup": first])
+        await store.stop()
+    }
+
+    private func reconnect(from old: Welcome, to new: Welcome) async -> DaemonStore {
+        let first = ScriptedLink(welcome: old)
+        let second = ScriptedLink(welcome: new)
+        let connector = ScriptedConnector()
+        connector.enqueue(first)
+        connector.enqueue(second)
+        let gate = SleepGate()
+        let store = DaemonStore(connector: connector, sleep: gate.sleeper)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        first.drop()
+        await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        gate.release()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        return store
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aReconnectSnapshotReplacesAllDetails() async throws {
+        let store = await reconnect(
+            from: try Self.welcome(details: [.claude: [Self.compactDetail], Self.codex: [Self.initDetail]]),
+            to: try Self.welcome(details: [.claude: [Self.compactDetail]]))
+        #expect(store.slashCommandDetailsByProvider == [.claude: [Self.compactDetail]])
+        #expect(store.slashCommandDetails(for: Self.codex).isEmpty)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aReconnectSnapshotWithoutTheFieldClearsDetails() async throws {
+        let store = await reconnect(
+            from: try Self.welcome(details: [.claude: [Self.compactDetail]]),
+            to: try Self.welcome())
+        #expect(store.slashCommandDetailsByProvider.isEmpty)
+        #expect(store.slashCommandDetails(for: nil).isEmpty)
         await store.stop()
     }
 

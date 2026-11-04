@@ -166,6 +166,7 @@ actor CatalogProber {
         }
         if scope == .everyAccount, account == Account.defaultID || !hasCommands {
             await hostCache.recordSlashCommands(result.commands, provider: providerID)
+            await hostCache.recordSlashCommandDetails(result.commandDetails, provider: providerID)
         }
         let key = account == Account.defaultID ? systemAccount : account
         if result.planRead { await hostCache.recordPlan(result.plan, account: key, at: now()) }

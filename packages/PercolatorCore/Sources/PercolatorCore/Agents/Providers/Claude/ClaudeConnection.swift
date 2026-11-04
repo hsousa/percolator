@@ -69,6 +69,7 @@ struct ClaudeConnection: ProviderConnection {
             return .initialized(
                 catalog: ClaudeAdapter.catalog(fromInitialize: response),
                 commands: ClaudeAdapter.commands(fromInitialize: response),
+                commandDetails: ClaudeAdapter.commandDetails(fromInitialize: response),
                 plan: ClaudeAdapter.plan(fromInitialize: response),
                 permissionMode: ClaudeAdapter.mode(fromInitialize: response)
             )

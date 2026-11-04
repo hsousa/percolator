@@ -227,6 +227,19 @@ extension WireSurfaceTests {
             "LinkPreview": ["author", "date", "detail", "fetchedAt", "kind", "number", "state", "subtitle", "title", "url"],
             "LinkPreviewParams": ["url"],
         ],
+        58: [
+            "ProviderInfo": [
+                "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "fork", "icon", "id", "liveSettings", "loginNeedsCode",
+                "permissionModes", "slashCommands", "terminalHandoff", "unavailableReason", "usageURL", "usageWindows", "version",
+            ],
+            "ModeInfo": ["dangerous", "label", "value"],
+            "UsageWindow": ["durationMinutes", "resetsAt", "utilization"],
+            "modelCatalog": ["models", "provider"],
+            "slashCommands": ["details", "names", "provider"],
+            "SlashCommandDetail": ["argumentHint", "description", "name"],
+            "LinkPreview": ["author", "date", "detail", "fetchedAt", "kind", "number", "state", "subtitle", "title", "url"],
+            "LinkPreviewParams": ["url"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProviderFields() throws {
@@ -247,7 +260,8 @@ extension WireSurfaceTests {
             "ModeInfo": keys(ModeInfo(value: "v", label: "l", dangerous: true)),
             "UsageWindow": keys(UsageWindow(utilization: 0.1, resetsAt: Date(timeIntervalSince1970: 0), durationMinutes: 300)),
             "modelCatalog": payloadKeys(.modelCatalogUpdated(provider: .claude, models: [])),
-            "slashCommands": payloadKeys(.slashCommandsUpdated(provider: .claude, names: [])),
+            "slashCommands": payloadKeys(.slashCommandsUpdated(provider: .claude, names: [], details: [SlashCommandDetail(name: "n")])),
+            "SlashCommandDetail": keys(SlashCommandDetail(name: "n", description: "d", argumentHint: "h")),
             "LinkPreview": keys(LinkPreview(
                 url: "u", kind: .generic, title: "t", subtitle: "s", detail: "d", number: 1, state: .open, author: "a",
                 date: Date(timeIntervalSince1970: 0), fetchedAt: Date(timeIntervalSince1970: 0)

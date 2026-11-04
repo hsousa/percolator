@@ -59,6 +59,11 @@ actor RecordingHostCache: HostCaching {
 
     func recordSlashCommands(_ names: [String], provider: ProviderID) { commandRecords.append((provider, names)) }
 
+    /// Every slash command detail list recorded, with its provider.
+    private(set) var detailRecords: [(provider: ProviderID, details: [SlashCommandDetail])] = []
+
+    func recordSlashCommandDetails(_ details: [SlashCommandDetail], provider: ProviderID) { detailRecords.append((provider, details)) }
+
     func hasSlashCommands(provider: ProviderID) -> Bool {
         storedCommands.contains(provider) || commandRecords.contains { $0.provider == provider && !$0.names.isEmpty }
     }

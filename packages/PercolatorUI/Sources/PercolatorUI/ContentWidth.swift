@@ -17,6 +17,8 @@ public enum ContentWidth {
     public static let statePanel: CGFloat = 420
     /// A clicked transcript link's preview card (`LinkPreviewCard`).
     public static let linkPreviewCard: CGFloat = 320
+    /// The composer's slash-command popover (`SlashCommandPopover`), at most; narrower in a narrow pane.
+    public static let slashPopover: CGFloat = 360
 }
 
 extension View {

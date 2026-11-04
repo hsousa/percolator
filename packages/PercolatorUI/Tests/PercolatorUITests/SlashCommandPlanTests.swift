@@ -22,6 +22,14 @@ import Testing
         #expect(plan("/usr/bin/env") == .send)
     }
 
+    @Test func aCommandMidPromptIsJustTextOfAPrompt() {
+        // The popover completes `/word`s anywhere (#269); only a message starting with one routes as a command.
+        #expect(plan("run /clear please") == .send)
+        #expect(plan("then /model opus") == .send)
+        #expect(plan("try /terminal") == .send)
+        #expect(plan("run /plugin now") == .send, "an unknown mid-prompt command gets no notice")
+    }
+
     @Test func onlyNoticesThatAnswerACommandHideThePopover() {
         #expect(!ComposerNotice.hidesSlashPopover(nil))
         #expect(!ComposerNotice.hidesSlashPopover(.unknownCommand("x")))

@@ -746,7 +746,7 @@ actor AgentSupervisor {
                     // A late summary after the turn ended or the process exited would outlive what it describes.
                     guard session.agents[index].turn != nil else { return }
                     session.agents[index].pendingRequest = summary
-                case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .plan, .effective:
+                case .authFailed, .limitReached, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective:
                     break
                 }
             }
@@ -1148,8 +1148,8 @@ extension AgentSupervisor {
     }
 
     /// Context and effective settings go on the agent (published by the store only when they changed, so at most once per
-    /// message); usage windows and the catalog go to the host cache, slash commands to the project. None touches the
-    /// session's lifecycle fields.
+    /// message); usage windows and the catalog go to the host cache, slash commands to the project, their descriptions and
+    /// hints to the host's (state only). None touches the session's lifecycle fields.
     private func recordStatus(_ update: AgentRunnerUpdate, agent agentID: AgentID, session sessionID: SessionID) async {
         switch update {
         case .catalog(let models):
@@ -1167,6 +1167,11 @@ extension AgentSupervisor {
             } catch {
                 Self.logger.error("Couldn't record slash commands for \(projectID, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
+        case .commandDetails(let details):
+            // Text describes the command, not the folder: host-level under the agent's provider, merged by name.
+            guard let session = await store.session(sessionID) else { return }
+            let provider = session.agents.first { $0.id == agentID }?.resolvedProvider ?? .claude
+            await store.mergeSlashCommandDetails(provider: provider, details)
         case let .usageWindows(fiveHour, sevenDay):
             await hostCache.recordUsage(fiveHour, sevenDay, account: await usageAccount(agent: agentID, session: sessionID), at: now())
         case .plan(let plan):

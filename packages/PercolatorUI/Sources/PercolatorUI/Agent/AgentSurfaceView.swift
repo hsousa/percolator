@@ -25,6 +25,7 @@ public struct AgentSurfaceView: View {
     let projectCommands: [String]?
     let hostCommands: [String]
     let providerID: String
+    let commandDetails: [String: SlashCommandDetail]
     let startError: String?
     let onSent: () -> Void
     let provider: ProviderInfo?
@@ -53,7 +54,8 @@ public struct AgentSurfaceView: View {
     /// `onOpenTerminal` runs `/terminal` and the unknown-command notice's action; `onClear` runs `/clear` (a throw is shown
     /// inline in the composer); nil hides/sends those commands as prompts. `projectCommands` (the project's last known slash
     /// commands, united with the agent's own) and `hostCommands` (used while both are empty) feed the composer's known
-    /// list (`SlashCommandSource.known`, #197).
+    /// list (`SlashCommandSource.known`, #197). `commandDetails` (the provider's descriptions and argument hints by name)
+    /// fill the slash popover's footer and decide whether a pick runs or only completes.
     /// `startError` (why the session's first prompt couldn't start) shows above the composer; `onSent` runs on every
     /// prompt sent from the composer (the host clears the error then). `provider` is what gates the tasks chip, the turn
     /// cost and the usage link (`ProviderInfo.effective`: nil is Claude's capabilities). `linkPreviewer` gives transcript links
@@ -71,6 +73,7 @@ public struct AgentSurfaceView: View {
         onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
         projectCommands: [String]? = nil, hostCommands: [String] = [], providerID: String = "claude",
+        commandDetails: [String: SlashCommandDetail] = [:],
         startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil,
         linkPreviewer: LinkPreviewer? = nil, onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil,
         attachments: ComposerAttachmentsInput? = nil
@@ -82,6 +85,7 @@ public struct AgentSurfaceView: View {
         self.projectCommands = projectCommands
         self.hostCommands = hostCommands
         self.providerID = providerID
+        self.commandDetails = commandDetails
         self.startError = startError
         self.onSent = onSent
         self.onOpenTasks = onOpenTasks
@@ -168,7 +172,8 @@ public struct AgentSurfaceView: View {
                 statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
                 insertion: composerInsertion, onEmptyChange: { composerEmpty = $0 },
                 projectCommands: projectCommands, hostCommands: hostCommands, providerID: providerID,
-                providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments
+                providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
+                commandDetails: commandDetails
             )
             // A click in the composer chooses it even when SwiftUI's focus state never left it (another surface took
             // first responder behind its back, e.g. the terminal opened by ⌘T), so `composerFocused` doesn't change.
@@ -180,6 +185,11 @@ public struct AgentSurfaceView: View {
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)
+        // The composer's slash popover floats over everything above the composer, from a layer the size of the surface.
+        .overlayPreferenceValue(SlashPopoverRequestKey.self) { request in
+            SlashPopoverLayer(request: request)
+                .animation(Motion.toggle(reduceMotion: reduceMotion), value: request != nil)
+        }
         .onChange(of: composerFocused) { _, focused in
             if focused { onFocusGained?() }
         }

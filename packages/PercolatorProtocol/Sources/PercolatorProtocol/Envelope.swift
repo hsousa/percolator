@@ -596,8 +596,8 @@ public enum Event: Sendable, Equatable {
     case usageUpdated([AccountID: AccountUsage])
     /// The models one provider offers on this host (wire `{provider, models}` since 39). Carries no state.
     case modelCatalogUpdated(provider: ProviderID, models: [ModelInfo])
-    /// One provider's host slash commands (wire `{provider, names}` since 39). Carries no state. Added in 35.
-    case slashCommandsUpdated(provider: ProviderID, names: [String])
+    /// One provider's host slash commands (wire `{provider, names, details?}` since 53, `{provider, names}` since 39). Carries no state. Added in 35.
+    case slashCommandsUpdated(provider: ProviderID, names: [String], details: [SlashCommandDetail] = [])
     /// The host's providers (`Snapshot.providers`), re-sent whenever one's availability changes. Added in 39.
     case providersUpdated([ProviderInfo])
     /// A browser sign-in asked for the code from the sign-in page to be pasted (`account.loginSubmitCode`). Carries no state.
@@ -654,7 +654,8 @@ public enum Event: Sendable, Equatable {
         case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
         case .usageUpdated(let usage): try container.encode(usage, forKey: key)
         case .modelCatalogUpdated(let provider, let models): try container.encode(ProviderModels(provider: provider, models: models), forKey: key)
-        case .slashCommandsUpdated(let provider, let names): try container.encode(ProviderSlashCommands(provider: provider, names: names), forKey: key)
+        case .slashCommandsUpdated(let provider, let names, let details):
+            try container.encode(ProviderSlashCommands(provider: provider, names: names, details: details.isEmpty ? nil : details), forKey: key)
         case .providersUpdated(let providers): try container.encode(providers, forKey: key)
         case .accountLoginNeedsCode(let target): try container.encode(target, forKey: key)
         case .accountLoginResult(let result): try container.encode(result, forKey: key)

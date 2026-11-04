@@ -347,8 +347,11 @@ enum FakeLine {
     }
 
     /// The payload of an `initialize` answer (give it to `#control`): the model catalog, the current permission mode and,
-    /// with `plan`, the account's `subscriptionType`, and with `commands` the slash command list (nil leaves it out).
-    static func initializeResponse(models: [ModelInfo], mode: String, plan: String? = nil, commands: [String]? = nil) -> String {
+    /// with `plan`, the account's `subscriptionType`, and with `commands` the slash command list (nil leaves it out). A
+    /// command named in `details` gets that detail's description and hint, the others empty strings (as Claude sends).
+    static func initializeResponse(
+        models: [ModelInfo], mode: String, plan: String? = nil, commands: [String]? = nil, details: [SlashCommandDetail] = []
+    ) -> String {
         let list: [JSONValue] = models.map { model in
             var object: [String: JSONValue] = ["value": .string(model.value), "displayName": .string(model.displayName)]
             if let resolved = model.resolvedModel { object["resolvedModel"] = .string(resolved) }
@@ -358,7 +361,12 @@ enum FakeLine {
         }
         var payload: [String: JSONValue] = ["models": .array(list), "current_permission_mode": .string(mode)]
         if let commands {
-            payload["commands"] = .array(commands.map { .object(["name": .string($0), "description": .string(""), "argumentHint": .string("")]) })
+            payload["commands"] = .array(commands.map { name in
+                let detail = details.first { $0.name == name }
+                return .object([
+                    "name": .string(name), "description": .string(detail?.description ?? ""), "argumentHint": .string(detail?.argumentHint ?? ""),
+                ])
+            })
         }
         if let plan { payload["account"] = .object(["email": .string("a@example.com"), "subscriptionType": .string(plan)]) }
         return json(.object(payload))
@@ -372,7 +380,8 @@ enum FakeLine {
         return json(.object(["applied": .object(applied), "effective": .object([:]), "sources": .object([:])]))
     }
 
-    private static func json(_ value: JSONValue) -> String {
+    /// One JSON line (sorted keys), e.g. a hand-shaped `#control` payload.
+    static func json(_ value: JSONValue) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return String(decoding: (try? encoder.encode(value)) ?? Data(), as: UTF8.self)

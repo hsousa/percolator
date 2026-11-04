@@ -334,6 +334,11 @@ actor HostCacheStore: HostCaching {
         await state.setSlashCommands(provider: provider, names)
     }
 
+    /// Descriptions and hints live in the state only (not in the file): a probe at the next start brings them back.
+    func recordSlashCommandDetails(_ details: [SlashCommandDetail], provider: ProviderID) async {
+        await state.mergeSlashCommandDetails(provider: provider, details)
+    }
+
     func recordContextWindow(_ window: Int, model: String) {
         guard Self.validWindow(window, model: model), contextWindows[model] != window else { return }
         guard contextWindows[model] != nil || contextWindows.count < Self.maxContextWindowModels else { return }

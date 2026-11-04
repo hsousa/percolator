@@ -469,6 +469,21 @@ struct AliasProvider: AgentProvider {
         #expect(await f.store.project(session.projectID)?.slashCommands == [Self.codex: ["review"], .claude: ["compact"]])
     }
 
+    @Test func anAgentsSlashCommandDetailsGoUnderItsOwnProvider() async throws {
+        let f = try await Self.fixture()
+        defer { f.temp.remove() }
+        let plain = try await Self.project(f)
+        let claude = try await Self.create(f, in: plain, provider: .claude)
+        let codex = try await Self.create(f, in: plain, provider: Self.codex)
+        await f.agents.recordForTesting(.commandDetails([.init(name: "compact", description: "Claude's")]), agent: claude.agents[0].id, session: claude.id)
+        await f.agents.recordForTesting(.commandDetails([.init(name: "compact", description: "Other")]), agent: codex.agents[0].id, session: codex.id)
+        #expect(await f.store.slashCommandDetails == [
+            .claude: [.init(name: "compact", description: "Claude's")], Self.codex: [.init(name: "compact", description: "Other")],
+        ])
+        // Details describe the host, never the project: its list is untouched.
+        #expect(await f.store.project(plain.id)?.slashCommands == nil)
+    }
+
     /// #231: availability is read once per create. Whatever the second look would have said, the agent's provider and the
     /// account it is pinned to belong together (a Codex agent never gets a Claude account, nor the reverse).
     @Test func theAccountAlwaysBelongsToTheProviderTheAgentRuns() async throws {

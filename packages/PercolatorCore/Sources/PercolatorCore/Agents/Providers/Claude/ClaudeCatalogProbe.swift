@@ -69,7 +69,7 @@ struct CatalogProbe: Sendable {
         case .success(let payload):
             return CatalogProbeResult(
                 models: ClaudeAdapter.catalog(fromInitialize: payload), plan: ClaudeAdapter.plan(fromInitialize: payload),
-                commands: ClaudeAdapter.commands(fromInitialize: payload)
+                commands: ClaudeAdapter.commands(fromInitialize: payload), commandDetails: ClaudeAdapter.commandDetails(fromInitialize: payload)
             )
         case .failure(let failure):
             Self.logger.info("initialize probe got no answer: \(failure.message, privacy: .public)")

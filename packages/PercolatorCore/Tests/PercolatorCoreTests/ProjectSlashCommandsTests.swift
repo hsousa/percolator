@@ -94,6 +94,72 @@ import PercolatorProtocol
         await f.agents.stop([session.agents[0].id])
     }
 
+    /// #269: the descriptions and hints an agent launch's answer carries go to the host's details (not persisted, not on
+    /// the project), published once on `slashCommands` with the host's names.
+    @Test(.timeLimit(.minutes(1)))
+    func anInitializeAnswersDescriptionsAndHintsGoToTheHost() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let details: [SlashCommandDetail] = [
+            .init(name: "context", description: "Show context"), .init(name: "ptr:issue", argumentHint: "<n>"),
+        ]
+        try f.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [], mode: "default", commands: ["compact", "context", "ptr:issue"], details: details),
+            "#control-silent",
+            "#waitfile release",
+            "#await", FakeLine.initialize(slashCommands: []), FakeLine.result("ok"),
+        ])
+        let events = try await Self.turnEvents(f, session: session, release: [("release", ["compact", "context", "ptr:issue"])])
+        #expect(await f.store.slashCommandDetails[.claude] == details)
+        let published = events.filter { if case .slashCommandsUpdated = $0 { true } else { false } }
+        #expect(published == [.slashCommandsUpdated(provider: .claude, names: [], details: details)])
+        // The project keeps names only; the host's names are the probe's, untouched by a launch.
+        #expect(await Self.commands(f, session) == ["compact", "context", "ptr:issue"])
+        #expect(await f.store.slashCommands.isEmpty)
+        await f.agents.stop([session.agents[0].id])
+
+        // Details are never persisted: a reloaded store has none.
+        let reloaded = StateStore(paths: f.paths, hub: EventHub())
+        _ = try await reloaded.load()
+        #expect(await reloaded.slashCommandDetails.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anAnswerWithoutTextLeavesTheHostsDetailsAlone() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        await f.store.mergeSlashCommandDetails(provider: .claude, [.init(name: "review", description: "Kept")])
+        // An older Claude: commands without description or hint keys at all.
+        let bare = FakeLine.json(.object(["models": .array([]), "current_permission_mode": .string("default"), "commands": .array([
+            .object(["name": .string("compact")]), .object(["name": .string("other")]),
+        ])]))
+        try f.fake.enqueue([
+            "#control " + bare,
+            "#control-silent",
+            "#waitfile release",
+            "#await", FakeLine.initialize(slashCommands: []), FakeLine.result("ok"),
+        ])
+        let events = try await Self.turnEvents(f, session: session, release: [("release", ["compact", "other"])])
+        #expect(!events.contains { if case .slashCommandsUpdated = $0 { true } else { false } })
+        #expect(await f.store.slashCommandDetails == [.claude: [.init(name: "review", description: "Kept")]])
+        await f.agents.stop([session.agents[0].id])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anArchivedSessionsAgentStillReportsDetailsAndAnUnknownSessionsDoesNot() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        _ = try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        await f.agents.recordForTesting(.commandDetails([.init(name: "a", description: "A")]), agent: session.agents[0].id, session: session.id)
+        #expect(await f.store.slashCommandDetails[.claude] == [.init(name: "a", description: "A")])
+        let seq = f.hub.lastSeq
+        await f.agents.recordForTesting(.commandDetails([.init(name: "b", description: "B")]), agent: session.agents[0].id, session: SessionID(host: ManagerFixture.host))
+        #expect(f.hub.lastSeq == seq)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anInitializeAnswerThenTheInitLineStoreTheirUnion() async throws {
         let f = try await ManagerFixture.make()

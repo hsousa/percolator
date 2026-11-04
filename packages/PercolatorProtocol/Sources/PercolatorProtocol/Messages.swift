@@ -52,6 +52,8 @@ public struct Snapshot: Codable, Hashable, Sendable {
     /// Each provider's host slash commands (the startup probe's, without any project's own); a provider is missing
     /// until known. Added in 35; per provider since 39.
     public var slashCommands: [ProviderID: [String]]
+    /// Each provider's host slash commands with description and argument hint; a superset of `slashCommands` (missing until known). Added in 53 (#269).
+    public var slashCommandDetails: [ProviderID: [SlashCommandDetail]]
     /// Whether the daemon has Full Disk Access (`HostAccess.fullDiskAccess`); nil from a daemon that predates it. Added in 44 (#243).
     public var fullDiskAccess: Bool?
 
@@ -59,7 +61,8 @@ public struct Snapshot: Codable, Hashable, Sendable {
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
         providers: [ProviderInfo] = [], modelCatalogs: [ProviderID: [ModelInfo]] = [:], projectGrouping: ProjectGrouping? = nil,
         defaultAccountID: AccountID? = nil, defaultAccountIDs: [ProviderID: AccountID] = [:],
-        slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil
+        slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
+        slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:]
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -71,11 +74,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.defaultAccountID = defaultAccountID
         self.defaultAccountIDs = defaultAccountIDs
         self.slashCommands = slashCommands
+        self.slashCommandDetails = slashCommandDetails
         self.fullDiskAccess = fullDiskAccess
     }
 
     private enum CodingKeys: String, CodingKey {
-        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, defaultAccountIDs, slashCommands, fullDiskAccess
+        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -91,7 +95,24 @@ public struct Snapshot: Codable, Hashable, Sendable {
         defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
         defaultAccountIDs = try container.decodeIfPresent([ProviderID: AccountID].self, forKey: .defaultAccountIDs) ?? [:]
         slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands) ?? [:]
+        slashCommandDetails = try container.decodeIfPresent([ProviderID: [SlashCommandDetail]].self, forKey: .slashCommandDetails) ?? [:]
         fullDiskAccess = try container.decodeIfPresent(Bool.self, forKey: .fullDiskAccess)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(projects, forKey: .projects)
+        try container.encode(sessions, forKey: .sessions)
+        try container.encode(accounts, forKey: .accounts)
+        try container.encode(usage, forKey: .usage)
+        try container.encode(providers, forKey: .providers)
+        try container.encode(modelCatalogs, forKey: .modelCatalogs)
+        try container.encodeIfPresent(projectGrouping, forKey: .projectGrouping)
+        try container.encodeIfPresent(defaultAccountID, forKey: .defaultAccountID)
+        try container.encode(defaultAccountIDs, forKey: .defaultAccountIDs)
+        try container.encode(slashCommands, forKey: .slashCommands)
+        if !slashCommandDetails.isEmpty { try container.encode(slashCommandDetails, forKey: .slashCommandDetails) }
+        try container.encodeIfPresent(fullDiskAccess, forKey: .fullDiskAccess)
     }
 }
 

@@ -217,6 +217,11 @@ extension WireSurfaceTests {
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
              "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound", "attachmentTooLarge", "attachmentNotFound", "portRefused", "portLimit"],
+        58: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
+             "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound", "attachmentTooLarge", "attachmentNotFound", "portRefused", "portLimit"],
     ]
 }
 
@@ -713,6 +718,16 @@ extension WireSurfaceTests {
              "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
              "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "port.open", "port.close", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub"],
+        58: ["hello", "project.add", "host.browse", "project.trust", "project.setTrust", "project.updateSetting", "project.branches", "project.iconImage", "project.importIcon", "project.iconCandidates", "link.preview", "project.rename", "project.remove", "projects.setGrouping", "session.create", "session.fork", "session.previewWorkspace",
+             "session.archive", "session.unarchive", "session.rename",
+             "layout.apply", "session.markSeen", "browser.open", "browser.update", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "agent.clear", "agent.queueSendNow", "agent.queueCancel", "agent.queueTake", "attachment.begin", "attachment.finish", "attachment.cancel", "attachment.read", "task.output", "task.stop", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "files.list", "files.read", "files.search", "files.subscribe", "files.unsubscribe", "ports.subscribe", "ports.unsubscribe", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
+             "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "port.open", "port.close", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub"],
     ]
 }
 
@@ -927,6 +942,16 @@ extension WireSurfaceTests {
                 "sessions", "slashCommands", "usage",
             ],
         ],
+        58: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProjectAndSnapshotFields() throws {
@@ -942,7 +967,7 @@ extension WireSurfaceTests {
         let snapshot = Snapshot(
             projects: [project], sessions: [], accounts: [], usage: [:], providers: [ProviderInfo.unknown("x")], modelCatalogs: [.claude: []],
             projectGrouping: .default, defaultAccountID: "work", defaultAccountIDs: [.claude: "work"], slashCommands: [.claude: ["compact"]],
-            fullDiskAccess: true
+            fullDiskAccess: true, slashCommandDetails: [.claude: [SlashCommandDetail(name: "compact")]]
         )
         let current = try ["Project": keys(project), "Snapshot": keys(snapshot)]
         #expect(Self.projectAndSnapshotFields[ProtocolVersion.current] == current)
@@ -1294,6 +1319,41 @@ extension WireSurfaceTests {
             "PortClosed": ["reason", "streamID"],
         ],
         57: [
+            "UserMessage": ["attachments", "id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["attachments", "id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+            "HostAccess": ["fullDiskAccess"],
+            "AgentNotice": ["id", "level", "sentAt", "text"],
+            "UpdateProjectSettingParams": ["key", "projectID", "shared", "user"],
+            "ProjectSettingEntry": ["sharedApplied", "userApplied"],
+            "BrowserTab": ["id", "title", "url"],
+            "BrowserOpenParams": ["region", "sessionID", "url"],
+            "BrowserUpdateParams": ["tabID", "title", "url"],
+            "SessionForkParams": ["agentID", "messageID", "name", "sessionID", "workspace"],
+            "AgentPromptParams": ["agentID", "attachments", "text"],
+            "QueueTaken": ["attachments", "text"],
+            "PromptAttachment": ["id", "info", "number"],
+            "AttachmentInfo": ["id", "kind", "mimeType", "name", "size"],
+            "AttachmentBeginParams": ["agentID", "mimeType", "name", "size"],
+            "AttachmentUploadTarget": ["uploadID"],
+            "AttachmentUpload": ["uploadID"],
+            "AttachmentReadParams": ["agentID", "id"],
+            "AttachmentData": ["data", "info"],
+            "PortsSnapshot": ["servers", "sessionID"],
+            "DiscoveredServer": ["pid", "port", "processName", "source", "url"],
+            "ServerSource.terminal": ["terminal"],
+            "ServerSource.agent": ["agent"],
+            "Hello": ["clientKind", "deviceName", "invitation", "protocolVersion", "token", "transport"],
+            "PortOpenParams": ["port"],
+            "PortOpened": ["streamID"],
+            "PortCloseParams": ["streamID"],
+            "PortClosed": ["reason", "streamID"],
+        ],
+        58: [
             "UserMessage": ["attachments", "id", "parentToolUseID", "sentAt", "text"],
             "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
             "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],

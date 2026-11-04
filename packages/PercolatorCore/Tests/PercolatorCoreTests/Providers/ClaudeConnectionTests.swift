@@ -122,7 +122,10 @@ struct ClaudeConnectionTests {
                 .object(["displayName": .string("No value, skipped")]),
                 .object(["value": .string("sonnet")]),
             ]),
-            "commands": .array([.object(["name": .string("review")]), .object(["name": .number(3)]), .object(["name": .string("ptr:issue")])]),
+            "commands": .array([
+                .object(["name": .string("review"), "description": .string("Review it")]), .object(["name": .number(3)]),
+                .object(["name": .string("ptr:issue"), "argumentHint": .string("<n>")]),
+            ]),
             "account": .object(["subscriptionType": .string("Claude Max")]),
             "current_permission_mode": .string("acceptEdits"),
         ])
@@ -130,19 +133,21 @@ struct ClaudeConnectionTests {
         #expect(parsed == .initialized(
             catalog: ClaudeAdapter.catalog(fromInitialize: payload),
             commands: ClaudeAdapter.commands(fromInitialize: payload),
+            commandDetails: ClaudeAdapter.commandDetails(fromInitialize: payload),
             plan: ClaudeAdapter.plan(fromInitialize: payload),
             permissionMode: ClaudeAdapter.mode(fromInitialize: payload)
         ))
-        guard case let .initialized(catalog, commands, plan, mode) = parsed else { return }
+        guard case let .initialized(catalog, commands, details, plan, mode) = parsed else { return }
         #expect(catalog.map(\.value) == ["default", "sonnet"])
         #expect(commands == ["review", "ptr:issue"])
+        #expect(details == [.init(name: "review", description: "Review it"), .init(name: "ptr:issue", argumentHint: "<n>")])
         #expect(plan == "Claude Max")
         #expect(mode == "acceptEdits")
     }
 
     @Test func aGarbledInitializeAnswerReportsNothingButStillClearsThePlan() {
         for payload: JSONValue in [.null, .string("garbage"), .array([]), .object(["models": .string("no"), "commands": .number(1), "account": .string("x")])] {
-            #expect(ClaudeConnection().parse(payload, for: .initialize) == .initialized(catalog: [], commands: [], plan: nil, permissionMode: nil))
+            #expect(ClaudeConnection().parse(payload, for: .initialize) == .initialized(catalog: [], commands: [], commandDetails: [], plan: nil, permissionMode: nil))
         }
     }
 

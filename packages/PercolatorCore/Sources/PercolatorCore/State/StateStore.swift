@@ -62,6 +62,9 @@ public actor StateStore {
     public private(set) var modelCatalogs: [ProviderID: [ModelInfo]] = [:]
     /// Each provider's slash command names on this host (`HostCacheStore` owns and persists them; #197).
     public private(set) var slashCommands: [ProviderID: [String]] = [:]
+    /// Each provider's slash command descriptions and hints (#269; probes and agent launches, `mergeSlashCommandDetails`);
+    /// only commands with text, never persisted. A provider with none has no entry.
+    public private(set) var slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:]
     /// The agent providers this host knows and whether each can run (`setProviders`; computed by the daemon, never persisted).
     public private(set) var providers: [ProviderInfo] = []
     /// Whether the daemon has Full Disk Access (`FullDiskAccessProbe`); nil when this daemon doesn't probe (tests).
@@ -256,7 +259,7 @@ public actor StateStore {
             projects: projects, sessions: sessionsByID.values.sorted(by: Self.createdFirst), accounts: accounts,
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, projectGrouping: projectGrouping,
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
-            fullDiskAccess: fullDiskAccess
+            fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails
         )
     }
 
@@ -571,7 +574,26 @@ public actor StateStore {
     func setSlashCommands(provider: ProviderID, _ names: [String]) {
         guard names != slashCommands[provider] ?? [] else { return }
         slashCommands[provider] = names.isEmpty ? nil : names
-        hub.publish(.slashCommandsUpdated(provider: provider, names: names))
+        hub.publish(.slashCommandsUpdated(provider: provider, names: names, details: slashCommandDetails[provider] ?? []))
+    }
+
+    /// Merges `provider`'s slash command descriptions and hints by name: incoming (sanitized) replace stored ones of the
+    /// same name, the rest stay after them; a name reported without text drops its stored text and isn't kept. Capped at
+    /// `SlashCommandList.maxCount` (newest first) and `HostCacheStore.maxProviders`; publishes `slashCommands` (with the
+    /// host's names) only when the list changed. Host-level, not persisted.
+    func mergeSlashCommandDetails(provider: ProviderID, _ details: [SlashCommandDetail]) {
+        let incoming = SlashCommandDetail.sanitized(details)
+        guard !incoming.isEmpty else { return }
+        let stored = slashCommandDetails[provider] ?? []
+        guard !stored.isEmpty || slashCommandDetails.count < HostCacheStore.maxProviders else { return }
+        let names = Set(incoming.map(\.name))
+        let kept = stored.filter { !names.contains($0.name) }
+        let merged = SlashCommandDetail.sanitized(incoming.filter { $0.description != nil || $0.argumentHint != nil } + kept)
+        // Content only: the same details in another order (probe vs agent launch) change nothing and publish nothing.
+        guard Dictionary(uniqueKeysWithValues: merged.map { ($0.name, $0) })
+            != Dictionary(uniqueKeysWithValues: stored.map { ($0.name, $0) }) else { return }
+        slashCommandDetails[provider] = merged.isEmpty ? nil : merged
+        hub.publish(.slashCommandsUpdated(provider: provider, names: slashCommands[provider] ?? [], details: merged))
     }
 
     /// Publishes the paired-device list (`DeviceStore` owns it; it is not in snapshots, clients ask with `device.list`).

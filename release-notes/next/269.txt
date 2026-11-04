@@ -1,0 +1,1 @@
+NEW: Slash-command popover shows descriptions, completes from the keyboard and works anywhere in a prompt. (#269)

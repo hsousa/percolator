@@ -14,9 +14,6 @@ public struct PercolatorPaths: Sendable, Equatable {
         PercolatorPaths(root: PercolatorHome.root(environment: environment))
     }
 
-    /// `sockaddr_un.sun_path` holds 104 bytes including the terminating NUL.
-    public static let maxSocketPathBytes = 103
-
     public var configFile: URL { root.appending(path: "config.json") }
     public var socket: URL { root.appending(path: PercolatorHome.socketFileName) }
     public var lockFile: URL { root.appending(path: "daemon.lock") }

@@ -43,8 +43,32 @@ public struct SocketConnector: DaemonConnecting {
         self.token = token
     }
 
+    /// A socket path too long to dial throws `SocketPathTooLongError` (permanent); every other failure as thrown.
     public func connect() async throws -> any DaemonLink {
-        let (client, welcome) = try await DaemonClient.connect(socketPath: socket, clientKind: clientKind, token: token)
-        return DaemonClientLink(client: client, welcome: welcome)
+        do {
+            let (client, welcome) = try await DaemonClient.connect(socketPath: socket, clientKind: clientKind, token: token)
+            return DaemonClientLink(client: client, welcome: welcome)
+        } catch FramedConnectionError.socketPathTooLong(let path, let bytes, let limit) {
+            throw SocketPathTooLongError(path: path, bytes: bytes, limit: limit)
+        }
+    }
+}
+
+/// `FramedConnectionError.socketPathTooLong` as a connect failure retrying can't fix (only a shorter `PERCOLATOR_HOME`
+/// does): `DaemonStore` goes `.blocked(reason:)` with this message instead of reconnecting forever.
+public struct SocketPathTooLongError: PermanentConnectError, LocalizedError, CustomStringConvertible, Equatable {
+    public let path: String
+    public let bytes: Int
+    public let limit: Int
+
+    public init(path: String, bytes: Int, limit: Int) {
+        self.path = path
+        self.bytes = bytes
+        self.limit = limit
+    }
+
+    public var errorDescription: String? { description }
+    public var description: String {
+        FramedConnectionError.socketPathTooLong(path: path, bytes: bytes, limit: limit).errorDescription ?? "socket path is too long"
     }
 }

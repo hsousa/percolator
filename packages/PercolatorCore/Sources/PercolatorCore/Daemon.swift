@@ -10,9 +10,17 @@ public enum DaemonError: Error, Equatable, Sendable, LocalizedError {
     case lockFailed(lockPath: String, errno: Int32)
     /// The socket path doesn't fit `sockaddr_un.sun_path`, so binding would fail with a misleading "No such file or directory".
     case socketPathTooLong(path: String, bytes: Int, limit: Int)
+    /// `start` on a `Daemon` that was stopped (or failed to start): one-shot, build a new `Daemon` to start again.
+    case stopped
+    /// A second `start` before `stop`: refused before any work (it would reap the running daemon's own process groups).
+    case alreadyStarted
 
     public var errorDescription: String? {
         switch self {
+        case .alreadyStarted:
+            "this daemon is already started"
+        case .stopped:
+            "this daemon was stopped and can't start again; create a new one"
         case .alreadyRunning(let lockPath):
             "already running (lock held: \(lockPath))"
         case .lockFailed(let lockPath, let code):
@@ -67,7 +75,9 @@ final class SingleInstanceLock: @unchecked Sendable {
     deinit { release() }
 }
 
-/// Composition root: wires paths → store → manager → handler → server.
+/// Composition root: wires paths → store → manager → handler → server. One-shot: `init` takes the instance lock,
+/// `start()` once (again → `DaemonError.alreadyStarted`), `stop()` releases the lock for good (`start()` then →
+/// `DaemonError.stopped`); to restart, build a new `Daemon`.
 public final class Daemon: Sendable {
     public let paths: PercolatorPaths
     public let hostID: HostID
@@ -121,6 +131,9 @@ public final class Daemon: Sendable {
     let attachmentStore: AttachmentStore
     private let attachmentSweeper = Mutex<Task<Void, Never>?>(nil)
     private let shutdownRequests: ShutdownRequests
+    private enum Lifecycle { case fresh, started, stopped }
+    /// fresh → started (`start()`) → stopped (`stop()`, also straight from fresh); `start()` runs only from fresh.
+    private let lifecycle = Mutex(Lifecycle.fresh)
 
     /// - Parameters:
     ///   - ledger: Persists the live process groups so the next start can reap what a crash left behind.
@@ -173,8 +186,8 @@ public final class Daemon: Sendable {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
         let socketBytes = socketPath.utf8.count
-        guard socketBytes <= PercolatorPaths.maxSocketPathBytes else {
-            throw DaemonError.socketPathTooLong(path: socketPath, bytes: socketBytes, limit: PercolatorPaths.maxSocketPathBytes)
+        guard socketBytes <= PercolatorHome.maxSocketPathBytes else {
+            throw DaemonError.socketPathTooLong(path: socketPath, bytes: socketBytes, limit: PercolatorHome.maxSocketPathBytes)
         }
         try paths.createRoot()
         // Before any state I/O: a second daemon must fail without touching anything.
@@ -516,7 +529,17 @@ public final class Daemon: Sendable {
         )
     }
 
+    /// Restores state and starts serving. One-shot, checked before doing anything: a second call throws
+    /// `DaemonError.alreadyStarted`; after `stop()` (which a failed `start` runs) the instance lock is gone, so it throws
+    /// `DaemonError.stopped`; build a new `Daemon` to start again.
     public func start() async throws {
+        try lifecycle.withLock { state in
+            switch state {
+            case .fresh: state = .started
+            case .started: throw DaemonError.alreadyStarted
+            case .stopped: throw DaemonError.stopped
+            }
+        }
         // The instance lock is held, so no other daemon can own the groups in the ledger: they are orphans.
         // Reap before observing, so the file then describes only this daemon's groups.
         ledger?.reapOrphans()
@@ -610,8 +633,14 @@ public final class Daemon: Sendable {
     /// Stops serving (waiting for in-flight requests), stops every agent, sign-in and terminal, then releases the
     /// instance lock. Agents and terminals stop concurrently with the drain, not after it: a slow in-flight request
     /// must not use up the shutdown deadline while child processes keep running. Terminals record nothing, so sessions
-    /// still list them as running on disk (as after a crash). Safe to call more than once.
+    /// still list them as running on disk (as after a crash). Safe to call more than once. Final: `start()` then throws
+    /// `DaemonError.stopped`.
     public func stop() async {
+        // Only the first stop holds the lock: a later one must not touch shared home state (the ledger) another daemon owns.
+        let holdsLock = lifecycle.withLock { state in
+            defer { state = .stopped }
+            return state != .stopped
+        }
         // First: once the server drains, its connections end, which must not read as clients abandoning new accounts.
         await accountService.beginShutdown()
         // Before terminals stop: their exit notices must not end hand-offs (that would remove the terminals from disk).
@@ -638,7 +667,7 @@ public final class Daemon: Sendable {
         sweeper.withLock { $0?.cancel(); $0 = nil }
         attachmentSweeper.withLock { $0?.cancel(); $0 = nil }
         registry.observe(nil)
-        if registry.live.isEmpty { ledger?.record([]) }
+        if holdsLock, registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()
     }
 

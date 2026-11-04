@@ -80,14 +80,8 @@ public actor DaemonClient {
     /// The stream input goes to: the newest one the daemon has confirmed (or the first one still pending).
     private var currentTerminalStream: [TerminalID: UInt32] = [:]
     private var nextStreamID: UInt32 = 1
-    /// Terminal input waiting for the sender task, bounded by frame count and by input bytes (headers excluded). A frame the sender has taken
-    /// (`nextInputFrame`) no longer counts.
-    private var inputQueue: [Frame] = []
-    private var inputHead = 0
-    private var queuedInputBytes = 0
-    private var inputWaiter: CheckedContinuation<Frame?, Never>?
-    private let inputFrameCapacity: Int
-    private let inputByteCapacity: Int
+    /// Terminal input waiting for the sender task (bounds and accounting there). The sender holds only the queue.
+    private let inputQueue: TerminalInputQueue
     private let heldFrameCapacity: Int
     private let heldByteCapacity: Int
     private let inputSender: @Sendable (Frame) async throws -> Void
@@ -96,6 +90,9 @@ public actor DaemonClient {
     /// so the client must send them one at a time to know which stream that is.
     private var gateBusy: Set<TerminalID> = []
     private var gateWaiters: [TerminalID: [CheckedContinuation<Void, Never>]] = [:]
+    /// Pushed daemon events, in order. Ordering against responses is NOT guaranteed: the daemon may emit the event a request
+    /// caused before it answers that request, so it can arrive here before `request(_:)` returns. Mirrors must be idempotent
+    /// and never assume "response first" (`DaemonStore` upserts answers only for state whose event hasn't arrived).
     public nonisolated let events: AsyncStream<SequencedEvent>
     /// Events received before the first welcome, held for `nextPreludeEvent()` (clients made by `open` only; nil
     /// otherwise and once a welcome arrives). A pending remote pairing's `pairing.result` (seq 0) arrives here, so
@@ -143,8 +140,7 @@ public actor DaemonClient {
         precondition(heldByteCapacity > 0, "heldByteCapacity must be positive")
         self.connection = connection
         self.inputSender = inputSender ?? { frame in try await connection.send(frame) }
-        self.inputFrameCapacity = inputCapacity
-        self.inputByteCapacity = inputByteCapacity
+        self.inputQueue = TerminalInputQueue(frameCapacity: inputCapacity, byteCapacity: inputByteCapacity)
         self.heldFrameCapacity = heldFrameCapacity
         self.heldByteCapacity = heldByteCapacity
         let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self, bufferingPolicy: .bufferingOldest(eventCapacity))
@@ -254,6 +250,7 @@ public actor DaemonClient {
         try await connection.send(frame)
     }
 
+    /// Sends `request` and waits for its response. An event the request caused may reach `events` before this returns (see `events`).
     public func request(_ request: Request) async throws -> Response {
         if closed { throw ClientError.connectionClosed }
         let id = nextID
@@ -592,49 +589,18 @@ public actor DaemonClient {
             rest = rest.dropFirst(chunk.count)
             frames.append(TerminalData(streamID: streamID, offset: 0, bytes: Data(chunk)).frame())
         } while !rest.isEmpty
-        let size = bytes.count
-        guard inputQueue.count - inputHead + frames.count <= inputFrameCapacity, queuedInputBytes + size <= inputByteCapacity else {
-            throw ClientError.inputBackpressure
-        }
+        guard inputQueue.enqueue(frames, bytes: bytes.count) else { throw ClientError.inputBackpressure }
         startSenderIfNeeded()
-        for frame in frames { enqueueInput(frame) }
-    }
-
-    private func enqueueInput(_ frame: Frame) {
-        if let waiter = inputWaiter {
-            inputWaiter = nil
-            waiter.resume(returning: frame)
-            return
-        }
-        inputQueue.append(frame)
-        queuedInputBytes += frame.payload.count - TerminalData.headerLength
-    }
-
-    /// The next frame to send, suspending while the queue is empty; nil once the client is closed.
-    private func nextInputFrame() async -> Frame? {
-        if inputHead < inputQueue.count {
-            let frame = inputQueue[inputHead]
-            inputHead += 1
-            queuedInputBytes -= frame.payload.count - TerminalData.headerLength
-            if inputHead == inputQueue.count {
-                inputQueue.removeAll(keepingCapacity: true)
-                inputHead = 0
-            } else if inputHead >= 64, inputHead * 2 >= inputQueue.count {
-                inputQueue.removeFirst(inputHead)
-                inputHead = 0
-            }
-            return frame
-        }
-        if closed { return nil }
-        return await withCheckedContinuation { inputWaiter = $0 }
     }
 
     private func startSenderIfNeeded() {
         guard senderTask == nil else { return }
         let send = inputSender
+        let queue = inputQueue
+        // Parks in `queue.next()`, never on the client: a dropped client still deinits (and closes the queue).
         senderTask = Task.detached { [weak self] in
             do {
-                while let frame = await self?.nextInputFrame() { try await send(frame) }
+                while let frame = await queue.next() { try await send(frame) }
             } catch {
                 // Cancellation is `close()`; anything else means the link is gone.
                 if !(error is CancellationError) { await self?.finishAll(with: error) }
@@ -774,6 +740,19 @@ public actor DaemonClient {
         finishAll(with: ClientError.connectionClosed)
     }
 
+    /// A client dropped without `close()` must not leave its connection, tasks or streams open until the daemon hangs up.
+    /// No task holds the client across a suspension (reader and sender hold it weakly; the sender parks in `inputQueue`), and
+    /// a pending request or gate wait keeps its caller (hence the client) alive, so none is left here: only the transport,
+    /// tasks and the streams consumers may still iterate need ending (all idempotent after `close()`).
+    isolated deinit {
+        readerTask?.cancel()
+        inputQueue.close()
+        senderTask?.cancel()
+        connection.cancel()
+        eventsContinuation.finish()
+        finishStreams()
+    }
+
     func startReading() {
         let frames = connection.frames
         readerTask = Task.detached { [weak self] in
@@ -884,16 +863,18 @@ public actor DaemonClient {
         let preludeWaiter = prelude?.waiter
         prelude?.waiter = nil
         preludeWaiter?.continuation.resume(throwing: error)
-        inputWaiter?.resume(returning: nil)
-        inputWaiter = nil
-        inputQueue.removeAll()
-        inputHead = 0
-        queuedInputBytes = 0
+        inputQueue.close()
         senderTask?.cancel()
         senderTask = nil
         let gated = gateWaiters.values.joined()
         gateWaiters.removeAll()
         for waiter in gated { waiter.resume() }
+        finishStreams()
+    }
+
+    /// Ends every subscription stream and port tunnel (`.connectionLost`). Synchronous, spawns nothing, captures nothing:
+    /// safe in `deinit`.
+    private func finishStreams() {
         let diffs = diffStreams.values
         diffStreams.removeAll()
         for subscription in diffs { subscription.continuation.finish() }

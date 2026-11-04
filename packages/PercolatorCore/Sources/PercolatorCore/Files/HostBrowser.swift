@@ -86,12 +86,17 @@ struct HostBrowser: Sendable {
         )
     }
 
-    /// The path of the project whose home session was created last.
+    /// The path of the project whose home session was created last; equal instants go to the greater session id
+    /// (last in `StateStore`'s `createdFirst` order).
     static func recentProjectPath(projects: [Project], createdAt: (SessionID) -> Date?) -> String? {
-        projects
-            .compactMap { project in project.homeSessionID.flatMap(createdAt).map { (project.path, $0) } }
-            .max { $0.1 < $1.1 }?
-            .0
+        var best: (path: String, at: Date, id: String)?
+        for project in projects {
+            guard let sessionID = project.homeSessionID, let at = createdAt(sessionID) else { continue }
+            let id = sessionID.description
+            if let current = best, at < current.at || (at == current.at && id < current.id) { continue }
+            best = (project.path, at, id)
+        }
+        return best?.path
     }
 
     /// The git work tree holding `url` (canonical): the nearest ancestor-or-self with a `.git` file or folder, as

@@ -37,6 +37,15 @@ import Testing
         #expect(!banner.showsSpinner)
     }
 
+    @Test func blockedSaysWhyWithoutASpinner() {
+        let reason = SocketPathTooLongError(path: "/long/percolator.sock", bytes: 140, limit: 103).description
+        let banner = model(connection: .blocked(reason: reason), mismatch: false)
+        #expect(banner.message == "Can't connect to the daemon: \(reason)")
+        #expect(banner.message?.contains("use a shorter PERCOLATOR_HOME") == true)
+        #expect(!banner.showsSpinner)
+        #expect(banner.action == nil)
+    }
+
     @Test func connectingSaysNothing() {
         let banner = model(connection: .connecting, mismatch: false)
         #expect(banner.message == nil)

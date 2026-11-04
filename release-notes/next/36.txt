@@ -1,0 +1,1 @@
+FIXED: Config typos in nested settings, unreadable config files and over-long data paths are now reported. (#36)

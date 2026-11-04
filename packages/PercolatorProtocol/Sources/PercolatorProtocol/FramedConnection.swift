@@ -21,6 +21,19 @@ public final class ResumeOnce: @unchecked Sendable {
 public enum FramedConnectionError: Error, Equatable, Sendable {
     /// The consumer of `frames` fell too far behind.
     case receiveBufferOverflow
+    /// The Unix socket path doesn't fit `sockaddr_un.sun_path` (`PercolatorHome.maxSocketPathBytes`); nothing was dialled.
+    case socketPathTooLong(path: String, bytes: Int, limit: Int)
+}
+
+extension FramedConnectionError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .receiveBufferOverflow:
+            "the connection fell too far behind"
+        case .socketPathTooLong(let path, let bytes, let limit):
+            "socket path is too long (\(bytes) bytes, the limit is \(limit)): \(path); use a shorter PERCOLATOR_HOME"
+        }
+    }
 }
 
 /// A stream-oriented NWConnection speaking Percolator frames.
@@ -58,7 +71,13 @@ public final class FramedConnection: @unchecked Sendable {
     }
 
     /// Connects to a daemon listening on a Unix domain socket.
+    /// Throws `FramedConnectionError.socketPathTooLong` before any connection exists when the path doesn't fit `sockaddr_un`
+    /// (the system would otherwise fail with a misleading "No such file or directory").
     public static func connect(unixPath: String) async throws -> FramedConnection {
+        let bytes = unixPath.utf8.count
+        guard bytes <= PercolatorHome.maxSocketPathBytes else {
+            throw FramedConnectionError.socketPathTooLong(path: unixPath, bytes: bytes, limit: PercolatorHome.maxSocketPathBytes)
+        }
         let connection = FramedConnection(NWConnection(to: .unix(path: unixPath), using: .tcp))
         try await connection.start()
         return connection

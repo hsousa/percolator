@@ -11,6 +11,8 @@ public struct ReferenceConfig: Codable, Sendable, Equatable {
     public var pattern: String
     public var label: String?
     public var resolve: [String]?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case pattern, label, resolve }
 }
 
 /// `sessions.autoName`: naming a new session from its first prompt. `instructions` is global-only.
@@ -19,11 +21,15 @@ public struct AutoNameConfig: Codable, Sendable, Equatable {
     public var model: String?
     public var instructions: String?
     public var references: [ReferenceConfig]?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case enabled, model, instructions, references }
 }
 
 public struct SessionsConfig: Codable, Sendable, Equatable {
     public var defaultWorkspace: WorkspaceKind?
     public var autoName: AutoNameConfig?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case defaultWorkspace, autoName }
 }
 
 public struct WorktreesConfig: Codable, Sendable, Equatable {
@@ -31,6 +37,8 @@ public struct WorktreesConfig: Codable, Sendable, Equatable {
     public var directory: String?
     public var baseRef: String?
     public var branchPrefix: String?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case directory, baseRef, branchPrefix }
 }
 
 public struct AgentConfig: Codable, Sendable, Equatable {
@@ -41,11 +49,15 @@ public struct AgentConfig: Codable, Sendable, Equatable {
     public var appendSystemPrompt: String?
     public var env: [String: String]?
     public var idleTimeoutSeconds: Int?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case model, effort, permissionMode, appendSystemPrompt, env, idleTimeoutSeconds }
 }
 
 public struct TerminalConfig: Codable, Sendable, Equatable {
     public var name: String
     public var command: String?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case name, command }
 }
 
 public struct AppearanceConfig: Codable, Sendable, Equatable {
@@ -58,7 +70,7 @@ public struct AppearanceConfig: Codable, Sendable, Equatable {
         self.icon = icon
     }
 
-    private enum CodingKeys: String, CodingKey { case tint, icon }
+    enum CodingKeys: String, CodingKey, CaseIterable { case tint, icon }
 
     /// Tolerant for `icon`: a kind this daemon doesn't know (a newer one's) reads as no icon instead of failing the whole
     /// layer (`ConfigLoader.read` reports it, #133).
@@ -75,6 +87,8 @@ public struct ClaudeConfig: Codable, Sendable, Equatable {
     /// Claude settings file per project folder, passed as `claude --settings <file>`. Keys are folder
     /// prefixes (`~` allowed); the longest one containing the project's root wins (#15).
     public var settings: [String: String]?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case binaryPath, settings }
 }
 
 /// Global-only settings (ignored in repo layers): the Codex CLI.
@@ -83,6 +97,8 @@ public struct CodexConfig: Codable, Sendable, Equatable {
     /// Deprecated, a no-op: still parsed and accepted so older configs load, but a `codex` outside the provider's tested
     /// range is available anyway (availability is a capability check, the tested range is informational).
     public var allowUntestedVersion: Bool?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case binaryPath, allowUntestedVersion }
 }
 
 /// Global-only settings (ignored in repo layers): the remote listener. Off unless `enabled`; binds only `bind`.
@@ -91,6 +107,8 @@ public struct RemoteConfig: Codable, Sendable, Equatable {
     public var bind: [String]?
     public var port: UInt16?
     public var invitationOnly: Bool?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case enabled, bind, port, invitationOnly }
 }
 
 /// Global-only settings (ignored in repo layers): link previews. `generic` false turns off the OpenGraph fetch;
@@ -98,11 +116,15 @@ public struct RemoteConfig: Codable, Sendable, Equatable {
 public struct LinkPreviewsConfig: Codable, Sendable, Equatable {
     public var generic: Bool?
     public var ghBinaryPath: String?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case generic, ghBinaryPath }
 }
 
 /// Global-only: `shims` (default true) lets the daemon install `xcodebuild`/`swift` shims first on agent and terminal PATH.
 public struct XcslotConfig: Codable, Sendable, Equatable {
     public var shims: Bool?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case shims }
 }
 
 /// One config layer as written on disk; every field optional.
@@ -120,10 +142,9 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var linkPreviews: LinkPreviewsConfig?
     public var xcslot: XcslotConfig?
 
-    public static let knownKeys: Set<String> = [
-        "version", "sessions", "worktrees", "agent", "terminals", "env", "appearance", "claude", "codex", "remote",
-        "linkPreviews", "xcslot",
-    ]
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot
+    }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
     /// terminal starts (#26, #40): terminal commands, `agent.permissionMode`, `agent.appendSystemPrompt`,

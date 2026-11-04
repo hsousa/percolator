@@ -96,6 +96,8 @@ extension SessionManager {
 
     /// Recomputes every project's settings (daemon start, before serving).
     func refreshAllSettings() async {
+        // First, so the global config's issues are logged even with no project.
+        await projectSettings.logGlobalIssues()
         for project in await store.projects {
             await projectSettings.refresh(project.id)
         }

@@ -243,7 +243,8 @@ import Testing
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(config.codexBinaryPath == "/opt/codex")
         #expect(config.codexAllowUntestedVersion)
-        #expect(issues.isEmpty)
+        // A key this daemon doesn't know still decodes the rest, and is reported (#36).
+        #expect(issues.map(\.message) == [#"Unknown key "codex.future""#])
     }
 
     @Test func codexDefaultsToNoBinaryAndTestedVersionsOnly() throws {
@@ -259,7 +260,7 @@ import Testing
         let base = PercolatorConfig(codex: CodexConfig(binaryPath: "/a", allowUntestedVersion: true))
         let merged = base.merging(PercolatorConfig(codex: CodexConfig(binaryPath: "/b")))
         #expect(merged.codex == CodexConfig(binaryPath: "/b", allowUntestedVersion: true))
-        #expect(PercolatorConfig.knownKeys.contains("codex"))
+        #expect(PercolatorConfig.CodingKeys(stringValue: "codex") != nil)
     }
 
     @Test func linkPreviewsResolveFromTheGlobalLayer() throws {
@@ -269,7 +270,7 @@ import Testing
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
         #expect(issues.isEmpty)
         #expect(config.linkPreviews == ResolvedLinkPreviews(generic: false, ghBinaryPath: "/opt/gh"))
-        #expect(PercolatorConfig.knownKeys.contains("linkPreviews"))
+        #expect(PercolatorConfig.CodingKeys(stringValue: "linkPreviews") != nil)
     }
 
     @Test func linkPreviewsDefaultToGenericOnAndNoGh() throws {
@@ -303,7 +304,7 @@ import Testing
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
         #expect(issues.isEmpty)
         #expect(config.xcslot == ResolvedXcslot(shims: false))
-        #expect(PercolatorConfig.knownKeys.contains("xcslot"))
+        #expect(PercolatorConfig.CodingKeys(stringValue: "xcslot") != nil)
     }
 
     @Test func xcslotShimsDefaultToOn() throws {
@@ -454,12 +455,13 @@ import Testing
         #expect(remote == ResolvedRemote(enabled: false, bind: [], port: 7777))
     }
 
-    @Test func remoteParsesFromTheGlobalConfigAndToleratesUnknownSubKeys() throws {
+    /// An unknown sub-key doesn't fail the layer; it is reported (#36).
+    @Test func remoteParsesFromTheGlobalConfigAndReportsUnknownSubKeys() throws {
         let f = try Fixture()
         try f.write(#"{"remote": {"enabled": true, "bind": ["100.64.0.1"], "port": 9000, "future": 1}}"#, to: f.global)
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(config.remote == ResolvedRemote(enabled: true, bind: ["100.64.0.1"], port: 9000))
-        #expect(issues.isEmpty)
+        #expect(issues.map(\.message) == [#"Unknown key "remote.future""#])
     }
 
     @Test func remoteIsIgnoredInRepoLayersAndReported() throws {

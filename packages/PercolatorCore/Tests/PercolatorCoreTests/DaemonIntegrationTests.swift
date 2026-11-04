@@ -143,6 +143,38 @@ import PercolatorClient
         #expect(welcome.snapshot.projects.map(\.name) == ["notes"])
     }
 
+    /// A `Daemon` is one-shot: `start` after `stop` throws `.stopped` before any work, so it can't reap the ledger, take
+    /// the socket or restore terminals under a newer daemon that now holds the home's lock.
+    @Test(.timeLimit(.minutes(1)))
+    func startAfterStopIsRefusedBeforeAnyWork() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let folder = temp.url.appending(path: "notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+
+        let first = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
+        try await first.start()
+        await first.stop()
+        await first.stop()
+
+        // A fresh daemon on the same home starts fine once the first stopped.
+        let second = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
+        try await second.start()
+        defer { await second.stop() }
+        let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        _ = try await client.request(.projectAdd(ProjectAddParams(path: folder.path)))
+        await client.close()
+
+        await #expect(throws: DaemonError.stopped) { try await first.start() }
+        await first.stop()
+        // The second daemon still owns its lock and socket, untouched by the refused start.
+        #expect(throws: DaemonError.alreadyRunning(lockPath: paths.lockFile.path)) { _ = try SingleInstanceLock(path: paths.lockFile.path) }
+        let (again, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        defer { Task { await again.close() } }
+        #expect(welcome.snapshot.projects.map(\.name) == ["notes"])
+    }
+
     /// `start` mirrors the stored global default account into the Welcome snapshot (#142).
     @Test(.timeLimit(.minutes(1)))
     func startRestoresTheGlobalDefaultAccount() async throws {
@@ -476,6 +508,58 @@ import PercolatorClient
         #expect(ledgerPIDs(setup.paths) == [])
     }
 
+    /// Only the first `stop` (the one holding the lock) writes the ledger: a later `stop`, or a refused `start`, leaves the
+    /// file another daemon on the home may own by then untouched.
+    @Test(.timeLimit(.minutes(1)))
+    func aSecondStopLeavesTheLedgerAlone() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+            ledger: ProcessGroupLedger(url: paths.processGroupsFile)
+        )
+        try await daemon.start()
+        await daemon.stop()
+        let foreign = Data("another daemon's ledger".utf8)
+        try foreign.write(to: paths.processGroupsFile)
+        await #expect(throws: DaemonError.stopped) { try await daemon.start() }
+        await daemon.stop()
+        #expect(try Data(contentsOf: paths.processGroupsFile) == foreign)
+    }
+
+    /// A second `start` before `stop` is refused before any work: it never reaps the running daemon's own groups (they are
+    /// in its ledger) nor stops it; `start` after `stop` is still `.stopped`.
+    @Test(.timeLimit(.minutes(1)))
+    func aSecondStartIsRefusedWithoutReapingItsOwnGroups() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let registry = ProcessGroupRegistry()
+        let daemon = try await Daemon(
+            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: registry,
+            ledger: ProcessGroupLedger(url: paths.processGroupsFile)
+        )
+        try await daemon.start()
+        let stray = try ManagedProcess.launch(ProcessConfiguration(
+            executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["60"], environment: [:], currentDirectory: URL(fileURLWithPath: "/")
+        ), registry: registry)
+        #expect(ledgerPIDs(paths) == [Int(stray.pid)])
+
+        await #expect(throws: DaemonError.alreadyStarted) { try await daemon.start() }
+        #expect(kill(stray.pid, 0) == 0)
+        #expect(ledgerPIDs(paths) == [Int(stray.pid)])
+        // Still serving: the refused start didn't stop it.
+        let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
+        await client.close()
+
+        await daemon.stop()
+        await #expect(throws: DaemonError.stopped) { try await daemon.start() }
+        #expect(registry.killAll() == [stray.pid])
+        _ = await stray.waitForExit()
+        #expect(DaemonError.startupMessage(for: DaemonError.alreadyStarted) == "this daemon is already started")
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func stopWithAGroupStillLiveKeepsItInTheLedger() async throws {
         let temp = try TempDir()
@@ -587,5 +671,6 @@ import PercolatorClient
         enum Odd: Error { case thing(Int) }
         #expect(DaemonError.startupMessage(for: Odd.thing(3)).hasPrefix("failed to start: "))
         #expect(!DaemonError.startupMessage(for: DaemonError.alreadyRunning(lockPath: "/x")).contains("alreadyRunning("))
+        #expect(DaemonError.startupMessage(for: DaemonError.stopped) == "this daemon was stopped and can't start again; create a new one")
     }
 }

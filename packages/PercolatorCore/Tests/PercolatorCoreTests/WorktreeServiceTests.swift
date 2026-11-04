@@ -5,28 +5,60 @@ import Testing
 @Suite struct WorktreeServiceTests {
     let service = WorktreeService()
 
-    @Test func parsesPorcelainOutput() {
-        let text = """
-        worktree /repo
-        HEAD 1111111111111111111111111111111111111111
-        branch refs/heads/main
+    /// `git worktree list --porcelain -z` output: each field NUL-terminated, an empty field ends a record.
+    private static func zRecords(_ records: [[String]]) -> String {
+        records.map { $0.map { $0 + "\0" }.joined() + "\0" }.joined()
+    }
 
-        worktree /wt/fix
-        HEAD 2222222222222222222222222222222222222222
-        detached
-        locked reason here
-
-        worktree /wt/gone
-        HEAD 3333333333333333333333333333333333333333
-        branch refs/heads/gone
-        prunable gitdir file points to non-existent location
-
-        """
+    @Test func parsesPorcelainOutput() throws {
+        let text = Self.zRecords([
+            ["worktree /repo.git", "bare"],
+            ["worktree /repo", "HEAD 1111111111111111111111111111111111111111", "branch refs/heads/main"],
+            ["worktree /wt/fix", "HEAD 2222222222222222222222222222222222222222", "detached", "locked reason\nover lines"],
+            ["worktree /wt/plain-lock", "HEAD 4444444444444444444444444444444444444444", "branch refs/heads/held", "locked"],
+            [
+                "worktree /wt/gone", "HEAD 3333333333333333333333333333333333333333", "branch refs/heads/gone",
+                "prunable gitdir file points to non-existent location"
+            ],
+        ])
         let infos = WorktreeService.parsePorcelain(text)
-        #expect(infos.map(\.path) == ["/repo", "/wt/fix", "/wt/gone"])
-        #expect(infos[0].branch == "main")
-        #expect(infos[1].isDetached && infos[1].isLocked && infos[1].branch == nil)
-        #expect(infos[2].isPrunable)
+        try #require(infos.map(\.path) == ["/repo.git", "/repo", "/wt/fix", "/wt/plain-lock", "/wt/gone"])
+        #expect(infos[0].isBare && infos[0].head == nil && infos[0].branch == nil && !infos[0].isDetached)
+        #expect(infos[1].branch == "main" && infos[1].head == "1111111111111111111111111111111111111111")
+        #expect(!infos[1].isBare && !infos[1].isLocked && !infos[1].isPrunable && !infos[1].isDetached)
+        #expect(infos[2].isDetached && infos[2].isLocked && infos[2].branch == nil && !infos[2].isPrunable)
+        #expect(infos[3].isLocked && infos[3].branch == "held" && !infos[3].isDetached)
+        #expect(infos[4].isPrunable && infos[4].branch == "gone" && !infos[4].isLocked)
+    }
+
+    @Test func parsesPathsContainingNewlinesAndSpaces() throws {
+        let text = Self.zRecords([
+            ["worktree /wt/odd\nname", "HEAD 1111111111111111111111111111111111111111", "branch refs/heads/odd"],
+            ["worktree /wt/with space", "HEAD 2222222222222222222222222222222222222222", "detached"],
+            ["worktree  leading", "bare"],
+        ])
+        let infos = WorktreeService.parsePorcelain(text)
+        try #require(infos.map(\.path) == ["/wt/odd\nname", "/wt/with space", " leading"])
+        #expect(infos[0].branch == "odd" && infos[1].isDetached)
+    }
+
+    @Test func parsesEmptyOutput() {
+        #expect(WorktreeService.parsePorcelain("").isEmpty)
+    }
+
+    @Test func listRoundTripsWorktreePathsWithNewlinesAndSpaces() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url)
+        let newline = temp.url.appending(path: "wt/odd\nname", directoryHint: .isDirectory)
+        let spaced = temp.url.appending(path: "wt/with space", directoryHint: .isDirectory)
+        try await service.add(repository: repo, path: newline, branch: "odd", baseRef: "HEAD")
+        try await service.add(repository: repo, path: spaced, branch: "spaced", baseRef: "HEAD")
+
+        let listed = try await service.list(repository: repo)
+        #expect(listed.count == 3)
+        #expect(listed.contains { $0.path == newline.path && $0.branch == "odd" })
+        #expect(listed.contains { $0.path == spaced.path && $0.branch == "spaced" })
     }
 
     @Test func detectsRepositoriesAndRoots() async throws {

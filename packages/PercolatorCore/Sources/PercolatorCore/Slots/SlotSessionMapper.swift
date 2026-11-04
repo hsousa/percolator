@@ -89,7 +89,8 @@ enum SlotSessionMapper {
             if let current = best {
                 let longer = root.components.count > current.components.count
                 let tie = root.components.count == current.components.count
-                let better = tie && (root.rank, root.session.createdAt) < (current.rank, current.session.createdAt)
+                let better = tie && (root.rank, root.session.createdAt, root.session.id.description)
+                    < (current.rank, current.session.createdAt, current.session.id.description)
                 if longer || better { best = root }
             } else {
                 best = root

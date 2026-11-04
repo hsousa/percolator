@@ -1,0 +1,176 @@
+import Foundation
+
+/// The shape of a config file, for reporting keys the decoder would silently drop. Tables come from each config struct's
+/// `CodingKeys` (`ConfigTable`), so the known keys are exactly the ones decoding reads.
+indirect enum ConfigSchema: Sendable {
+    /// A scalar, an array of scalars, or a value checked elsewhere.
+    case value
+    /// An object whose keys the person names (env var names, folders): any key is fine.
+    case userKeyed
+    /// An object with fixed keys.
+    case table([String: ConfigSchema])
+    /// An array whose elements have this shape.
+    case list(ConfigSchema)
+
+    /// `appearance.icon` (`ProjectIcon`, Protocol, private `CodingKeys`); pinned by `ConfigIssuesTests.everyEncodedKeyIsKnownPerTable`.
+    static let icon = ConfigSchema.table(["symbol": .value, "image": .value])
+
+    /// Key paths in `json` (a `JSONSerialization` value) this shape doesn't know, depth-first, keys sorted per table:
+    /// `sessions.colour`, `terminals[0].cmd`. `skipping` = key paths not checked (already reported another way).
+    func unknownKeys(in json: Any, path: String = "", skipping: Set<String> = []) -> [String] {
+        switch self {
+        case .value, .userKeyed:
+            return []
+        case .table(let keys):
+            guard let object = json as? [String: Any] else { return [] }
+            var found: [String] = []
+            for (key, child) in object.sorted(by: { $0.key < $1.key }) {
+                let keyPath = path.isEmpty ? key : "\(path).\(key)"
+                guard let schema = keys[key] else {
+                    found.append(keyPath)
+                    continue
+                }
+                if !skipping.contains(keyPath) { found += schema.unknownKeys(in: child, path: keyPath, skipping: skipping) }
+            }
+            return found
+        case .list(let element):
+            guard let array = json as? [Any] else { return [] }
+            return array.enumerated().flatMap { index, item in
+                element.unknownKeys(in: item, path: "\(path)[\(index)]", skipping: skipping)
+            }
+        }
+    }
+}
+
+/// A config struct whose keys are its `CodingKeys` (the decoder's keys); `schema(of:)` is an exhaustive switch, so a new
+/// key can't be added without saying what it holds.
+protocol ConfigTable {
+    associatedtype Key: CodingKey & CaseIterable
+    static func schema(of key: Key) -> ConfigSchema
+}
+
+extension ConfigTable {
+    static var schema: ConfigSchema {
+        .table(Dictionary(uniqueKeysWithValues: Key.allCases.map { ($0.stringValue, schema(of: $0)) }))
+    }
+}
+
+extension PercolatorConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .version: .value
+        case .sessions: SessionsConfig.schema
+        case .worktrees: WorktreesConfig.schema
+        case .agent: AgentConfig.schema
+        case .terminals: .list(TerminalConfig.schema)
+        case .env: .userKeyed
+        case .appearance: AppearanceConfig.schema
+        case .claude: ClaudeConfig.schema
+        case .codex: CodexConfig.schema
+        case .remote: RemoteConfig.schema
+        case .linkPreviews: LinkPreviewsConfig.schema
+        case .xcslot: XcslotConfig.schema
+        }
+    }
+}
+
+extension SessionsConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .defaultWorkspace: .value
+        case .autoName: AutoNameConfig.schema
+        }
+    }
+}
+
+extension AutoNameConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .enabled, .model, .instructions: .value
+        case .references: .list(ReferenceConfig.schema)
+        }
+    }
+}
+
+extension ReferenceConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .pattern, .label, .resolve: .value
+        }
+    }
+}
+
+extension WorktreesConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .directory, .baseRef, .branchPrefix: .value
+        }
+    }
+}
+
+extension AgentConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .model, .effort, .permissionMode, .appendSystemPrompt, .idleTimeoutSeconds: .value
+        case .env: .userKeyed
+        }
+    }
+}
+
+extension TerminalConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .name, .command: .value
+        }
+    }
+}
+
+extension AppearanceConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .tint: .value
+        case .icon: ConfigSchema.icon
+        }
+    }
+}
+
+extension ClaudeConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .binaryPath: .value
+        case .settings: .userKeyed
+        }
+    }
+}
+
+extension CodexConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .binaryPath, .allowUntestedVersion: .value
+        }
+    }
+}
+
+extension RemoteConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .enabled, .bind, .port, .invitationOnly: .value
+        }
+    }
+}
+
+extension LinkPreviewsConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .generic, .ghBinaryPath: .value
+        }
+    }
+}
+
+extension XcslotConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .shims: .value
+        }
+    }
+}

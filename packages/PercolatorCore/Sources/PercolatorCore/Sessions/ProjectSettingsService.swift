@@ -1,5 +1,4 @@
 import Foundation
-import os
 import PercolatorProtocol
 
 /// Computes `Project.settings` (every layer of each `ProjectSettingKey`, #248) and keeps it in `StateStore`, which holds
@@ -24,11 +23,11 @@ actor ProjectSettingsService {
 
     /// The resolved icon image per project, for `ProjectConfigWatcher`'s filter (#133).
     nonisolated let iconPaths: IconWatchPaths
-    /// The icon issues last logged per project (logged again only when they change).
-    private var loggedIssues: [ProjectID: [String]] = [:]
-    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "settings")
+    /// Where config issues go (once per change of a project's or the global config's set).
+    nonisolated let issueLog: ConfigIssueLog
 
-    init(configs: ProjectConfigs, store: StateStore, iconPaths: IconWatchPaths = IconWatchPaths()) {
+    init(configs: ProjectConfigs, store: StateStore, iconPaths: IconWatchPaths = IconWatchPaths(), issueLog: ConfigIssueLog = ConfigIssueLog()) {
+        self.issueLog = issueLog
         self.configs = configs
         self.store = store
         self.iconPaths = iconPaths
@@ -44,7 +43,7 @@ actor ProjectSettingsService {
 
     func forget(_ id: ProjectID) {
         configsByProject[id] = nil
-        loggedIssues[id] = nil
+        issueLog.forget(Self.logSource(id))
         iconPaths.forget(id)
     }
 
@@ -152,7 +151,10 @@ actor ProjectSettingsService {
         } else {
             iconPaths.set(project.id, path: nil, root: root)
         }
-        logIfChanged(issues + icon.issues, project: project)
+        // The global config's own issues are the same for every project: logged once, under its own source.
+        let global = read.layers.globalIssues
+        issueLog.report(global, source: ConfigIssueLog.globalSource)
+        logIfChanged(read.issues.filter { !global.contains($0) } + issues + icon.issues, project: project)
         return (settings, read.config)
     }
 
@@ -165,14 +167,16 @@ actor ProjectSettingsService {
         return IconResolver().resolve(value?.iconValue, root: root)
     }
 
-    /// Icon problems (an invalid image or symbol in a layer) have no client channel; they go to the log, once per change.
+    /// Config problems have no client channel; they go to the log (`ConfigIssueLog`), once per change.
     private func logIfChanged(_ issues: [ConfigIssue], project: Project) {
-        let messages = issues.map(\.message)
-        guard loggedIssues[project.id, default: []] != messages else { return }
-        loggedIssues[project.id] = messages
-        for message in messages {
-            Self.logger.warning("\(project.path, privacy: .public): \(message, privacy: .public)")
-        }
+        issueLog.report(issues, source: Self.logSource(project.id), context: project.path)
+    }
+
+    private static func logSource(_ id: ProjectID) -> String { "project \(id)" }
+
+    /// Logs the global config's own issues (`refreshAllSettings` at daemon start, so they show with no project too).
+    func logGlobalIssues() {
+        issueLog.report(configs.loader.readLayers(repositoryRoot: nil).globalIssues, source: ConfigIssueLog.globalSource)
     }
 
     /// Tints as `#RRGGBB` uppercased; a tint that isn't one reads as unset (the merged config ignores nothing, but the

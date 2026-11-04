@@ -33,7 +33,7 @@ import Testing
         )
         let data = try PercolatorJSON.encoder().encode(session)
         #expect(try PercolatorJSON.decoder().decode(Session.self, from: data) == session)
-        #expect(String(decoding: data, as: UTF8.self).contains(#""createdAt":"2026-10-14T17:46:40Z""#))
+        #expect(String(decoding: data, as: UTF8.self).contains(#""createdAt":"2026-10-14T17:46:40.000Z""#))
         #expect(String(decoding: data, as: UTF8.self).contains(#""terminals":[]"#))
     }
 

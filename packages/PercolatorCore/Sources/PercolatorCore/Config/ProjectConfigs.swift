@@ -12,10 +12,18 @@ struct ProjectConfigs: Sendable {
     }
 
     /// The raw per-file layers for the settings view, whether git tracks `.percolator.local.json`, the trust, and the
-    /// merged config, all from one read.
-    func layers(for project: Project) async -> (layers: ConfigLoader.ConfigLayers, localTracked: Bool, trust: ConfigLoader.Trust, config: ResolvedConfig) {
-        let resolved = await resolve(project)
-        return (resolved.layers, resolved.localTracked, resolved.trust, resolved.config)
+    /// merged config, and every issue of the read, all from one read.
+    func layers(for project: Project) async -> Read {
+        await resolve(project)
+    }
+
+    /// One read of a project's config files.
+    struct Read: Sendable {
+        var config: ResolvedConfig
+        var trust: ConfigLoader.Trust
+        var localTracked: Bool
+        var layers: ConfigLoader.ConfigLayers
+        var issues: [ConfigIssue]
     }
 
     /// The project's trust, evaluated from the repo's files now.
@@ -45,13 +53,13 @@ struct ProjectConfigs: Sendable {
         return info.st_mode & S_IFMT == S_IFREG ? .regular : .other
     }
 
-    private func resolve(_ project: Project) async -> (config: ResolvedConfig, trust: ConfigLoader.Trust, localTracked: Bool, layers: ConfigLoader.ConfigLayers) {
+    private func resolve(_ project: Project) async -> Read {
         let root = URL(fileURLWithPath: project.path, isDirectory: true)
         guard project.isGitRepository else {
             let result = loader.loadWithTrust(
                 repositoryRoot: nil, approvedHash: nil, userSettings: project.userSettings, userSettingsRoot: root
             )
-            return (result.config, result.trust, false, result.layers)
+            return Read(config: result.config, trust: result.trust, localTracked: false, layers: result.layers, issues: result.issues)
         }
         let local = root.appending(path: ConfigLoader.localFileName)
         // A symbolic link (dangling or not) or other non-regular local file is treated as tracked: the repo can commit
@@ -65,6 +73,6 @@ struct ProjectConfigs: Sendable {
             repositoryRoot: root, trustsLocalLayer: !tracked, approvedHash: project.trustedConfigHash, userSettings: project.userSettings,
             userSettingsRoot: root
         )
-        return (result.config, result.trust, tracked, result.layers)
+        return Read(config: result.config, trust: result.trust, localTracked: tracked, layers: result.layers, issues: result.issues)
     }
 }

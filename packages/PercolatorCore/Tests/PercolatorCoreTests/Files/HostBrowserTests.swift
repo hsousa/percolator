@@ -30,6 +30,19 @@ import PercolatorProtocol
         return Tree(temp: temp, project: project)
     }
 
+    @Test func recentProjectPathBreaksEqualCreatedAtByHomeSessionID() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        func project(_ local: String, home: String) -> Project {
+            var project = Project(id: ProjectID(host: Self.host, local: local), name: local, path: "/p/\(local)", isGitRepository: false)
+            project.homeSessionID = SessionID(host: Self.host, local: home)
+            return project
+        }
+        let low = project("a", home: "s1")
+        let high = project("b", home: "s2")
+        #expect(HostBrowser.recentProjectPath(projects: [low, high], createdAt: { _ in at }) == "/p/b")
+        #expect(HostBrowser.recentProjectPath(projects: [high, low], createdAt: { _ in at }) == "/p/b")
+    }
+
     @Test func listsFoldersWithRepoConfigAndProjectFlags() throws {
         let tree = try makeTree()
         defer { tree.temp.remove() }

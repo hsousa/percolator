@@ -179,4 +179,26 @@ actor ConnectionRecorder: RequestHandling {
         #expect(stopped.withLock { $0 })
         _ = await slow.value
     }
+
+    /// Another daemon may own the path by the time a never-started or already-stopped server stops.
+    @Test(.timeLimit(.minutes(1)))
+    func stopLeavesASocketPathItNeverBoundAlone() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let socket = temp.url.appending(path: "d.sock")
+        try Data("foreign".utf8).write(to: socket)
+
+        let unstarted = DaemonServer(socketPath: socket, handler: ConnectionRecorder(), hub: EventHub())
+        await unstarted.stop()
+        #expect(FileManager.default.fileExists(atPath: socket.path))
+
+        let other = temp.url.appending(path: "e.sock")
+        let started = DaemonServer(socketPath: other, handler: ConnectionRecorder(), hub: EventHub())
+        try await started.start()
+        await started.stop()
+        #expect(!FileManager.default.fileExists(atPath: other.path))
+        try Data("foreign".utf8).write(to: other)
+        await started.stop()
+        #expect(FileManager.default.fileExists(atPath: other.path))
+    }
 }

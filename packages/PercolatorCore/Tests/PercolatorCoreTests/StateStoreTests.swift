@@ -261,6 +261,76 @@ import PercolatorProtocol
         await #expect(throws: StateError.unknownSession(id)) { try await store.setGit(id, nil) }
     }
 
+    /// Files written before fractional-second dates (#36) carry whole-second timestamps; they load unchanged.
+    @Test func loadsSessionsWrittenWithWholeSecondDates() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let sessions = [makeSession("a", project: project.id, at: 100), makeSession("b", project: project.id, at: 200)]
+        for session in sessions { try await store.insert(session) }
+        let file = paths.projectDirectory(project.id).appending(path: "sessions.json")
+        let written = try String(contentsOf: file, encoding: .utf8)
+        #expect(written.contains(".000Z"))
+        try Data(written.replacingOccurrences(of: ".000Z", with: "Z").utf8).write(to: file)
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        let issues = try await reloaded.load()
+        #expect(issues.isEmpty)
+        #expect(await reloaded.sessions(in: project.id) == sessions)
+    }
+
+    /// Sessions created in the same instant come back in id order from `sessions(in:)`, `snapshot` and the persisted file.
+    @Test func sessionsCreatedAtTheSameInstantAreOrderedByID() async throws {
+        let (temp, paths, _, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        for local in ["z", "m", "a", "q"] { try await store.insert(makeSession(local, project: project.id, at: 5)) }
+        let expected = ["a", "m", "q", "z"]
+        #expect(await store.sessions(in: project.id).map(\.id.local) == expected)
+        #expect(await store.snapshot.sessions.map(\.id.local) == expected)
+
+        let file = paths.projectDirectory(project.id).appending(path: "sessions.json")
+        struct File: Decodable { var sessions: [Session] }
+        let stored = try PercolatorJSON.decoder().decode(File.self, from: Data(contentsOf: file))
+        #expect(stored.sessions.map(\.id.local) == expected)
+    }
+
+    /// An inserted session's `createdAt` keeps only what the files and wire carry (ms), so sessions created within one
+    /// millisecond order the same live, after a reload and on a client: by id.
+    @Test(.timeLimit(.minutes(1))) func insertedSessionsKeepWirePrecisionSoOrderSurvivesAReload() async throws {
+        let (temp, paths, hub, store) = try makeStore()
+        defer { temp.remove() }
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        let events = hub.subscribe()
+        // Same millisecond (rounds to .123); "z" is the earlier instant, "a" sorts first by id.
+        try await store.insert(makeSession("z", project: project.id, at: 1_800_000_000.1231))
+        try await store.insert(makeSession("a", project: project.id, at: 1_800_000_000.1233))
+        let live = await store.sessions(in: project.id)
+        #expect(live.map(\.id.local) == ["a", "z"])
+        #expect(await store.snapshot.sessions.map(\.id.local) == ["a", "z"])
+        for session in live {
+            let decoded = try PercolatorJSON.decoder().decode(Session.self, from: PercolatorJSON.encoder().encode(session))
+            #expect(decoded.createdAt == session.createdAt)
+        }
+        // The published copy is the stored one.
+        var iterator = events.makeAsyncIterator()
+        var published: [Session] = []
+        while published.count < 2, let item = await iterator.next() {
+            if case .sessionUpserted(let session) = item.event { published.append(session) }
+        }
+        #expect(published.sorted { $0.id.description < $1.id.description }.map(\.createdAt) == live.map(\.createdAt))
+
+        let reloaded = StateStore(paths: paths, hub: EventHub())
+        try await reloaded.load()
+        // (Only `createdAt` is cut: `lastActivityAt` keeps sub-ms precision in memory.)
+        let back = await reloaded.sessions(in: project.id)
+        #expect(back.map(\.id) == live.map(\.id))
+        #expect(back.map(\.createdAt) == live.map(\.createdAt))
+    }
+
     @Test func loadingAnEmptyRootIsFine() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

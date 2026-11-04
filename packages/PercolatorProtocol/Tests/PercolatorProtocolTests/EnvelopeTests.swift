@@ -16,7 +16,7 @@ import Testing
 
     @Test func helloRequestGolden() throws {
         let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":56},"type":"req"}"#)
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":57},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -242,7 +242,7 @@ import Testing
     static let info = TerminalInfo(
         id: terminal, name: "zsh", command: nil, cwd: "/w", state: .running, createdAt: Date(timeIntervalSince1970: 1_792_000_000)
     )
-    static let infoJSON = #"{"createdAt":"2026-10-14T17:46:40Z","cwd":"/w","id":"studio:t1","name":"zsh","state":"running"}"#
+    static let infoJSON = #"{"createdAt":"2026-10-14T17:46:40.000Z","cwd":"/w","id":"studio:t1","name":"zsh","state":"running"}"#
 
     func json(_ envelope: Envelope) throws -> String {
         String(decoding: try PercolatorJSON.encoder().encode(envelope), as: UTF8.self)

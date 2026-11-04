@@ -50,6 +50,8 @@ public struct ConfigLoader: Sendable {
         var fileIssues: [ConfigIssue] = []
         var userIssues: [ConfigIssue] = []
         var layers: [Layer] = [readLayer(paths.configFile, repositoryRoot: nil, isTrusted: true, issues: &fileIssues)]
+        // What only the global config can cause: the same for every project (`ConfigLayers.globalIssues`).
+        var globalIssues = fileIssues
         if let repositoryRoot {
             layers.append(readLayer(
                 repositoryRoot.appending(path: Self.repositoryFileName), repositoryRoot: repositoryRoot, isTrusted: false, issues: &fileIssues
@@ -83,17 +85,22 @@ public struct ConfigLoader: Sendable {
             merged = merged.merging(config)
         }
         if let settings = merged.claude?.settings {
-            merged.claude?.settings = validatedClaudeSettings(settings, issues: &issues)
+            var claudeIssues: [ConfigIssue] = []
+            merged.claude?.settings = validatedClaudeSettings(settings, issues: &claudeIssues)
+            issues += claudeIssues
+            globalIssues += claudeIssues
         }
         if let references = merged.sessions?.autoName?.references {
             merged.sessions?.autoName?.references = validatedReferences(references, issues: &issues)
         }
         if merged.remote?.enabled == true, merged.remote?.bind?.isEmpty ?? true {
-            issues.append(ConfigIssue(file: paths.configFile.path, message: Self.remoteWithoutBind))
+            let issue = ConfigIssue(file: paths.configFile.path, message: Self.remoteWithoutBind)
+            issues.append(issue)
+            globalIssues.append(issue)
         }
         let raw = ConfigLayers(
             global: layers[0].config, shared: repositoryRoot == nil ? nil : layers[1].config, local: repositoryRoot == nil ? nil : layers[layers.count - 1].config,
-            issues: fileIssues
+            issues: fileIssues, globalIssues: globalIssues
         )
         return (ResolvedConfig(merged), issues, Trust(hash: hash, items: items, honoured: honoured), raw)
     }
@@ -105,6 +112,10 @@ public struct ConfigLoader: Sendable {
         public var shared: PercolatorConfig?
         public var local: PercolatorConfig?
         public var issues: [ConfigIssue]
+        /// The global config's own issues (reading its file, `claude.settings`, remote without bind): the same for every
+        /// project, logged once under `ConfigIssueLog.globalSource`. A problem in its `sessions.autoName.references` isn't
+        /// here: a repo layer can replace that list, so it is the project's.
+        public var globalIssues: [ConfigIssue]
     }
 
     public func readLayers(repositoryRoot: URL?) -> ConfigLayers {
@@ -165,18 +176,32 @@ public struct ConfigLoader: Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// A missing file is no layer and no issue; one that exists but can't be read (permissions, a directory, any other
+    /// error) is skipped with an issue.
     private func read(_ url: URL, issues: inout [ConfigIssue]) -> PercolatorConfig? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            if Self.isMissing(error) { return nil }
+            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            let reason = isDirectory ? "it is a directory" : Self.readFailureReason(error)
+            issues.append(ConfigIssue(file: url.path, message: "Couldn't read config: \(reason); ignored"))
+            return nil
+        }
         do {
             let decoder = JSONDecoder()
             decoder.allowsJSON5 = true
             let config = try decoder.decode(PercolatorConfig.self, from: data)
             if let object = try JSONSerialization.jsonObject(with: data, options: .json5Allowed) as? [String: Any] {
-                for key in object.keys.sorted() where !PercolatorConfig.knownKeys.contains(key) {
-                    issues.append(ConfigIssue(file: url.path, message: #"Unknown key "\#(key)""#))
+                // `AppearanceConfig` reads an icon it can't decode as none; say so (and not its keys again).
+                let rawIcon = (object["appearance"] as? [String: Any])?["icon"]
+                let undecodedIcon = config.appearance?.icon == nil && rawIcon.map { !($0 is NSNull) } == true
+                let skipping: Set<String> = undecodedIcon ? ["appearance.icon"] : []
+                for keyPath in PercolatorConfig.schema.unknownKeys(in: object, skipping: skipping) {
+                    issues.append(ConfigIssue(file: url.path, message: #"Unknown key "\#(keyPath)""#))
                 }
-                // `AppearanceConfig` reads an icon it can't decode as none; say so.
-                if config.appearance?.icon == nil, let icon = (object["appearance"] as? [String: Any])?["icon"], !(icon is NSNull) {
+                if undecodedIcon {
                     issues.append(ConfigIssue(file: url.path, message: #""appearance.icon" isn't a symbol or image icon; ignored"#))
                 }
             }
@@ -185,6 +210,24 @@ public struct ConfigLoader: Sendable {
             issues.append(ConfigIssue(file: url.path, message: "Invalid config: \(error.localizedDescription)"))
             return nil
         }
+    }
+
+    /// No such file (also a dangling symbolic link or a missing parent folder).
+    /// The POSIX error's text ("Permission denied") when the failure carries one, else the trimmed description.
+    private static func readFailureReason(_ error: any Error) -> String {
+        let nsError = error as NSError
+        let posix = nsError.domain == NSPOSIXErrorDomain ? nsError : nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+        if let posix, posix.domain == NSPOSIXErrorDomain { return String(cString: strerror(Int32(posix.code))) }
+        return error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+    }
+
+    private static func isMissing(_ error: any Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileReadNoSuchFile.rawValue || error.code == CocoaError.fileNoSuchFile.rawValue {
+            return true
+        }
+        let posix = error.domain == NSPOSIXErrorDomain ? error : error.userInfo[NSUnderlyingErrorKey] as? NSError
+        return posix?.domain == NSPOSIXErrorDomain && (posix?.code == Int(ENOENT) || posix?.code == Int(ENOTDIR))
     }
 
     /// Drops references whose pattern doesn't compile or has no `(?<id>…)` group, and the `resolve` of one whose argv is

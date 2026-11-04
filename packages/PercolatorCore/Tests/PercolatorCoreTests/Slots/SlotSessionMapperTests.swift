@@ -112,6 +112,17 @@ import Testing
         #expect(snapshot.jobs.first?.sessionID == home.id)
     }
 
+    /// Same root, rank and `createdAt`: the lower id wins whatever order the sessions come in.
+    @Test func anExactTieGoesToTheLowerID() {
+        let b = Self.session("b", .root)
+        let a = Self.session("a", .root)
+        let pools = Self.store([StoreSnapshot.Pool(name: "xcode", budget: 1, running: [], waiting: [Self.ticket(1, worktree: Self.root)])])
+        for sessions in [[b, a], [a, b]] {
+            let snapshot = SlotSessionMapper.map(pools, sessions: sessions, projects: [Self.project], caseInsensitive: { _ in false })
+            #expect(snapshot.jobs.first?.sessionID == a.id)
+        }
+    }
+
     @Test func aSymlinkedSessionRootMatchesTheCanonicalTicketPath() throws {
         let temp = try TempDir()
         defer { temp.remove() }

@@ -28,8 +28,9 @@ public struct WorktreeService: Sendable {
         return URL(fileURLWithPath: output.trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true)
     }
 
+    /// `-z` (git ≥ 2.36): NUL-terminated fields, so a path or lock reason holding a newline can't split a record.
     public func list(repository: URL) async throws -> [WorktreeInfo] {
-        Self.parsePorcelain(try await git.run(["worktree", "list", "--porcelain"], in: repository))
+        Self.parsePorcelain(try await git.run(["worktree", "list", "--porcelain", "-z"], in: repository))
     }
 
     /// Throws `GitError` unless `name` is a plain, valid branch name (not an option, `@{-1}` shorthand, etc.).
@@ -182,18 +183,22 @@ public struct WorktreeService: Sendable {
         }
     }
 
+    /// Parses `worktree list --porcelain -z`: each field ends in NUL, an empty field ends a record. Values are verbatim
+    /// (a path may hold spaces or newlines).
     static func parsePorcelain(_ text: String) -> [WorktreeInfo] {
         var result: [WorktreeInfo] = []
         var current: WorktreeInfo?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in text.split(separator: "\0", omittingEmptySubsequences: false) {
             if line.isEmpty {
                 if let finished = current { result.append(finished) }
                 current = nil
                 continue
             }
-            let parts = line.split(separator: " ", maxSplits: 1)
-            let value = parts.count > 1 ? String(parts[1]) : nil
-            switch parts[0] {
+            // Split at the first space only, keeping the value verbatim (a path may start with a space).
+            let space = line.firstIndex(of: " ")
+            let key = space.map { line[..<$0] } ?? line
+            let value = space.map { String(line[line.index(after: $0)...]) }
+            switch key {
             case "worktree":
                 if let finished = current { result.append(finished) }
                 current = WorktreeInfo(path: value ?? "", head: nil, branch: nil, isDetached: false, isBare: false, isLocked: false, isPrunable: false)

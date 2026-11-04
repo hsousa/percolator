@@ -29,6 +29,9 @@ public enum PercolatorHome {
 
     public static let socketFileName = "daemon.sock"
 
+    /// `sockaddr_un.sun_path` holds 104 bytes including the terminating NUL. Daemon and clients both refuse a longer path.
+    public static let maxSocketPathBytes = 103
+
     /// The daemon socket under `root`, so a client reaches the daemon without depending on `PercolatorCore`.
     public static func socket(root: URL = PercolatorHome.root()) -> URL {
         root.appending(path: socketFileName)

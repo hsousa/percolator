@@ -112,11 +112,12 @@ public final class HostConnection {
 
     /// Where the host stands. Connected only while its store is; a store that stopped trying says why from its own
     /// error; otherwise the connector's last report, where a `.connected` whose link was lost reads as connecting
-    /// (the store is reconnecting). This Mac is connected or connecting.
+    /// (the store is reconnecting). This Mac is connected or connecting: blocked (e.g. `SocketPathTooLongError`) it reads
+    /// connecting, never a remote's refusal; the banner says why.
     public var status: RemoteHostStatus {
         switch store.connection {
         case .connected: return .connected
-        case .blocked: if let error = store.blockingError { return Self.status(for: error) }
+        case .blocked: if ref != .local, let error = store.blockingError { return Self.status(for: error) }
         // The store keeps this through its retries (each attempt's "connecting" report doesn't undo it) until a
         // connect succeeds. It keeps retrying with backoff: updating that host is then picked up without a Retry.
         case .versionMismatch: if ref != .local { return .versionMismatch }

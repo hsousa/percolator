@@ -162,7 +162,9 @@ public final class DaemonServer: @unchecked Sendable {
         for entry in live {
             await entry.task.value
         }
-        try? FileManager.default.removeItem(at: socketPath)
+        // Only a socket this server bound: a second stop (or one before start) may run after another daemon took the
+        // path. A start still in flight removes its own socket when it sees `stopped`.
+        if listener != nil { try? FileManager.default.removeItem(at: socketPath) }
     }
 
     private func accept(_ connection: NWConnection) {

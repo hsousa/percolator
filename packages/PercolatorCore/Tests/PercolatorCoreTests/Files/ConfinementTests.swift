@@ -31,6 +31,24 @@ import PercolatorProtocol
         }
     }
 
+    /// `root/out/..` is the parent of `out`'s target (`<temp>`), not `root`: `..` applies after the link resolves.
+    @Test func dotDotAfterALinkOutOfTheRootIsNotInsideTheRoot() throws {
+        let (temp, root) = try makeTree()
+        defer { temp.remove() }
+        let base = root.canonicalized
+        let escaped = URL(fileURLWithPath: base.path + "/out/..").canonicalized
+        #expect(escaped.path == temp.url.canonicalized.path)
+        #expect(!Confinement.isInside(escaped.path, base.path, caseInsensitive: base.isOnCaseInsensitiveVolume))
+        // Through a missing component under the link too: `out/missing/../..` is `<temp>`, not `root`.
+        let viaMissing = URL(fileURLWithPath: base.path + "/out/missing/../..").canonicalized
+        #expect(viaMissing.path == temp.url.canonicalized.path)
+        #expect(!Confinement.isInside(viaMissing.path, base.path, caseInsensitive: base.isOnCaseInsensitiveVolume))
+        // A workspace whose root is spelled through such a link is confined to where the link really leads.
+        let spelled = URL(fileURLWithPath: base.path + "/out/..", isDirectory: true)
+        #expect(try Confinement.resolve(relative: "secret/key", in: spelled).path == temp.url.canonicalized.path + "/secret/key")
+        #expect(code("root/../secret", in: spelled) == .outsideWorkspace)
+    }
+
     @Test func theRootItselfAndPlainPathsResolveInside() throws {
         let (temp, root) = try makeTree()
         defer { temp.remove() }

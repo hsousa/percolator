@@ -242,13 +242,18 @@ public actor StateStore {
     /// Every session's id, unordered.
     var sessionIDs: [SessionID] { Array(sessionsByID.keys) }
 
+    /// Creation order; sessions created within the same instant (or read from older whole-second files) fall back to id.
+    private static func createdFirst(_ lhs: Session, _ rhs: Session) -> Bool {
+        lhs.createdAt == rhs.createdAt ? lhs.id.description < rhs.id.description : lhs.createdAt < rhs.createdAt
+    }
+
     public func sessions(in projectID: ProjectID) -> [Session] {
-        sessionsByID.values.filter { $0.projectID == projectID }.sorted { $0.createdAt < $1.createdAt }
+        sessionsByID.values.filter { $0.projectID == projectID }.sorted(by: Self.createdFirst)
     }
 
     public var snapshot: Snapshot {
         Snapshot(
-            projects: projects, sessions: sessionsByID.values.sorted { $0.createdAt < $1.createdAt }, accounts: accounts,
+            projects: projects, sessions: sessionsByID.values.sorted(by: Self.createdFirst), accounts: accounts,
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, projectGrouping: projectGrouping,
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
             fullDiskAccess: fullDiskAccess
@@ -271,7 +276,7 @@ public actor StateStore {
         guard projectsByID[session.projectID] != nil else { throw StateError.unknownProject(session.projectID) }
         let siblings = sessionsByID.values.filter { $0.projectID == session.projectID && $0.id != session.id }
         // `git` is derived (GitStatusService recomputes it): never written to disk.
-        let sessions = (siblings + [session]).sorted { $0.createdAt < $1.createdAt }.map { stored in
+        let sessions = (siblings + [session]).sorted(by: Self.createdFirst).map { stored in
             var stored = stored
             stored.git = nil
             return stored
@@ -393,7 +398,11 @@ public actor StateStore {
         return true
     }
 
+    /// Stores and publishes `session` with `createdAt` cut to wire precision (ms), so its order among sessions created
+    /// within one millisecond is the same live, after a reload and on clients.
     public func insert(_ session: Session) throws {
+        var session = session
+        session.createdAt = PercolatorJSON.wirePrecision(session.createdAt)
         try save(session)
         hub.publish(.sessionUpserted(session))
     }

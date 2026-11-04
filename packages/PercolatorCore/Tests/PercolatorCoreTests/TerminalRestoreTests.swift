@@ -478,7 +478,7 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         try FileManager.default.createSymbolicLink(at: long, withDestinationURL: rig.paths.root)
         let paths = PercolatorPaths(root: long)
         let registry = ProcessGroupRegistry()
-        let limit = PercolatorPaths.maxSocketPathBytes
+        let limit = PercolatorHome.maxSocketPathBytes
         let bytes = paths.socket.path.utf8.count
         #expect(bytes > limit)
         await #expect(throws: DaemonError.socketPathTooLong(path: paths.socket.path, bytes: bytes, limit: limit)) {

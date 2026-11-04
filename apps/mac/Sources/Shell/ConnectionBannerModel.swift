@@ -80,14 +80,21 @@ struct ConnectionBannerModel: Equatable {
             )
             return
         }
+        if case .blocked(let reason) = connection {
+            // Only This Mac's store reaches this banner; it blocks only on a socket path too long to dial
+            // (`SocketPathTooLongError`): nothing retries, so no spinner, and the reason says what to change.
+            self.init(
+                message: String(localized: "Can't connect to the daemon: \(reason)"), showsSpinner: false, action: nil,
+                confirmationMessage: nil
+            )
+            return
+        }
         let message: String? = switch connection {
-        // `.stopped` was answered above.
-        case .connected, .connecting, .stopped: nil
+        // `.stopped` and `.blocked` were answered above.
+        case .connected, .connecting, .stopped, .blocked: nil
         case .reconnecting: String(localized: "Reconnecting to the daemon…")
         // The automatic replacement is in flight.
         case .versionMismatch: String(localized: "Restarting the daemon: it is a different version.")
-        // Only a remote host's store blocks (#158 words it); kept neutral for completeness.
-        case .blocked: String(localized: "Can't connect to the daemon.")
         }
         self.init(message: message, showsSpinner: message != nil, action: nil, confirmationMessage: nil)
     }

@@ -115,7 +115,7 @@ import Testing
 
     @Test func sentAtIsEncodedAsISO8601() throws {
         let message = UserMessage(id: "u", text: "hi", parentToolUseID: nil, sentAt: Date(timeIntervalSince1970: 0))
-        #expect(try Self.encode(message).contains(#""sentAt":"1970-01-01T00:00:00Z""#))
+        #expect(try Self.encode(message).contains(#""sentAt":"1970-01-01T00:00:00.000Z""#))
     }
 
     @Test func permissionDecisionHasAPinnedShape() throws {
@@ -130,7 +130,7 @@ import Testing
 
     @Test func agentExitHasAPinnedShape() throws {
         let exit = AgentExit(reason: .daemonRestart, message: "m", at: Date(timeIntervalSince1970: 0))
-        #expect(try Self.encode(exit) == #"{"at":"1970-01-01T00:00:00Z","message":"m","reason":"daemonRestart"}"#)
+        #expect(try Self.encode(exit) == #"{"at":"1970-01-01T00:00:00.000Z","message":"m","reason":"daemonRestart"}"#)
         #expect(try Self.decode(AgentExit.self, Self.encode(exit)) == exit)
         #expect(try Self.decode(AgentExit.self, #"{"at":"1970-01-01T00:00:00Z","reason":"gremlins"}"#).reason == .crashed)
     }

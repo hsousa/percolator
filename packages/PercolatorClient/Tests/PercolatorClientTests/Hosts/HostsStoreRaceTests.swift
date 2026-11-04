@@ -185,4 +185,24 @@ import PercolatorProtocol
         #expect(HostConnection.status(for: RemoteTrustError.pairingExpired) == .pairingExpired)
         await hosts.stopAll()
     }
+
+    /// This Mac blocked by a socket path too long to dial reads as connecting (the banner gives the reason), never as a
+    /// remote's refusal; a remote blocked by a trust error still reads its error.
+    @Test(.timeLimit(.minutes(1)))
+    func thisMacBlockedBySocketPathReadsConnectingNotNotAuthorized() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let a = try harness.registry.add(name: "A", url: HostFixtures.url("a"))
+        harness.box.connector(a.id).enqueue(failure: RemoteTrustError.pairingDenied)
+        let local = ScriptedConnector()
+        local.enqueue(failure: SocketPathTooLongError(path: "/x", bytes: 104, limit: 103))
+        let hosts = HostsStore(local: local, registry: harness.registry, sleep: harness.gate.sleeper, connectorFactory: harness.box.factory)
+        let ca = try #require(hosts.connection(for: a.ref))
+        hosts.startAll()
+        await waitUntil { isBlocked(hosts.local.store) && isBlocked(ca.store) }
+        #expect(hosts.local.store.blockingError is SocketPathTooLongError)
+        #expect(hosts.local.status == .connecting)
+        #expect(ca.status == .pairingDenied)
+        await hosts.stopAll()
+    }
 }

@@ -237,12 +237,19 @@ final class PortPeer {
     }
 
     /// Reads data frames of `streamID` until `count` payload bytes arrived; returns the bytes, the largest frame payload and the last `offset`.
+    /// Other streams' data frames are set aside for a later read (streams pump independently: their frames interleave in any order).
     func readBytes(_ streamID: UInt32, count: Int) async -> (bytes: Data, largest: Int, lastOffset: UInt64) {
         var bytes = Data()
         var largest = 0
         var last: UInt64 = 0
+        var otherStreams: [PortIncoming] = []
+        defer { buffered = otherStreams + buffered }
         while bytes.count < count, let incoming = await next() {
-            guard case .data(let data) = incoming, data.streamID == streamID else { continue }
+            guard case .data(let data) = incoming else { continue }
+            guard data.streamID == streamID else {
+                otherStreams.append(incoming)
+                continue
+            }
             bytes.append(data.bytes)
             largest = max(largest, data.bytes.count)
             last = max(last, data.offset)

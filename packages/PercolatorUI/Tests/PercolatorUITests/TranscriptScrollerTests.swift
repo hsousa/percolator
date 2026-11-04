@@ -34,6 +34,25 @@ import Testing
         #expect(anchor == TranscriptScroller.Anchor(id: "b", offsetFromTop: -30, top: 100))
     }
 
+    /// #279: collapsing a row that starts above the viewport keeps its bottom (the toggle just clicked) in place.
+    @Test func aCollapsedAnchorRowKeepsItsBottomInPlace() {
+        let scroller = unpinned()
+        // b spans 100..1700; the viewport (200 high) shows 1500..1700, its bottom where the toggle is.
+        let before = scroller.anchor(visibleTop: 1500, itemTops: stack([100, 1600, 100]))
+        let kept = scroller.anchor(before, keepingBottomOf: ["b": 1400])
+        // b now spans 100..300: its bottom stays 200 below the viewport top, so the viewport starts at 100.
+        let offset = scroller.offset(restoring: kept, itemTops: stack([100, 200, 100]), contentHeight: 400, viewportHeight: 200)
+        #expect(offset == 100)
+    }
+
+    @Test func onlyAShrunkAnchorRowChangesTheAnchor() {
+        let scroller = unpinned()
+        let anchor = scroller.anchor(visibleTop: 130, itemTops: stack([100, 100, 100]))
+        #expect(scroller.anchor(anchor, keepingBottomOf: ["c": 50]) == anchor)
+        #expect(scroller.anchor(anchor, keepingBottomOf: ["b": -50]) == anchor)
+        #expect(scroller.anchor(nil, keepingBottomOf: ["b": 50]) == nil)
+    }
+
     @Test func anchorExactlyAtABoundaryIsTheItemStartingThere() {
         let anchor = unpinned().anchor(visibleTop: 200, itemTops: stack([100, 100, 100, 100]))
         #expect(anchor == TranscriptScroller.Anchor(id: "c", offsetFromTop: 0, top: 200))

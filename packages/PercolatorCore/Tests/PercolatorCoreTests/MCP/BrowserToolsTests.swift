@@ -154,9 +154,16 @@ import PercolatorProtocol
         }
         async let first = session.browserTabs()
         async let second = session.browserTabs()
-        while await gate.connects == 0 { try await Task.sleep(for: .milliseconds(5)) }
-        // Both callers are parked on the one connect (a second connector call would have counted by now).
-        try await Task.sleep(for: .milliseconds(100))
+        do {
+            while await gate.connects == 0 { try await Task.sleep(for: .milliseconds(5)) }
+            // Both callers are parked on the one connect (a second connector call would have counted by now).
+            try await Task.sleep(for: .milliseconds(100))
+        } catch {
+            // A time limit cancels this task, not DaemonSession's unstructured connect: left shut, the gate would keep
+            // the implicit await of `first`/`second` waiting forever.
+            await gate.open()
+            throw error
+        }
         #expect(await gate.connects == 1)
         await gate.open()
         _ = try await (first, second)

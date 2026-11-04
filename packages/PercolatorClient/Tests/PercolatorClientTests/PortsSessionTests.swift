@@ -29,8 +29,9 @@ import PercolatorProtocol
         )
     }
 
+    /// Polls until `condition` holds; no deadline of its own (a loaded lane can be slow): the suite's time limit bounds it.
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
-        for _ in 0 ..< 500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        while !condition(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
     @Test func deliversSnapshotsInOrderAndAnEmptyOneClears() async {

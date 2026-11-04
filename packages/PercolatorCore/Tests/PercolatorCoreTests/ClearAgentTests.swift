@@ -122,7 +122,7 @@ private actor Once {
         let newID = try await f.answeredTurn(session)
         #expect(newID != oldID)
         let launches = f.fake.launches()
-        #expect(launches.count == 2)
+        try #require(launches.count == 2)
         #expect(launches[1].suffix(2) == ["--session-id", newID])
         #expect(!launches[1].contains("--resume"))
         let stored = try #require(await f.store.session(session.id)?.agents[0])

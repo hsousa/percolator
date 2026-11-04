@@ -115,9 +115,9 @@ import Testing
     }
 
     /// Hosts the modifier with no clicks and presents `url` through the shared state, as hover (#244) will.
-    private func presentedHost(_ url: URL, lookup: @escaping @MainActor (URL) async -> LinkPreviewCache.Outcome) async throws
-        -> (Log, LinkPreviewPresentation, Hosted)
-    {
+    private func presentedHost(
+        _ url: URL, lookup: @escaping @MainActor (URL) async -> LinkPreviewCache.Outcome
+    ) async throws -> (Log, LinkPreviewPresentation, Hosted) {
         let (log, state, hosted) = try await run([], lookup: lookup)
         state.present(url, cached: nil)
         try await hosted.settle(100)

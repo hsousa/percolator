@@ -85,7 +85,7 @@ final class TasksUITests: PercolatorUITestCase {
 
         element("tasks-chip").click()
         XCTAssertTrue(element("task-stop-cmd1").waitForExistence(timeout: 10))
-        element("task-stop-cmd1").click()
+        clickCenter("task-stop-cmd1")
         waitUntilGone("task-stop-cmd1", timeout: 20)
         let none = NSCompoundPredicate(notPredicateWithSubpredicate: NSPredicate(format: "label CONTAINS %@", "running task"))
         let gone = XCTNSPredicateExpectation(predicate: none, object: element("session-row-work"))

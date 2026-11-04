@@ -238,8 +238,10 @@ final class Peer {
     }
 
     /// The next event. `remote.status` follows nearly every remote change (#182), so it is skipped unless
-    /// `includingStatus` (`ConnectedDevicesTests` covers when it is published).
-    func event(includingStatus: Bool = false) async throws -> Event {
+    /// `includingStatus` (`ConnectedDevicesTests` covers when it is published). `includingDevices: false` also skips
+    /// `devices` events: a closed remote connection publishes one once its task unregisters it, in no fixed order
+    /// against what the close's cause (configure, disable) publishes itself.
+    func event(includingStatus: Bool = false, includingDevices: Bool = true) async throws -> Event {
         while true {
             let event: Event
             if !stashed.isEmpty {
@@ -250,6 +252,7 @@ final class Peer {
                 event = sequenced.event
             }
             if !includingStatus, case .remoteStatusUpdated = event { continue }
+            if !includingDevices, case .devicesUpdated = event { continue }
             return event
         }
     }
@@ -285,7 +288,8 @@ enum PeerError: Error {
 
 /// Polls `condition` (up to ~10 s).
 func pollUntil(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<6000 {
+    // A cancelled task (time limit) sleeps no more: stop instead of spinning through every try.
+    for _ in 0..<6000 where !Task.isCancelled {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }

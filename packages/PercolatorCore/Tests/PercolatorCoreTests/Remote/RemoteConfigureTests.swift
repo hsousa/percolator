@@ -68,7 +68,7 @@ private struct NoKey: Error {}
         #expect(off.listening.isEmpty)
         #expect(off.invitation == nil)
         #expect(await peer.closes())
-        #expect(try await local.event() == .invitationResult(InvitationResult(id: invitation.id, outcome: .cancelled)))
+        #expect(try await local.event(includingDevices: false) == .invitationResult(InvitationResult(id: invitation.id, outcome: .cancelled)))
         #expect(await f.devices.all() == devices)
         #expect(await portIsFree(port))
         #expect(try f.storedRemote()?["enabled"] as? Bool == false)
@@ -163,7 +163,7 @@ private struct NoKey: Error {}
         #expect(await listener.boundPorts.first == port)
         #expect(await peer.closes())
         // The invitation named the old set of addresses.
-        #expect(try await local.event() == .invitationResult(InvitationResult(id: invitation.id, outcome: .cancelled)))
+        #expect(try await local.event(includingDevices: false) == .invitationResult(InvitationResult(id: invitation.id, outcome: .cancelled)))
         await listener.stop()
         await f.finish()
     }

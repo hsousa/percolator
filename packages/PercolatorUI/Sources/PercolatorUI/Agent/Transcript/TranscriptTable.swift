@@ -518,10 +518,11 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     /// Tells the table that rows changed height and keeps the anchor (or the bottom) in place, in one pass. With a
     /// `duration` (an expansion, not under Reduce Motion) the row views slide to their new frames; the table's row
     /// geometry, which the anchor and the bottom are kept against, is the new one at once.
-    private func changeHeights(_ tableRows: IndexSet, duration: Double = 0) {
+    /// `collapses` (id → height lost) are rows an expansion toggle shrank: one holding the anchor keeps its bottom.
+    private func changeHeights(_ tableRows: IndexSet, duration: Double = 0, collapses: [String: Double] = [:]) {
         guard let tableView, !tableRows.isEmpty else { return }
         counters.heightChanges += 1
-        let anchor = currentAnchor()
+        let anchor = scroller.anchor(currentAnchor(), keepingBottomOf: collapses)
         isAdjusting = true
         if duration > 0 {
             counters.heightAnimations += 1
@@ -606,6 +607,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         expansions = expansions.filter { now.timeIntervalSince($0.value) < Self.expansionWindow }
         var changed = IndexSet()
         var animates = false
+        var collapses: [String: Double] = [:]
         for id in ids {
             guard let index = indexByID[id] else { continue }
             // Measured afresh: the cell's last report may still be from before the expansion.
@@ -618,13 +620,17 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
             }
             // The pass that moves an expanded row's height animates; one that leaves it (the layout hasn't caught up
             // yet) keeps it waiting for the cell's report.
-            if expanding, let tableView, abs(Double(tableView.rect(ofRow: index + 1).height) - height(ofItem: index)) >= 0.5 {
-                animates = true
-                expansions[id] = nil
+            if expanding, let tableView {
+                let shrink = Double(tableView.rect(ofRow: index + 1).height) - height(ofItem: index)
+                if abs(shrink) >= 0.5 {
+                    animates = true
+                    expansions[id] = nil
+                    if shrink > 0 { collapses[id] = shrink }
+                }
             }
             changed.insert(index + 1)
         }
-        changeHeights(changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0)
+        changeHeights(changed, duration: animates ? Motion.toggleDuration(reduceMotion: reduceMotion) : 0, collapses: collapses)
         measureNearViewport()
     }
 

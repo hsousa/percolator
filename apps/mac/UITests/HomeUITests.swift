@@ -39,7 +39,8 @@ final class HomeUITests: PercolatorUITestCase {
         XCTAssertTrue(element("tab-home").waitForExistence(timeout: 10))
         XCTAssertFalse(element("tab-close-home").exists, "the Home tab has a close button")
         selectTab("tab-home")
-        element("tab-home").staticTexts.firstMatch.rightClick()
+        // At its centre, skipping XCUI's hittability check: it calls the title "not hittable" although the click lands.
+        element("tab-home").staticTexts.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
         XCTAssertFalse(app.menuItems["Close Tab"].waitForExistence(timeout: 2), "the Home tab's menu offers Close Tab")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(element("home-surface").exists)

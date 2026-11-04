@@ -52,6 +52,16 @@ struct TranscriptScroller {
         return min(max(0, target), maxOffset)
     }
 
+    /// A collapse of rows (`shrinks`: id → height lost, from expansions only): when the anchor is one of them, its
+    /// bottom keeps its place instead of its top, so a row that starts above the viewport doesn't carry the toggle the
+    /// person just clicked out of view (#279). Any other anchor (and a growing row) is kept as it is.
+    func anchor(_ anchor: Anchor?, keepingBottomOf shrinks: [String: Double]) -> Anchor? {
+        guard var anchor, let shrink = shrinks[anchor.id], shrink.isFinite, shrink > 0 else { return anchor }
+        // The viewport moves up by what the row lost: the bottom keeps its distance from the viewport top.
+        anchor.offsetFromTop += shrink
+        return anchor
+    }
+
     /// Takes the scroll view's new geometry; true when the view should scroll to the bottom to keep following.
     mutating func observe(_ geometry: TranscriptPin.Geometry) -> Bool { pin.observe(geometry) }
 

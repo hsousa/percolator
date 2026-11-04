@@ -5,6 +5,19 @@ import Testing
 @Suite struct HTMLHeadParserTests {
     private func head(_ inner: String) -> String { "<html><head>\(inner)</head><body></body></html>" }
 
+    /// CPU time `body` takes on this thread: unlike wall time it doesn't grow on a loaded lane, so a linear-time bound
+    /// still catches a quadratic parse without flaking.
+    private func cpuTime(_ body: () -> Void) -> Duration {
+        func now() -> Duration {
+            var spec = timespec()
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &spec)
+            return .seconds(spec.tv_sec) + .nanoseconds(spec.tv_nsec)
+        }
+        let start = now()
+        body()
+        return now() - start
+    }
+
     @Test func ogTitleBeatsTitle() {
         let html = head("<title>Plain</title><meta property=\"og:title\" content=\"OG\">")
         #expect(HTMLHeadParser.parse(html).title == "OG")
@@ -147,8 +160,7 @@ import Testing
     ])
     func hostileInputIsLinear(_ unit: String) {
         let html = String(repeating: unit, count: 512 * 1024 / unit.utf8.count)
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
+        let elapsed = cpuTime {
             _ = HTMLHeadParser.parse(html)
             _ = HTMLHeadParser.declaredCharset(in: Data(html.utf8))
         }
@@ -157,8 +169,7 @@ import Testing
 
     @Test func benignLargeBodyIsFast() {
         let html = String(repeating: "<div>x</div>", count: 512 * 1024 / 12)
-        let clock = ContinuousClock()
-        #expect(clock.measure { _ = HTMLHeadParser.parse(html) } < .seconds(1))
+        #expect(cpuTime { _ = HTMLHeadParser.parse(html) } < .seconds(1))
     }
 
     @Test func tagsAfterOversizedTagStillParse() {

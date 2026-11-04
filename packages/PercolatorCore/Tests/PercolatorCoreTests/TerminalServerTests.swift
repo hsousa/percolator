@@ -179,9 +179,17 @@ private final class GatedTransport: FrameTransport, @unchecked Sendable {
     init() { (frames, feed) = AsyncThrowingStream.makeStream(of: Frame.self) }
 
     func start() async throws {}
+    /// Like `NWConnection.cancel`, ends the sends parked on the peer (else a server stop awaits them forever: a test
+    /// cut short before its `release()`, by a time limit on a loaded lane, never finished).
     func cancel() {
-        state.withLock { $0.cancelled = true }
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.cancelled = true
+            state.armed = false
+            defer { state.waiters = [] }
+            return state.waiters
+        }
         feed.finish()
+        for waiter in waiters { waiter.resume() }
     }
 
     var isCancelled: Bool { state.withLock { $0.cancelled } }
@@ -226,6 +234,7 @@ private final class GatedTransport: FrameTransport, @unchecked Sendable {
             }
             if !parked { waiter.resume() }
         }
+        if isCancelled { throw CancellationError() }
     }
 }
 
@@ -247,8 +256,8 @@ private struct Rig {
     }
 
     /// Runs `body`, then tears the rig down however it ends.
-    static func with(_ body: (Rig) async throws -> Void) async throws {
-        let rig = try await make()
+    static func with(streamStopTimeout: Duration = DaemonServer.streamStopTimeout, _ body: (Rig) async throws -> Void) async throws {
+        let rig = try await make(streamStopTimeout: streamStopTimeout)
         do { try await body(rig) } catch {
             await rig.teardown()
             throw error
@@ -393,7 +402,8 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func resubscribingReplacesTheStreamWithoutStaleFrames() async throws {
-        try await Rig.with { rig in
+        // Only `release()` may end the blocked stream-1 send: the resubscribe's stop timeout must outlast a loaded lane.
+        try await Rig.with(streamStopTimeout: .seconds(120)) { rig in
             let id = rig.terminal.id
             let transport = GatedTransport()
             rig.server.adopt(transport)

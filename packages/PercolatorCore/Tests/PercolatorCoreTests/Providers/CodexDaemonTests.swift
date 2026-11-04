@@ -759,7 +759,7 @@ import Testing
 
         #expect(f.codex.launches().count == 1)
         let turns = f.turnStarts()
-        #expect(turns.count == 2)
+        try #require(turns.count == 2)
         #expect(turns[0]["model"] == nil)
         #expect(turns[0]["approvalPolicy"] == .string("on-request"))
         #expect(turns[1]["model"] == .string("gpt-5.1-codex-mini"))

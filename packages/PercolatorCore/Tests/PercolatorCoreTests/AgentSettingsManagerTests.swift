@@ -361,7 +361,7 @@ extension ManagerFixture {
         #expect(await TerminalProbe.eventually { await !f.agents.isProcessRunning(id) })
         try await Self.runTurn(f, session: session)
         let launches = f.fake.launches()
-        #expect(launches.count == 2)
+        try #require(launches.count == 2)
         #expect(launches[0].contains("--model=opus"))
         #expect(!launches[1].contains { $0.hasPrefix("--model=") })
         await f.agents.stop([id])

@@ -118,20 +118,21 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
 
         // Which way is the top? From the bottom, scrolling toward it moves the end marker down (or out of view).
         let before = try XCTUnwrap(frameInView(isEnd), "the end marker isn't in view at the bottom").minY
-        transcript.scroll(byDeltaX: 0, deltaY: 600)
+        scroll(transcript, by: 600)
         let up: CGFloat = (frameInView(isEnd).map { $0.minY > before + 1 } ?? true) ? 1 : -1
-        for _ in 0 ..< 30 where !isVisible(isTool) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        for _ in 0 ..< 30 where !isVisible(isTool) { scroll(transcript, by: up * 600) }
         XCTAssertTrue(isVisible(isTool), "the tool row never came into view")
-        XCTAssertEqual(tool.value as? String, "Collapsed")
+        expectState(tool, value: "Collapsed")
+        XCTAssertTrue(settled(transcript), "the transcript left the accessibility tree")
         tool.click()
-        XCTAssertEqual(tool.value as? String, "Expanded")
+        expectState(tool, value: "Expanded")
 
         // Away: back to the bottom, far enough that the row is outside the table's live rows (or at least the viewport).
-        for _ in 0 ..< 30 where isVisible(isTool) { transcript.scroll(byDeltaX: 0, deltaY: -up * 1200) }
+        for _ in 0 ..< 30 where isVisible(isTool) { scroll(transcript, by: -up * 1200) }
         XCTAssertFalse(isVisible(isTool), "the tool row never left the viewport")
-        for _ in 0 ..< 30 where !isVisible(isTool) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        for _ in 0 ..< 30 where !isVisible(isTool) { scroll(transcript, by: up * 600) }
         XCTAssertTrue(isVisible(isTool), "the tool row never came back into view")
-        XCTAssertEqual(tool.value as? String, "Expanded", "the row's expansion was lost when it scrolled away and back")
+        expectState(tool, value: "Expanded", "the row's expansion was lost when it scrolled away and back")
     }
 
     func testAFreshAgentInvitesTheFirstPromptAndGoesAwayOnceSent() async throws {
@@ -256,7 +257,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
     private func frameInSnapshot(
         of transcript: XCUIElement, _ matches: (any XCUIElementSnapshot) -> Bool
     ) -> (frame: CGRect, viewport: CGRect)? {
-        guard let tree = (try? transcript.snapshot()) ?? (try? transcript.snapshot()) else { return nil }
+        guard settled(transcript), let tree = (try? transcript.snapshot()) ?? (try? transcript.snapshot()) else { return nil }
         func find(_ node: any XCUIElementSnapshot) -> (any XCUIElementSnapshot)? {
             if matches(node) { return node }
             for child in node.children { if let found = find(child) { return found } }
@@ -297,12 +298,11 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         func isVisible(_ matches: (any XCUIElementSnapshot) -> Bool) -> Bool { frameInView(matches) != nil }
         // Which way is the top? From the bottom, scrolling toward it moves the end marker down (or out of view).
         let before = try XCTUnwrap(frameInView(isEnd), "the end marker isn't in view at the bottom").minY
-        transcript.scroll(byDeltaX: 0, deltaY: 600)
+        scroll(transcript, by: 600)
         let up: CGFloat = (frameInView(isEnd).map { $0.minY > before + 1 } ?? true) ? 1 : -1
-        for _ in 0 ..< 40 where !isVisible(isToggle) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        for _ in 0 ..< 40 where !isVisible(isToggle) { scroll(transcript, by: up * 600) }
         XCTAssertTrue(isVisible(isToggle), "the prompt's Show more never came into view")
-        XCTAssertEqual(toggle.value as? String, "Collapsed")
-        XCTAssertEqual(toggle.label, "Show more")
+        expectState(toggle, value: "Collapsed", label: "Show more")
         // Where the toggle sits under the bubble's top, and the bubble's own height: the clamped text's accessibility
         // frame is what is drawn, never the clipped text below it. Expanded, the toggle sits below the viewport, so these
         // read the snapshot whether or not the element shows.
@@ -317,26 +317,50 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertLessThanOrEqual(clampedOffset, 260, "the collapsed prompt isn't clamped")
         XCTAssertLessThan(clampedHeight, 300, "the collapsed bubble's frame spans its clipped text")
         attach(transcript, "prompt-collapsed")
+        XCTAssertTrue(settled(transcript), "the transcript left the accessibility tree")
         toggle.click()
-        XCTAssertEqual(toggle.value as? String, "Expanded")
-        XCTAssertEqual(toggle.label, "Show less")
+        expectState(toggle, value: "Expanded", label: "Show less")
         XCTAssertGreaterThan(try toggleOffset(), 2 * clampedOffset, "expanding didn't show more of the prompt")
         XCTAssertGreaterThan(try frames().bubble.height, 2 * clampedHeight, "the expanded bubble isn't taller")
         attach(transcript, "prompt-expanded")
 
         // Away: toward the bottom until the end marker shows and the prompt is gone, then back up to its toggle.
         func promptGone() -> Bool { isVisible(isEnd) && !isVisible(isBubble) }
-        for _ in 0 ..< 60 where !promptGone() { transcript.scroll(byDeltaX: 0, deltaY: -up * 600) }
+        for _ in 0 ..< 60 where !promptGone() { scroll(transcript, by: -up * 600) }
         XCTAssertTrue(promptGone(), "the prompt never left the viewport")
-        for _ in 0 ..< 60 where !isVisible(isToggle) { transcript.scroll(byDeltaX: 0, deltaY: up * 600) }
+        for _ in 0 ..< 60 where !isVisible(isToggle) { scroll(transcript, by: up * 600) }
         XCTAssertTrue(isVisible(isToggle), "the prompt never came back into view")
-        XCTAssertEqual(toggle.value as? String, "Expanded", "the prompt's expansion was lost when it scrolled away and back")
+        expectState(toggle, value: "Expanded", "the prompt's expansion was lost when it scrolled away and back")
+        XCTAssertTrue(settled(transcript), "the transcript left the accessibility tree")
         toggle.click()
-        XCTAssertEqual(toggle.value as? String, "Collapsed")
-        XCTAssertEqual(toggle.label, "Show more")
+        expectState(toggle, value: "Collapsed", label: "Show more")
+    }
+
+    /// Waits for the transcript before an action resolves it (#279): an action or `screenshot()` resolves its query once,
+    /// with no wait, and while the table re-lays out (a scroll, an expansion) on a busy runner the scroll view can be
+    /// briefly missing from the accessibility tree ("No matches found for ScrollView 'transcript'").
+    /// `exists` first: `waitForExistence` costs about a second even when the element is there.
+    private func settled(_ transcript: XCUIElement) -> Bool { transcript.exists || transcript.waitForExistence(timeout: 10) }
+
+    /// A toggle's value (and label) once they read so (#279): right after an expand/collapse the table re-lays out and
+    /// the transcript can be missing from the accessibility tree, so a direct `value`/`label` read (one query, no wait)
+    /// fails with "No matches found for ScrollView 'transcript'". The predicate polls through that.
+    private func expectState(
+        _ element: XCUIElement, value: String, label: String? = nil, _ message: String = "", line: UInt = #line
+    ) {
+        let predicate = label.map { NSPredicate(format: "value == %@ AND label == %@", value, $0) } ?? NSPredicate(format: "value == %@", value)
+        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: 10)
+        XCTAssertEqual(result, .completed, "expected value \(value)\(label.map { ", label \($0)" } ?? ""). \(message)", line: line)
+    }
+
+    /// Scrolls the transcript once it resolves.
+    private func scroll(_ transcript: XCUIElement, by deltaY: CGFloat) {
+        XCTAssertTrue(settled(transcript), "the transcript left the accessibility tree")
+        transcript.scroll(byDeltaX: 0, deltaY: deltaY)
     }
 
     private func attach(_ element: XCUIElement, _ name: String) {
+        guard settled(element) else { return }
         let attachment = XCTAttachment(screenshot: element.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

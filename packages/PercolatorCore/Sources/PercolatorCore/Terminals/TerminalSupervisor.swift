@@ -726,6 +726,21 @@ extension TerminalSupervisor {
         var environment: [String: String]?
     }
 
+    /// The project's config and the shell environment, each resolved once per `restoreAll` (cached in `context`).
+    private func restoreInputs(for project: Project, _ context: inout RestoreContext) async -> (ResolvedConfig, [String: String]) {
+        let config: ResolvedConfig
+        if let known = context.configs[project.id] {
+            config = known
+        } else {
+            config = await configs.config(for: project)
+            context.configs[project.id] = config
+        }
+        if let known = context.environment { return (config, known) }
+        let base = await environment()
+        context.environment = base
+        return (config, base)
+    }
+
     private func restore(_ id: TerminalID, in sessionID: SessionID, _ context: inout RestoreContext) async {
         guard pendingRestore.contains(id) else { return }
         // Everything that suspends comes first; from the `pendingRestore` check to the entry being registered nothing does,
@@ -743,20 +758,7 @@ extension TerminalSupervisor {
         if info.state == .running {
             var isDirectory: ObjCBool = false
             if let project, let workspace, FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue {
-                let config: ResolvedConfig
-                if let known = context.configs[project.id] {
-                    config = known
-                } else {
-                    config = await configs.config(for: project)
-                    context.configs[project.id] = config
-                }
-                let base: [String: String]
-                if let known = context.environment {
-                    base = known
-                } else {
-                    base = await environment()
-                    context.environment = base
-                }
+                let (config, base) = await restoreInputs(for: project, &context)
                 // Run what the preset says now, not what it said when the terminal was opened.
                 var program = Launch.shell(command: info.command)
                 if let name = info.preset {

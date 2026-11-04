@@ -7,9 +7,20 @@ import PercolatorProtocol
 private actor Latch {
     private var opened = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// Returns once opened; a cancelled waiter (a time limit) opens it, so the test ends instead of hanging the run.
     func wait() async {
         if opened { return }
-        await withCheckedContinuation { waiters.append($0) }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { waiters.append($0) }
+        } onCancel: {
+            Task { await self.open() }
+        }
+    }
+
+    /// Runs `body`; a test cancelled meanwhile (a time limit) opens the latch, so the work it holds (in a task the time
+    /// limit doesn't cancel) ends and the test with it, instead of hanging the run.
+    nonisolated func openingOnCancel(_ body: () async throws -> Void) async rethrows {
+        try await withTaskCancellationHandler(operation: body) { Task { await self.open() } }
     }
     func open() {
         opened = true
@@ -222,12 +233,14 @@ private actor HookRecorder {
         }
         await arrived.wait()
         let removing = Task { try await f.manager.removeProject(project.id, removeWorktrees: false, force: false) }
-        #expect(await TerminalProbe.eventually { await f.manager.isRemoving(project.id) })
-        let late = await code {
-            try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "late", workspace: .root))
+        await release.openingOnCancel {
+            #expect(await TerminalProbe.eventually { await f.manager.isRemoving(project.id) })
+            let late = await code {
+                try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "late", workspace: .root))
+            }
+            #expect(late == .notFound)
+            #expect(await code { try await f.manager.ensureHome(project.id) } == .notFound)
         }
-        #expect(late == .notFound)
-        #expect(await code { try await f.manager.ensureHome(project.id) } == .notFound)
 
         await release.open()
         let created = try await creating.value.session
@@ -255,10 +268,11 @@ private actor HookRecorder {
         }
         await arrived.wait()
         let removing = Task { try await f.manager.removeProject(project.id, removeWorktrees: false, force: true) }
-        #expect(await TerminalProbe.eventually { await f.manager.isRemoving(project.id) })
-
-        #expect(await code { try await f.manager.addProject(path: f.repo.path) } == .sessionBusy)
-        #expect(await f.store.projects.map(\.id) == [project.id])
+        await release.openingOnCancel {
+            #expect(await TerminalProbe.eventually { await f.manager.isRemoving(project.id) })
+            #expect(await code { try await f.manager.addProject(path: f.repo.path) } == .sessionBusy)
+            #expect(await f.store.projects.map(\.id) == [project.id])
+        }
 
         await release.open()
         _ = try await creating.value
@@ -329,7 +343,9 @@ private actor HookRecorder {
         await f.manager.setBeforeHomeResolveForTesting(nil)
         let id = try #require(await held.id)
         let removing = Task { try await f.manager.removeProject(id, removeWorktrees: false, force: false) }
-        #expect(await TerminalProbe.eventually { await f.manager.isRemoving(id) })
+        await release.openingOnCancel {
+            #expect(await TerminalProbe.eventually { await f.manager.isRemoving(id) })
+        }
 
         await release.open()
         #expect(await code { try await adding.value } == .sessionBusy)
@@ -415,14 +431,16 @@ private actor HookRecorder {
         let removing = Task { try await f.manager.removeProject(project.id, removeWorktrees: false, force: false) }
         await arrived.wait()
 
-        let open = await code { try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24)) }
-        #expect(open == .sessionBusy)
-        let archive = await code {
-            try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+        await release.openingOnCancel {
+            let open = await code { try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24)) }
+            #expect(open == .sessionBusy)
+            let archive = await code {
+                try await f.manager.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+            }
+            #expect(archive == .sessionBusy)
+            #expect(await f.manager.operationWaiterCount(session.id) == 0)
+            #expect(await f.store.session(session.id)?.terminals.isEmpty == true)
         }
-        #expect(archive == .sessionBusy)
-        #expect(await f.manager.operationWaiterCount(session.id) == 0)
-        #expect(await f.store.session(session.id)?.terminals.isEmpty == true)
 
         await release.open()
         #expect(try await removing.value.projectID == project.id)

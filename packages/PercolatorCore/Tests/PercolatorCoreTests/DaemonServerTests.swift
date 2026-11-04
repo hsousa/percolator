@@ -95,7 +95,7 @@ actor ConnectionRecorder: RequestHandling {
         _ = try await first.request(.accountList)
         _ = try await second.request(.accountList)
         let requests = await recorder.requests
-        #expect(requests.count == 3)
+        try #require(requests.count == 3)
         #expect(requests[0] == requests[1])
         #expect(requests[0] != requests[2])
         #expect(await recorder.ended.isEmpty)

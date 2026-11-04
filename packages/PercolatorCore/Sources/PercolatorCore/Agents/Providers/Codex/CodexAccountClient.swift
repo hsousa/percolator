@@ -67,8 +67,8 @@ struct CodexAccountClient: Sendable {
     /// `account/login/start {type: chatgpt}`: Codex listens for the browser's redirect until the sign-in ends, is
     /// cancelled, or the process exits. Fails on any answer without a `chatgpt` type, an `authUrl` that is an http(s) URL
     /// and a `loginId`.
-    func startChatGPTLogin() async throws(ProviderFailure) -> CodexLoginStart {
-        let result = try await call(CodexWire.accountLoginStart, CodexAccountClient.loginParams())
+    func startChatGPTLogin(timeout: Duration? = nil) async throws(ProviderFailure) -> CodexLoginStart {
+        let result = try await call(CodexWire.accountLoginStart, CodexAccountClient.loginParams(), timeout: timeout)
         guard result["type"]?.stringValue == Self.chatGPTLoginType, let url = Self.text(result["authUrl"]),
               let scheme = URL(string: url)?.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let loginID = Self.text(result["loginId"])
@@ -81,8 +81,8 @@ struct CodexAccountClient: Sendable {
         _ = try await call(CodexWire.accountLoginCancel, CodexAccountClient.cancelParams(loginID: loginID))
     }
 
-    private func call(_ method: String, _ params: [String: JSONValue]) async throws(ProviderFailure) -> JSONValue {
-        switch await server.send(method, params: params) {
+    private func call(_ method: String, _ params: [String: JSONValue], timeout: Duration? = nil) async throws(ProviderFailure) -> JSONValue {
+        switch await server.send(method, params: params, timeout: timeout) {
         case .success(let result): return result
         case .failure(let failure): throw failure
         }

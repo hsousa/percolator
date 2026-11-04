@@ -31,14 +31,14 @@ struct CodexLoginFixture {
     /// Logins running the fake `codex` (or none: `missingBinary`) in the temp dir, with test-sized timings.
     func service(
         missingBinary: Bool = false, binary: CodexAccountLogin.BinaryResolver? = nil, requestTimeout: Duration = .seconds(10),
-        lifetime: Duration = CodexAccountLogin.lifetime, cancelTimeout: Duration = .seconds(2)
+        startTimeout: Duration? = nil, lifetime: Duration = CodexAccountLogin.lifetime, cancelTimeout: Duration = .seconds(2)
     ) -> CodexAccountLogin {
         let executable: URL? = missingBinary ? nil : fake.executable
         let resolver: CodexAccountLogin.BinaryResolver = binary ?? { executable }
         let environment = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": temp.url.path, "CODEX_HOME": "/inherited"]) { _, new in new }
         return CodexAccountLogin(
             store: accounts, binary: resolver, environment: { environment }, directory: temp.url, registry: registry,
-            requestTimeout: requestTimeout, lifetime: lifetime, cancelTimeout: cancelTimeout
+            requestTimeout: requestTimeout, startTimeout: startTimeout, lifetime: lifetime, cancelTimeout: cancelTimeout
         )
     }
 
@@ -444,7 +444,8 @@ extension CodexAccountLogin {
         defer { f.temp.remove() }
         let work = try await f.codexAccount()
         try f.fake.enqueue(try CodexLoginScript.neverAnswered())
-        let logins = f.service(requestTimeout: .milliseconds(500))
+        // Only the start answer is short; spawn + `initialize` keep the generous default, so load can't fail the handshake first.
+        let logins = f.service(startTimeout: .milliseconds(500))
         let message = await expectLaunchFailed { try await logins.start(work.id, reports: LoginReports()) }
         #expect(message?.hasPrefix("Codex didn't hand out a sign-in link") == true)
         #expect(await !logins.isActive(work.id))

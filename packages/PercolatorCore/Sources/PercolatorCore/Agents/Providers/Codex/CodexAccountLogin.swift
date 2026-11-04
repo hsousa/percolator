@@ -116,6 +116,7 @@ actor CodexAccountLogin: AccountLoginRunning {
     private let directory: URL
     private let registry: ProcessGroupRegistry
     private let requestTimeout: Duration
+    private let startTimeout: Duration
     private let lifetime: Duration
     private let cancelTimeout: Duration
     private var logins: [AccountID: Login] = [:]
@@ -128,8 +129,8 @@ actor CodexAccountLogin: AccountLoginRunning {
     init(
         store: AccountStore, provider: CodexProvider = CodexProvider(), launch: @escaping AccountLoginLaunch,
         directory: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), registry: ProcessGroupRegistry = .shared,
-        requestTimeout: Duration = CodexAccountLogin.requestTimeout, lifetime: Duration = CodexAccountLogin.lifetime,
-        cancelTimeout: Duration = CodexAccountLogin.cancelTimeout
+        requestTimeout: Duration = CodexAccountLogin.requestTimeout, startTimeout: Duration? = nil,
+        lifetime: Duration = CodexAccountLogin.lifetime, cancelTimeout: Duration = CodexAccountLogin.cancelTimeout
     ) {
         self.store = store
         self.provider = provider
@@ -137,6 +138,7 @@ actor CodexAccountLogin: AccountLoginRunning {
         self.directory = directory
         self.registry = registry
         self.requestTimeout = requestTimeout
+        self.startTimeout = startTimeout ?? requestTimeout
         self.lifetime = lifetime
         self.cancelTimeout = cancelTimeout
     }
@@ -144,12 +146,12 @@ actor CodexAccountLogin: AccountLoginRunning {
     init(
         store: AccountStore, binary: @escaping BinaryResolver, environment: @escaping @Sendable () async -> [String: String],
         directory: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), registry: ProcessGroupRegistry = .shared,
-        requestTimeout: Duration = CodexAccountLogin.requestTimeout, lifetime: Duration = CodexAccountLogin.lifetime,
-        cancelTimeout: Duration = CodexAccountLogin.cancelTimeout
+        requestTimeout: Duration = CodexAccountLogin.requestTimeout, startTimeout: Duration? = nil,
+        lifetime: Duration = CodexAccountLogin.lifetime, cancelTimeout: Duration = CodexAccountLogin.cancelTimeout
     ) {
         self.init(
             store: store, launch: { (await binary(), await environment()) }, directory: directory, registry: registry,
-            requestTimeout: requestTimeout, lifetime: lifetime, cancelTimeout: cancelTimeout
+            requestTimeout: requestTimeout, startTimeout: startTimeout, lifetime: lifetime, cancelTimeout: cancelTimeout
         )
     }
 
@@ -277,7 +279,7 @@ actor CodexAccountLogin: AccountLoginRunning {
     private func requestLink(account: AccountID, token: UUID, server: CodexAppServer, signals: AsyncStream<Signal>) async throws -> String {
         let outcome: Result<CodexLoginStart, ProviderFailure>
         do {
-            outcome = .success(try await CodexAccountClient(server: server).startChatGPTLogin())
+            outcome = .success(try await CodexAccountClient(server: server).startChatGPTLogin(timeout: startTimeout))
         } catch {
             outcome = .failure(error)
         }

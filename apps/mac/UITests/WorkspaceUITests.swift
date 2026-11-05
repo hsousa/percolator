@@ -14,7 +14,7 @@ final class WorkspaceUITests: PercolatorUITestCase {
         _ = try await launchAndSelectHome()
         app.typeKey("d", modifierFlags: .command)
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
-        clickCenter("tab-close-diff")
+        element("tab-close-diff").click()
         waitUntilGone("tab-diff")
     }
 

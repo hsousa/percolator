@@ -40,7 +40,7 @@ final class TabMoveUITests: PercolatorUITestCase {
         }
     }
 
-    /// The tab's title: the tab's own accessibility frame can span the strip (see `selectTab`).
+    /// The tab's title (drags start on it).
     private func tabTitle(_ surface: String) -> XCUIElement {
         let tab = element("tab-\(surface)")
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "no tab \(surface)")
@@ -332,7 +332,7 @@ final class TabMoveUITests: PercolatorUITestCase {
         XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
         let close = element("tab-close-files")
         if close.waitForExistence(timeout: 5) {
-            clickCenter("tab-close-files")
+            element("tab-close-files").click()
         } else {
             // Same `close` action from the tab's menu.
             openMenu(tabTitle("files"))

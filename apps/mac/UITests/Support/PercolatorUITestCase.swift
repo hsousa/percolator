@@ -62,24 +62,6 @@ class PercolatorUITestCase: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
-    /// Clicks the middle of the element once it exists, without XCUI's "is hittable" check. A tab that sits inside the
-    /// (wider) accessibility frame of the tab before it reports "not hittable" although a click at its centre lands on it.
-    func clickCenter(_ identifier: String, timeout: TimeInterval = 10) {
-        let target = element(identifier)
-        XCTAssertTrue(target.waitForExistence(timeout: timeout), "no element \(identifier)")
-        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-    }
-
-    /// Selects a tab by clicking its title. The first tab of a strip reports an accessibility frame as wide as the whole
-    /// strip, so its centre (`clickCenter`) can fall in the gap before the next tab and select nothing.
-    func selectTab(_ identifier: String, timeout: TimeInterval = 10) {
-        let tab = element(identifier)
-        XCTAssertTrue(tab.waitForExistence(timeout: timeout), "no element \(identifier)")
-        let title = tab.staticTexts.firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: timeout), "tab \(identifier) has no title")
-        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-    }
-
     /// Waits until no element has this accessibility identifier.
     func waitUntilGone(_ identifier: String, timeout: TimeInterval = 10) {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element(identifier))
@@ -188,8 +170,7 @@ class PercolatorUITestCase: XCTestCase {
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "the home has no agent tab")
         // The title and the tab strip change together; give a fresh home's Home tab a moment to draw.
         if element("home-surface").waitForExistence(timeout: 2) || !tab.isSelected {
-            // Not the strip's first tab (Home is): its centre lands on it (see `clickCenter`).
-            tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+            tab.click()
         }
         waitUntilGone("home-surface")
     }

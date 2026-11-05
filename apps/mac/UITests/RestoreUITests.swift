@@ -29,7 +29,7 @@ final class RestoreUITests: PercolatorUITestCase {
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         app.typeKey("d", modifierFlags: .command)
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
-        clickCenter("tab-diff")
+        element("tab-diff").click()
 
         quitGracefully()
         launchApp()
@@ -68,7 +68,7 @@ final class RestoreUITests: PercolatorUITestCase {
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
         app.typeKey("d", modifierFlags: .command)
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
-        clickCenter("tab-diff")
+        element("tab-diff").click()
         try await waitForWindowCopy(containing: [feature, "diff"])
 
         try forceKill()

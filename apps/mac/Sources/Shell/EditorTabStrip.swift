@@ -37,6 +37,10 @@ struct EditorTabStrip: View {
                 }
                 .reorderable()
             }
+            // Its own accessibility container, inside the drag/drop/reorder containers below (#174): without it the
+            // strip's first reorderable tab took the whole row's frame (every container modifier alone did it), so
+            // the tabs after it sat inside it and XCUITest and pointer-driven assistive tools hit the first tab.
+            .accessibilityElement(children: .contain)
             .padding(.horizontal, Spacing.m)
             // Every drop (own tab reordered, another region's tab moved here) goes through `TabDrop.drop`: the latch
             // makes it one batch even when the strip's drop destination or the workspace's sees the same drop.

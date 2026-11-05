@@ -62,6 +62,10 @@ struct SessionWorkspaceView: View {
             .coordinateSpace(.named(TabDropFrames.space))
             // The row's own bounds: the space above is defined on it, drop locations are local to it.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .local) } action: { frames.row = $0 }
+            // Its own accessibility container, inside the drop destination below (#299): without it the destination
+            // answered the accessibility hit test over the workspace, so the surfaces' elements (Tasks list, tasks
+            // chip) were "not hittable" for XCUITest and pointer-driven assistive tools.
+            .accessibilityElement(children: .contain)
             // Above every region, in the row's space; draws only during a tab drag and never takes clicks or drops.
             .overlay { TabDropOverlay(scene: scene, frames: frames, layout: layout) }
             .dropDestination(for: TabDragPayload.self) { items, drop in dropOnWorkspace(items, at: drop.location) }

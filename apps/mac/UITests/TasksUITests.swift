@@ -57,7 +57,7 @@ final class TasksUITests: PercolatorUITestCase {
         element("task-stop-cmd1").click()
         waitUntilGone("task-stop-cmd1", timeout: 20)
         // Back to the agent: nothing runs, but tasks exist.
-        selectTab("tab-agent:\(agent)")
+        element("tab-agent:\(agent)").click()
         let chip = element("tasks-chip")
         XCTAssertTrue(chip.waitForExistence(timeout: 10))
         XCTAssertTrue(chip.label.contains("View tasks"), "got \(chip.label)")
@@ -85,7 +85,7 @@ final class TasksUITests: PercolatorUITestCase {
 
         element("tasks-chip").click()
         XCTAssertTrue(element("task-stop-cmd1").waitForExistence(timeout: 10))
-        clickCenter("task-stop-cmd1")
+        element("task-stop-cmd1").click()
         waitUntilGone("task-stop-cmd1", timeout: 20)
         let none = NSCompoundPredicate(notPredicateWithSubpredicate: NSPredicate(format: "label CONTAINS %@", "running task"))
         let gone = XCTNSPredicateExpectation(predicate: none, object: element("session-row-work"))

@@ -45,9 +45,11 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func stopThatNeverReturnsIsBoundedByTheWatchdog() async {
         let codes = Codes()
+        let hang = HangingStop()
+        defer { hang.release() }
         // Ignores cancellation and never returns: a task-group bound would hang here.
         let coordinator = ShutdownCoordinator(timeout: 0.2, killGroups: {}, stop: {
-            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            await hang.wait()
         }, exit: codes.record)
         coordinator.signalReceived()
         await waitUntil { !codes.all.isEmpty }
@@ -56,8 +58,10 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func secondSignalForcesExitOne() async {
         let codes = Codes()
+        let hang = HangingStop()
+        defer { hang.release() }
         let coordinator = ShutdownCoordinator(timeout: 30, killGroups: {}, stop: {
-            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            await hang.wait()
         }, exit: codes.record)
         coordinator.signalReceived()
         coordinator.signalReceived()
@@ -66,8 +70,10 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func theWatchdogKillsLiveProcessGroupsBeforeExiting() async throws {
         let events = Mutex<[String]>([])
+        let hang = HangingStop()
+        defer { hang.release() }
         let coordinator = ShutdownCoordinator(timeout: 0.2, killGroups: { events.withLock { $0.append("kill") } }, stop: {
-            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            await hang.wait()
         }, exit: { code in events.withLock { $0.append("exit \(code)") } })
         coordinator.signalReceived()
         await waitUntil { events.withLock { $0.count } >= 2 }
@@ -76,8 +82,10 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func aSecondSignalKillsGroupsToo() {
         let events = Mutex<[String]>([])
+        let hang = HangingStop()
+        defer { hang.release() }
         let coordinator = ShutdownCoordinator(timeout: 30, killGroups: { events.withLock { $0.append("kill") } }, stop: {
-            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            await hang.wait()
         }, exit: { code in events.withLock { $0.append("exit \(code)") } })
         coordinator.signalReceived()
         coordinator.signalReceived()
@@ -120,8 +128,10 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func aRequestDuringASignalledShutdownChangesNothing() {
         let codes = Codes()
+        let hang = HangingStop()
+        defer { hang.release() }
         let coordinator = ShutdownCoordinator(timeout: 30, killGroups: {}, requestGrace: .zero, stop: {
-            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            await hang.wait()
         }, exit: codes.record)
         coordinator.signalReceived()
         #expect(!coordinator.requested(restart: true))
@@ -130,8 +140,10 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func aSignalAfterARequestForceExitsOne() {
         let events = Mutex<[String]>([])
+        let hang = HangingStop()
+        defer { hang.release() }
         let coordinator = ShutdownCoordinator(timeout: 30, killGroups: { events.withLock { $0.append("kill") } }, requestGrace: .zero, stop: {
-            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            await hang.wait()
         }, exit: { code in events.withLock { $0.append("exit \(code)") } })
         #expect(coordinator.requested(restart: false))
         coordinator.releaseRequested()
@@ -143,8 +155,10 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func theWatchdogOfARequestExitsWithTheRequestedCode() async {
         for (restart, code) in [(false, Int32(0)), (true, Int32(75))] {
             let events = Mutex<[String]>([])
+            let hang = HangingStop()
+            defer { hang.release() }
             let coordinator = ShutdownCoordinator(timeout: 0.2, killGroups: { events.withLock { $0.append("kill") } }, requestGrace: .zero, stop: {
-                await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+                await hang.wait()
             }, exit: { code in events.withLock { $0.append("exit \(code)") } })
             coordinator.requested(restart: restart)
             coordinator.releaseRequested()

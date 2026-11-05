@@ -274,8 +274,10 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
 
         let (codes, continuation) = AsyncStream.makeStream(of: Int32.self)
         let registry = rig.registry
+        let hang = HangingStop()
+        defer { hang.release() }
         let coordinator = ShutdownCoordinator(timeout: 0.2, killGroups: { registry.killAll() }, stop: {
-            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            await hang.wait()
         }, exit: { code in continuation.yield(code) })
         coordinator.signalReceived()
         var iterator = codes.makeAsyncIterator()

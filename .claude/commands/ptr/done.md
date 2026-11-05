@@ -8,9 +8,10 @@ Integrate the current branch straight into `main` and push. **Never open a PR. D
 
 ## 1. Preconditions
 
-- `git status`: a dirty tree stops here (offer `/ptr:commit`).
 - `git branch --show-current`: refuse on `main`/`master`. Never integrate a branch you didn't create (`claude/<n>-…`).
 - Issue numbers: from the branch name (`claude/<n>-…`) and every `(#N)` in `git log --oneline main..HEAD`. If none, create the issue with `/ptr:create-issue`, then add `(#N)` to each subject via the squash in step 4.
+- `git status`: a dirty tree is not a stop. Run the `/ptr:commit` flow first (one commit, `type: description (#issue)`), then continue.
+- Release note: for every issue number found, check that `release-notes/next/` has a fragment covering it (`grep -l "#<n>" release-notes/next/*.txt`, also matches merged `(#1, #2)` lines, or compiled `release-notes/<platform>/*.md`). Missing → run the `/ptr:release-note <n>` flow (`INTERNAL` when the change is invisible to every shipped platform), commit the fragment with the change as its own commit tagged `(#<n>)` so step 4 folds it in. Never ask; the note is always created.
 
 ## 2. Worktree or main checkout?
 

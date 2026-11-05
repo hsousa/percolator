@@ -84,6 +84,4 @@ First, a **test coverage audit**: enumerate every behaviour this issue added or 
 
 Summarise: issue and title, class and scope, files by area (daemon / client / UI / app / tests), tests added with paths, skipped sub-steps with justification, build/test status (counts, zero warnings), review findings and dispositions (each Minor: fixed, dropped with reason, or filed with the reason it qualifies as a follow-up), deviations from the issue/spec, and a manual-check list limited to what is genuinely manual (real `claude`, notifications, visual feel). Anything automatable gets a test, not a checklist line.
 
-Release note: offer `/ptr:release-note <n>` (a fragment in `release-notes/next/`, committed with the change) unless the change is invisible to every shipped platform and not worth an INTERNAL line.
-
-Do NOT push or close issues from here. Hand off to `/ptr:commit` for stray changes and `/ptr:done` to squash, rebase, fast-forward `main`, push, close the issues and clean up (no PR, no prompts; it works in a worktree too).
+Do NOT commit, push or close issues from here. Hand off with just "run `/ptr:done`": it commits stray changes, creates the release note if none exists, then squashes, rebases, fast-forwards `main`, pushes, closes the issues and cleans up (no PR, no prompts; it works in a worktree too).

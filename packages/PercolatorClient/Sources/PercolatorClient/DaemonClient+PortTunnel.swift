@@ -140,9 +140,10 @@ extension DaemonClient: PortTunnelOpening {
         for stream in streams { stream.end(.connectionLost) }
     }
 
-    /// The terminal stream id after `id`: counts up from 1, never entering the port half (top bit) and never 0.
+    /// The terminal stream id after `id`: counts up from 1 to `0x3FFF_FFFF`, then wraps to 1. Never 0, never in the
+    /// video range (`01…`) or the port range (top bit).
     static func nextTerminalStreamID(after id: UInt32) -> UInt32 {
         let next = id &+ 1
-        return next == 0 || PortWire.isPortStream(next) ? 1 : next
+        return next == 0 || SimulatorWire.isVideoStream(next) || PortWire.isPortStream(next) ? 1 : next
     }
 }

@@ -63,6 +63,8 @@ public actor DaemonClient {
     var notificationStream: AsyncStream<HostNotification>.Continuation?
     /// Port tunnel routing (`DaemonClient+PortTunnel.swift`, #259; not `ports.subscribe`).
     var portTunnels = PortTunnelRouting()
+    /// Simulator video lanes by stream id (`DaemonClient+SimulatorLane.swift`, #289).
+    var simulatorLanes: [UInt32: SimulatorLane] = [:]
     private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
@@ -493,7 +495,8 @@ public actor DaemonClient {
         if closed { throw ClientError.connectionClosed }
         try Task.checkCancellation()
         let (stream, continuation) = AsyncStream.makeStream(of: TerminalEvent.self, bufferingPolicy: .bufferingOldest(capacity))
-        let streamID = nextStreamID
+        var streamID = nextStreamID
+        while terminalStreams[streamID] != nil { streamID = Self.nextTerminalStreamID(after: streamID) }  // wrapped onto a live id
         nextStreamID = Self.nextTerminalStreamID(after: streamID)
         // Registered before the request so no data frame sent right after the response can be missed.
         terminalStreams[streamID] = TerminalStreamState(terminal: terminal, continuation: continuation, capacity: capacity)
@@ -765,6 +768,7 @@ public actor DaemonClient {
                     // Terminal output is binary; it never goes through the JSON envelope.
                     if frame.kind == .data {
                         guard let data = TerminalData(frame: frame) else { continue }
+                        if SimulatorWire.isVideoStream(data.streamID) { await self?.deliverSimulatorLane(data); continue }
                         // The top stream-id bit splits port bytes from terminal output.
                         if PortWire.isPortStream(data.streamID) { await self?.deliverPortTunnel(data) } else { await self?.deliverTerminal(data) }
                         continue
@@ -887,6 +891,7 @@ public actor DaemonClient {
         finishPortsStreams()
         finishNotificationStream()
         finishPortTunnels()
+        finishSimulatorLanes()
         let terminals = terminalStreams.values
         terminalStreams.removeAll()
         currentTerminalStream.removeAll()

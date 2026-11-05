@@ -89,3 +89,20 @@ public struct SimulatorScreenshot: Codable, Hashable, Sendable {
     public var attachmentID: AttachmentID?
     public init(png: Data, attachmentID: AttachmentID?) { self.png = png; self.attachmentID = attachmentID }
 }
+
+/// `simulator.attach`'s answer. Added in 64 (#289).
+public struct SimulatorAttached: Codable, Hashable, Sendable {
+    public var udid: String
+    /// Video lane stream id, `SimulatorWire.streamFlag` set.
+    public var streamID: UInt32
+    public var width: Int
+    public var height: Int
+    /// Clockwise: 0, 90, 180 or 270.
+    public var orientationDegrees: Int
+    /// Local connections only.
+    public var ringName: String?
+    public init(udid: String, streamID: UInt32, width: Int, height: Int, orientationDegrees: Int, ringName: String?) {
+        self.udid = udid; self.streamID = streamID; self.width = width; self.height = height
+        self.orientationDegrees = orientationDegrees; self.ringName = ringName
+    }
+}

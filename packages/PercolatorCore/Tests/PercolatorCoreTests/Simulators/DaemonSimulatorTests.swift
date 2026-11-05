@@ -94,11 +94,30 @@ import Testing
         guard case .failure(let error) = try await rig.client.request(.simulatorInput(input)) else { Issue.record("expected failure"); return }
         #expect(error.code == .simulatorUnavailable)
         let device = SimulatorDeviceParams(sessionID: rig.session, udid: "B2")
-        #expect(try await rig.client.request(.simulatorAttach(device)) == .accepted)
+        // No framebuffer capability: attached without a ring.
+        #expect(try await rig.client.request(.simulatorAttach(device)) == .simulatorAttached(SimulatorAttached(
+            udid: "B2", streamID: SimulatorWire.streamFlag | 1, width: 0, height: 0, orientationDegrees: 0, ringName: nil)))
         #expect(try await rig.client.request(.simulatorInput(input)) == .accepted)
         #expect(await worker.requests.count == 1)
         #expect(try await rig.client.request(.simulatorDetach(device)) == .accepted)
         #expect(await worker.stopped)
+        }
+    }
+
+    /// The daemon's stream ids come from `SimulatorLanes`: stable per (connection, udid), distinct per udid.
+    @Test(.timeLimit(.minutes(1)))
+    func attachStreamIDsAreAllocatedPerConnectionAndUdid() async throws {
+        try await Self.run(FakeSimctl(script: [])) { rig in
+            func streamID(_ udid: String) async throws -> UInt32? {
+                guard case .simulatorAttached(let attached) = try await rig.client.request(
+                    .simulatorAttach(SimulatorDeviceParams(sessionID: rig.session, udid: udid))) else { return nil }
+                return attached.streamID
+            }
+            let first = try await streamID("B2")
+            #expect(first == SimulatorWire.streamFlag | 1)
+            #expect(try await streamID("B2") == first)
+            #expect(try await streamID("A1") == SimulatorWire.streamFlag | 2)
+            #expect(await rig.daemon.simulatorLanes.streamCount() == 2)
         }
     }
 

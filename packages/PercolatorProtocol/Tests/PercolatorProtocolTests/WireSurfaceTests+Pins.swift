@@ -247,6 +247,11 @@ extension WireSurfaceTests {
              "accountExists", "accountInUse",
              "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
              "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound", "attachmentTooLarge", "attachmentNotFound", "portRefused", "portLimit", "simulatorUnavailable", "workerFuse"],
+        64: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "inTerminal", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
+             "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound", "attachmentTooLarge", "attachmentNotFound", "portRefused", "portLimit", "simulatorUnavailable", "workerFuse"],
     ]
 }
 
@@ -803,6 +808,16 @@ extension WireSurfaceTests {
              "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings",
              "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
              "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "port.open", "port.close", "notifications.subscribe", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub", "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.control", "simulator.input", "simulator.screenshot"],
+        64: ["hello", "project.add", "host.browse", "project.trust", "project.setTrust", "project.updateSetting", "project.branches", "project.iconImage", "project.importIcon", "project.iconCandidates", "link.preview", "project.rename", "project.remove", "projects.setGrouping", "session.create", "session.fork", "session.previewWorkspace",
+             "session.archive", "session.unarchive", "session.rename",
+             "layout.apply", "session.markSeen", "browser.open", "browser.update", "agent.prompt", "agent.interrupt", "agent.respond", "agent.subscribe",
+             "agent.unsubscribe", "agent.history", "agent.openInTerminal", "agent.returnToRendered", "agent.clear", "agent.queueSendNow", "agent.queueCancel", "agent.queueTake", "attachment.begin", "attachment.finish", "attachment.cancel", "attachment.read", "task.output", "task.stop", "terminal.open",
+             "terminal.close", "terminal.restart", "terminal.resize", "terminal.subscribe", "terminal.unsubscribe",
+             "diff.subscribe", "diff.unsubscribe", "diff.file", "files.list", "files.read", "files.search", "files.subscribe", "files.unsubscribe", "ports.subscribe", "ports.unsubscribe", "account.list", "account.create", "account.rename",
+             "account.remove", "account.refresh", "account.login", "account.loginSubmitCode", "account.loginCancel",
+             "session.setAccount", "project.setDefaultAccount", "project.setDefault", "account.setDefault", "agent.setSettings",
+             "pairing.approve", "pairing.deny", "device.list", "device.revoke", "remote.status", "remote.configure", "remote.interfaces",
+             "invitation.create", "invitation.cancel", "daemon.shutdown", "host.checkAccess", "port.open", "port.close", "notifications.subscribe", "slots.subscribe", "slots.unsubscribe", "slots.prioritize", "slots.cancel", "sub", "unsub", "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.control", "simulator.input", "simulator.screenshot"],
     ]
 }
 
@@ -1068,6 +1083,16 @@ extension WireSurfaceTests {
             ],
         ],
         63: [
+            "Project": [
+                "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
+                "trustedConfigHash", "userSettings",
+            ],
+            "Snapshot": [
+                "accounts", "defaultAccountID", "defaultAccountIDs", "fullDiskAccess", "modelCatalogs", "projectGrouping", "projects", "providers",
+                "sessions", "slashCommandDetails", "slashCommands", "usage",
+            ],
+        ],
+        64: [
             "Project": [
                 "defaultAccountID", "defaultProvider", "homeSessionID", "id", "isGitRepository", "name", "path", "settings", "slashCommands",
                 "trustedConfigHash", "userSettings",
@@ -1731,6 +1756,52 @@ extension WireSurfaceTests {
             "SimulatorScreenshotParams": ["attachTo", "sessionID", "udid"],
             "SimulatorScreenshot": ["attachmentID", "png"],
         ],
+        64: [
+            "UserMessage": ["attachments", "id", "parentToolUseID", "sentAt", "text"],
+            "AssistantMessage": ["blocks", "id", "parentToolUseID", "sentAt"],
+            "AssistantBlocks": ["blocks", "messageID", "parentToolUseID", "sentAt", "startIndex"],
+            "Conversation": ["items", "pendingRequests", "queue", "tasks", "toolResults"],
+            "PromptQueue": ["items", "paused"],
+            "QueuedPrompt": ["attachments", "id", "queuedAt", "text"],
+            "QueuedPromptTarget": ["agentID", "id"],
+            "HostAccess": ["fullDiskAccess"],
+            "AgentNotice": ["id", "level", "sentAt", "text"],
+            "UpdateProjectSettingParams": ["key", "projectID", "shared", "user"],
+            "ProjectSettingEntry": ["sharedApplied", "userApplied"],
+            "BrowserTab": ["id", "title", "url"],
+            "BrowserOpenParams": ["region", "sessionID", "url"],
+            "BrowserUpdateParams": ["tabID", "title", "url"],
+            "SessionForkParams": ["agentID", "messageID", "name", "sessionID", "workspace"],
+            "AgentPromptParams": ["agentID", "attachments", "text"],
+            "QueueTaken": ["attachments", "text"],
+            "PromptAttachment": ["id", "info", "number"],
+            "AttachmentInfo": ["id", "kind", "mimeType", "name", "size"],
+            "AttachmentBeginParams": ["agentID", "mimeType", "name", "size"],
+            "AttachmentUploadTarget": ["uploadID"],
+            "AttachmentUpload": ["uploadID"],
+            "AttachmentReadParams": ["agentID", "id"],
+            "AttachmentData": ["data", "info"],
+            "PortsSnapshot": ["servers", "sessionID"],
+            "DiscoveredServer": ["pid", "port", "processName", "source", "url"],
+            "ServerSource.terminal": ["terminal"],
+            "ServerSource.agent": ["agent"],
+            "Hello": ["clientKind", "deviceName", "invitation", "protocolVersion", "token", "transport"],
+            "PortOpenParams": ["port"],
+            "PortOpened": ["streamID"],
+            "PortCloseParams": ["streamID"],
+            "PortClosed": ["reason", "streamID"],
+            "NotificationsSubscribeParams": ["kinds", "viewing"],
+            "HostNotificationApproval": ["agent", "request"],
+            "HostNotification": ["approval", "body", "id", "kind", "limitKind", "resetsAt", "sessionID", "terminalID", "title"],
+            "SimulatorDevice": ["isAvailable", "name", "runtime", "state", "udid"],
+            "SimulatorDeviceParams": ["sessionID", "udid"],
+            "SimulatorControlParams": ["sessionID", "setting", "udid", "value"],
+            "SimulatorTouch": ["phase", "pointer", "x", "y"],
+            "SimulatorInputParams": ["events", "seq", "sessionID", "udid"],
+            "SimulatorScreenshotParams": ["attachTo", "sessionID", "udid"],
+            "SimulatorScreenshot": ["attachmentID", "png"],
+            "SimulatorAttached": ["height", "orientationDegrees", "ringName", "streamID", "udid", "width"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1785,6 +1856,7 @@ extension WireSurfaceTests {
                                                               events: [SimulatorTouch(phase: .down, x: 0.5, y: 0.5, pointer: 0)])),
             "SimulatorScreenshotParams": keys(SimulatorScreenshotParams(sessionID: Self.session.id, udid: "U", attachTo: Self.agent)),
             "SimulatorScreenshot": keys(SimulatorScreenshot(png: Data([1]), attachmentID: attachmentInfo.id)),
+            "SimulatorAttached": keys(SimulatorAttached(udid: "U", streamID: SimulatorWire.streamFlag | 1, width: 1, height: 2, orientationDegrees: 0, ringName: "r")),
         ]
         #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == current)
     }
@@ -1818,6 +1890,14 @@ extension WireSurfaceTests {
             "SimulatorTouch.Phase": ["down", "move", "up"],
         ],
         63: [
+            "SimulatorSetting": [
+                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
+                "colorFilter", "liquidGlass", "locationSet", "locationClear",
+            ],
+            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
+            "SimulatorTouch.Phase": ["down", "move", "up"],
+        ],
+        64: [
             "SimulatorSetting": [
                 "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
                 "colorFilter", "liquidGlass", "locationSet", "locationClear",

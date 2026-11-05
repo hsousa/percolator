@@ -1,0 +1,138 @@
+#if os(macOS)
+import AppKit
+import QuartzCore
+import Synchronization
+import SwiftUI
+
+/// Hosts one content layer, aspect-fit and rotated clockwise by `degrees` (multiples of 90; other values snap to the
+/// nearest). Frames arrive unrotated (portrait IOSurface), so a 90/270 turn lays the content out in the swapped size.
+final class RotatedLayerHostView: NSView {
+    let content: CALayer
+    var degrees = 0 {
+        didSet { if degrees != oldValue { needsLayout = true } }
+    }
+
+    init(content: CALayer) {
+        self.content = content
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.addSublayer(content)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        let turns = Self.quarterTurns(degrees)
+        let size = bounds.size
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        content.setAffineTransform(.identity)
+        content.bounds = CGRect(origin: .zero, size: turns.isMultiple(of: 2) ? size : CGSize(width: size.height, height: size.width))
+        content.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        // AppKit layers are y-up: a negative angle turns clockwise on screen.
+        content.setAffineTransform(CGAffineTransform(rotationAngle: -CGFloat(turns) * .pi / 2))
+        CATransaction.commit()
+    }
+
+    /// 0…3 clockwise quarter turns for any degree value.
+    static func quarterTurns(_ degrees: Int) -> Int {
+        let normalized = ((degrees % 360) + 360) % 360
+        return ((normalized + 45) / 90) % 4
+    }
+}
+
+/// Lane video (any host): the decoder's display layer, aspect-fit, rotated by `orientationDegrees` (the lane config's).
+public struct SimulatorVideoView: NSViewRepresentable {
+    private let decoder: LaneDecoder
+    private let orientationDegrees: Int
+
+    public init(decoder: LaneDecoder, orientationDegrees: Int) {
+        self.decoder = decoder
+        self.orientationDegrees = orientationDegrees
+    }
+
+    public func makeNSView(context: Context) -> NSView {
+        let view = RotatedLayerHostView(content: decoder.displayLayer)
+        view.degrees = orientationDegrees
+        return view
+    }
+
+    public func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? RotatedLayerHostView)?.degrees = orientationDegrees
+    }
+}
+
+/// This Mac's simulator straight from its shm ring (`RingRenderer`), aspect-fit, rotated by the ring header's
+/// orientation. A new `ringName` rebinds the same renderer (last frame kept); `onRingReplaced` = the worker retired
+/// the ring: the owner re-attaches and passes the new name. `onRingLost` = the ring is dead or missing (frozen, or the
+/// name gone): the owner re-attaches (relaunching a dead worker) and passes the name it gets. The renderer stops when
+/// the view goes away.
+public struct SimulatorRingView: NSViewRepresentable {
+    private let ringName: String
+    private let onRingReplaced: (@Sendable () -> Void)?
+    private let onRingLost: (@Sendable () -> Void)?
+
+    public init(ringName: String, onRingReplaced: (@Sendable () -> Void)? = nil, onRingLost: (@Sendable () -> Void)? = nil) {
+        self.ringName = ringName
+        self.onRingReplaced = onRingReplaced
+        self.onRingLost = onRingLost
+    }
+
+    /// Holds the renderer and the CURRENT `onRingReplaced`/`onRingLost` (the renderer calls through here, so a closure
+    /// changed by a later `updateNSView` is the one that runs, not the one from make time).
+    public final class Coordinator: @unchecked Sendable {
+        var renderer: RingRenderer?
+        var ringName = ""
+        private let replaced = Mutex<(@Sendable () -> Void)?>(nil)
+        private let lost = Mutex<(@Sendable () -> Void)?>(nil)
+
+        var onRingReplaced: (@Sendable () -> Void)? {
+            get { replaced.withLock { $0 } }
+            set { replaced.withLock { $0 = newValue } }
+        }
+
+        var onRingLost: (@Sendable () -> Void)? {
+            get { lost.withLock { $0 } }
+            set { lost.withLock { $0 = newValue } }
+        }
+
+        func ringReplaced() { onRingReplaced?() }
+        func ringLost() { onRingLost?() }
+    }
+
+    public func makeCoordinator() -> Coordinator { Coordinator() }
+
+    public func makeNSView(context: Context) -> NSView {
+        let content = CALayer()
+        content.contentsGravity = .resizeAspect
+        let view = RotatedLayerHostView(content: content)
+        let coordinator = context.coordinator
+        coordinator.onRingReplaced = onRingReplaced
+        coordinator.onRingLost = onRingLost
+        let renderer = RingRenderer(ringName: ringName, layer: content,
+                                    onRingReplaced: { [weak coordinator] in coordinator?.ringReplaced() },
+                                    onRingLost: { [weak coordinator] in coordinator?.ringLost() },
+                                    onFrame: { [weak view] degrees in view?.degrees = degrees })
+        context.coordinator.renderer = renderer
+        context.coordinator.ringName = ringName
+        renderer.start()
+        return view
+    }
+
+    public func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onRingReplaced = onRingReplaced
+        context.coordinator.onRingLost = onRingLost
+        guard context.coordinator.ringName != ringName else { return }
+        context.coordinator.ringName = ringName
+        context.coordinator.renderer?.rebind(ringName: ringName)
+    }
+
+    public static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.renderer?.stop()
+        coordinator.renderer = nil
+    }
+}
+#endif

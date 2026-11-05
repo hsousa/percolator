@@ -14,9 +14,10 @@ let replies = ReplyChannel.standardOutputForReplies()
 let ops = WorkerOpTable(resolver: DeveloperDirectory.resolve)
     .withAXSettings(AXSettingsHelper.live())
     .withFramebuffer(IOSurfaceFrameSourceProvider())
+    .withRing(IOSurfaceFrameSourceProvider())
     .withHID(SimHIDTransportProvider())
 // Children (helper clang, simctl spawn) lead their own process groups, so the daemon's SIGTERM never reaches them:
-// kill them on the way out (SIGTERM or EOF), else a mid-compile clang outlives the worker.
+// kill them on the way out (SIGTERM or EOF), else a mid-compile clang outlives the worker. Frame rings are unlinked too.
 let termination = WorkerExit.killChildrenOnTermination()
 await WorkerLoop.run(input: .standardInput, output: replies, ops: ops)
 WorkerExit.finish(keeping: termination)

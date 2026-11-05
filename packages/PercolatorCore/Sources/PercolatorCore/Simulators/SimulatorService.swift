@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import os
 import PercolatorProtocol
 
 protocol SimulatorAttaching: Sendable {
@@ -14,6 +16,7 @@ private final class WorkerRegistry: Sendable {
     func insert(_ worker: any SimWorking, for udid: String) { lock.withLock { map[udid] = worker } }
     func remove(_ udid: String) -> (any SimWorking)? { lock.withLock { map.removeValue(forKey: udid) } }
     func removeAll() -> [any SimWorking] { lock.withLock { defer { map.removeAll() }; return Array(map.values) } }
+    var udids: [String] { lock.withLock { Array(map.keys) } }
 }
 
 /// Simulator host surface: list/boot/shutdown, attach (worker lifecycle), ordered touch input, screenshots, controls.
@@ -35,13 +38,53 @@ actor SimulatorService {
     /// Attaches between factory and registration, by udid; `detach`/`shutdown`/`shutdownAll` clear them to abort.
     private var attaching: [String: (token: Int, task: Task<Void, any Error>)] = [:]
     private var nextAttachToken = 0
-    private var lastInputSeq: [String: UInt64] = [:]
+    /// Last applied input `seq` per (connection, udid): each client numbers its own batches from 1, so one connection's
+    /// counter never swallows another's. Dropped with the udid (attach/detach/shutdown) or the connection (`connectionEnded`).
+    private var lastInputSeq: [InputKey: UInt64] = [:]
     /// Last queued input batch per udid: each batch awaits its predecessor, so batches never interleave across awaits.
     private var inputTail: [String: Task<Void, any Error>] = [:]
     private var pendingBatches: [String: Int] = [:]
+    /// The worker's frame ring per udid, from its last `ringStart` reply. The service unlinks the name whenever it
+    /// forgets a ring whose worker may be gone (detach, shutdown, a replaced or failed ring on a dead worker).
+    private var rings: [String: RingInfo] = [:]
+    /// Per udid: the last `ringStart` sent and the newest one whose reply was applied. A reply to an older request
+    /// than the applied one is stale (replies may resume out of order; the worker answers in order, so the newer
+    /// request's reply is the current ring). Not the epoch: a relaunched worker numbers its rings from 1 again.
+    private var ringRequests: [String: (sent: Int, applied: Int)] = [:]
+    /// The attach token of the registered worker per udid: tells a ring reply from a worker detached across the await.
+    private var workerTokens: [String: Int] = [:]
+    private var onDetach: (@Sendable (String) async -> Void)?
+    /// `isBooted`'s cache: the last completed device list (nil = `simctl list` failed), stamped when it COMPLETED, valid
+    /// for `bootStateMaxAge`; `bootList` = the list in flight, shared by every caller (a hung list never spawns another).
+    private var bootStates: (states: [String: SimulatorBootState]?, at: ContinuousClock.Instant)?
+    private var bootList: Task<[String: SimulatorBootState]?, Never>?
+    private let bootStateMaxAge: Duration
+
+    /// Stands in for the connection on calls that have none (in-process tests, CLI paths).
+    static let noConnection = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    struct InputKey: Hashable, Sendable {
+        let connection: UUID
+        let udid: String
+    }
+
+    struct RingInfo: Equatable, Sendable {
+        var name: String
+        var width: Int
+        var height: Int
+        var orientationDegrees: Int
+        var epoch: UInt32
+    }
+
+    /// Bound on `ringStop` during detach: a wedged worker is stopped (and its name unlinked) anyway.
+    static let ringStopBudget: Duration = .seconds(2)
+    private let ringStopBudgetValue: Duration
 
     init(simctl: any SimctlRunning, workerFactory: @escaping @Sendable (String) -> any SimWorking,
-         attachments: any SimulatorAttaching, validator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID) {
+         attachments: any SimulatorAttaching, validator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
+         ringStopBudget: Duration = SimulatorService.ringStopBudget, bootStateMaxAge: Duration = .seconds(1)) {
+        self.ringStopBudgetValue = ringStopBudget
+        self.bootStateMaxAge = bootStateMaxAge
         self.validator = validator
         self.simctl = simctl
         self.workerFactory = workerFactory
@@ -53,6 +96,35 @@ actor SimulatorService {
 
     func isAttached(_ udid: String) -> Bool { registry.worker(for: udid) != nil }
 
+    /// The attached worker's status; nil when unattached (the lane watchdog's dead-ring check).
+    func workerStatus(udid: String) async -> SimWorkerStatus? { await registry.worker(for: udid)?.status }
+
+    /// Whether `udid` is booted (the lane watchdog acts only then), from the device list: a completed one is reused for
+    /// `bootStateMaxAge` after it completed; while one is in flight every caller awaits that same list (no new `simctl
+    /// list` until it finishes, however long it hangs). A failed list counts as booted: a broken `simctl` must not
+    /// suppress recovery. A udid missing from the list is not booted.
+    func isBooted(udid: String) async -> Bool {
+        let states: [String: SimulatorBootState]?
+        if let done = bootStates, done.at.duration(to: ContinuousClock.now) < bootStateMaxAge {
+            states = done.states
+        } else if let running = bootList {
+            states = await running.value
+        } else {
+            let provider = provider
+            let task = Task { () -> [String: SimulatorBootState]? in
+                let devices = try? await provider.devices()
+                let result = devices.map { Dictionary($0.map { ($0.udid, $0.state) }, uniquingKeysWith: { first, _ in first }) }
+                bootStates = (result, ContinuousClock.now)
+                bootList = nil
+                return result
+            }
+            bootList = task
+            states = await task.value
+        }
+        guard let states else { return true }
+        return states[udid] == .booted
+    }
+
     func list() async throws -> [SimulatorDevice] { try await provider.devices() }
     func boot(_ params: SimulatorDeviceParams) async throws { try await provider.boot(udid: params.udid) }
 
@@ -62,6 +134,107 @@ actor SimulatorService {
         try await provider.shutdown(udid: params.udid)
     }
 
+    /// Attaches (worker + hello, as `attach(_:)`), then asks a `framebuffer`-capable worker for its ring (`ringStart`,
+    /// idempotent on the worker: every attach re-asks, so a relaunched worker's new ring is reported). Ring failures
+    /// are not attach failures: no ring, width/height 0. `ringName` only when `wantsRing` (local connections).
+    func attach(_ params: SimulatorDeviceParams, wantsRing: Bool,
+                streamID: UInt32 = SimulatorWire.streamFlag | 1) async throws -> SimulatorAttached {
+        try await attach(params)
+        let ring = try await refreshRing(udid: params.udid)
+        return SimulatorAttached(udid: params.udid, streamID: streamID, width: ring?.width ?? 0, height: ring?.height ?? 0,
+                                 orientationDegrees: ring?.orientationDegrees ?? 0, ringName: wantsRing ? ring?.name : nil)
+    }
+
+    /// The recorded ring for `udid` (the video lane maps it: `ServiceRingSource`).
+    func ring(udid: String) -> RingInfo? { rings[udid] }
+
+    /// A reader found the ring it mapped (epoch `staleEpoch`) retired by the worker (resize/restart). Recorded ring
+    /// already newer → returned as is; still `staleEpoch` → re-read with `ringStart`, which records the new ring and
+    /// unlinks the stale name (no leak once the worker later stops). nil when unattached or the re-read fails.
+    func refreshRingIfStale(udid: String, staleEpoch: UInt32) async -> RingInfo? {
+        guard let recorded = rings[udid] else { return nil }
+        guard recorded.epoch == staleEpoch else { return recorded }
+        return try? await refreshRing(udid: udid)
+    }
+
+    /// Runs in every `detach` (also via `shutdown`) and for every attached udid in `shutdownAll`, after the udid's ring
+    /// and worker token are forgotten (`ring(udid:)` nil during the hook) and before the worker stops: the video lanes
+    /// stop that udid's streams (`Daemon` wires `SimulatorLanes.detach`).
+    func setOnDetach(_ hook: @escaping @Sendable (String) async -> Void) { onDetach = hook }
+
+    private func refreshRing(udid: String) async throws -> RingInfo? {
+        guard let worker = registry.worker(for: udid), let token = workerTokens[udid] else {
+            throw ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while attaching")
+        }
+        guard await capabilities(udid: udid).contains("framebuffer") else {
+            guard workerTokens[udid] == token else { throw detachedWhileAttaching }
+            await forgetRing(udid: udid, worker: worker)
+            return nil
+        }
+        let request = ringRequests[udid, default: (0, 0)].sent + 1
+        ringRequests[udid, default: (0, 0)].sent = request
+        // A cancelled attach propagates; any other failure is a non-fatal "no ring".
+        let reply: SimWorkerReply?
+        do { reply = try await worker.send(SimWorkerRequest(op: "ringStart", args: [:])) } catch is CancellationError {
+            throw CancellationError()
+        } catch { reply = nil }
+        // Detached (or shut down, or detached and re-attached) across the await: that path already stopped this
+        // worker and forgot its ring; drop what it made.
+        guard workerTokens[udid] == token else {
+            if let name = reply.flatMap(Self.ringInfo)?.name { shm_unlink(name) }
+            throw detachedWhileAttaching
+        }
+        // A newer `ringStart` already answered: keep its ring. This reply's ring (if another) was retired by then.
+        guard request > ringRequests[udid, default: (0, 0)].applied else {
+            if let name = reply.flatMap(Self.ringInfo)?.name, let recorded = rings[udid], recorded.name != name { shm_unlink(name) }
+            return rings[udid]
+        }
+        ringRequests[udid, default: (0, 0)].applied = request
+        guard let reply, let info = Self.ringInfo(reply) else {
+            Self.logger.error("ringStart failed for \(udid, privacy: .public): \(reply?.message ?? "no usable reply", privacy: .public)")
+            await forgetRing(udid: udid, worker: worker)
+            return nil
+        }
+        if let old = rings[udid], old.name != info.name { shm_unlink(old.name) }
+        rings[udid] = info
+        return info
+    }
+
+    /// Forgets `udid`'s ring; unlinks its name only when the worker isn't running (a crashed child's ring outlives it;
+    /// a live worker still owns and serves its ring).
+    private func forgetRing(udid: String, worker: any SimWorking) async {
+        guard let old = rings.removeValue(forKey: udid) else { return }
+        if await worker.status != .running { shm_unlink(old.name) }
+    }
+
+    /// nil unless `reply` is ok with a name and positive width/height (orientation 0 and epoch 0 when absent).
+    private static func ringInfo(_ reply: SimWorkerReply) -> RingInfo? {
+        guard reply.ok, let result = reply.result, let name = result["name"], !name.isEmpty,
+              let width = result["width"].flatMap({ Int($0) }), width > 0,
+              let height = result["height"].flatMap({ Int($0) }), height > 0 else { return nil }
+        return RingInfo(name: name, width: width, height: height,
+                        orientationDegrees: result["orientationDegrees"].flatMap { Int($0) } ?? 0,
+                        epoch: result["epoch"].flatMap { UInt32($0) } ?? 0)
+    }
+
+    /// Why an attach whose worker went away across an await fails: service closed, else detached.
+    private var detachedWhileAttaching: ProtocolError {
+        closed ? Self.shuttingDown : ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while attaching")
+    }
+
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "simulators")
+
+    /// `ringStop`, bounded by `ringStopBudget` (the send is cancelled past it).
+    private static func stopRing(_ worker: any SimWorking, budget: Duration) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { _ = try? await worker.send(SimWorkerRequest(op: "ringStop", args: [:])) }
+            group.addTask { try? await Task.sleep(for: budget) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// Worker + hello only, no ring (the payload-less form; `attach(_:wantsRing:streamID:)` adds the ring).
     func attach(_ params: SimulatorDeviceParams) async throws {
         let udid = params.udid
         try validator(udid)
@@ -96,8 +269,9 @@ actor SimulatorService {
                 : ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while attaching")
         }
         registry.insert(worker, for: udid)
+        workerTokens[udid] = token
         workerCapabilities[udid] = capabilities
-        lastInputSeq[udid] = 0
+        clearInputSeq(udid: udid)
     }
 
     private static let shuttingDown = ProtocolError(code: .simulatorUnavailable, message: "The simulator service is shutting down")
@@ -119,11 +293,21 @@ actor SimulatorService {
 
     func detach(_ params: SimulatorDeviceParams) async throws {
         attaching[params.udid] = nil
-        lastInputSeq[params.udid] = nil
+        // Forgotten before the hook's await: a lane opened meanwhile finds no ring, an in-flight ringStart is dropped.
+        workerTokens[params.udid] = nil
+        let ring = rings.removeValue(forKey: params.udid)
+        await onDetach?(params.udid)
+        clearInputSeq(udid: params.udid)
         inputTail[params.udid] = nil
         workerCapabilities[params.udid] = nil
-        guard let worker = registry.remove(params.udid) else { return }
+        guard let worker = registry.remove(params.udid) else {
+            if let ring { shm_unlink(ring.name) }
+            return
+        }
+        if ring != nil { await Self.stopRing(worker, budget: ringStopBudgetValue) }
         await worker.stop()
+        // The worker unlinks on ringStop/EOF; a wedged or SIGKILLed one can't: best effort by the recorded name.
+        if let ring { shm_unlink(ring.name) }
     }
 
     /// Input batches queued or running for `udid` (test seam).
@@ -131,14 +315,24 @@ actor SimulatorService {
 
     func control(_ params: SimulatorControlParams) async throws { try await controls.apply(params) }
 
-    func input(_ params: SimulatorInputParams) async throws {
+    /// Drops that connection's counters (every udid), so a new connection starts at 1.
+    func connectionEnded(_ connection: UUID) async {
+        lastInputSeq = lastInputSeq.filter { $0.key.connection != connection }
+    }
+
+    private func clearInputSeq(udid: String) {
+        lastInputSeq = lastInputSeq.filter { $0.key.udid != udid }
+    }
+
+    func input(_ params: SimulatorInputParams, connection: UUID = SimulatorService.noConnection) async throws {
         guard let worker = registry.worker(for: params.udid) else {
             throw ProtocolError(code: .simulatorUnavailable, message: "Attach the simulator before sending input")
         }
         try Self.validate(params.events)
         // `seq` is consumed once the batch passes validation; a failed batch is not retried and does not block later seqs.
-        guard params.seq > (lastInputSeq[params.udid] ?? 0) else { return }
-        lastInputSeq[params.udid] = params.seq
+        let key = InputKey(connection: connection, udid: params.udid)
+        guard params.seq > (lastInputSeq[key] ?? 0) else { return }
+        lastInputSeq[key] = params.seq
         let previous = inputTail[params.udid]
         let events = params.events
         let task = Task<Void, any Error> {
@@ -261,9 +455,16 @@ actor SimulatorService {
     func shutdownAll() async {
         closed = true
         attaching.removeAll()
+        // Forgotten before the hooks' awaits (as in `detach`).
+        workerTokens.removeAll()
+        let names = rings.values.map(\.name)
+        rings.removeAll()
+        if let onDetach { for udid in registry.udids { await onDetach(udid) } }
         lastInputSeq.removeAll()
         inputTail.removeAll()
         workerCapabilities.removeAll()
+        // No ringStop: stopping closes the worker's stdin, and it unlinks its rings on EOF.
         for worker in registry.removeAll() { await worker.stop() }
+        for name in names { shm_unlink(name) }
     }
 }

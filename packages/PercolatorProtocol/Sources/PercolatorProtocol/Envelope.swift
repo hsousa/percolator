@@ -476,6 +476,8 @@ public enum Response: Sendable, Equatable {
     case simulators([SimulatorDevice])
     /// `simulator.screenshot`'s answer. Added in 60 (#24).
     case simulatorScreenshot(SimulatorScreenshot)
+    /// `simulator.attach`'s answer. Added in 64 (#289).
+    case simulatorAttached(SimulatorAttached)
     /// The request was accepted; its effects arrive as events.
     case accepted
     case conversation(ConversationSnapshot)
@@ -543,6 +545,7 @@ public enum Response: Sendable, Equatable {
         case .portOpened(let value): try put("portOpened", value)
         case .simulators(let value): try put("simulators", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
+        case .simulatorAttached(let value): try put("simulatorAttached", value)
         case .accepted:
             try container.encode("accepted", forKey: kindKey)
         case .conversation(let value): try put("conversation", value)
@@ -596,6 +599,7 @@ public enum Response: Sendable, Equatable {
         case "portOpened": .portOpened(try container.decode(PortOpened.self, forKey: key))
         case "simulators": .simulators(try container.decode([SimulatorDevice].self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
+        case "simulatorAttached": .simulatorAttached(try container.decode(SimulatorAttached.self, forKey: key))
         case "accepted": .accepted
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))

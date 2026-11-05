@@ -310,24 +310,35 @@ final class ChildControl: @unchecked Sendable {
 }
 
 /// Worker process exit: every live `ProcessCommandRunner` child group is SIGKILLed first (they lead their own groups, so
-/// the daemon's signal to the worker never reaches them).
+/// the daemon's signal to the worker never reaches them), and every open frame ring is unlinked (`RingRegistry`).
 public enum WorkerExit {
-    /// SIGTERM → kill the children, exit 0. Keep the returned source alive (pass it to `finish(keeping:)`).
-    public static func killChildrenOnTermination(_ registry: ChildRegistry = .shared) -> any DispatchSourceSignal {
+    /// SIGTERM → kill the children, unlink the rings, exit 0. Keep the returned source alive (pass it to
+    /// `finish(keeping:)`).
+    public static func killChildrenOnTermination(
+        _ registry: ChildRegistry = .shared, rings: RingRegistry = .shared
+    ) -> any DispatchSourceSignal {
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
         source.setEventHandler {
-            registry.killAll()
+            cleanUp(registry, rings: rings)
             exit(0)
         }
         source.resume()
         return source
     }
 
-    /// Kills the children, then exits 0.
-    public static func finish(keeping source: (any DispatchSourceSignal)? = nil, _ registry: ChildRegistry = .shared) -> Never {
-        registry.killAll()
+    /// Kills the children, unlinks the rings, then exits 0.
+    public static func finish(
+        keeping source: (any DispatchSourceSignal)? = nil, _ registry: ChildRegistry = .shared, rings: RingRegistry = .shared
+    ) -> Never {
+        cleanUp(registry, rings: rings)
         withExtendedLifetime(source) {}
         exit(0)
+    }
+
+    /// What both exits run before `exit(0)`: SIGKILL the children, unlink every ring.
+    static func cleanUp(_ registry: ChildRegistry, rings: RingRegistry) {
+        registry.killAll()
+        rings.closeAll()
     }
 }

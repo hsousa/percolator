@@ -107,6 +107,8 @@ public final class Daemon: Sendable {
     let files: FileService
     /// Internal for tests. Simulator host surface (`Simulators/`).
     let simulators: SimulatorService
+    /// Internal for tests. Simulator video lanes and their stream ids (#289).
+    let simulatorLanes: SimulatorLanes
     /// Keeps `Session.git` current for live sessions.
     let gitStatus: GitStatusService
     private let gitStatusEnabled: Bool
@@ -194,7 +196,8 @@ public final class Daemon: Sendable {
         systemAccountStatus: Bool = false, gitStatus: Bool = false, linkPreviews linkPreviewsOverride: LinkPreviewService? = nil,
         fullDiskAccess: FullDiskAccessProbe? = nil, xcslotBinary: URL? = XcslotHelper.url,
         simctl: (any SimctlRunning)? = nil, simWorkerFactory: (@Sendable (String) -> any SimWorking)? = nil,
-        simulatorIDValidator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID
+        simulatorIDValidator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
+        frameEncoderFactory: @escaping FrameEncoderFactory = { VideoToolboxEncoder() }
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -290,19 +293,17 @@ public final class Daemon: Sendable {
         let shutdownRequests = ShutdownRequests()
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
         let files = FileService(store: store, watches: watches, hub: hub)
-        let simulators = SimulatorService(
-            simctl: simctl ?? ProcessSimctlRunner(),
-            workerFactory: simWorkerFactory ?? { udid in
-                guard let url = SimWorkerExecutable.url else { return UnavailableWorker() }
-                return SimWorkerClient(executable: url, udid: udid)
-            },
-            attachments: attachmentService, validator: simulatorIDValidator)
+        let (simulators, lanes) = await Self.makeSimulators(
+            simctl: simctl, workerFactory: simWorkerFactory, attachments: attachmentService, validator: simulatorIDValidator,
+            encoders: frameEncoderFactory)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
-            fullDiskAccess: fullDiskAccess, simulators: simulators
+            fullDiskAccess: fullDiskAccess, simulators: simulators,
+            simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) }
         )
         self.simulators = simulators
+        self.simulatorLanes = lanes
         self.shutdownRequests = shutdownRequests
         self.toolTokens = toolTokens
         self.instanceLock = instanceLock
@@ -331,11 +332,33 @@ public final class Daemon: Sendable {
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
             ports: Self.makePorts(agents: agents, terminals: terminals), slots: slots, notifications: notifier,
-            remote: remote, sessions: store, attachments: attachmentService, gate: gate, toolTokens: toolTokens
+            remote: remote, sessions: store, attachments: attachmentService, simulatorLanes: lanes, gate: gate, toolTokens: toolTokens
         )
         self.attachmentStore = attachmentService.store
         self.server = server
         remoteListener = Self.makeListener(config: remoteConfig, server: server, remote: remote)
+    }
+
+    /// The simulator service (worker factory: `SimWorkerExecutable.url` nil → `UnavailableWorker`) and its video lanes:
+    /// one lane per attached udid with a recorded ring (`ServiceRingSource`), made on its first `start`; a detach stops it.
+    private static func makeSimulators(
+        simctl: (any SimctlRunning)?, workerFactory: (@Sendable (String) -> any SimWorking)?, attachments: AttachmentService,
+        validator: @escaping SimulatorIDValidator, encoders: @escaping FrameEncoderFactory
+    ) async -> (SimulatorService, SimulatorLanes) {
+        let simulators = SimulatorService(
+            simctl: simctl ?? ProcessSimctlRunner(),
+            workerFactory: workerFactory ?? { udid in
+                guard let url = SimWorkerExecutable.url else { return UnavailableWorker() }
+                return SimWorkerClient(executable: url, udid: udid)
+            },
+            attachments: attachments, validator: validator)
+        let lanes = SimulatorLanes(makeLane: { [weak simulators] udid in
+            guard let simulators, let ring = await ServiceRingSource.open(udid: udid, service: simulators) else { return nil }
+            return VideoEncodeLane(udid: udid, ring: ring, makeEncoder: encoders,
+                                   isBooted: { [weak simulators] in await simulators?.isBooted(udid: udid) ?? false })
+        })
+        await simulators.setOnDetach { [weak lanes] udid in await lanes?.detach(udid: udid) }
+        return (simulators, lanes)
     }
 
     /// Port discovery (#257) over every session's process roots: its terminals' and agents' live processes.

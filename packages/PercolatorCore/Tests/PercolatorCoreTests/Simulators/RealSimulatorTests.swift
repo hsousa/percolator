@@ -95,6 +95,74 @@ struct RealSimulatorTests {
             let shown = try await simctl.run(["ui", udid, "appearance"])
             #expect(Self.text(shown) == appearance)
         }
+
+        try await exerciseRing(udid: udid, client: client, frameSize: (width, height))
+    }
+
+    /// The shared-memory frame ring and the video lane against the real worker: attach with a ring, size, heartbeat, pixels,
+    /// a real VideoToolbox keyframe through `VideoEncodeLane`, and unlink on detach.
+    private func exerciseRing(udid: String, client: SimWorkerClient, frameSize: (width: Int, height: Int)) async throws {
+        let service = SimulatorService(simctl: simctl, workerFactory: { _ in client }, attachments: RecordingAttacher())
+        let params = SimulatorDeviceParams(sessionID: session, udid: udid)
+        let attached = try await service.attach(params, wantsRing: true)
+        let name = try #require(attached.ringName, "attach returned no ring: \(attached)")
+        #expect(attached.width > 0 && attached.height > 0)
+        let sameSize = attached.width == frameSize.width && attached.height == frameSize.height
+        let swapped = attached.width == frameSize.height && attached.height == frameSize.width
+        #expect(sameSize || swapped, "ring \(attached.width)x\(attached.height), frame \(frameSize)")
+
+        let ring = try FrameRing(name: name)
+        defer { ring.close() }
+        #expect(ring.header.width == attached.width && ring.header.height == attached.height)
+        // A static home screen still heartbeats: the counter advances without any touch.
+        let first = ring.header.frameCounter
+        var advanced = false
+        for _ in 0..<30 where !advanced {
+            try await Task.sleep(for: .milliseconds(100))
+            advanced = ring.header.frameCounter > first
+        }
+        #expect(advanced, "frameCounter stuck at \(first)")
+        var snapshot = ring.latestStable()
+        for _ in 0..<30 where snapshot == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            snapshot = ring.latestStable()
+        }
+        let stable = try #require(snapshot, "no stable slot")
+        #expect(stable.pixels.contains { $0 != 0 }, "ring pixels are all zero")
+
+        if VideoToolboxProbe.canEncode { try await exerciseLane(udid: udid, service: service) }
+
+        try await service.detach(params)
+        #expect(throws: FrameRingError.self) { _ = try FrameRing(name: name) }
+    }
+
+    /// A lane over the real ring with the real encoder: `config`, then a keyframe that decodes to non-uniform pixels; the
+    /// encoder stops when its subscriber leaves.
+    private func exerciseLane(udid: String, service: SimulatorService) async throws {
+        let source = try #require(await ServiceRingSource.open(udid: udid, service: service), "lane could not map the ring")
+        let lane = VideoEncodeLane(udid: udid, ring: source, makeEncoder: { VideoToolboxEncoder() },
+                                   isBooted: { await service.isBooted(udid: udid) })
+        let connection = UUID()
+        let inbox = LaneInbox()
+        await lane.start(connection: connection, message: .start(version: SimulatorLaneMessage.laneVersion, epoch: 1, maxLongSide: 0, codecPrefs: [.h264]),
+                         streamID: SimulatorWire.streamFlag | 1, send: inbox.send)
+        #expect(await pollUntil { !inbox.configs.isEmpty && !inbox.frames.isEmpty }, "no config + frame; stops \(inbox.stops)")
+        guard case let .config(codec, pixelWidth, pixelHeight, _, _, _, parameterSets)? = inbox.configs.first else {
+            Issue.record("no config message")
+            await lane.connectionEnded(connection)
+            return
+        }
+        let frame = try #require(inbox.frames.first)
+        #expect(frame.keyframe, "first frame is not a keyframe")
+        #expect(!frame.payload.isEmpty)
+        let config = EncoderConfig(codec: codec, pixelWidth: Int(pixelWidth), pixelHeight: Int(pixelHeight), parameterSets: parameterSets)
+        let decoded = try RoundTrip.decode([EncodedFrame(payload: frame.payload, keyframe: true)], config: config)
+        #expect(decoded.first.map { $0.width == Int(pixelWidth) && $0.height == Int(pixelHeight) } == true, "decoded size")
+        #expect(await lane.encoderCount == 1)
+        await lane.connectionEnded(connection)
+        #expect(await lane.encoderCount == 0)
+        #expect(await lane.subscriberCount == 0)
+        await lane.detach()
     }
 
     /// Newest iOS runtime that `simctl create` accepts for an iPhone type (a runtime can refuse a listed type).

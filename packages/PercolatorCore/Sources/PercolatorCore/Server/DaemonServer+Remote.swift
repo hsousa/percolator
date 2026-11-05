@@ -21,6 +21,8 @@ extension DaemonServer {
         let attachments: AttachmentService?
         /// The `port.open` tunnel's dialer and limits (#259).
         let portTunnel: PortTunnelConfiguration
+        /// Simulator video lanes (#289); nil: lane data frames are ignored.
+        let simulatorLanes: SimulatorLanes?
         let connectionID: UUID
         let streamStopTimeout: Duration
         let kind: ConnectionKind

@@ -8,6 +8,12 @@ public protocol FrameTransport: Sendable {
     func start() async throws
     func send(_ frame: Frame) async throws
     func cancel()
+    /// Largest `Frame.payload` this transport can carry (an encrypted one loses its tag and header bytes).
+    var maxPayloadLength: Int { get }
+}
+
+extension FrameTransport {
+    public var maxPayloadLength: Int { FrameCodec.maxFrameLength - 1 }
 }
 
 extension FramedConnection: FrameTransport {}

@@ -1,0 +1,310 @@
+#if os(macOS)
+import AVFoundation
+import CoreMedia
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import Synchronization
+import Testing
+@testable import PercolatorUI
+
+@MainActor @Suite(.timeLimit(.minutes(1)), .enabled(if: TestStream.canEncode(.h264), "no H.264 encoder on this machine"))
+struct LaneDecoderTests {
+    private func stream(_ codec: SimulatorCodec = .h264, width: Int = 64, height: Int = 64, count: Int = 3) throws -> TestStream {
+        try #require(TestStream.make(codec, width: width, height: height, count: count))
+    }
+
+    private func notSync(_ sample: CMSampleBuffer) -> Bool {
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[String: Any]]
+        return attachments?.first?[kCMSampleAttachmentKey_NotSync as String] as? Bool ?? false
+    }
+
+    private func displaysImmediately(_ sample: CMSampleBuffer) -> Bool {
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[String: Any]]
+        return attachments?.first?[kCMSampleAttachmentKey_DisplayImmediately as String] as? Bool ?? false
+    }
+
+    @Test func aKeyframeThenDeltasDecode() async throws {
+        let stream = try stream()
+        let decoder = LaneDecoder()
+        await decoder.configure(stream.config)
+        #expect(stream.frames[0].keyframe)
+        #expect(await decoder.decode(stream.frames[0]))
+        #expect(decoder.enqueuedCount == 1, "a buffer was enqueued")
+        #expect(decoder.lastOutcome == .enqueued)
+        for delta in stream.frames.dropFirst() {
+            #expect(!delta.keyframe)
+            #expect(await decoder.decode(delta))
+        }
+        #expect(decoder.enqueuedCount == stream.frames.count)
+        #expect(decoder.lastOutcome == .enqueued)
+    }
+
+    @Test(.enabled(if: TestStream.canEncode(.hevc), "no HEVC encoder on this machine"))
+    func hevcDecodes() async throws {
+        let stream = try stream(.hevc)
+        let decoder = LaneDecoder()
+        await decoder.configure(stream.config)
+        #expect(CMFormatDescriptionGetMediaSubType(try #require(decoder.formatDescription)) == kCMVideoCodecType_HEVC)
+        for frame in stream.frames { #expect(await decoder.decode(frame)) }
+        #expect(decoder.enqueuedCount == stream.frames.count)
+    }
+
+    @Test func decodeBeforeConfigureIsRefused() async throws {
+        let stream = try stream()
+        let decoder = LaneDecoder()
+        #expect(await decoder.decode(stream.frames[0]) == false)
+        #expect(decoder.makeSampleBuffer(stream.frames[0]) == nil)
+    }
+
+    @Test func garbageAndShortPayloadsAreRefused() async throws {
+        let stream = try stream()
+        let decoder = LaneDecoder()
+        await decoder.configure(stream.config)
+        let garbage = SimulatorEncodedFrame(seq: 9, keyframe: true, ptsUs: 0, payload: Data(repeating: 0xFF, count: 64))
+        #expect(await decoder.decode(garbage) == false)
+        let short = SimulatorEncodedFrame(seq: 10, keyframe: true, ptsUs: 0, payload: Data([0, 0, 1]))
+        #expect(await decoder.decode(short) == false)
+        let empty = SimulatorEncodedFrame(seq: 11, keyframe: true, ptsUs: 0, payload: Data())
+        #expect(await decoder.decode(empty) == false)
+        // A length prefix pointing past the end, and a zero-length NAL.
+        let overrun = SimulatorEncodedFrame(seq: 12, keyframe: true, ptsUs: 0, payload: Data([0, 0, 0, 9, 0x65, 1]))
+        #expect(await decoder.decode(overrun) == false)
+        let zero = SimulatorEncodedFrame(seq: 13, keyframe: true, ptsUs: 0, payload: Data([0, 0, 0, 0]))
+        #expect(await decoder.decode(zero) == false)
+        #expect(decoder.enqueuedCount == 0, "refused before reaching the renderer")
+        // The stream still decodes after the refusals.
+        #expect(await decoder.decode(stream.frames[0]))
+    }
+
+    @Test func unusableParameterSetsLeaveTheDecoderUnconfigured() async throws {
+        let stream = try stream()
+        let decoder = LaneDecoder()
+        var config = stream.config
+        config.parameterSets = [Data([1, 2, 3])]
+        await decoder.configure(config)
+        #expect(decoder.formatDescription == nil)
+        #expect(await decoder.decode(stream.frames[0]) == false)
+        config.parameterSets = []
+        await decoder.configure(config)
+        #expect(decoder.formatDescription == nil)
+    }
+
+    @Test func configuringTwiceReplacesTheFormatDescription() async throws {
+        let first = try stream(width: 64, height: 64)
+        let second = try stream(width: 32, height: 48)
+        let decoder = LaneDecoder()
+        await decoder.configure(first.config)
+        let before = try #require(decoder.formatDescription)
+        #expect(CMVideoFormatDescriptionGetDimensions(before).width == 64)
+        #expect(await decoder.decode(first.frames[0]))
+        await decoder.configure(second.config)
+        let after = try #require(decoder.formatDescription)
+        #expect(CMVideoFormatDescriptionGetDimensions(after).width == 32)
+        #expect(CMVideoFormatDescriptionGetDimensions(after).height == 48)
+        #expect(await decoder.decode(second.frames[0]))
+        // A failed reconfigure drops the old description: old frames don't decode against a stale format.
+        var broken = second.config
+        broken.parameterSets = []
+        await decoder.configure(broken)
+        #expect(decoder.formatDescription == nil)
+    }
+
+    @Test func sampleAttachmentsFollowTheKeyframeFlag() async throws {
+        let stream = try stream()
+        let decoder = LaneDecoder()
+        await decoder.configure(stream.config)
+        let key = try #require(decoder.makeSampleBuffer(stream.frames[0]))
+        #expect(!notSync(key))
+        #expect(displaysImmediately(key))
+        let delta = try #require(decoder.makeSampleBuffer(stream.frames[1]))
+        #expect(notSync(delta))
+        #expect(displaysImmediately(delta))
+        #expect(CMSampleBufferGetPresentationTimeStamp(delta) == CMTime(value: CMTimeValue(stream.frames[1].ptsUs), timescale: 1_000_000))
+        #expect(CMSampleBufferGetTotalSampleSize(delta) == stream.frames[1].payload.count)
+    }
+
+    // MARK: Decode failures of well-framed input (async AV path)
+
+    /// Same framing, NAL header bytes kept, the rest of every NAL inverted: parses, doesn't decode.
+    private func corrupted(_ frame: SimulatorEncodedFrame, codec: SimulatorCodec = .h264) -> SimulatorEncodedFrame {
+        var payload = frame.payload
+        let header = codec == .hevc ? 2 : 1
+        var offset = 0
+        while offset + 4 <= payload.count {
+            let length = payload[offset ..< offset + 4].reduce(0) { $0 << 8 | Int($1) }
+            let start = offset + 4 + header
+            let end = min(payload.count, offset + 4 + length)
+            if start < end { for index in start ..< end { payload[index] = ~payload[index] } }
+            offset += 4 + length
+        }
+        return SimulatorEncodedFrame(seq: frame.seq, keyframe: frame.keyframe, ptsUs: frame.ptsUs, payload: payload)
+    }
+
+    /// Feeds a corrupted keyframe and deltas; cancels the test when this machine's decoder doesn't report it.
+    private func failingFrames(_ stream: TestStream) async throws -> [SimulatorEncodedFrame] {
+        stream.frames.map { corrupted($0) }
+    }
+
+    @Test func aLaterFrameReportsTheFailedKeyframe() async throws {
+        let stream = try stream(count: 8)
+        let decoder = LaneDecoder()
+        await decoder.configure(stream.config)
+        let bad = try await failingFrames(stream)
+        // The keyframe itself is accepted (async decode); the failure surfaces on a later enqueue.
+        #expect(await decoder.decode(bad[0]))
+        var failed = false
+        for delta in bad.dropFirst() where !failed {
+            if await decoder.decode(delta) == false { failed = true }
+        }
+        guard failed else { try Test.cancel("this decoder doesn't report corrupt frames") }
+        #expect(decoder.lastOutcome == .decodeFailures)
+    }
+
+    @Test func aPersistentlyFailingStreamYieldsThreeConsecutiveFalses() async throws {
+        let stream = try stream(count: 8)
+        let decoder = LaneDecoder()
+        await decoder.configure(stream.config)
+        let bad = try await failingFrames(stream)
+        // What the lane feeds the sink: a keyframe, deltas until one fails, then a fresh keyframe (deltas awaiting one
+        // are dropped by the lane), over and over.
+        var results: [Bool] = []
+        for _ in 0 ..< 4 {
+            results.append(await decoder.decode(bad[0]))
+            for delta in bad.dropFirst() where results.last != false { results.append(await decoder.decode(delta)) }
+            if results.last != false { break }
+        }
+        guard results.contains(false) else { try Test.cancel("this decoder doesn't report corrupt frames") }
+        var run = 0
+        var longest = 0
+        for result in results { run = result ? 0 : run + 1; longest = max(longest, run) }
+        #expect(longest >= 3, "results: \(results)")
+    }
+
+    @Test func aCleanStreamAfterAFailureRecovers() async throws {
+        let stream = try stream(count: 8)
+        let decoder = LaneDecoder()
+        await decoder.configure(stream.config)
+        let bad = try await failingFrames(stream)
+        _ = await decoder.decode(bad[0])
+        var failed = false
+        for delta in bad.dropFirst() where !failed { failed = await decoder.decode(delta) == false }
+        guard failed else { try Test.cancel("this decoder doesn't report corrupt frames") }
+        // The lane's recovery: ask for a keyframe (stale failures of the corrupt frames may still surface; at the strike
+        // limit the lane restarts, which reconfigures). Then a clean stream decodes and clears the strikes.
+        var recovered = false
+        for _ in 0 ..< 4 where !recovered {
+            if decoder.strikeCount >= LaneDecoder.maxStrikes { await decoder.configure(stream.config) }
+            recovered = await decoder.decode(stream.frames[0])
+        }
+        #expect(recovered)
+        for delta in stream.frames.dropFirst() { #expect(await decoder.decode(delta)) }
+        #expect(decoder.lastOutcome == .enqueued)
+        #expect(decoder.strikeCount == 0)
+    }
+
+    // MARK: Scripted receiver results (deterministic)
+
+    /// Keyframes enqueue cleanly (as the async path does); deltas fail while `failing`.
+    private final class Script: Sendable {
+        let failing = Mutex(true)
+    }
+
+    private func scripted(_ decoder: LaneDecoder, _ script: Script) {
+        decoder.setEnqueueHook { keyframe in
+            !keyframe && script.failing.withLock { $0 } ? .decodeFailures : .enqueued
+        }
+    }
+
+    @Test func keyframesAreRefusedAfterTwoUnconfirmedFailureCyclesUntilConfigure() async throws {
+        let stream = try stream()
+        let decoder = LaneDecoder()
+        let script = Script()
+        scripted(decoder, script)
+        await decoder.configure(stream.config)
+        #expect(await decoder.decode(stream.frames[0]))
+        #expect(await decoder.decode(stream.frames[1]) == false)
+        #expect(decoder.strikeCount == 1)
+        #expect(await decoder.decode(stream.frames[0]), "first retry still accepted")
+        #expect(await decoder.decode(stream.frames[1]) == false)
+        #expect(decoder.strikeCount == 2)
+        let before = decoder.enqueuedCount
+        #expect(await decoder.decode(stream.frames[0]) == false, "refused, not enqueued")
+        #expect(decoder.enqueuedCount == before)
+        await decoder.configure(stream.config)
+        #expect(decoder.strikeCount == 0)
+        #expect(await decoder.decode(stream.frames[0]))
+    }
+
+    @Test func aCleanDeltaClearsTheStrikes() async throws {
+        let stream = try stream()
+        let decoder = LaneDecoder()
+        let script = Script()
+        scripted(decoder, script)
+        await decoder.configure(stream.config)
+        #expect(await decoder.decode(stream.frames[0]))
+        #expect(await decoder.decode(stream.frames[1]) == false)
+        script.failing.withLock { $0 = false }
+        #expect(await decoder.decode(stream.frames[0]))
+        #expect(decoder.strikeCount == 1, "a keyframe alone confirms nothing")
+        #expect(await decoder.decode(stream.frames[1]))
+        #expect(decoder.strikeCount == 0)
+        script.failing.withLock { $0 = true }
+        #expect(await decoder.decode(stream.frames[1]) == false)
+        #expect(decoder.strikeCount == 1, "counting from scratch")
+    }
+
+    @Test func theLaneRestartsWhenKeyframesKeepEnqueuingCleanlyButDeltasFail() async throws {
+        let stream = try stream()
+        let decoder = LaneDecoder()
+        scripted(decoder, Script())
+        let sent = Mutex<[SimulatorLaneMessage]>([])
+        let lane = SimulatorLane(streamID: 1, sink: decoder, maxLongSide: 0, codecPrefs: [.h264], clock: { 0 },
+                                 send: { message in sent.withLock { $0.append(message) } })
+        await lane.start()
+        let config = stream.config
+        await lane.receive(.config(codec: config.codec, pixelWidth: config.pixelWidth, pixelHeight: config.pixelHeight,
+                                   displayScale: config.displayScale, orientationDegrees: config.orientationDegrees,
+                                   epoch: 1, parameterSets: config.parameterSets))
+        var seq: UInt32 = 0
+        // The daemon answers a keyframe request with a keyframe, then deltas.
+        for _ in 0 ..< 12 {
+            for frame in stream.frames {
+                await lane.receive(.frame(seq: seq, keyframe: frame.keyframe, ptsUs: frame.ptsUs, payload: frame.payload))
+                seq += 1
+            }
+        }
+        let starts = sent.withLock { $0.compactMap { message -> UInt32? in
+            if case let .start(_, epoch, _, _) = message { epoch } else { nil }
+        } }
+        #expect(starts.prefix(2) == [1, 2], "restarted with epoch + 1: \(starts)")
+    }
+
+    @Test func theLaneRestartsWithANewEpochForAPersistentlyFailingStream() async throws {
+        let stream = try stream(count: 8)
+        let decoder = LaneDecoder()
+        let sent = Mutex<[SimulatorLaneMessage]>([])
+        let lane = SimulatorLane(streamID: 1, sink: decoder, maxLongSide: 0, codecPrefs: [.h264], clock: { 0 },
+                                 send: { message in sent.withLock { $0.append(message) } })
+        await lane.start()
+        let config = stream.config
+        await lane.receive(.config(codec: config.codec, pixelWidth: config.pixelWidth, pixelHeight: config.pixelHeight,
+                                   displayScale: config.displayScale, orientationDegrees: config.orientationDegrees,
+                                   epoch: 1, parameterSets: config.parameterSets))
+        let bad = try await failingFrames(stream)
+        func starts() -> [UInt32] {
+            sent.withLock { $0.compactMap { if case let .start(_, epoch, _, _) = $0 { epoch } else { nil } } }
+        }
+        var seq: UInt32 = 0
+        for _ in 0 ..< 40 where starts().count < 2 {
+            for frame in bad {
+                await lane.receive(.frame(seq: seq, keyframe: frame.keyframe, ptsUs: frame.ptsUs, payload: frame.payload))
+                seq += 1
+            }
+        }
+        let keyframeRequests = sent.withLock { $0.filter { $0 == .keyframeRequest }.count }
+        guard keyframeRequests > 0 else { try Test.cancel("this decoder doesn't report corrupt frames") }
+        #expect(starts() == [1, 2], "restarted once with epoch + 1")
+    }
+}
+#endif

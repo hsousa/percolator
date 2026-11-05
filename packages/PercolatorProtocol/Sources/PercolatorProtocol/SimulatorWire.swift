@@ -1,0 +1,201 @@
+import Foundation
+
+/// Simulator video lane constants (#289, v62).
+public enum SimulatorWire {
+    public static let streamFlag: UInt32 = 0x4000_0000
+    public static let streamMask: UInt32 = 0xC000_0000
+    public static func isVideoStream(_ id: UInt32) -> Bool { id & streamMask == streamFlag }
+    public static let maxFramePayload = 4 * 1024 * 1024
+}
+
+/// Shared-memory frame ring layout (#289). Constants only; little-endian native.
+public enum SimulatorRingLayout {
+    /// "PCLR"
+    public static let magic: UInt32 = 0x5043_4C52
+    public static let version: UInt32 = 1
+    public static let headerSize = 64
+    public static let slotCount = 3
+    public static let magicOffset = 0
+    public static let versionOffset = 4
+    public static let widthOffset = 8
+    public static let heightOffset = 12
+    public static let bytesPerRowOffset = 16
+    public static let slotCountOffset = 20
+    public static let latestOffset = 24
+    public static let orientationOffset = 28
+    public static let epochOffset = 32
+    /// u64
+    public static let frameCounterOffset = 40
+    /// u32 x `slotCount` (48, 52, 56)
+    public static let slotSeqOffset = 48
+    public static func slotSize(bytesPerRow: Int, height: Int) -> Int { bytesPerRow * height }
+    public static func slotOffset(_ index: Int, bytesPerRow: Int, height: Int) -> Int {
+        headerSize + index * slotSize(bytesPerRow: bytesPerRow, height: height)
+    }
+    public static func totalSize(bytesPerRow: Int, height: Int) -> Int {
+        headerSize + slotCount * slotSize(bytesPerRow: bytesPerRow, height: height)
+    }
+}
+
+public enum SimulatorCodec: UInt8, Sendable {
+    case hevc = 1
+    case h264 = 2
+}
+
+public enum SimulatorLaneStopReason: UInt8, Sendable {
+    case normal = 0
+    case superseded = 1
+    case unsupported = 2
+    case stalled = 3
+    case detached = 4
+}
+
+/// One message on a simulator video stream (#289): a `FrameKind.data` frame whose `TerminalData` header (offset 0) is
+/// followed by a tag byte and a big-endian body. Decoding is bounds-checked and never traps. Encoding traps
+/// (`precondition`) on more than 255 `codecPrefs` or `parameterSets`, or a parameter set over 65535 bytes: dropping
+/// one would still decode but yield a broken stream, so fail loudly.
+public enum SimulatorLaneMessage: Equatable, Sendable {
+    case start(version: UInt8, epoch: UInt32, maxLongSide: UInt16, codecPrefs: [SimulatorCodec])
+    case config(codec: SimulatorCodec, pixelWidth: UInt16, pixelHeight: UInt16, displayScale: Float,
+                orientationDegrees: UInt16, epoch: UInt32, parameterSets: [Data])
+    case frame(seq: UInt32, keyframe: Bool, ptsUs: UInt64, payload: Data)
+    /// `epoch` = the stream's `start` epoch: an ack of an older stream never credits a newer one.
+    case ack(epoch: UInt32, seq: UInt32, receiptUs: UInt64)
+    case keyframeRequest
+    case stop(SimulatorLaneStopReason)
+
+    public static let laneVersion: UInt8 = 1
+
+    private enum Tag: UInt8 {
+        case start = 1, config, frame, ack, keyframeRequest, stop
+    }
+
+    public func frame(streamID: UInt32) -> Frame {
+        var body = Data()
+        switch self {
+        case let .start(version, epoch, maxLongSide, codecPrefs):
+            body.append(Tag.start.rawValue)
+            body.append(version)
+            body.appendBE(epoch)
+            body.appendBE(maxLongSide)
+            precondition(codecPrefs.count <= 255, "lane start: more than 255 codec prefs")
+            body.append(UInt8(codecPrefs.count))
+            for codec in codecPrefs { body.append(codec.rawValue) }
+        case let .config(codec, width, height, scale, orientation, epoch, sets):
+            body.append(Tag.config.rawValue)
+            body.append(codec.rawValue)
+            body.appendBE(width)
+            body.appendBE(height)
+            body.appendBE(scale.bitPattern)
+            body.appendBE(orientation)
+            body.appendBE(epoch)
+            precondition(sets.count <= 255, "lane config: more than 255 parameter sets")
+            body.append(UInt8(sets.count))
+            for set in sets {
+                precondition(set.count <= Int(UInt16.max), "lane config: parameter set longer than 65535 bytes")
+                body.appendBE(UInt16(set.count))
+                body.append(set)
+            }
+        case let .frame(seq, keyframe, ptsUs, payload):
+            body.append(Tag.frame.rawValue)
+            body.appendBE(seq)
+            body.append(keyframe ? 1 : 0)
+            body.appendBE(ptsUs)
+            body.append(payload)
+        case let .ack(epoch, seq, receiptUs):
+            body.append(Tag.ack.rawValue)
+            body.appendBE(epoch)
+            body.appendBE(seq)
+            body.appendBE(receiptUs)
+        case .keyframeRequest:
+            body.append(Tag.keyframeRequest.rawValue)
+        case let .stop(reason):
+            body.append(Tag.stop.rawValue)
+            body.append(reason.rawValue)
+        }
+        return TerminalData(streamID: streamID, offset: 0, bytes: body).frame()
+    }
+
+    /// nil for a non-data frame, a non-video stream, an unknown tag or a short/garbled body.
+    public init?(frame: Frame, streamID: inout UInt32) {
+        guard let data = TerminalData(frame: frame), let message = SimulatorLaneMessage(data: data) else { return nil }
+        streamID = data.streamID
+        self = message
+    }
+
+    /// nil unless `data` is on a video stream and carries a well-formed lane message.
+    public init?(data: TerminalData) {
+        guard SimulatorWire.isVideoStream(data.streamID) else { return nil }
+        var reader = LaneByteReader(data.bytes)
+        guard let rawTag = reader.u8(), let tag = Tag(rawValue: rawTag) else { return nil }
+        switch tag {
+        case .start:
+            guard let version = reader.u8(), let epoch = reader.u32(), let side = reader.u16(),
+                  let count = reader.u8(), let raw = reader.bytes(Int(count)), reader.isAtEnd else { return nil }
+            self = .start(version: version, epoch: epoch, maxLongSide: side,
+                          codecPrefs: raw.compactMap { SimulatorCodec(rawValue: $0) })
+        case .config:
+            guard let codecRaw = reader.u8(), let codec = SimulatorCodec(rawValue: codecRaw),
+                  let width = reader.u16(), let height = reader.u16(), let scale = reader.u32(),
+                  let orientation = reader.u16(), let epoch = reader.u32(), let count = reader.u8() else { return nil }
+            var sets: [Data] = []
+            for _ in 0..<Int(count) {
+                guard let length = reader.u16(), let set = reader.bytes(Int(length)) else { return nil }
+                sets.append(Data(set))
+            }
+            guard reader.isAtEnd else { return nil }
+            self = .config(codec: codec, pixelWidth: width, pixelHeight: height, displayScale: Float(bitPattern: scale),
+                           orientationDegrees: orientation, epoch: epoch, parameterSets: sets)
+        case .frame:
+            guard let seq = reader.u32(), let flags = reader.u8(), let pts = reader.u64() else { return nil }
+            self = .frame(seq: seq, keyframe: flags & 1 != 0, ptsUs: pts, payload: Data(reader.rest()))
+        case .ack:
+            guard let epoch = reader.u32(), let seq = reader.u32(), let receipt = reader.u64(), reader.isAtEnd else { return nil }
+            self = .ack(epoch: epoch, seq: seq, receiptUs: receipt)
+        case .keyframeRequest:
+            guard reader.isAtEnd else { return nil }
+            self = .keyframeRequest
+        case .stop:
+            guard let raw = reader.u8(), reader.isAtEnd else { return nil }
+            self = .stop(SimulatorLaneStopReason(rawValue: raw) ?? .normal)
+        }
+    }
+}
+
+/// Bounds-checked big-endian reader: every read returns nil past the end.
+private struct LaneByteReader {
+    private let data: Data
+    private var position: Int
+
+    init(_ data: Data) {
+        self.data = data
+        position = data.startIndex
+    }
+
+    var isAtEnd: Bool { position == data.endIndex }
+
+    mutating func bytes(_ count: Int) -> Data? {
+        guard count >= 0, data.endIndex - position >= count else { return nil }
+        defer { position += count }
+        return data[position..<(position + count)]
+    }
+
+    mutating func rest() -> Data {
+        defer { position = data.endIndex }
+        return data[position...]
+    }
+
+    mutating func u8() -> UInt8? { bytes(1)?.first }
+
+    mutating func u16() -> UInt16? { bytes(2)?.reduce(0) { $0 << 8 | UInt16($1) } }
+
+    mutating func u32() -> UInt32? { bytes(4)?.reduce(0) { $0 << 8 | UInt32($1) } }
+
+    mutating func u64() -> UInt64? { bytes(8)?.reduce(0) { $0 << 8 | UInt64($1) } }
+}
+
+private extension Data {
+    mutating func appendBE<T: FixedWidthInteger>(_ value: T) {
+        Swift.withUnsafeBytes(of: value.bigEndian) { append(contentsOf: $0) }
+    }
+}

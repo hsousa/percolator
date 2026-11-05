@@ -59,6 +59,7 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
     /// Percolator and ChaChaPoly has no practical limit at this size, but it won't interoperate with stock Noise
     /// libraries.
     public static let maxPayloadLength = FrameCodec.maxFrameLength - 1 - 1 - CipherState.tagLength
+    public var maxPayloadLength: Int { Self.maxPayloadLength }
 
     private enum Phase {
         case idle

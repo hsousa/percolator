@@ -401,6 +401,14 @@ private func flipBit(_ frame: Frame, at offset: Int = 0) -> Frame {
         try await within { await link.client.waitForTasks() }
     }
 
+    @Test func instanceMaxPayloadLengthForwardsTheStatic() async throws {
+        let link = Link()
+        defer { link.cancel() }
+        #expect(link.client.maxPayloadLength == SecureTransport.maxPayloadLength)
+        #expect((link.client as any FrameTransport).maxPayloadLength == SecureTransport.maxPayloadLength)
+        #expect(SecureTransport.maxPayloadLength < FrameCodec.maxFrameLength - 1)
+    }
+
     @Test func oversizeSendThrowsAndLargestFits() async throws {
         let link = Link()
         defer { link.cancel() }

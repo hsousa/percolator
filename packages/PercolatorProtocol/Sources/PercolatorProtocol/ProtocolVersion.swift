@@ -60,6 +60,7 @@
 /// 61: NotificationKind.terminal, HostNotification.terminalID/title/body (#194)
 /// 62: AccountUsage.modelWeekly, ModelUsageWindow (#300)
 /// 63: Session.retitle (Retitle{turnsLeft, renameBranch, prompt}) (#303)
+/// 64: simulator attach result, video lane data frames (#289).
 public enum ProtocolVersion {
-    public static let current = 63
+    public static let current = 64
 }

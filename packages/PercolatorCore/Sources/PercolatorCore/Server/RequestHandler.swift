@@ -54,13 +54,17 @@ public struct RequestHandler: RequestHandling {
     let fullDiskAccess: FullDiskAccessProbe?
     /// Nil: simulators aren't available (tests that build a bare handler).
     let simulators: SimulatorService?
+    /// Video lane stream id for a `simulator.attach` from (connection, udid, session): `Daemon` passes
+    /// `SimulatorLanes.allocateStreamID`; the default (bare test handlers) is a fixed video stream id.
+    let simulatorStreamID: @Sendable (UUID, String, SessionID) async -> UInt32
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
         diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, slots: (any SlotSubscribing)? = nil,
         accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil,
-        simulators: SimulatorService? = nil
+        simulators: SimulatorService? = nil,
+        simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 }
     ) {
         self.manager = manager
         self.store = store
@@ -77,6 +81,7 @@ public struct RequestHandler: RequestHandling {
         self.linkPreviews = linkPreviews
         self.fullDiskAccess = fullDiskAccess
         self.simulators = simulators
+        self.simulatorStreamID = simulatorStreamID
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -100,6 +105,7 @@ public struct RequestHandler: RequestHandling {
 
     public func connectionEnded(_ connection: UUID) async {
         await accounts?.connectionEnded(connection)
+        await simulators?.connectionEnded(connection)
     }
 
     private func route(_ request: Request, connection: UUID?, isRemote: Bool) async -> Response {
@@ -156,7 +162,7 @@ public struct RequestHandler: RequestHandling {
                 return try await handleSlots(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
                 .simulatorInput, .simulatorScreenshot:
-                return try await handleSimulator(request)
+                return try await handleSimulator(request, connection: connection, isRemote: isRemote)
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):
@@ -270,16 +276,23 @@ public struct RequestHandler: RequestHandling {
 
     /// `simulator.*` requests (`route` hands over only those). Plain request/response; tool scopes never reach this
     /// (`allows` names none).
-    private func handleSimulator(_ request: Request) async throws -> Response {
+    /// `simulator.attach` hands the ring name to local connections only (`wantsRing: !isRemote`): a remote peer can't
+    /// map this Mac's shared memory, and the name is never sent off the host.
+    private func handleSimulator(_ request: Request, connection: UUID?, isRemote: Bool) async throws -> Response {
         guard let simulators else { return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available")) }
         switch request {
         case .simulatorList: return .simulators(try await simulators.list())
         case .simulatorBoot(let params): try await simulators.boot(params)
         case .simulatorShutdown(let params): try await simulators.shutdown(params)
-        case .simulatorAttach(let params): try await simulators.attach(params)
+        case .simulatorAttach(let params):
+            // The stream id is allocated only after a successful attach (garbage udids never grow the stream map). A
+            // connection-less call (in-process tests) gets a throwaway connection id.
+            var attached = try await simulators.attach(params, wantsRing: !isRemote)
+            attached.streamID = await simulatorStreamID(connection ?? UUID(), params.udid, params.sessionID)
+            return .simulatorAttached(attached)
         case .simulatorDetach(let params): try await simulators.detach(params)
         case .simulatorControl(let params): try await simulators.control(params)
-        case .simulatorInput(let params): try await simulators.input(params)
+        case .simulatorInput(let params): try await simulators.input(params, connection: connection ?? SimulatorService.noConnection)
         case .simulatorScreenshot(let params): return .simulatorScreenshot(try await simulators.screenshot(params))
         default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a simulator request"))
         }

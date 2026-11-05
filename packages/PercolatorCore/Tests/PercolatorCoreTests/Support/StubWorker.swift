@@ -4,7 +4,7 @@ import Foundation
 actor StubWorker: SimWorking {
     private(set) var requests: [SimWorkerRequest] = []
     private(set) var stopped = false
-    var status: SimWorkerStatus { fused && !recovered ? .fused : .running }
+    var status: SimWorkerStatus { statusOverride ?? (fused && !recovered ? .fused : .running) }
     private var capabilitySet: Set<String>
     private var helloFails: Bool
     private let fused: Bool
@@ -22,13 +22,24 @@ actor StubWorker: SimWorking {
     private var heldWaiter: CheckedContinuation<Void, Never>?
 
     /// When set, `capabilities()` suspends until `releaseCapabilities()`.
-    private let holdCapabilities: Bool
+    private var holdCapabilities: Bool
     private var helloHeld = false
     private var helloReleased = false
     private var helloResume: CheckedContinuation<Void, Never>?
     private var helloWaiter: CheckedContinuation<Void, Never>?
 
-    init(failingPhases: Set<String> = [], holdFirstTouch: Bool = false, holdCapabilities: Bool = false, capabilities: Set<String> = [], helloFails: Bool = false,
+    /// When set, the first `ringStart` is recorded (its reply fixed then) and suspended until `releaseRingStart()`; a
+    /// cancelled task then throws `CancellationError`.
+    private let holdRingStart: Bool
+    private var ringStartHeld = false
+    private var ringStartReleased = false
+    private var ringStartResume: CheckedContinuation<Void, Never>?
+    private var ringStartWaiter: CheckedContinuation<Void, Never>?
+    /// When set, `ringStop` never replies (until its task is cancelled).
+    private let hangRingStop: Bool
+
+    init(failingPhases: Set<String> = [], holdFirstTouch: Bool = false, holdCapabilities: Bool = false, holdRingStart: Bool = false, hangRingStop: Bool = false,
+         capabilities: Set<String> = [], helloFails: Bool = false,
          fused: Bool = false) {
         capabilitySet = capabilities
         self.helloFails = helloFails
@@ -36,6 +47,8 @@ actor StubWorker: SimWorking {
         self.failingPhases = failingPhases
         self.holdFirstTouch = holdFirstTouch
         self.holdCapabilities = holdCapabilities
+        self.holdRingStart = holdRingStart
+        self.hangRingStop = hangRingStop
     }
 
     /// Returns once the first touch is suspended (immediately if it already is).
@@ -48,6 +61,25 @@ actor StubWorker: SimWorking {
     func waitUntilHelloHeld() async {
         if helloHeld { return }
         await withCheckedContinuation { helloWaiter = $0 }
+    }
+
+    /// Returns once `ringStart` is suspended (immediately if it already is).
+    func waitUntilRingStartHeld() async {
+        if ringStartHeld { return }
+        await withCheckedContinuation { ringStartWaiter = $0 }
+    }
+
+    func releaseRingStart() {
+        ringStartReleased = true
+        ringStartResume?.resume()
+        ringStartResume = nil
+    }
+
+    /// Suspends the next `capabilities()` (after earlier hellos) until `releaseCapabilities()`.
+    func holdNextCapabilities() {
+        holdCapabilities = true
+        helloHeld = false
+        helloReleased = false
     }
 
     func releaseCapabilities() {
@@ -64,15 +96,41 @@ actor StubWorker: SimWorking {
 
     func send(_ request: SimWorkerRequest) async throws -> SimWorkerReply {
         requests.append(request)
+        // The reply is what the worker would answer now (a serial worker answers in arrival order), even if held.
+        let scripted = replies[request.op]
         if holdFirstTouch, !held, request.op == "touch" {
             held = true
             heldWaiter?.resume()
             heldWaiter = nil
             if !released { await withCheckedContinuation { resume = $0 } }
         }
+        if holdRingStart, !ringStartHeld, request.op == "ringStart" {
+            ringStartHeld = true
+            ringStartWaiter?.resume()
+            ringStartWaiter = nil
+            if !ringStartReleased { await withCheckedContinuation { ringStartResume = $0 } }
+            try Task.checkCancellation()
+        }
+        if hangRingStop, request.op == "ringStop" { try await Task.sleep(for: .seconds(3600)) }
         if let phase = request.args["phase"], failingPhases.contains(phase) { throw Failure() }
+        if throwingOps.contains(request.op) { throw Failure() }
+        if let scripted {
+            return SimWorkerReply(id: request.id, ok: scripted.ok, message: scripted.message, result: scripted.result)
+        }
         return SimWorkerReply(id: request.id, ok: true, message: nil, result: nil)
     }
+
+    /// Scripted replies by op (later calls replace earlier ones); unscripted ops reply ok with no result.
+    private var replies: [String: (ok: Bool, message: String?, result: [String: String]?)] = [:]
+    private var throwingOps: Set<String> = []
+    func setReply(_ op: String, ok: Bool = true, message: String? = nil, result: [String: String]? = nil) {
+        replies[op] = (ok, message, result)
+    }
+    /// Every later `send` of `op` throws (after being recorded).
+    func setThrowing(_ op: String) { throwingOps.insert(op) }
+    private var statusOverride: SimWorkerStatus?
+    /// What `status` reports from now on (a crashed worker is `restarting`).
+    func setStatus(_ status: SimWorkerStatus) { statusOverride = status }
 
     func stop() async { stopped = true }
     func capabilities() async throws -> Set<String> {

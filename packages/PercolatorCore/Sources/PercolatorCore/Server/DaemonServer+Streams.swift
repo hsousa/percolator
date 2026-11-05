@@ -1,7 +1,8 @@
 import Foundation
+import PercolatorProtocol
 import Synchronization
 
-/// Per-connection stream bookkeeping types of `DaemonServer`.
+/// Per-connection stream bookkeeping types of `DaemonServer`, and the agent event forwarder.
 extension DaemonServer {
     /// Set by a terminal forwarder once it has delivered `.closed` (the terminal was removed). The connection loop sweeps
     /// marked streams away on its next frame, so a long-lived connection doesn't keep entries for terminals that are gone.
@@ -49,5 +50,33 @@ extension DaemonServer {
                 if isOpen { waiter.resume() }
             }
         }
+    }
+
+    /// Sends one agent's events until its stream ends. An event too big for a frame goes out as `truncated` (same seq).
+    /// A stream the hub ended (the client fell behind, or the agent was removed) ends with `streamDropped`, and only this
+    /// agent's stream ends. A transport failure drops the connection.
+    static func forward(_ events: AsyncStream<AgentStreamEvent>, of agent: AgentID, after seq: UInt64, on connection: any FrameTransport) async {
+        var last = seq
+        do {
+            for await event in events {
+                try await connection.send(streamFrame(event, maxPayloadLength: connection.maxPayloadLength))
+                last = event.seq
+            }
+            // Cancelled: replaced, unsubscribed or torn down; the request that did it answers for it.
+            guard !Task.isCancelled else { return }
+            let drop = StreamDrop(reason: "The daemon ended this conversation stream; resubscribe for a fresh snapshot")
+            try await connection.send(Envelope.stream(AgentStreamEvent(agentID: agent, seq: last, event: .streamDropped(drop))).frame())
+        } catch {
+            connection.cancel()
+        }
+    }
+
+    /// `event` as a frame, or a `truncated` stand-in with the same seq when it wouldn't fit one or the transport's
+    /// `maxPayloadLength` (a remote link's is below the frame cap).
+    static func streamFrame(_ event: AgentStreamEvent, maxPayloadLength: Int) throws -> Frame {
+        let frame = try Envelope.stream(event).frame()
+        guard !FrameCodec.fits(frame) || frame.payload.count > maxPayloadLength else { return frame }
+        let notice = TruncatedEvent(kind: event.event.kind, size: frame.payload.count)
+        return try Envelope.stream(AgentStreamEvent(agentID: event.agentID, seq: event.seq, event: .truncated(notice))).frame()
     }
 }

@@ -11,9 +11,14 @@ struct TerminalTab: View {
     let scene: SceneModel
     let host: HostScope
     @State private var lease: SessionLease<TerminalSession>?
+    @AppStorage(TerminalFontSetting.familyKey) private var fontFamily = ""
+    @AppStorage(TerminalFontSetting.sizeKey) private var fontSize = TerminalFontSetting.defaultSize
     private var terminalSession: TerminalSession? { lease?.session }
     /// Decided once, when the tab appears: a later focus change must not re-trigger the restore.
     @State private var wantsFocus: Bool?
+
+    /// The stored preference, sanitised (blank family = system monospaced, size clamped).
+    private var fontSetting: TerminalFontSetting { TerminalFontSetting(storedFamily: fontFamily, storedSize: fontSize) }
 
     var body: some View {
         // A stable container: the lifecycle modifiers must sit on a view that exists while `session` is still nil.
@@ -50,7 +55,8 @@ struct TerminalTab: View {
                     TerminalSurfaceView(
                         session: terminalSession, wantsFocus: wantsFocus ?? false,
                         onFocusGained: { [scene, session, id = info.id] in scene.setFocus(.terminal(id), in: session) },
-                        onOpenLink: host.linkOpener(scene: scene, session: session.id)
+                        onOpenLink: host.linkOpener(scene: scene, session: session.id),
+                        fontFamily: fontSetting.family, fontSize: fontSetting.size
                     )
                 }
             }

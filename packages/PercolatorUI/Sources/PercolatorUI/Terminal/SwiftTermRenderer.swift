@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PercolatorClient
 import SwiftTerm
 import Synchronization
 
@@ -37,7 +38,8 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
 
     private func configure() {
         terminalDelegate = self
-        font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        font = Self.resolveFont(family: nil, size: TerminalFontSetting.defaultSize)
+        glyphFallbackProvider = NerdFontGlyphFallback.shared
         nativeBackgroundColor = .textBackgroundColor
         nativeForegroundColor = .textColor
         setAccessibilityElement(true)
@@ -45,6 +47,57 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         setAccessibilityLabel(String(localized: "Terminal", bundle: .module))
         // On the element whose value is the screen text, so a query by identifier reads it (UI tests).
         setAccessibilityIdentifier("terminal-surface")
+    }
+
+    // MARK: Font
+
+    /// Times `apply` assigned `font` (a test seam: assigning resets SwiftTerm's glyph caches and clears the selection).
+    private(set) var fontAssignments = 0
+    /// Times `apply` resolved a font (a test seam: unchanged input must not).
+    private(set) var fontResolutions = 0
+    private var lastAppliedSetting: TerminalFontSetting?
+
+    /// The terminal font setting (#125): `fontFamily` is a family or PostScript name, nil/blank/not installed = system
+    /// monospaced; `size` normalized like `TerminalFontSetting` (clamped, NaN = default). `font` is assigned only when
+    /// the resolved font differs (name or size), so calling this on every SwiftUI update is free.
+    func apply(fontFamily: String?, size: Double) {
+        let setting = TerminalFontSetting(storedFamily: fontFamily, storedSize: size)
+        // Same normalized input as last time: skip the NSFontManager lookup (SwiftUI updates this on every pass).
+        guard setting != lastAppliedSetting else { return }
+        lastAppliedSetting = setting
+        fontResolutions += 1
+        let resolved = Self.resolveFont(family: setting.family, size: setting.size)
+        guard resolved.fontName != font.fontName || resolved.pointSize != font.pointSize else { return }
+        setFontKeepingTerminalState(resolved)
+        fontAssignments += 1
+    }
+
+    /// True only inside `setFontKeepingTerminalState`: `frame` reads as zero.
+    private var hidesFrameFromFontReset = false
+
+    /// SwiftTerm's `font` setter (`resetFont()`) resizes through `resize(cols:rows:)`, which also soft-resets the
+    /// terminal (DECSTR: cursor-key/insert/origin modes, SGR, scroll region, colors) under a running vim/htop/tmux.
+    /// It skips that resize while `frame` is empty, so the setter runs with `frame` hidden, then `setFrameSize` (same
+    /// size) recomputes cols/rows with the new cell size via `processSizeChange`, the window-resize path (no reset).
+    private func setFontKeepingTerminalState(_ newFont: NSFont) {
+        hidesFrameFromFontReset = true
+        font = newFont
+        hidesFrameFromFontReset = false
+        setFrameSize(frame.size)
+    }
+
+    override var frame: NSRect {
+        get { hidesFrameFromFontReset ? .zero : super.frame }
+        set { super.frame = newValue }
+    }
+
+    static func resolveFont(family: String?, size: Double) -> NSFont {
+        let size = CGFloat(size)
+        if let family {
+            if let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size) { return font }
+            if let font = NSFont(name: family, size: size) { return font }
+        }
+        return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
 
     /// Typing goes to the terminal as soon as it appears, but only when it is the surface that had (or should get) focus.

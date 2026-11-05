@@ -12,9 +12,12 @@ struct PercolatorApp: App {
 
     /// Registered at launch. Without `NSQuitAlwaysKeepsWindows`, macOS's default ("Close windows when quitting an app")
     /// closes the windows before quitting and `@SceneStorage` restores nothing after ⌘Q. Link clicks open in the
-    /// session's browser until Settings > General says otherwise (#256).
+    /// session's browser until Settings > General says otherwise (#256). The terminal font is the system monospaced 13 (#125).
     static var registeredDefaults: [String: Any] {
-        ["NSQuitAlwaysKeepsWindows": true, LinkOpenMode.storageKey: LinkOpenMode.default.rawValue]
+        [
+            "NSQuitAlwaysKeepsWindows": true, LinkOpenMode.storageKey: LinkOpenMode.default.rawValue,
+            TerminalFontSetting.familyKey: "", TerminalFontSetting.sizeKey: TerminalFontSetting.defaultSize,
+        ]
     }
 
     init() {

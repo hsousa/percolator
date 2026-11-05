@@ -10,22 +10,33 @@ public struct TerminalSurfaceView: View {
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
     let onOpenLink: ((URL, _ commandDown: Bool) -> Void)?
+    let fontFamily: String?
+    let fontSize: Double
 
+    /// `fontFamily`/`fontSize`: the terminal font setting (`TerminalFontSetting`; nil family = system monospaced),
+    /// re-applied on every update but assigned only when it changes. Nerd Font icons the font lacks come from the
+    /// bundled fallback either way.
     /// `onOpenLink`: a ⌘-clicked web link (SwiftTerm's activation gesture), always reported with `commandDown: false`
     /// so it follows the link setting's primary target; nil opens it in the system browser.
     public init(
         session: TerminalSession, wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
-        onOpenLink: ((URL, _ commandDown: Bool) -> Void)? = nil
+        onOpenLink: ((URL, _ commandDown: Bool) -> Void)? = nil, fontFamily: String? = nil,
+        fontSize: Double = TerminalFontSetting.defaultSize
     ) {
         self.session = session
         self.wantsFocus = wantsFocus
         self.onFocusGained = onFocusGained
         self.onOpenLink = onOpenLink
+        self.fontFamily = fontFamily
+        self.fontSize = fontSize
     }
 
     public var body: some View {
         ZStack {
-            SwiftTermHost(session: session, wantsFocus: wantsFocus, onFocusGained: onFocusGained, onOpenLink: onOpenLink)
+            SwiftTermHost(
+                session: session, wantsFocus: wantsFocus, onFocusGained: onFocusGained, onOpenLink: onOpenLink,
+                fontFamily: fontFamily, fontSize: fontSize
+            )
             switch session.phase {
             case .connecting, .reconnecting: DelayedProgressView().controlSize(.small)
             default: EmptyView()
@@ -40,6 +51,8 @@ private struct SwiftTermHost: NSViewRepresentable {
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
     let onOpenLink: ((URL, _ commandDown: Bool) -> Void)?
+    let fontFamily: String?
+    let fontSize: Double
 
     /// The session the view is bound to, so a different one (the same view reused for another terminal) rebinds it.
     final class Coordinator {
@@ -54,6 +67,7 @@ private struct SwiftTermHost: NSViewRepresentable {
         view.wantsFocus = wantsFocus
         view.onFocusGained = onFocusGained
         view.onOpenLink = onOpenLink
+        view.apply(fontFamily: fontFamily, size: fontSize)
         connect(view, to: session)
         return view
     }
@@ -61,6 +75,7 @@ private struct SwiftTermHost: NSViewRepresentable {
     func updateNSView(_ view: SwiftTermRenderer, context: Context) {
         view.onFocusGained = onFocusGained
         view.onOpenLink = onOpenLink
+        view.apply(fontFamily: fontFamily, size: fontSize)
         guard context.coordinator.session !== session else { return }
         context.coordinator.session.unbind(view)
         context.coordinator.session = session

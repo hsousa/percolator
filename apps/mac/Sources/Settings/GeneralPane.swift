@@ -5,6 +5,10 @@ import SwiftUI
 struct GeneralPane: View {
     @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
     @AppStorage(LinkOpenMode.storageKey) private var linkOpenMode = LinkOpenMode.default.rawValue
+    @AppStorage(TerminalFontSetting.familyKey) private var terminalFontFamily = ""
+    @AppStorage(TerminalFontSetting.sizeKey) private var terminalFontSize = TerminalFontSetting.defaultSize
+    /// Read once per pane: enumerating fonts is not free.
+    @State private var installedFamilies = TerminalFontFamilyChoices.installedMonospacedFamilies()
 
     /// The stored string read as a mode, so an unreadable one shows the default.
     private var mode: Binding<String> {
@@ -14,6 +18,21 @@ struct GeneralPane: View {
     /// The stored string read as a link mode (#256), so an unreadable one shows the default.
     private var linkMode: Binding<String> {
         Binding(get: { LinkOpenMode(stored: linkOpenMode).rawValue }, set: { linkOpenMode = $0 })
+    }
+
+    /// The stored size clamped into the supported range, so a hand-edited value shows a usable one.
+    private var fontSize: Binding<Double> {
+        Binding(
+            get: { TerminalFontSetting(storedFamily: nil, storedSize: terminalFontSize).size },
+            set: { terminalFontSize = $0 }
+        )
+    }
+
+    private var fontFamily: Binding<String> {
+        Binding(
+            get: { TerminalFontSetting(storedFamily: terminalFontFamily, storedSize: nil).family ?? "" },
+            set: { terminalFontFamily = $0 }
+        )
     }
 
     var body: some View {
@@ -39,6 +58,22 @@ struct GeneralPane: View {
                     A click on a link in a transcript, or a ⌘-click on one in a terminal, opens it in the chosen browser; \
                     ⌘-click in a transcript opens it in the other one. This setting stays on this Mac.
                     """)
+            }
+            Section {
+                Picker("Font", selection: fontFamily) {
+                    ForEach(TerminalFontFamilyChoices(families: installedFamilies, stored: terminalFontFamily).choices) {
+                        Text($0.title).tag($0.id)
+                    }
+                }
+                .accessibilityIdentifier("settings-terminal-font-family")
+                Stepper(value: fontSize, in: TerminalFontSetting.sizeRange, step: 1) {
+                    Text("Size: \(Int(fontSize.wrappedValue)) pt")
+                }
+                .accessibilityIdentifier("settings-terminal-font-size")
+            } header: {
+                Text("Terminal font")
+            } footer: {
+                Text("Nerd Font and Powerline glyphs render without installing a patched font. This setting stays on this Mac.")
             }
             PortForwardSettingsSection()
         }

@@ -800,6 +800,12 @@ import Testing
         #expect(PercolatorApp.registeredDefaults["NSQuitAlwaysKeepsWindows"] as? Bool == true)
     }
 
+    @Test func registeredDefaultsIncludeTheTerminalFont() {
+        let defaults = PercolatorApp.registeredDefaults
+        #expect(defaults[TerminalFontSetting.familyKey] as? String == "")
+        #expect(defaults[TerminalFontSetting.sizeKey] as? Double == TerminalFontSetting.defaultSize)
+    }
+
     @Test func registeredDefaultsOpenLinksInTheSessionBrowser() {
         #expect(PercolatorApp.registeredDefaults[LinkOpenMode.storageKey] as? String == LinkOpenMode.sessionBrowser.rawValue)
     }

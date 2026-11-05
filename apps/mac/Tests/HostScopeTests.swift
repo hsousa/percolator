@@ -51,12 +51,12 @@ import Testing
     /// A store whose remote hosts never connect (their connector throws) and whose registry lives in a temp file.
     static func hosts(
         local: any DaemonConnecting = NeverConnects(), file: URL? = nil, made: Made = Made(),
-        onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil
+        onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil,
+        backoff: Backoff = Backoff(initial: .seconds(60), maximum: .seconds(60))
     ) -> HostsStore {
         let registry = HostRegistry(file: file ?? directory().appending(path: "hosts.json"), secrets: InMemorySecretStore())
         return HostsStore(
-            local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry,
-            backoff: Backoff(initial: .seconds(60), maximum: .seconds(60))
+            local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff
         ) { _, _ in
             made.bump()
             return NeverConnects()
@@ -467,5 +467,163 @@ import Testing
         try await Task.sleep(for: .milliseconds(50))
         #expect(model.local.store.connection == .connecting)
         #expect(model.local.store.hostID == nil)
+    }
+}
+
+/// The scope's provider-list watch (#235): what reaches `onProviders`, and each connection's first list as a baseline.
+@MainActor @Suite struct HostScopeProvidersTests {
+    typealias F = HostScopeFixtures
+    nonisolated static let host = HostID(rawValue: "this-mac")
+    nonisolated static let codex = ProviderID("codex")
+    static let claude = ProviderInfo(id: .claude, displayName: "Claude", available: true)
+    static let codexUp = ProviderInfo(id: codex, displayName: "Codex", available: true)
+    static let codexDown = ProviderInfo(id: codex, displayName: "Codex", available: false, unavailableReason: "codex not found")
+    /// A project whose new sessions start on Codex: a Codex loss has something to report.
+    nonisolated static let project = Project(id: ProjectID(host: host, local: "p"), name: "demo", path: "/p", isGitRepository: false, defaultProvider: codex)
+
+    /// A daemon whose Welcome lists `providers`; the test pushes events and drops the link.
+    final class ProvidersLink: DaemonLink, Sendable {
+        let welcome: Welcome
+        let events: AsyncStream<SequencedEvent>
+        private let continuation: AsyncStream<SequencedEvent>.Continuation
+        private let seq = Mutex<UInt64>(0)
+
+        init(providers: [ProviderInfo]) {
+            welcome = Welcome(
+                protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: HostScopeProvidersTests.host,
+                snapshot: Snapshot(
+                    projects: [HostScopeProvidersTests.project], sessions: [], providers: providers, modelCatalogs: [:],
+                    slashCommands: [:], slashCommandDetails: [:]),
+                seq: 0)
+            (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
+        }
+
+        func send(_ event: Event) {
+            let next = seq.withLock { value -> UInt64 in
+                value += 1
+                return value
+            }
+            continuation.yield(SequencedEvent(seq: next, event: event))
+        }
+
+        /// The daemon went away (restart).
+        func drop() { continuation.finish() }
+
+        func request(_ request: Request) async throws -> Response { .accepted }
+        func close() async { continuation.finish() }
+    }
+
+    /// Hands out the links in order; each after the first only once `allowNext()` is called (a restarting daemon).
+    final class SequenceConnector: DaemonConnecting, Sendable {
+        private let links: Mutex<[ProvidersLink]>
+        private let handed = Mutex(0)
+        private let gate: AsyncStream<Void>
+        private let gateContinuation: AsyncStream<Void>.Continuation
+
+        init(_ links: [ProvidersLink]) {
+            self.links = Mutex(links)
+            (gate, gateContinuation) = AsyncStream.makeStream(of: Void.self)
+        }
+
+        func allowNext() { gateContinuation.yield() }
+
+        func connect() async throws -> any DaemonLink {
+            if handed.withLock({ $0 }) > 0 {
+                for await _ in gate { break }
+            }
+            guard let link = links.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw ClientError.connectionClosed }
+            handed.withLock { $0 += 1 }
+            return link
+        }
+    }
+
+    final class Recorder {
+        var lists: [[ProviderInfo]] = []
+        var resets = 0
+    }
+
+    static var fastBackoff: Backoff { Backoff(initial: .milliseconds(10), maximum: .milliseconds(10)) }
+
+    /// A started scope reports the Welcome's list and every `providers` event; `stop()` ends the watch.
+    @Test(.timeLimit(.minutes(1)))
+    func aStartedScopeReportsEveryProviderListUntilStopped() async throws {
+        let link = ProvidersLink(providers: [Self.claude, Self.codexUp])
+        let hosts = F.hosts(local: SequenceConnector([link]))
+        let scope = HostScope(connection: hosts.local, isUITesting: false, viewing: { [] })
+        let recorder = Recorder()
+        scope.onProviders = { ref, list, projects, _ in
+            #expect(ref == .local)
+            #expect(projects == [Self.project])
+            recorder.lists.append(list)
+        }
+        scope.onProvidersReset = { _ in recorder.resets += 1 }
+        hosts.local.store.start()
+        scope.start()
+        #expect(await F.eventually { recorder.lists == [[Self.claude, Self.codexUp]] })
+        #expect(recorder.resets == 1)
+
+        link.send(.providersUpdated([Self.claude, Self.codexDown]))
+        #expect(await F.eventually { recorder.lists.count == 2 })
+        #expect(recorder.lists.last == [Self.claude, Self.codexDown])
+        #expect(recorder.resets == 1)
+
+        scope.stop()
+        link.send(.providersUpdated([Self.claude, Self.codexUp]))
+        #expect(await F.eventually { hosts.local.store.lastSeq == 2 })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(recorder.lists.count == 2)
+        await hosts.stopAll()
+    }
+
+    /// A restarted daemon's first Welcome may list a provider unavailable (its shell environment isn't captured yet):
+    /// that list is a new baseline, never a loss. A later flip on the new connection still is one.
+    @Test(.timeLimit(.minutes(1)))
+    func aReconnectRebaselinesAndALaterFlipStillFires() async throws {
+        let first = ProvidersLink(providers: [Self.claude, Self.codexUp])
+        let second = ProvidersLink(providers: [Self.claude, Self.codexDown])
+        let connector = SequenceConnector([first, second])
+        let hosts = F.hosts(local: connector, backoff: Self.fastBackoff)
+        let model = AppModel(options: F.options(started: true), hosts: hosts)
+        model.start()
+        #expect(await F.eventually { HostScope.isConnected(model.local.store.connection) })
+        // The first connection's list is the baseline before the drop.
+        try await Task.sleep(for: .milliseconds(50))
+
+        first.drop()
+        #expect(await F.eventually { !HostScope.isConnected(model.local.store.connection) })
+        connector.allowNext()
+        #expect(await F.eventually {
+            HostScope.isConnected(model.local.store.connection) && model.local.store.providers == [Self.claude, Self.codexDown]
+        })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.providerLosses.isEmpty)
+
+        second.send(.providersUpdated([Self.claude, Self.codexUp]))
+        #expect(await F.eventually { model.local.store.lastSeq == 1 })
+        try await Task.sleep(for: .milliseconds(50))
+        second.send(.providersUpdated([Self.claude, Self.codexDown]))
+        #expect(await F.eventually { model.providerLosses.count == 1 })
+        #expect(model.providerLosses.first?.provider == Self.codexDown)
+        #expect(model.providerLosses.first?.projects == [Self.project])
+        await hosts.stopAll()
+    }
+
+    /// A host whose store is replaced (URL change) starts over: the old store's list is no baseline for the new one's.
+    @Test func aReplacedStoreRebaselines() async throws {
+        let hosts = F.hosts()
+        let remote = try hosts.addHost(name: "Studio", url: F.url("studio"))
+        let model = AppModel(options: F.options(), hosts: hosts)
+        let before = try #require(model.scope(for: remote.ref))
+        model.providersChanged(on: remote.ref, providers: [Self.claude, Self.codexUp], projects: [Self.project], sessions: [])
+
+        try await hosts.updateHost(remote.remote!.id, url: F.url("studio-2"))
+        #expect(await F.eventually { model.scope(for: remote.ref) !== before })
+
+        model.providersChanged(on: remote.ref, providers: [Self.claude, Self.codexDown], projects: [Self.project], sessions: [])
+        #expect(model.providerLosses.isEmpty)
+        // The control: on the same store, that flip is a loss.
+        model.providersChanged(on: remote.ref, providers: [Self.claude, Self.codexUp], projects: [Self.project], sessions: [])
+        model.providersChanged(on: remote.ref, providers: [Self.claude, Self.codexDown], projects: [Self.project], sessions: [])
+        #expect(model.providerLosses.count == 1)
     }
 }

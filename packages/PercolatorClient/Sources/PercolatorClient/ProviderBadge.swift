@@ -30,11 +30,14 @@ public enum ProviderBadge {
     }
 
     /// The provider of the first agent (in session order) that qualifies under `mode`: any agent for `always`, one whose
-    /// provider differs from the project's effective default (`defaultProvider ?? claude`) for `different`. Nil for
-    /// `never`, an archived session or one with no agents.
-    public static func provider(for session: Session, project: Project?, mode: ProviderBadgeMode) -> ProviderID? {
+    /// provider differs from the project's effective default (`ProviderAvailability.effectiveProvider`: its default while
+    /// `providers` lists it available, else Claude, #235) for `different`. Nil for `never`, an archived session or one
+    /// with no agents.
+    public static func provider(
+        for session: Session, project: Project?, providers: [ProviderInfo], mode: ProviderBadgeMode
+    ) -> ProviderID? {
         guard mode != .never, session.status != .archived else { return nil }
-        let projectDefault = project?.defaultProvider ?? .claude
+        let projectDefault = ProviderAvailability.effectiveProvider(of: project, in: providers)
         return session.agents.map(\.resolvedProvider).first { mode == .always || $0 != projectDefault }
     }
 

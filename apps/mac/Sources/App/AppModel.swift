@@ -139,6 +139,7 @@ final class AppModel {
             pairingNotifier.useCenter(center)
             followNotificationPermission(center)
         }
+        followProviders(of: local)
         reconcileScopes()
         followHosts()
         followPairing()
@@ -310,6 +311,7 @@ final class AppModel {
         for (ref, scope) in remoteScopes where !known.contains(ref) {
             scope.stop()
             remoteScopes[ref] = nil
+            providerLossTracker.forget(host: ref)
             // A removed host's notifications would open nothing (a click on an unknown host only brings the app
             // forward).
             Task { await scope.notifications.removeAllDelivered() }
@@ -318,7 +320,11 @@ final class AppModel {
             if let existing = remoteScopes[connection.ref], existing.connection === connection, existing.isCurrent {
                 continue
             }
-            remoteScopes[connection.ref]?.stop()
+            if let replaced = remoteScopes[connection.ref] {
+                replaced.stop()
+                // A new store is a new connection: its first list is a baseline, never diffed against the old store's.
+                providerLossTracker.forget(host: connection.ref)
+            }
             let viewing = self.viewing
             let ref = connection.ref
             let settings = notificationSettings
@@ -326,6 +332,7 @@ final class AppModel {
                 connection: connection, isUITesting: options.isUITesting, viewing: { viewing.sessions(on: ref) },
                 kinds: { settings.kinds })
             if let systemNotifications { scope.notifications.useCenter(systemNotifications) }
+            followProviders(of: scope)
             remoteScopes[connection.ref] = scope
             if hasStarted { scope.start() }
         }
@@ -623,6 +630,34 @@ final class AppModel {
         defer { pendingSelection = nil }
         guard let selection = pendingSelection, scope(for: selection.host) != nil else { return nil }
         return selection
+    }
+
+    /// Providers seen going unavailable with projects or live sessions on them (#235), oldest first; the active window
+    /// takes the first (`takeProviderLoss()`) and shows the alert.
+    private(set) var providerLosses: [ProviderLoss] = []
+    @ObservationIgnored private var providerLossTracker = ProviderLossTracker()
+
+    /// A host's provider list changed (`HostScope.onProviders`).
+    func providersChanged(on ref: HostRef, providers: [ProviderInfo], projects: [Project], sessions: [Session]) {
+        let losses = providerLossTracker.update(host: ref, providers: providers, projects: projects, sessions: sessions)
+        if !losses.isEmpty { providerLosses += losses }
+    }
+
+    /// One-shot: the oldest queued loss of a host still known; a removed host's are dropped.
+    func takeProviderLoss() -> ProviderLoss? {
+        providerLosses.removeAll { scope(for: $0.host) == nil }
+        return providerLosses.isEmpty ? nil : providerLosses.removeFirst()
+    }
+
+    /// A host's next provider list is a new baseline (`HostScope.onProvidersReset`: a new connection or a new store).
+    func providersReset(on ref: HostRef) { providerLossTracker.forget(host: ref) }
+
+    /// Every scope reports its provider lists (and each connection's fresh start) here.
+    private func followProviders(of scope: HostScope) {
+        scope.onProviders = { [weak self] ref, providers, projects, sessions in
+            self?.providersChanged(on: ref, providers: providers, projects: projects, sessions: sessions)
+        }
+        scope.onProvidersReset = { [weak self] ref in self?.providersReset(on: ref) }
     }
 
     /// Activates the app and shows a window of `windows` (`NSApp.windows` when nil), calling `open` if every window

@@ -84,7 +84,8 @@ private struct SidebarProjectHeader<Menu: View, PopoverContent: View>: View {
 private func providerBadge(for session: Session?, store: DaemonStore, modeRaw: String) -> ProviderBadge.Label? {
     guard ProviderBadge.isShown(registeredProviders: store.providers.count), let session else { return nil }
     let project = store.projects.first { $0.id == session.projectID }
-    guard let provider = ProviderBadge.provider(for: session, project: project, mode: ProviderBadgeMode(stored: modeRaw)) else { return nil }
+    guard let provider = ProviderBadge.provider(
+        for: session, project: project, providers: store.providers, mode: ProviderBadgeMode(stored: modeRaw)) else { return nil }
     return ProviderBadge.label(for: provider, info: store.providerInfo(for: provider))
 }
 
@@ -225,7 +226,7 @@ struct SidebarView: View {
         .sheet(item: newSessionProjectBinding(in: store)) { project in
             NewSessionSheet(
                 project: project, host: host, providers: store.providers, accounts: store.accounts,
-                globalDefaults: store.defaultAccountIDs
+                globalDefaults: store.defaultAccountIDs, initialPrompt: scene.newSessionPrompt
             ) { created, prompt in
                 scene.didCreate(created, prompt: prompt, from: project.id)
             }
@@ -409,7 +410,7 @@ struct SidebarView: View {
                     let actions = WorkspaceActions(store: store, scene: scene)
                     Task { await actions.openAgentInTerminal(agent.id, in: session) }
                 }
-                .disabled(!session.canOpenAgentInTerminal)
+                .disabled(!session.canOpenAgentInTerminal(providers: store.providers))
             }
             // The path is on the host's Mac: only This Mac's can be revealed here.
             if host.ref == .local, case let .worktree(path, _, _, _) = session.workspace {
@@ -473,7 +474,7 @@ struct SidebarView: View {
     private func newSessionProjectBinding(in store: DaemonStore) -> Binding<Project?> {
         Binding(
             get: { project(scene.newSessionProject, in: store) },
-            set: { scene.newSessionProject = $0?.id }
+            set: { if let project = $0 { scene.newSessionProject = project.id } else { scene.newSessionClosed() } }
         )
     }
 

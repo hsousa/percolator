@@ -7,16 +7,23 @@ import SwiftUI
 /// while no popover shows (Return with the popover up and a pick refused, a command in flight, sends nothing; after a pick
 /// runs the popover stays dismissed on its text, so a later Return sends and `canSend` refuses while it runs).
 extension Composer {
-    /// Disabled (terminal mode) dims the field, as the plain `TextField` dimmed its text.
+    /// Disabled (terminal mode or an unavailable provider) dims the field, as the plain `TextField` dimmed its text.
     static func fieldOpacity(isDisabled: Bool) -> Double { isDisabled ? 0.5 : 1 }
+
+    /// The field's placeholder: what to type, or why nothing can be (#235).
+    static func placeholder(for disabled: ComposerDisabledReason?) -> String {
+        switch disabled {
+        case .terminal?: String(localized: "The conversation is open in a terminal", bundle: .module)
+        case .providerUnavailable?: String(localized: "This agent's provider isn't available", bundle: .module)
+        case nil: String(localized: "Message the agent", bundle: .module)
+        }
+    }
 
     /// `slashAnchor`: the model UTF-16 offset of the popover's token `/` while it shows (the field reports where it is, #280).
     func field(slashAnchor: Int?) -> some View {
         ComposerTextView(
             text: $text, selection: $selection,
-            placeholder: isDisabled
-                ? String(localized: "The conversation is open in a terminal", bundle: .module)
-                : String(localized: "Message the agent", bundle: .module),
+            placeholder: Self.placeholder(for: disabled),
             isDisabled: isDisabled,
             chipStyles: ComposerChipStyles.styles(attachments: attachments, text: text, thumbnails: chipThumbnails.mapValues(\.image)),
             focus: focus,

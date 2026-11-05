@@ -293,11 +293,49 @@ import Testing
 
     @Test func openingTheAgentInATerminalNeedsARenderedAgent() {
         var session = Self.session
-        #expect(!session.canOpenAgentInTerminal)
+        #expect(!session.canOpenAgentInTerminal(providers: []))
         session.agents = [Agent(id: AgentID(host: Self.host, local: "a"), conversationID: nil, previousConversationIDs: [])]
-        #expect(session.canOpenAgentInTerminal)
+        #expect(session.canOpenAgentInTerminal(providers: []))
         session.agents[0].mode = .terminal
-        #expect(!session.canOpenAgentInTerminal)
+        #expect(!session.canOpenAgentInTerminal(providers: []))
+    }
+
+    /// The hand-off launches the provider's own binary (#235): not while it can't run here.
+    @Test func openingTheAgentInATerminalNeedsItsProvider() {
+        var session = Self.session
+        let codex = ProviderID("codex")
+        session.agents = [Agent(
+            id: AgentID(host: Self.host, local: "a"), conversationID: nil, previousConversationIDs: [], mode: .rendered, provider: codex)]
+        let claude = ProviderInfo(id: .claude, displayName: "Claude", available: true)
+        #expect(!session.canOpenAgentInTerminal(providers: [claude, ProviderInfo(id: codex, displayName: "Codex", available: false)]))
+        #expect(!session.canOpenAgentInTerminal(providers: [claude]))
+        #expect(session.canOpenAgentInTerminal(providers: [claude, ProviderInfo(id: codex, displayName: "Codex", available: true)]))
+    }
+
+    /// The unavailable-provider banner's New Session… (#235) seeds the prompt; any way the sheet closes drops it.
+    @Test func newSessionCarriesItsPromptUntilTheSheetCloses() {
+        let model = SceneModel()
+        let project = ProjectID(host: Self.host, local: "p")
+        model.requestNewSession(in: project, prompt: "fix the build")
+        #expect(model.newSessionProject == project)
+        #expect(model.newSessionPrompt == "fix the build")
+        model.newSessionClosed()
+        #expect(model.newSessionProject == nil)
+        #expect(model.newSessionPrompt == "")
+
+        model.requestNewSession(in: project, prompt: "")
+        #expect(model.newSessionProject == project)
+        #expect(model.newSessionPrompt == "")
+
+        model.requestNewSession(in: project, prompt: "again")
+        model.selectHost(.remote("other"))
+        #expect(model.newSessionProject == nil)
+        #expect(model.newSessionPrompt == "")
+
+        model.requestNewSession(in: project, prompt: "gone")
+        model.projectsChanged([], sessions: [])
+        #expect(model.newSessionProject == nil)
+        #expect(model.newSessionPrompt == "")
     }
 
     @Test func aRestoreNoticeStaysDismissedUntilTheTerminalIsRestoredAgain() {

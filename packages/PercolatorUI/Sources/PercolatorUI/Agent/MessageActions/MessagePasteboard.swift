@@ -65,7 +65,7 @@ public struct ForkAction: Sendable {
 }
 
 /// What the host does for a queued message's actions; each closure gets the `QueuedPrompt` id. Closures can't be
-/// compared, so the host bumps `revision` whenever `canEdit`, `inTerminal` (or a closure's meaning) changes: the transcript
+/// compared, so the host bumps `revision` whenever `canEdit`, `locked` (or a closure's meaning) changes: the transcript
 /// table refreshes its cells (each a hosting root of its own) when it does.
 public struct QueueActions: Sendable {
     public var sendNow: @MainActor @Sendable (String) -> Void
@@ -73,20 +73,21 @@ public struct QueueActions: Sendable {
     public var edit: @MainActor @Sendable (String) -> Void
     /// False while the composer holds text: Edit would overwrite the draft, so it shows disabled.
     public var canEdit: Bool
-    /// True while the conversation is open in a terminal (`AgentMode.terminal`): the daemon refuses Send now (`inTerminal`)
-    /// and the composer is disabled, so Send now and Edit show disabled; Cancel still works.
-    public var inTerminal: Bool
+    /// Why nothing can be sent (the composer's own reason): the conversation is open in a terminal (`AgentMode.terminal`:
+    /// the daemon refuses Send now, `inTerminal`) or its provider can't run on the host (#235). Send now and Edit show
+    /// disabled with that reason; Cancel still works. Nil while sending works.
+    public var locked: ComposerDisabledReason?
     public var revision: Int
 
     public init(
         sendNow: @escaping @MainActor @Sendable (String) -> Void, cancel: @escaping @MainActor @Sendable (String) -> Void,
-        edit: @escaping @MainActor @Sendable (String) -> Void, canEdit: Bool, inTerminal: Bool = false, revision: Int
+        edit: @escaping @MainActor @Sendable (String) -> Void, canEdit: Bool, locked: ComposerDisabledReason? = nil, revision: Int
     ) {
         self.sendNow = sendNow
         self.cancel = cancel
         self.edit = edit
         self.canEdit = canEdit
-        self.inTerminal = inTerminal
+        self.locked = locked
         self.revision = revision
     }
 }

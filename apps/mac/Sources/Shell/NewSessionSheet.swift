@@ -16,7 +16,7 @@ struct NewSessionSheet: View {
     let host: HostScope
     /// The created session and the prompt that was sent with it (nil: none).
     let onCreated: (CreatedSession, String?) -> Void
-    @State private var prompt = ""
+    @State private var prompt: String
     @State private var name = ""
     @State private var choice = WorkspaceChoice.projectDefault
     @State private var branch = ""
@@ -35,15 +35,16 @@ struct NewSessionSheet: View {
     @FocusState private var promptFocused: Bool
 
     /// `providers`, `accounts` and `globalDefaults` are the daemon's when the sheet opens: a default whose account is gone
-    /// starts on System instead.
+    /// starts on System instead. `initialPrompt` fills the prompt field (the unavailable-provider banner's last prompt, #235).
     init(
         project: Project, host: HostScope, providers: [ProviderInfo], accounts: [Account],
-        globalDefaults: [ProviderID: AccountID],
+        globalDefaults: [ProviderID: AccountID], initialPrompt: String = "",
         onCreated: @escaping (CreatedSession, String?) -> Void
     ) {
         self.project = project
         self.host = host
         self.onCreated = onCreated
+        self._prompt = State(initialValue: initialPrompt)
         self._hints = State(initialValue: NewSessionHints(isGitRepository: project.isGitRepository))
         // Through `State(initialValue:)`: assigning the property itself in init doesn't replace the wrapper's initial value
         // (SDK 27's `@State` macro).

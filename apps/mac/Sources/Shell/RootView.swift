@@ -173,6 +173,7 @@ struct RootView: View {
         } message: {
             Text("This ends the \(returnProviderName) session running in the terminal.")
         }
+        .providerLossAlert(scene: scene, app: app)
     }
 
     /// The provider of the agent whose hand-off the person is returning from.
@@ -332,11 +333,16 @@ private struct SceneSideEffects: View {
                 consumePendingSelection()
                 consumeAddHostRequest()
                 consumePendingInvitation()
+                consumeProviderLoss()
             }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
             .onChange(of: app.addHostRequest, initial: true) { consumeAddHostRequest() }
             .onChange(of: app.pendingInvitation, initial: true) { consumePendingInvitation() }
-            .onChange(of: scene.hasOtherPresentation) { consumePendingInvitation() }
+            .onChange(of: scene.hasOtherPresentation) {
+                consumePendingInvitation()
+                consumeProviderLoss()
+            }
+            .onChange(of: app.providerLosses, initial: true) { consumeProviderLoss() }
             .onChange(of: app.detachedAddHostOpen) { consumePendingInvitation() }
             .onChange(of: viewed, initial: true) { _, shown in app.setViewing(scene.id, shown) }
             .onChange(of: pairingReport, initial: true) { _, report in
@@ -381,6 +387,11 @@ private struct SceneSideEffects: View {
         guard appearsActive, let target = app.takePendingSelection() else { return }
         let store = app.scope(for: target.host)?.store
         scene.show(target, sessions: store?.sessions ?? [], projects: store?.projects ?? [])
+    }
+
+    /// The next provider loss, in the active window with nothing else up (#235).
+    private func consumeProviderLoss() {
+        scene.takeProviderLoss(active: appearsActive) { app.takeProviderLoss() }
     }
 }
 

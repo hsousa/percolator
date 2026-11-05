@@ -99,14 +99,14 @@ import Testing
         var calls: [String] = []
     }
 
-    private func queueContext(_ recorder: QueueRecorder, canEdit: Bool = true, inTerminal: Bool = false) -> MessageActionContext {
+    private func queueContext(_ recorder: QueueRecorder, canEdit: Bool = true, locked: ComposerDisabledReason? = nil) -> MessageActionContext {
         MessageActionContext(
             pasteboard: MessagePasteboard { recorder.calls.append("copy:\($0)") },
             queue: QueueActions(
                 sendNow: { recorder.calls.append("send-now:\($0)") },
                 cancel: { recorder.calls.append("cancel:\($0)") },
                 edit: { recorder.calls.append("edit:\($0)") },
-                canEdit: canEdit, inTerminal: inTerminal, revision: 0
+                canEdit: canEdit, locked: locked, revision: 0
             )
         )
     }
@@ -164,12 +164,27 @@ import Testing
     @Test func inATerminalOnlyCancelAndCopyStayEnabled() throws {
         let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: true)))
         for canEdit in [true, false] {
-            let actions = MessageActions.actions(for: target, context: queueContext(QueueRecorder(), canEdit: canEdit, inTerminal: true))
+            let actions = MessageActions.actions(for: target, context: queueContext(QueueRecorder(), canEdit: canEdit, locked: .terminal))
             #expect(actions.map(\.id) == ["copy", "edit", "cancel", "send-now"])
             #expect(actions.filter(\.isEnabled).map(\.id) == ["copy", "cancel"])
             for id in ["edit", "send-now"] {
                 let action = try #require(actions.first { $0.id == id })
                 #expect(action.detail == "The conversation is open in a terminal; return to the rendered view first.")
+            }
+        }
+    }
+
+    /// An unavailable provider (#235) locks Edit and Send now the same way, and says why: not the terminal wording.
+    @Test func whileTheProviderIsUnavailableOnlyCancelAndCopyStayEnabledWithItsReason() throws {
+        let target = try #require(MessageTarget(row: .queued(queuedPrompt, paused: true)))
+        for canEdit in [true, false] {
+            let actions = MessageActions.actions(
+                for: target, context: queueContext(QueueRecorder(), canEdit: canEdit, locked: .providerUnavailable))
+            #expect(actions.map(\.id) == ["copy", "edit", "cancel", "send-now"])
+            #expect(actions.filter(\.isEnabled).map(\.id) == ["copy", "cancel"])
+            for id in ["edit", "send-now"] {
+                let action = try #require(actions.first { $0.id == id })
+                #expect(action.detail == "This agent's provider isn't available on this host, so nothing can be sent.")
             }
         }
     }

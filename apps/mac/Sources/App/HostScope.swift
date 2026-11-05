@@ -50,6 +50,13 @@ final class HostScope {
     let autoForwarders: AutoForwarders?
     @ObservationIgnored private var connectionWatch: Task<Void, Never>?
     @ObservationIgnored private var attachmentPruneWatch: Task<Void, Never>?
+    @ObservationIgnored private var providersWatch: Task<Void, Never>?
+    /// Told every provider list the store reports, with its projects and sessions at that moment (`AppModel` diffs them
+    /// for losses, #235). Set before `start()`.
+    @ObservationIgnored var onProviders: (@MainActor (HostRef, [ProviderInfo], [Project], [Session]) -> Void)?
+    /// Told before each connection's first `onProviders` (the scope's first included): that list is a new baseline, not
+    /// a change (`AppModel` forgets the host's last list). Set before `start()`.
+    @ObservationIgnored var onProvidersReset: (@MainActor (HostRef) -> Void)?
 
     /// Under UI tests no link opens a real browser (`AccountLoginFlow.opensInBrowser`).
     let isUITesting: Bool
@@ -138,6 +145,28 @@ final class HostScope {
                 }
             }
         }
+        if providersWatch == nil {
+            // Only the list and the connection are observed: projects and sessions are read as they are when it changes.
+            // Each connection's first list is a fresh baseline (`onProvidersReset` first): a (re)started daemon's Welcome
+            // may report a provider unavailable until its shell environment is captured, which is no loss.
+            let states = Observations { [weak store = self.store] in
+                store.map { ProvidersState(connected: Self.isConnected($0.connection), providers: $0.providers) }
+            }
+            let ref = self.ref
+            providersWatch = Task { [weak self] in
+                var baselined = false
+                for await state in states {
+                    guard let self, let state else { return }
+                    guard state.connected else {
+                        baselined = false
+                        continue
+                    }
+                    if !baselined { onProvidersReset?(ref) }
+                    baselined = true
+                    onProviders?(ref, state.providers, store.projects, store.sessions)
+                }
+            }
+        }
         guard connectionWatch == nil else { return }
         // A daemon that is back is followed at once, not after the queue's back-off. Weak: a scope dropped without
         // `stop()` must not be kept alive (its queue still following) by this loop.
@@ -157,6 +186,8 @@ final class HostScope {
         connectionWatch = nil
         attachmentPruneWatch?.cancel()
         attachmentPruneWatch = nil
+        providersWatch?.cancel()
+        providersWatch = nil
         let slots = slots
         Task { await slots.stop() }
         // Leases hold the registry weakly: without this its listeners would outlive the scope. Auto-forwards first, in
@@ -178,4 +209,14 @@ final class HostScope {
 
     /// Whether this scope still follows its connection's current store (false once the host's URL changed).
     var isCurrent: Bool { store === connection.store }
+
+    static func isConnected(_ connection: DaemonStore.Connection) -> Bool {
+        if case .connected = connection { true } else { false }
+    }
+}
+
+/// What the providers watch observes: a list counts only while connected.
+private struct ProvidersState: Sendable {
+    let connected: Bool
+    let providers: [ProviderInfo]
 }

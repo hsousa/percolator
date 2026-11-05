@@ -21,10 +21,28 @@ final class SceneModel {
     /// A tab close that asks first (`TabCloseConfirmation`): an agent tab, or a hand-off's terminal.
     var closeConfirmation: TabCloseConfirmation?
     var newSessionProject: ProjectID?
+    /// New Session's opening prompt: the unavailable-provider banner's last prompt (#235), "" for every other way in.
+    /// Dropped whenever the sheet closes (`newSessionClosed()`), so the next one opens empty.
+    var newSessionPrompt = ""
+
+    /// Opens New Session on `project` with `prompt` in its prompt field.
+    func requestNewSession(in project: ProjectID, prompt: String) {
+        newSessionPrompt = prompt
+        newSessionProject = project
+    }
+
+    /// New Session closed (created, cancelled, its project gone, a host switch).
+    func newSessionClosed() {
+        newSessionProject = nil
+        newSessionPrompt = ""
+    }
+
     /// Fork from Here was chosen on a reply (#147): the fork sheet.
     var forkingSession: ForkRequest?
     /// Archive… was chosen (the sidebar or the Settings tab): asks first, then whether to remove an owned worktree.
     var confirmingArchive: Session?
+    /// A provider that went unavailable with something on it (#235), taken from `AppModel.providerLosses` by this window.
+    var providerLoss: ProviderLoss?
     /// The archive the daemon refused because the worktree has uncommitted changes: asks before forcing it.
     var dirtyArchive: PendingArchive?
 
@@ -209,6 +227,15 @@ final class SceneModel {
         return true
     }
 
+    /// Shows the next provider loss (`take`, only called when it will be shown) while this window is active and shows
+    /// nothing else modal.
+    @discardableResult
+    func takeProviderLoss(active: Bool, take: () -> ProviderLoss?) -> Bool {
+        guard active, !hasOtherPresentation, let loss = take() else { return false }
+        providerLoss = loss
+        return true
+    }
+
     struct TrustReview: Identifiable {
         /// What the person is shown, and therefore what an approval names.
         let status: ProjectTrustStatus
@@ -247,7 +274,7 @@ final class SceneModel {
         !presentations.isEmpty || errorMessage != nil || handoffConfirmation != nil || returnConfirmation != nil
             || closeConfirmation != nil || newSessionProject != nil || confirmingArchive != nil || dirtyArchive != nil
             || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
-            || forkingSession != nil
+            || forkingSession != nil || providerLoss != nil
     }
 
     /// Whether this window can present the pairing prompt (`showingPairing`: it has it now): it shows it already, or
@@ -320,7 +347,7 @@ final class SceneModel {
         confirmingAccountSwitch = nil
         dirtyArchive = nil
         trustReview = nil
-        newSessionProject = nil
+        newSessionClosed()
         forkingSession = nil
         tintProject = nil
         handoffConfirmation = nil
@@ -507,7 +534,7 @@ final class SceneModel {
         let projectIDs = Set(projects.map(\.id))
         let sessionIDs = Set(sessions.map(\.id))
         let agentIDs = Set(sessions.flatMap(\.agents).map(\.id))
-        if let id = newSessionProject, !projectIDs.contains(id) { newSessionProject = nil }
+        if let id = newSessionProject, !projectIDs.contains(id) { newSessionClosed() }
         if let id = tintProject, !projectIDs.contains(id) { tintProject = nil }
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
         if let pending = confirmingRemoveProject, !projectIDs.contains(pending.projectID) { confirmingRemoveProject = nil }

@@ -74,6 +74,9 @@ private struct AgentTab: View {
         ZStack {
             Color.clear
             if let agentSession = lease?.session {
+                let providerBlock = self.providerBlock
+                // `/terminal` and Open in Terminal launch the provider's binary: none while it can't run (#235).
+                let offersTerminal = providerInfo.terminalHandoff && providerBlock == nil
                 AgentSurfaceView(
                     session: agentSession, activity: activity, onReturn: { scene.returnConfirmation = agentID },
                     wantsFocus: wantsFocus ?? false,
@@ -106,7 +109,7 @@ private struct AgentTab: View {
                     onPick: { [scene, store = host.store, agentID] settings in
                         await StatusBarPicks.apply(settings, agentID: agentID, store: store, scene: scene)
                     },
-                    onOpenTerminal: !providerInfo.terminalHandoff ? nil : { [scene, store = host.store, sessionID = session.id, agentID] in
+                    onOpenTerminal: !offersTerminal ? nil : { [scene, store = host.store, sessionID = session.id, agentID] in
                         // The session as it is when run, not as it was when this body ran. A running turn asks first
                         // (`scene.handoffConfirmation`); other refusals end in the window's alert.
                         Task {
@@ -136,7 +139,18 @@ private struct AgentTab: View {
                               let request = ForkRequest(session: current, agentID: agentID, target: target) else { return }
                         scene.forkingSession = request
                     },
-                    attachments: attachmentsInput
+                    attachments: attachmentsInput,
+                    providerBlock: providerBlock,
+                    // New Session… (#235): the same project, prefilled with the last prompt; the sheet offers only
+                    // available providers (`ProviderAccountChoices`).
+                    onNewSessionInstead: { [scene, projectID = session.projectID] prompt in
+                        scene.requestNewSession(in: projectID, prompt: prompt)
+                    },
+                    // Archive… goes through the window's confirmation, as the sidebar's does; never for the project's home.
+                    onArchiveInstead: isHome ? nil : { [scene, store = host.store, sessionID = session.id] in
+                        guard let current = store.session(sessionID) else { return }
+                        scene.confirmingArchive = current
+                    }
                 )
                 .id(agentID)
             }
@@ -182,6 +196,15 @@ private struct AgentTab: View {
 
     /// The agent's provider (Claude for an agent no longer in the session).
     private var provider: ProviderID { session.agents.first { $0.id == agentID }?.provider ?? .claude }
+
+    /// Why the agent can't take prompts (#235), from the host's raw provider list: never `providerInfo`, which reads an
+    /// unavailable Claude as the built-in one.
+    private var providerBlock: ProviderBlock? {
+        ProviderAvailability.composerBlock(provider: provider, providers: host.store.providers)
+    }
+
+    /// The project's home is never archived from its own tab (as in the sidebar).
+    private var isHome: Bool { SettingsModel.isHome(session, in: host.store.projects) }
 
     /// What the agent's provider supports (`ProviderInfo.effective`, the one rule: Claude while unreported or unavailable
     /// keeps every built-in feature). The gates here, the surface's chip, cost and usage link and the Add menu all read it.

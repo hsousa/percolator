@@ -126,11 +126,10 @@ public enum ProviderAccountChoices {
         project: Project, providers: [ProviderInfo], accounts: [Account], globalDefaults: [ProviderID: AccountID]
     ) -> ProviderAccountChoice {
         let available = providers.filter(\.available)
+        let effective = ProviderAvailability.effectiveProvider(of: project, in: providers)
         let provider: ProviderID
-        if let wanted = project.defaultProvider, available.contains(where: { $0.id == wanted }) {
-            provider = wanted
-        } else if available.isEmpty || available.contains(where: { $0.id == .claude }) {
-            provider = .claude
+        if effective != .claude || available.isEmpty || available.contains(where: { $0.id == .claude }) {
+            provider = effective
         } else {
             provider = available[0].id
         }

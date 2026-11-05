@@ -32,6 +32,9 @@ public struct AgentSurfaceView: View {
     let linkPreviewer: LinkPreviewer?
     let onFork: (@MainActor @Sendable (MessageTarget) -> Void)?
     let attachments: ComposerAttachmentsInput?
+    let providerBlock: ProviderBlock?
+    let onNewSessionInstead: ((String) -> Void)?
+    let onArchiveInstead: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The composer's field is first responder (both ways; a plain Bool: `ComposerTextView.focus`).
     @State private var composerFocused = false
@@ -63,6 +66,9 @@ public struct AgentSurfaceView: View {
     /// a preview card on click (nil: links only open). `onFork` opens the fork sheet for a reply; nil hides Fork (the
     /// provider can't fork). `attachments` gives the composer its + menu, paste, drop and strip and the transcript its
     /// thumbnails (`\.attachmentPreviews`); nil: none (#130).
+    /// `providerBlock` (#235: the agent's provider can't run on the host, `ProviderAvailability.composerBlock`) shows
+    /// `ProviderUnavailableBanner` and disables send, slash commands, Retry, Fork and queue edits; Interrupt stays.
+    /// `onNewSessionInstead` gets the last prompt (`""` when none); `onArchiveInstead` nil hides Archive… (the home).
     public init(
         session: AgentSession, activity: AgentActivity, onReturn: (() -> Void)? = nil,
         wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil,
@@ -77,8 +83,12 @@ public struct AgentSurfaceView: View {
         commandDetails: [String: SlashCommandDetail] = [:],
         startError: String? = nil, onSent: @escaping () -> Void = {}, provider: ProviderInfo? = nil,
         linkPreviewer: LinkPreviewer? = nil, onFork: (@MainActor @Sendable (MessageTarget) -> Void)? = nil,
-        attachments: ComposerAttachmentsInput? = nil
+        attachments: ComposerAttachmentsInput? = nil, providerBlock: ProviderBlock? = nil,
+        onNewSessionInstead: ((String) -> Void)? = nil, onArchiveInstead: (() -> Void)? = nil
     ) {
+        self.providerBlock = providerBlock
+        self.onNewSessionInstead = onNewSessionInstead
+        self.onArchiveInstead = onArchiveInstead
         self.onFork = onFork
         self.attachments = attachments
         self.provider = provider
@@ -115,13 +125,22 @@ public struct AgentSurfaceView: View {
         )
         VStack(spacing: 0) {
             if activity.mode == .terminal { HandoffBanner(onReturn: onReturn) }
+            if let providerBlock {
+                ProviderUnavailableBanner(
+                    block: providerBlock,
+                    onNewSession: onNewSessionInstead.map { open in
+                        { [session] in open(AgentSurfaceRules.newSessionPrompt(in: session.conversation)) }
+                    },
+                    onArchive: onArchiveInstead
+                )
+            }
             if showsEmptyState {
                 AgentEmptyState()
             } else {
                 TranscriptView(
                     rows: TranscriptBuilder.rows(from: conversation, activity: activity, markingForkPoints: true),
                     isTurnActive: activity.isTurnActive,
-                    retry: AgentSurfaceRules.canRetry(mode: activity.mode) ? retry(for: conversation) : nil,
+                    retry: AgentSurfaceRules.canRetry(mode: activity.mode, block: providerBlock) ? retry(for: conversation) : nil,
                     hasMore: session.hasMore,
                     isLoadingOlder: session.isLoadingOlder,
                     loadOlder: { [session] in await session.loadOlder() },
@@ -168,7 +187,8 @@ public struct AgentSurfaceView: View {
                     .accessibilityIdentifier("composer-start-error")
             }
             Composer(
-                session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused, isDisabled: activity.mode == .terminal,
+                session: session, isTurnActive: activity.isTurnActive, focus: $composerFocused,
+                disabled: AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock),
                 initialText: draft, onSend: { followRequest += 1; onSent() }, onDraftChange: onDraftChange,
                 statusBar: statusBar, onPick: onPick, onOpenTerminal: onOpenTerminal, onClear: onClear,
                 insertion: composerInsertion, onEmptyChange: { composerEmpty = $0 },
@@ -227,7 +247,7 @@ public struct AgentSurfaceView: View {
     /// Fork from Here on this surface's agent; none while the conversation is in a terminal (read-only), the provider can't
     /// fork, or the host offers none. The revision follows the running turn, so cells refresh when a turn starts or ends.
     private var forkAction: ForkAction? {
-        guard let onFork, AgentSurfaceRules.offersFork(mode: activity.mode, provider: provider) else { return nil }
+        guard let onFork, AgentSurfaceRules.offersFork(mode: activity.mode, provider: provider, block: providerBlock) else { return nil }
         return ForkAction(perform: onFork, revision: AgentSurfaceRules.forkRevision(isTurnActive: activity.isTurnActive))
     }
 
@@ -235,8 +255,9 @@ public struct AgentSurfaceView: View {
     /// (after anything typed while it was answered) and focuses it; a message already dispatched is taken as nil and
     /// changes nothing.
     private var queueActions: QueueActions {
-        let inTerminal = activity.mode == .terminal
-        let edit = AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, inTerminal: inTerminal)
+        // Locked = nothing can be sent: a terminal hand-off or an unavailable provider (#235); the actions say which.
+        let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
+        let edit = AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, locked: locked)
         return QueueActions(
             sendNow: { [session] id in
                 followRequest += 1
@@ -245,7 +266,8 @@ public struct AgentSurfaceView: View {
             cancel: { [session] id in Task { await session.cancelQueued(id) } },
             edit: { [session] id in
                 // Re-checked when clicked: a cell may still show an Edit enabled a frame before the composer had text.
-                guard AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, inTerminal: activity.mode == .terminal).canEdit else { return }
+                let locked = AgentSurfaceRules.composerDisabled(mode: activity.mode, block: providerBlock)
+                guard AgentSurfaceRules.queueEditState(composerEmpty: composerEmpty, locked: locked).canEdit else { return }
                 Task {
                     let taken = await session.takeQueued(id)
                     guard let insertion = AgentSurfaceRules.insertion(taking: taken, after: composerInsertion) else { return }
@@ -253,7 +275,7 @@ public struct AgentSurfaceView: View {
                     composerFocused = true
                 }
             },
-            canEdit: edit.canEdit, inTerminal: inTerminal, revision: edit.revision
+            canEdit: edit.canEdit, locked: locked, revision: edit.revision
         )
     }
 
@@ -285,6 +307,23 @@ enum AgentSurfaceRules {
     /// A terminal-mode conversation is read-only: no Retry on its transcript.
     static func canRetry(mode: AgentMode) -> Bool { mode != .terminal }
 
+    /// Why the composer can't send (#235): a terminal hand-off first (it also hides Interrupt), else an unavailable provider.
+    static func composerDisabled(mode: AgentMode, block: ProviderBlock?) -> ComposerDisabledReason? {
+        if mode == .terminal { return .terminal }
+        return block == nil ? nil : .providerUnavailable
+    }
+
+    /// Retry sends a prompt: never on a terminal conversation, nor while the provider can't run.
+    static func canRetry(mode: AgentMode, block: ProviderBlock?) -> Bool { block == nil && canRetry(mode: mode) }
+
+    /// Fork runs the provider's binary: none while it can't run (#235), else `offersFork(mode:provider:)`.
+    static func offersFork(mode: AgentMode, provider: ProviderInfo?, block: ProviderBlock?) -> Bool {
+        block == nil && offersFork(mode: mode, provider: provider)
+    }
+
+    /// New Session…'s opening prompt: the conversation's last top-level prompt (loaded items only), else empty.
+    static func newSessionPrompt(in conversation: Conversation) -> String { conversation.lastPrompt ?? "" }
+
     /// Fork is offered only on a rendered conversation (in a terminal hand-off the transcript is read-only and its turns
     /// aren't tracked: the daemon refuses the fork, `inTerminal`) and when the provider can fork (`effective` capability).
     static func offersFork(mode: AgentMode, provider: ProviderInfo?) -> Bool {
@@ -295,10 +334,16 @@ enum AgentSurfaceRules {
     static func forkRevision(isTurnActive: Bool) -> Int { isTurnActive ? 1 : 0 }
 
     /// A queued message's Edit is offered only on an empty composer (it would overwrite a draft otherwise) and never while
-    /// the conversation is in a terminal (nor is Send now). The revision follows both inputs, so the transcript refreshes its
-    /// cells exactly when Edit or Send now turns on or off.
-    static func queueEditState(composerEmpty: Bool, inTerminal: Bool) -> (canEdit: Bool, revision: Int) {
-        (composerEmpty && !inTerminal, (composerEmpty ? 1 : 0) | (inTerminal ? 2 : 0))
+    /// sending is locked (terminal hand-off or unavailable provider; nor is Send now). The revision follows both inputs
+    /// (each lock reason its own bit), so the transcript refreshes its cells exactly when Edit or Send now (or the reason
+    /// they show) changes.
+    static func queueEditState(composerEmpty: Bool, locked: ComposerDisabledReason?) -> (canEdit: Bool, revision: Int) {
+        let lockBits = switch locked {
+        case .terminal: 2
+        case .providerUnavailable: 4
+        case nil: 0
+        }
+        return (composerEmpty && locked == nil, (composerEmpty ? 1 : 0) | lockBits)
     }
 
     /// What a queued message's Edit hands the composer once the daemon answers the take: nil (nothing changes, no focus)

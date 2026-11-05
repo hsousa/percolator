@@ -137,13 +137,19 @@ public enum MessageActions {
     }
 
     /// A queued message's Edit, Cancel and Send now, each calling the host with the prompt's id. Edit moves the text into
-    /// the composer, so it waits for an empty one rather than overwrite a draft. While the conversation is in a terminal
-    /// only Cancel works: nothing can be sent and the composer is disabled.
+    /// the composer, so it waits for an empty one rather than overwrite a draft. While locked (the conversation is in a
+    /// terminal, or its provider can't run, #235) only Cancel works: nothing can be sent and the composer is disabled; Edit
+    /// and Send now say why.
     @MainActor
     private static func queueActions(queuedID: String, queue: QueueActions) -> [MessageAction] {
-        let inTerminal = String(localized: "The conversation is open in a terminal; return to the rendered view first.", bundle: #bundle)
-        let editDetail = if queue.inTerminal {
-            inTerminal
+        let lockDetail: String? = switch queue.locked {
+        case .terminal: String(localized: "The conversation is open in a terminal; return to the rendered view first.", bundle: #bundle)
+        case .providerUnavailable:
+            String(localized: "This agent's provider isn't available on this host, so nothing can be sent.", bundle: #bundle)
+        case nil: nil
+        }
+        let editDetail = if let lockDetail {
+            lockDetail
         } else if queue.canEdit {
             String(localized: "Moves this message back to the composer.", bundle: #bundle)
         } else {
@@ -155,7 +161,7 @@ public enum MessageActions {
                 title: String(localized: "Edit", bundle: #bundle),
                 detail: editDetail,
                 symbol: "pencil",
-                isEnabled: queue.canEdit && !queue.inTerminal,
+                isEnabled: queue.canEdit && lockDetail == nil,
                 perform: { queue.edit(queuedID) }
             ),
             MessageAction(
@@ -168,10 +174,10 @@ public enum MessageActions {
             MessageAction(
                 id: "send-now",
                 title: String(localized: "Send now", bundle: #bundle),
-                detail: queue.inTerminal ? inTerminal : String(localized: "Stops the current turn and sends this message.", bundle: #bundle),
+                detail: lockDetail ?? String(localized: "Stops the current turn and sends this message.", bundle: #bundle),
                 symbol: "paperplane",
                 style: .labeled,
-                isEnabled: !queue.inTerminal,
+                isEnabled: lockDetail == nil,
                 perform: { queue.sendNow(queuedID) }
             ),
         ]

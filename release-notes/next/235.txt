@@ -1,0 +1,1 @@
+NEW mac: Sessions on an unavailable provider block prompts; the app warns when a provider in use goes away. (#235)

@@ -6,8 +6,13 @@ import SwiftUI
 /// doesn't change every body evaluation); `SessionCommands` builds this on demand, and each action resolves the
 /// selected session when it runs.
 extension Session {
-    /// The "Open Agent in Terminal" commands apply to a rendered agent; one already in a terminal has nothing to open.
-    var canOpenAgentInTerminal: Bool { agents.first.map { $0.mode != .terminal } ?? false }
+    /// The "Open Agent in Terminal" commands apply to a rendered agent whose provider can run on the host (#235: the
+    /// hand-off launches its binary; `ProviderAvailability.composerBlock`, nil before providers are reported). One already
+    /// in a terminal has nothing to open.
+    func canOpenAgentInTerminal(providers: [ProviderInfo]) -> Bool {
+        guard let agent = agents.first, agent.mode != .terminal else { return false }
+        return ProviderAvailability.composerBlock(provider: agent.resolvedProvider, providers: providers) == nil
+    }
 }
 
 @MainActor
@@ -16,7 +21,7 @@ struct SceneActions {
     let store: DaemonStore
 
     var hasSession: Bool { scene.selectedSessionID != nil }
-    var canOpenAgentInTerminal: Bool { current?.canOpenAgentInTerminal ?? false }
+    var canOpenAgentInTerminal: Bool { current?.canOpenAgentInTerminal(providers: store.providers) ?? false }
 
     private var workspace: WorkspaceActions { WorkspaceActions(store: store, scene: scene) }
     private var current: Session? { scene.selectedSession(in: store) }
@@ -31,7 +36,7 @@ struct SceneActions {
     }
 
     func openAgentInTerminal() {
-        guard let session = current, session.canOpenAgentInTerminal, let agent = session.agents.first else { return }
+        guard let session = current, session.canOpenAgentInTerminal(providers: store.providers), let agent = session.agents.first else { return }
         Task { await workspace.openAgentInTerminal(agent.id, in: session) }
     }
 

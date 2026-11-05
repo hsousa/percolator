@@ -218,6 +218,12 @@ import Testing
         #expect(Composer.fieldOpacity(isDisabled: false) == 1)
     }
 
+    @Test func thePlaceholderSaysWhyTheFieldIsDisabled() {
+        #expect(Composer.placeholder(for: nil) == "Message the agent")
+        #expect(Composer.placeholder(for: .terminal) == "The conversation is open in a terminal")
+        #expect(Composer.placeholder(for: .providerUnavailable) == "This agent's provider isn't available")
+    }
+
     // MARK: Layout
 
     /// Text sits 2 pt in, as the `TextField`'s field editor put it; the height measuring wraps at the same width.

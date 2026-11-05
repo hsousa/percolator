@@ -2,6 +2,14 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
+/// Why nothing can be sent from the composer (also locks a queued message's Edit and Send now, `QueueActions.locked`).
+public enum ComposerDisabledReason: Equatable, Sendable {
+    /// The conversation runs in a terminal tab (read-only here): no Interrupt either.
+    case terminal
+    /// The agent's provider can't run on the host (#235): a running turn can still be interrupted.
+    case providerUnavailable
+}
+
 enum ComposerState {
     static func canSend(text: String, isSending: Bool, isDisabled: Bool = false) -> Bool {
         canSend(text: text, attachments: ComposerAttachments(), isSending: isSending, isDisabled: isDisabled)
@@ -19,6 +27,11 @@ enum ComposerState {
 
     /// Interrupt replaces Send only while a turn runs here; a terminal-mode conversation can't be interrupted from the composer.
     static func showsInterrupt(isTurnActive: Bool, isDisabled: Bool) -> Bool { isTurnActive && !isDisabled }
+
+    /// Interrupt by disabled reason: only a terminal hand-off takes it away.
+    static func showsInterrupt(isTurnActive: Bool, disabled: ComposerDisabledReason?) -> Bool {
+        showsInterrupt(isTurnActive: isTurnActive, isDisabled: disabled == .terminal)
+    }
 
     /// What the field becomes once a command run with `ranWith` finishes: emptied only while it still holds that text; nil
     /// keeps whatever the person typed (or deleted) meanwhile.
@@ -71,8 +84,9 @@ struct Composer: View {
     let isTurnActive: Bool
     /// The field is first responder, both ways (`ComposerTextView.focus`: a plain Bool, not `FocusState`).
     let focus: Binding<Bool>
-    /// The conversation runs in a terminal: nothing can be sent from here.
-    var isDisabled = false
+    /// Why nothing can be sent from here (a terminal hand-off, an unavailable provider); nil: enabled.
+    var disabled: ComposerDisabledReason?
+    var isDisabled: Bool { disabled != nil }
     /// Called as a prompt is sent, before the daemon echoes it.
     var onSend: () -> Void = {}
     /// Reports the unsent text (debounced while typing, at once when emptied or on disappear) so the caller can keep it as a draft.
@@ -132,7 +146,7 @@ struct Composer: View {
     @Environment(\.providerInfo) private var providerInfo
 
     init(
-        session: AgentSession, isTurnActive: Bool, focus: Binding<Bool>, isDisabled: Bool = false,
+        session: AgentSession, isTurnActive: Bool, focus: Binding<Bool>, disabled: ComposerDisabledReason? = nil,
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
@@ -145,7 +159,7 @@ struct Composer: View {
         self.session = session
         self.isTurnActive = isTurnActive
         self.focus = focus
-        self.isDisabled = isDisabled
+        self.disabled = disabled
         self.onSend = onSend
         self.onDraftChange = onDraftChange
         self.statusBar = statusBar
@@ -311,7 +325,7 @@ struct Composer: View {
         .accessibilityIdentifier("composer")
     }
 
-    private var showsInterrupt: Bool { ComposerState.showsInterrupt(isTurnActive: isTurnActive, isDisabled: isDisabled) }
+    private var showsInterrupt: Bool { ComposerState.showsInterrupt(isTurnActive: isTurnActive, disabled: disabled) }
     private var showsSendWhileBusy: Bool { ComposerState.showsSendWhileBusy(text: text, isTurnActive: isTurnActive) }
 
     /// Send, alone while idle; beside Interrupt while a turn runs and there is text (the daemon queues it).

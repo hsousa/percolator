@@ -45,4 +45,35 @@ import Testing
         #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: canFork))
         #expect(!AgentSurfaceRules.offersFork(mode: .terminal, provider: canFork))
     }
+
+    static let block = ProviderBlock(provider: ProviderID("codex"), name: "Codex", reason: "codex not found")
+
+    /// #235: a terminal hand-off decides first (it also hides Interrupt); otherwise an unavailable provider disables.
+    @Test func theComposerIsDisabledByATerminalOrABlock() {
+        #expect(AgentSurfaceRules.composerDisabled(mode: .rendered, block: nil) == nil)
+        #expect(AgentSurfaceRules.composerDisabled(mode: .terminal, block: nil) == .terminal)
+        #expect(AgentSurfaceRules.composerDisabled(mode: .rendered, block: Self.block) == .providerUnavailable)
+        #expect(AgentSurfaceRules.composerDisabled(mode: .terminal, block: Self.block) == .terminal)
+    }
+
+    @Test func retryAndForkNeedTheProvider() {
+        #expect(AgentSurfaceRules.canRetry(mode: .rendered, block: nil))
+        #expect(!AgentSurfaceRules.canRetry(mode: .rendered, block: Self.block))
+        #expect(!AgentSurfaceRules.canRetry(mode: .terminal, block: nil))
+        #expect(AgentSurfaceRules.offersFork(mode: .rendered, provider: nil, block: nil))
+        #expect(!AgentSurfaceRules.offersFork(mode: .rendered, provider: nil, block: Self.block))
+    }
+
+    /// New Session...'s prompt: the last top-level prompt; none sent yet -> empty.
+    @Test func newSessionStartsFromTheLastPrompt() {
+        var conversation = Conversation()
+        #expect(AgentSurfaceRules.newSessionPrompt(in: conversation) == "")
+        conversation.apply(.userMessage(UserMessage(id: "u", text: "fix the build", parentToolUseID: nil)))
+        conversation.apply(.userMessage(UserMessage(id: "v", text: "and the tests", parentToolUseID: nil)))
+        #expect(AgentSurfaceRules.newSessionPrompt(in: conversation) == "and the tests")
+    }
+
+    @Test func theBannerNamesTheProviderAndTheReason() {
+        #expect(ProviderUnavailableBanner.message(for: Self.block) == "Codex isn't available: codex not found")
+    }
 }

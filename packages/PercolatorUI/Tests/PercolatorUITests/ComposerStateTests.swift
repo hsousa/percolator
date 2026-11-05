@@ -33,6 +33,14 @@ import Testing
         #expect(AgentSurfaceRules.canRetry(mode: .rendered))
         #expect(!AgentSurfaceRules.canRetry(mode: .terminal))
     }
+
+    /// An unavailable provider still lets the person stop a running turn; a terminal hand-off doesn't (#235).
+    @Test func aBlockedProviderKeepsInterrupt() {
+        #expect(ComposerState.showsInterrupt(isTurnActive: true, disabled: .providerUnavailable))
+        #expect(!ComposerState.showsInterrupt(isTurnActive: true, disabled: .terminal))
+        #expect(ComposerState.showsInterrupt(isTurnActive: true, disabled: nil))
+        #expect(!ComposerState.showsInterrupt(isTurnActive: false, disabled: .providerUnavailable))
+    }
 }
 
 @Suite struct PendingShortcutsTests {
@@ -119,21 +127,23 @@ import Testing
     }
 
     @Test func editIsOfferedOnlyOnAnEmptyComposerAndItsRevisionFollows() {
-        let empty = AgentSurfaceRules.queueEditState(composerEmpty: true, inTerminal: false)
-        let typed = AgentSurfaceRules.queueEditState(composerEmpty: false, inTerminal: false)
+        let empty = AgentSurfaceRules.queueEditState(composerEmpty: true, locked: nil)
+        let typed = AgentSurfaceRules.queueEditState(composerEmpty: false, locked: nil)
         #expect(empty.canEdit)
         #expect(!typed.canEdit)
         // The table refreshes its cells only when the revision changes.
         #expect(empty.revision != typed.revision)
     }
 
-    /// In a terminal Edit is never offered, and entering or leaving terminal mode changes the revision whatever the
-    /// composer holds, so the cells' Send now and Edit refresh.
-    @Test func editIsNeverOfferedInATerminalAndTheRevisionFollowsTheMode() {
-        let states = [(true, false), (false, false), (true, true), (false, true)].map {
-            AgentSurfaceRules.queueEditState(composerEmpty: $0.0, inTerminal: $0.1)
+    /// While locked (terminal, or an unavailable provider, #235) Edit is never offered, and every change of the lock
+    /// (either reason) changes the revision whatever the composer holds, so the cells' Send now and Edit (and their
+    /// reason) refresh.
+    @Test func editIsNeverOfferedWhileLockedAndTheRevisionFollowsTheLock() {
+        let locks: [ComposerDisabledReason?] = [nil, .terminal, .providerUnavailable]
+        let states = locks.flatMap { lock in
+            [true, false].map { AgentSurfaceRules.queueEditState(composerEmpty: $0, locked: lock) }
         }
-        #expect(states.map(\.canEdit) == [true, false, false, false])
+        #expect(states.map(\.canEdit) == [true, false, false, false, false, false])
         #expect(Set(states.map(\.revision)).count == states.count)
     }
 

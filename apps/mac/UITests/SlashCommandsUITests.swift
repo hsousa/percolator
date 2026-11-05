@@ -476,6 +476,43 @@ final class SlashCommandsUITests: PercolatorUITestCase {
         XCTAssertGreaterThan(shown.height, 0)
     }
 
+    /// The popover follows the token's `/` (#280): mid-line it moves right by about the text before the token, still above
+    /// the field, within the capsule's trailing edge and without moving the composer; a prompt that starts with the
+    /// token keeps it at the field's edge.
+    func testThePopoverFollowsTheTokensSlashAcrossTheLine() async throws {
+        try installControlFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openAfterATurn()
+
+        let composer = element("composer")
+        let field = element("composer-field")
+        let popover = element("slash-popover")
+        field.click()
+        waitUntilStill(composer)
+        let before = (composer: composer.frame, field: field.frame)
+
+        field.typeText("/c")
+        XCTAssertTrue(popover.waitForExistence(timeout: 10))
+        waitUntilStill(popover)
+        let atStart = popover.frame
+        XCTAssertEqual(atStart.minX, field.frame.minX, accuracy: 16, "a leading token: by the field's edge")
+
+        field.typeKey("a", modifierFlags: .command)
+        key(.delete)
+        waitUntilGone("slash-popover")
+        field.typeText("run the long command /c")
+        XCTAssertTrue(popover.waitForExistence(timeout: 10))
+        waitUntilStill(popover)
+        let midLine = popover.frame
+        XCTAssertGreaterThan(midLine.minX, atStart.minX + 60, "the popover moved right with the token's `/`")
+        XCTAssertLessThanOrEqual(midLine.maxX, composer.frame.maxX + 1, "it stays within the capsule's trailing edge")
+        XCTAssertGreaterThanOrEqual(midLine.minX, composer.frame.minX - 1)
+        XCTAssertLessThanOrEqual(midLine.maxY, field.frame.minY, "still above the field")
+        XCTAssertEqual(composer.frame, before.composer, "following the token never moves the composer")
+        XCTAssertEqual(field.frame.minY, before.field.minY)
+        XCTAssertEqual(field.frame.height, before.field.height)
+    }
+
     /// Hover moving the highlight is checked by hand: XCUI's synthesized pointer moves reach SwiftUI's hover only
     /// sometimes on the VM lane.
     func testAClickOnARowThatIsNotHighlightedRunsIt() async throws {

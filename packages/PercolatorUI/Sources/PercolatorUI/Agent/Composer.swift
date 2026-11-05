@@ -123,8 +123,11 @@ struct Composer: View {
     @State private var slashDismissed: SlashDismissal?
     /// The glass capsule's frame (global), which the surface floats the popover above.
     @State private var slashCapsuleFrame: CGRect = .zero
-    /// The field's leading edge (global x), where the popover's rows' text lines up (an attach button may precede it).
-    @State var slashFieldMinX: CGFloat = 0
+    /// The field's global frame: the popover's token anchor is reported in it (an attach button may precede it).
+    @State var slashFieldFrame: CGRect = .zero
+    /// The field's last measurement of the token's `/` (`ComposerTextView.onAnchor`, field coordinates); used only while it
+    /// matches the current token (`SlashAnchorRules.anchor`).
+    @State var slashAnchorReport: ComposerAnchor?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.providerInfo) private var providerInfo
 
@@ -199,14 +202,18 @@ struct Composer: View {
 
     var body: some View {
         let state = slashState
-        // The popover isn't drawn here: the capsule hands it, with its global frame, to the agent surface, which floats it
-        // from a full-size layer (`SlashPopoverLayer`). Showing it never resizes or moves the composer. It stays at the
-        // field's leading edge even for a token mid-prompt; following the caret is #280 (needs the caret's rect, #270).
-        attachmentHandling(capsule)
+        // The popover isn't drawn here: the capsule hands it, with the global frames it is placed by, to the agent surface,
+        // which floats it from a full-size layer (`SlashPopoverLayer`). Showing it never resizes or moves the composer. It
+        // follows the token's `/` (#280): the field measures that character while the popover shows; until a measurement
+        // for this token and text arrives the anchor is `pending` and the layer draws nothing (never a frame at a wrong spot).
+        let anchorOffset = state.map { SlashAnchorRules.offset(of: $0.token, in: text) }
+        let anchor = anchorOffset.map { SlashAnchorRules.anchor(for: slashAnchorReport, offset: $0, in: text) }
+            .map { $0.offsetBy(dx: slashFieldFrame.minX, dy: slashFieldFrame.minY) } ?? .pending
+        attachmentHandling(capsule(slashAnchor: anchorOffset))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashCapsuleFrame = $0 }
             .preference(key: SlashPopoverRequestKey.self, value: state.map { state in
                 SlashPopoverRequest(
-                    capsule: slashCapsuleFrame, fieldMinX: slashFieldMinX, rows: state.rows, providerName: providerName,
+                    capsule: slashCapsuleFrame, field: slashFieldFrame, anchor: anchor, rows: state.rows, providerName: providerName,
                     highlighted: SlashPopoverRules.highlightedIndex(slashHighlightID, in: state.rows),
                     onHover: { slashHighlightID = $0 }, onPick: { pickSlash($0, forceComplete: false) })
             })
@@ -245,7 +252,7 @@ struct Composer: View {
     }
 
     /// The glass capsule: notice, attachment strip, failure, field and buttons.
-    private var capsule: some View {
+    private func capsule(slashAnchor: Int?) -> some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             if let notice {
                 ComposerNoticeView(notice: notice, onOpenTerminal: onOpenTerminal, onChoose: { apply($0.settings) })
@@ -263,7 +270,7 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: Spacing.m) {
                 if attachmentsInput != nil { attachMenu }
-                field
+                field(slashAnchor: slashAnchor)
                 if showsInterrupt {
                     if showsSendWhileBusy {
                         sendButton.transition(.opacity.combined(with: .scale))

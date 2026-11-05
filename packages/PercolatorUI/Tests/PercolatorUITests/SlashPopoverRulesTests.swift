@@ -302,4 +302,187 @@ import PercolatorProtocol
         #expect(SlashPopoverPlacement.textInset == Spacing.xs + Spacing.s)
         #expect(SlashPopoverPlacement.textInset > 0)
     }
+
+    // MARK: Following the token (#280)
+
+    private typealias Placement = SlashPopoverPlacement
+    private let inset = SlashPopoverPlacement.textInset, gap = SlashPopoverPlacement.gap
+    private let top = SlashPopoverPlacement.topMargin, bottomMargin = SlashPopoverPlacement.bottomMargin
+    /// A 600pt capsule low in an 800pt surface, its one-line field 20pt tall.
+    private let capsule = CGRect(x: 100, y: 600, width: 600, height: 80)
+    private let field = CGRect(x: 120, y: 616, width: 520, height: 20)
+
+    private func frame(
+        anchor: CGRect?, field: CGRect? = nil, capsule: CGRect? = nil, layer: CGFloat = 800, preferred: CGFloat = 150
+    ) -> Placement.Frame {
+        Placement.frame(anchor: anchor, field: field ?? self.field, capsule: capsule ?? self.capsule, layerHeight: layer, preferredHeight: preferred)
+    }
+
+    @Test func withoutAnAnchorItSitsAtTheFieldsEdgeAboveTheCapsuleAsBefore() {
+        let placed = frame(anchor: nil)
+        #expect(placed == Placement.Frame(
+            leading: field.minX - inset, width: ContentWidth.slashPopover, edge: .above, inset: capsule.minY - gap,
+            maxHeight: Placement.maxHeight(capsuleTop: capsule.minY)))
+    }
+
+    @Test func itsRowsSlashLinesUpWithTheTokensOnTheFirstLine() {
+        let placed = frame(anchor: CGRect(x: 300, y: 616, width: 8, height: 20))
+        #expect(placed.leading == 300 - inset)
+        #expect(placed.width == ContentWidth.slashPopover)
+        #expect(placed.edge == .above)
+        #expect(placed.inset == capsule.minY - gap, "a first-line token keeps the popover above the capsule")
+        #expect(placed.maxHeight == capsule.minY - gap - top)
+    }
+
+    @Test func nearTheTrailingEdgeItNarrowsBeforeItMovesAndStaysWithinTheCapsule() {
+        // 700 − 360 = 340 is where a full-width popover would have to start: a `/` further right keeps its spot, narrower.
+        let narrowed = frame(anchor: CGRect(x: 450, y: 616, width: 8, height: 20))
+        #expect(narrowed.leading == 450 - inset, "still in line with the `/`")
+        #expect(narrowed.width == capsule.maxX - (450 - inset))
+        #expect(narrowed.width < ContentWidth.slashPopover && narrowed.width >= Placement.minWidth)
+        let right = frame(anchor: CGRect(x: 690, y: 616, width: 8, height: 20))
+        #expect(right.leading == capsule.maxX - Placement.minWidth, "at its narrowest it moves left")
+        #expect(right.width == Placement.minWidth)
+        #expect(right.leading + right.width == capsule.maxX, "its trailing edge stays within the capsule")
+        let left = frame(anchor: CGRect(x: 50, y: 616, width: 8, height: 20))
+        #expect(left.leading == capsule.minX)
+        let atStart = frame(anchor: CGRect(x: 102, y: 616, width: 8, height: 20))
+        #expect(atStart.leading == capsule.minX, "never left of the capsule")
+    }
+
+    @Test func aNarrowCapsuleLinesUpWhileTheMinimumWidthFitsElseItsLeadingEdge() {
+        let narrow = CGRect(x: 100, y: 600, width: 300, height: 80)
+        let fits = frame(anchor: CGRect(x: 160, y: 616, width: 8, height: 20), capsule: narrow)
+        #expect(fits.leading == 160 - inset, "in line with the `/`: 252pt to the trailing edge still fits")
+        #expect(fits.width == narrow.maxX - fits.leading)
+        let tight = frame(anchor: CGRect(x: 250, y: 616, width: 8, height: 20), capsule: narrow)
+        #expect(tight.leading == narrow.maxX - Placement.minWidth)
+        #expect(tight.width == Placement.minWidth)
+        let tiny = CGRect(x: 100, y: 600, width: 200, height: 80)
+        let pinned = frame(anchor: CGRect(x: 250, y: 616, width: 8, height: 20), capsule: tiny)
+        #expect(pinned.leading == tiny.minX, "narrower than the minimum: as wide as the capsule")
+        #expect(pinned.width == tiny.width)
+    }
+
+    @Test func aTokenOnALowerLineSitsRightAboveItsLine() {
+        let tall = CGRect(x: 120, y: 576, width: 520, height: 60)
+        let capsule = CGRect(x: 100, y: 560, width: 600, height: 120)
+        let placed = frame(anchor: CGRect(x: 200, y: 616, width: 8, height: 20), field: tall, capsule: capsule)
+        #expect(placed.edge == .above)
+        #expect(placed.inset == 616 - gap)
+        #expect(placed.maxHeight == 616 - gap - top)
+        let first = frame(anchor: CGRect(x: 200, y: 576, width: 8, height: 20), field: tall, capsule: capsule)
+        #expect(first.inset == capsule.minY - gap, "the first line: above the capsule")
+    }
+
+    @Test func aLineScrolledOutOfViewIsHeldAtTheFieldsEdge() {
+        let tall = CGRect(x: 120, y: 576, width: 520, height: 60)
+        let capsule = CGRect(x: 100, y: 560, width: 600, height: 120)
+        let below = frame(anchor: CGRect(x: 200, y: 700, width: 8, height: 20), field: tall, capsule: capsule)
+        #expect(below.inset == tall.maxY - 20 - gap, "a line below the visible rect: its last line")
+        let above = frame(anchor: CGRect(x: 200, y: 500, width: 8, height: 20), field: tall, capsule: capsule)
+        #expect(above.inset == capsule.minY - gap, "a line scrolled above: the first line")
+    }
+
+    @Test func itFlipsBelowTheLineWhenThereIsNoRoomAbove() {
+        let high = CGRect(x: 100, y: 40, width: 600, height: 80)
+        let field = CGRect(x: 120, y: 56, width: 520, height: 20)
+        let placed = frame(anchor: CGRect(x: 300, y: 56, width: 8, height: 20), field: field, capsule: high)
+        #expect(placed.edge == .below)
+        #expect(placed.inset == 76 + gap, "its top just under the token's line")
+        #expect(placed.maxHeight == 800 - (76 + gap) - bottomMargin)
+        #expect(placed.leading == 300 - inset)
+    }
+
+    @Test func itStaysAboveWhenThereIsEnoughRoomOrBelowIsNoBetter() {
+        let high = CGRect(x: 100, y: 40, width: 600, height: 50)
+        let field = CGRect(x: 120, y: 56, width: 520, height: 20)
+        let anchor = CGRect(x: 300, y: 56, width: 8, height: 20)
+        let cramped = frame(anchor: anchor, field: field, capsule: high, layer: 100)
+        #expect(cramped.edge == .above, "less room below than above")
+        #expect(cramped.maxHeight == 40 - gap - top)
+        let enough = frame(anchor: anchor, field: field, capsule: high, preferred: 20)
+        #expect(enough.edge == .above, "room above for what it wants")
+    }
+
+    /// The side depends on the geometry only: the preferred height is the most the popover could need (all visible rows
+    /// and a footer), so typing (fewer rows, a footer coming or going) never flips it.
+    @Test func typingNeverFlipsTheSide() {
+        let preferred = Placement.preferredHeight(rowHeight: 24)
+        // Room above between one row's height and the full popover's: a row-count-based rule would flip as rows narrow.
+        let capsule = CGRect(x: 100, y: 120, width: 600, height: 80)
+        let field = CGRect(x: 120, y: 136, width: 520, height: 20)
+        let anchor = CGRect(x: 300, y: 136, width: 8, height: 20)
+        let roomAbove = Placement.maxHeight(capsuleTop: capsule.minY)
+        #expect(roomAbove > 24 + 2 * Spacing.xs && roomAbove < preferred)
+        let placed = Placement.frame(anchor: anchor, field: field, capsule: capsule, layerHeight: 800, preferredHeight: preferred)
+        #expect(placed.edge == .below)
+        #expect(Placement.preferredHeight(rowHeight: 24) == preferred, "no row count or footer in it: the same while typing")
+    }
+
+    @Test func nonFiniteAndZeroInputsNeverGiveNegativeOrNaNPlacements() {
+        let zero = Placement.frame(anchor: .zero, field: .zero, capsule: .zero, layerHeight: 0, preferredHeight: 150)
+        #expect(zero == Placement.Frame(leading: 0, width: 0, edge: .above, inset: 0, maxHeight: 0))
+        let unmeasured = Placement.frame(anchor: nil, field: .zero, capsule: .zero, layerHeight: 0, preferredHeight: 0)
+        #expect(unmeasured == Placement.Frame(leading: 0, width: 0, edge: .above, inset: 0, maxHeight: 0))
+        let nan = CGFloat.nan, inf = CGFloat.infinity
+        for anchor in [CGRect(x: nan, y: nan, width: nan, height: nan), CGRect(x: inf, y: -inf, width: 1, height: 1), CGRect.null] {
+            for layer in [800, nan, -50] {
+                let placed = Placement.frame(anchor: anchor, field: field, capsule: capsule, layerHeight: layer, preferredHeight: nan)
+                #expect(placed.leading.isFinite && placed.width.isFinite && placed.inset.isFinite && placed.maxHeight.isFinite)
+                #expect(placed.inset >= 0 && placed.maxHeight >= 0 && placed.width >= 0)
+                #expect(placed.leading >= capsule.minX && placed.leading + placed.width <= capsule.maxX)
+            }
+        }
+        let negative = frame(
+            anchor: CGRect(x: 300, y: -40, width: 8, height: -20), field: CGRect(x: 120, y: -30, width: 520, height: 20),
+            capsule: CGRect(x: 100, y: -50, width: 600, height: 80))
+        #expect(negative.inset >= 0 && negative.maxHeight >= 0)
+    }
+
+    @Test func thePreferredHeightIsAllVisibleRowsAtTheScaledHeightPlusAFooter() {
+        let chrome = 2 * Spacing.xs + Placement.footerEstimate
+        #expect(Placement.preferredHeight(rowHeight: 24) == CGFloat(Placement.maxVisibleRows) * 24 + chrome)
+        #expect(Placement.preferredHeight(rowHeight: 30) == CGFloat(Placement.maxVisibleRows) * 30 + chrome, "Dynamic Type")
+        #expect(Placement.preferredHeight(rowHeight: -4) == chrome)
+        #expect(Placement.preferredHeight(rowHeight: .nan) == chrome)
+    }
+
+    // MARK: Anchor matching (#280)
+
+    @Test func theTokensOffsetIsUTF16EvenAfterNonASCIIAndAChip() throws {
+        let text = "héllo 🎉 [Image #1] /co x"
+        let caret = try #require(text.firstRange(of: "/co")).upperBound
+        let token = try #require(SlashCommands.token(in: text, caret: caret))
+        let offset = SlashAnchorRules.offset(of: token, in: text)
+        #expect(offset == "héllo 🎉 [Image #1] ".utf16.count)
+        #expect(offset == 20, "é is one UTF-16 unit, 🎉 two; the chip counts as its token text")
+        #expect((text as NSString).character(at: offset) == UInt16(UInt8(ascii: "/")))
+        let leading = try #require(SlashCommands.token(in: "/c", caret: "/c".endIndex))
+        #expect(SlashAnchorRules.offset(of: leading, in: "/c") == 0)
+    }
+
+    @Test func aReportIsUsedOnlyForItsOffsetAndTheSameTextBeforeIt() {
+        let rect = CGRect(x: 40, y: 0, width: 8, height: 17)
+        let text = "go /co"
+        let report = ComposerAnchor(offset: 3, text: text, rect: rect)
+        #expect(SlashAnchorRules.anchor(for: report, offset: 3, in: text) == .at(rect))
+        #expect(SlashAnchorRules.anchor(for: report, offset: 3, in: "go /compact") == .at(rect), "typing after the `/` keeps it")
+        #expect(SlashAnchorRules.anchor(for: nil, offset: 3, in: text) == .pending, "nothing measured yet")
+        #expect(SlashAnchorRules.anchor(for: report, offset: 0, in: "/c") == .pending, "another token's offset: stale")
+        #expect(SlashAnchorRules.anchor(for: report, offset: 3, in: "GO /co") == .pending, "an edit ahead of the token: stale")
+        let failed = ComposerAnchor(offset: 3, text: text, rect: nil)
+        #expect(SlashAnchorRules.anchor(for: failed, offset: 3, in: text) == .unmeasured, "measured but no rect: the field's edge")
+        let short = ComposerAnchor(offset: 9, text: text, rect: rect)
+        #expect(short.prefix.count == text.utf16.count)
+        #expect(SlashAnchorRules.anchor(for: short, offset: 9, in: text + "abc /x") == .pending, "measured beyond the field's text")
+        #expect(SlashAnchorRules.anchor(for: ComposerAnchor(offset: -1, text: text, rect: rect), offset: -1, in: text) == .pending)
+    }
+
+    @Test func anAnchorMovesToGlobalCoordinatesOnlyWhenItHasARect() {
+        let rect = CGRect(x: 1, y: 2, width: 3, height: 4)
+        #expect(SlashAnchor.at(rect).offsetBy(dx: 10, dy: 20) == .at(CGRect(x: 11, y: 22, width: 3, height: 4)))
+        #expect(SlashAnchor.pending.offsetBy(dx: 10, dy: 20) == .pending)
+        #expect(SlashAnchor.unmeasured.offsetBy(dx: 10, dy: 20).rect == nil)
+    }
 }

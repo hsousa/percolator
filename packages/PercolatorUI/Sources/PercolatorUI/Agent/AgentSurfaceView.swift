@@ -189,7 +189,7 @@ public struct AgentSurfaceView: View {
         // The composer's slash popover floats over everything above the composer, from a layer the size of the surface.
         .overlayPreferenceValue(SlashPopoverRequestKey.self) { request in
             SlashPopoverLayer(request: request)
-                .animation(Motion.toggle(reduceMotion: reduceMotion), value: request != nil)
+                .animation(Motion.toggle(reduceMotion: reduceMotion), value: request?.isDrawn == true)
         }
         .onChange(of: composerFocused) { _, focused in
             if focused { onFocusGained?() }

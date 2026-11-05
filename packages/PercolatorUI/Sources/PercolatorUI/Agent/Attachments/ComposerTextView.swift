@@ -24,6 +24,12 @@ struct ComposerTextView: NSViewRepresentable {
     var maxLines: Int = 8
     var onSubmit: () -> Void
     var onKey: (ComposerKey) -> Bool
+    /// The model UTF-16 offset of a character to follow (the slash popover's token `/`, #280); nil = none.
+    var anchorOffset: Int?
+    /// Its measurement (`ComposerAnchor`: the offset, the text before it, its rect in this view's coordinates from
+    /// `ComposerNSTextView.anchorRect`), reported after the update pass and only when it changed: after updates, edits,
+    /// caret moves, scrolling and resizing; nil once `anchorOffset` is nil (never before a measurement was reported).
+    var onAnchor: (ComposerAnchor?) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -34,6 +40,7 @@ struct ComposerTextView: NSViewRepresentable {
         field.delegate = context.coordinator
         field.onFocusChange = { [weak coordinator = context.coordinator] in coordinator?.focusChanged($0) }
         context.coordinator.field = field
+        context.coordinator.observeGeometry(of: scroll, field: field)
         context.coordinator.update(from: self)
         return scroll
     }
@@ -64,11 +71,20 @@ struct ComposerTextView: NSViewRepresentable {
         /// The focus last requested from or reported by the field: a binding equal to it asks for nothing.
         private var syncedFocus: Bool?
         private var undo = UndoManager()
+        private var anchorOffset: Int?
+        private var onAnchor: ((ComposerAnchor?) -> Void)?
+        /// The anchor last reported (nil at first: nil is never reported before a measurement was).
+        private var reportedAnchor: ComposerAnchor?
+        /// The scheduled report (tests await it).
+        private(set) var anchorTask: Task<Void, Never>?
 
         func update(from view: ComposerTextView) {
             text = view.$text
             selection = view.$selection
             focus = view.focus
+            anchorOffset = view.anchorOffset
+            onAnchor = view.onAnchor
+            scheduleAnchor()
             guard let field else { return }
             isUpdating = true
             defer { isUpdating = false }
@@ -161,13 +177,54 @@ struct ComposerTextView: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
+            scheduleAnchor()
             guard !isUpdating else { return }
             push()
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
+            scheduleAnchor()
             guard !isUpdating else { return }
             push()
+        }
+
+        // MARK: Anchor (#280)
+
+        /// Scrolling (the clip view's bounds) and resizing (the field's frame: width, wrapping) move the anchor too.
+        func observeGeometry(of scroll: NSScrollView, field: ComposerNSTextView) {
+            let center = NotificationCenter.default
+            scroll.contentView.postsBoundsChangedNotifications = true
+            field.postsFrameChangedNotifications = true
+            center.addObserver(self, selector: #selector(geometryChanged), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+            center.addObserver(self, selector: #selector(geometryChanged), name: NSView.frameDidChangeNotification, object: field)
+        }
+
+        @objc private func geometryChanged(_ notification: Notification) { scheduleAnchor() }
+
+        /// Measured after the current pass (layout and SwiftUI's update done; `onAnchor` writes state), once per turn.
+        private func scheduleAnchor() {
+            // Nothing to follow and nothing reported: no work per keystroke while no popover shows.
+            guard anchorTask == nil, anchorOffset != nil || reportedAnchor != nil else { return }
+            anchorTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                anchorTask = nil
+                reportAnchor()
+            }
+        }
+
+        /// Measures the offset against the field's text as it is now; the report carries the text before the offset, so the
+        /// composer drops one measured for an older text or token (`SlashAnchorRules.anchor`).
+        private func reportAnchor() {
+            let report = anchorOffset.flatMap { offset in
+                field.map { ComposerAnchor(offset: offset, text: $0.modelText, rect: $0.anchorRect(forModelOffset: offset)) }
+            }
+            guard report != reportedAnchor else { return }
+            reportedAnchor = report
+            onAnchor?(report)
+        }
+
+        isolated deinit {
+            NotificationCenter.default.removeObserver(self)
         }
     }
 }

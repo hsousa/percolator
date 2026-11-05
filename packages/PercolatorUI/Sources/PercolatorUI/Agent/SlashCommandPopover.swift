@@ -205,17 +205,24 @@ extension View {
     }
 }
 
-/// What the composer asks its surface to float while the popover shows: the rows and their actions, and the composer's
-/// glass capsule (global frame) it floats above.
+/// What the composer asks its surface to float while the popover shows: the rows and their actions, and the global frames
+/// it is placed by (`SlashPopoverPlacement.frame`).
 struct SlashPopoverRequest {
+    /// The composer's glass capsule.
     let capsule: CGRect
-    /// Global x of the field's leading edge.
-    let fieldMinX: CGFloat
+    /// The field (the representable: its visible rect).
+    let field: CGRect
+    /// The token's `/` (#280): x of the glyph, its line's top and height; `pending` until the field measured it for this
+    /// token (nothing drawn meanwhile), `unmeasured` when it couldn't (the field's leading edge, above the capsule).
+    var anchor: SlashAnchor = .unmeasured
     let rows: [SlashRow]
     let providerName: String
     let highlighted: Int
     let onHover: (SlashRow.ID) -> Void
     let onPick: (SlashRow) -> Void
+
+    /// The layer draws the popover (its anchor is known); the request itself (rows, keys) stands regardless.
+    var isDrawn: Bool { anchor != .pending }
 }
 
 /// The composer's popover request (`Composer` sets it on its capsule; `SlashPopoverLayer` reads it).
@@ -228,36 +235,54 @@ struct SlashPopoverRequestKey: PreferenceKey {
 }
 
 /// Floats the composer's popover over the agent surface from a full-size layer (an overlay of the whole surface), so its
-/// layout, drawing, hit testing and accessibility frames are one and the same: bottom `SlashPopoverPlacement.gap` above
-/// the capsule, its rows' text in line with the field's (`textInset` left of the field's edge), no wider than the
-/// capsule, capped to the room above it. Only the popover takes clicks; the rest of the layer is empty.
+/// layout, drawing, hit testing and accessibility frames are one and the same, where `SlashPopoverPlacement.frame` puts it:
+/// its rows' `/` over the token's, within the capsule's edges, above the capsule or the token's line (below the line when
+/// there is no room above), capped to that room. Nothing while the anchor is `pending`. Only the popover takes clicks; the
+/// rest of the layer is empty.
 struct SlashPopoverLayer: View {
     let request: SlashPopoverRequest?
+    /// The popover's frame in the layer, each time it changes (tests).
+    var onPopoverFrame: ((CGRect) -> Void)?
+    /// The popover's row height (`SlashCommandPopover`'s, scaled alike): the flip decision's preferred height.
+    @ScaledMetric(relativeTo: .callout) private var rowHeight: CGFloat = 24
 
     var body: some View {
         GeometryReader { proxy in
-            if let request {
-                // Both frames global, so the capsule lands in this layer's space whatever lies between them.
+            if let request, request.isDrawn {
+                // Every frame global, so they land in this layer's space whatever lies between them.
                 let origin = proxy.frame(in: .global).origin
-                let capsule = request.capsule.offsetBy(dx: -origin.x, dy: -origin.y)
-                let leading = max(0, request.fieldMinX - origin.x - SlashPopoverPlacement.textInset)
+                let local = { (rect: CGRect) in rect.offsetBy(dx: -origin.x, dy: -origin.y) }
+                let frame = SlashPopoverPlacement.frame(
+                    anchor: request.anchor.rect.map(local), field: local(request.field), capsule: local(request.capsule),
+                    layerHeight: proxy.size.height, preferredHeight: SlashPopoverPlacement.preferredHeight(rowHeight: rowHeight))
+                let popover = SlashCommandPopover(
+                    rows: request.rows, providerName: request.providerName, highlighted: request.highlighted,
+                    onHover: request.onHover, onPick: request.onPick, maxHeight: frame.maxHeight
+                )
+                .floatingSheet(cornerRadius: SlashCommandPopover.cornerRadius)
+                .frame(width: frame.width, alignment: .leading)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { onPopoverFrame?($0) }
                 VStack(alignment: .leading, spacing: 0) {
-                    Spacer(minLength: 0)
-                    SlashCommandPopover(
-                        rows: request.rows, providerName: request.providerName, highlighted: request.highlighted,
-                        onHover: request.onHover, onPick: request.onPick,
-                        maxHeight: SlashPopoverPlacement.maxHeight(capsuleTop: capsule.minY)
-                    )
-                    .floatingSheet(cornerRadius: SlashCommandPopover.cornerRadius)
-                    .frame(width: max(0, capsule.maxX - leading), alignment: .leading)
-                    Color.clear
-                        .frame(height: max(0, proxy.size.height - capsule.minY + SlashPopoverPlacement.gap))
-                        .allowsHitTesting(false)
+                    switch frame.edge {
+                    case .above:
+                        Spacer(minLength: 0)
+                        popover
+                        Color.clear
+                            .frame(height: max(0, proxy.size.height - frame.inset))
+                            .allowsHitTesting(false)
+                    case .below:
+                        Color.clear.frame(height: frame.inset).allowsHitTesting(false)
+                        popover
+                        Spacer(minLength: 0)
+                    }
                 }
-                .padding(.leading, leading)
+                .padding(.leading, max(0, frame.leading))
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                 .transition(.opacity)
             }
         }
+        .coordinateSpace(.named(Self.space))
     }
+
+    private nonisolated static let space = "slash-popover-layer"
 }

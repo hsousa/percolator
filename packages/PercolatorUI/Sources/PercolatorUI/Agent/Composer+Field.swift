@@ -10,7 +10,8 @@ extension Composer {
     /// Disabled (terminal mode) dims the field, as the plain `TextField` dimmed its text.
     static func fieldOpacity(isDisabled: Bool) -> Double { isDisabled ? 0.5 : 1 }
 
-    var field: some View {
+    /// `slashAnchor`: the model UTF-16 offset of the popover's token `/` while it shows (the field reports where it is, #280).
+    func field(slashAnchor: Int?) -> some View {
         ComposerTextView(
             text: $text, selection: $selection,
             placeholder: isDisabled
@@ -20,9 +21,11 @@ extension Composer {
             chipStyles: ComposerChipStyles.styles(attachments: attachments, text: text, thumbnails: chipThumbnails.mapValues(\.image)),
             focus: focus,
             onSubmit: { if SlashPopoverRules.submitsOnReturn(popoverShowing: slashRows != nil) { send() } },
-            onKey: { handleSlashKey($0) })
+            onKey: { handleSlashKey($0) },
+            anchorOffset: slashAnchor,
+            onAnchor: { slashAnchorReport = $0 })
             .opacity(Self.fieldOpacity(isDisabled: isDisabled))
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { slashFieldMinX = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { slashFieldFrame = $0 }
             .background { pasteMonitor }
             .task(id: chipThumbnailKey) { await loadChipThumbnails() }
     }

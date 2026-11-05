@@ -164,8 +164,17 @@ public final class FramedConnection: @unchecked Sendable {
         }
     }
 
+    /// Ends the connection. Before `start()` (a server stopping while an accepted connection's task hasn't started it yet)
+    /// it also fails every later start and ends `frames`: a cancelled `NWConnection` that was never started reports no
+    /// state, so a start after it would wait forever.
     public func cancel() {
+        let neverStarted = startState.withLock { state -> Bool in
+            guard case .idle = state.phase else { return false }
+            state.phase = .failed(CancellationError())
+            return true
+        }
         connection.cancel()
+        if neverStarted { continuation.finish() }
     }
 
     private func receiveNext() {

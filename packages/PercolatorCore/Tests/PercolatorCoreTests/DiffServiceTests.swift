@@ -16,9 +16,14 @@ private func eventually(timeout: Duration = .seconds(60), _ condition: @Sendable
 private actor DiffLatch {
     private var opened = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// Returns once opened; a cancelled waiter (a time limit) opens it, so the test ends instead of hanging the run.
     func wait() async {
         if opened { return }
-        await withCheckedContinuation { waiters.append($0) }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { waiters.append($0) }
+        } onCancel: {
+            Task { await self.open() }
+        }
     }
     func open() {
         opened = true
@@ -92,10 +97,15 @@ private struct Rig {
         }
         let service = rig.service
         let subscribing = Task { try await service.subscribe(session.id) }
-        await arrived.wait()
-        await rig.service.forget([session.id])
-        await release.open()
-        await #expect(throws: ProtocolError.self) { try await subscribing.value }
+        // A time limit cancels only this test's task: it cancels the subscribe too (killing its git), so neither waits on.
+        await withTaskCancellationHandler {
+            await arrived.wait()
+            await rig.service.forget([session.id])
+            await release.open()
+            await #expect(throws: ProtocolError.self) { try await subscribing.value }
+        } onCancel: {
+            subscribing.cancel()
+        }
         #expect(await rig.service.watchCount() == 0)
         #expect(rig.watching.started == 0)
     }

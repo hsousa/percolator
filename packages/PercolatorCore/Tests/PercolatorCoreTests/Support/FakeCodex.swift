@@ -10,7 +10,7 @@ import PercolatorProtocol
 /// the last `<method>` request read, quoted as it came); `#read` reads one stdin line and logs it; `#request METHOD`
 /// reads one line (the daemon's `METHOD` request), logs it and keeps its top-level `id` for `@ID:METHOD@` (both read
 /// whatever the key order); a line whose top-level `method` isn't METHOD fails the fake (stderr, exit 98); `#sleep S`;
-/// `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch(_:)`, a test releasing it); `#stderr TEXT`; `#exit N`; `#hang` logs stdin until it closes, then exits 0;
+/// `#waitfile NAME` waits until `NAME` exists in the fake's directory (`touch(_:)`, a test releasing it), or exits 1 once orphaned (a killed test run); `#stderr TEXT`; `#exit N`; `#hang` logs stdin until it closes, then exits 0;
 /// `#mkhome NAME` creates `$CODEX_HOME/NAME` (Codex writing its home);
 /// `#serve METHOD NAME` answers every later `METHOD` request (other lines are only logged) with the current text of file
 /// `NAME` in the fake's directory (`answer(_:with:)`; a request whose line contains the text `answer(_:when:with:)` set
@@ -103,7 +103,8 @@ struct FakeCodex {
           done
           exit 0 ;;
         '#sleep '*) sleep ${step#'#sleep '} ;;
-        '#waitfile '*) while [[ ! -e $dir/${step#'#waitfile '} ]]; do sleep 0.05; done ;;
+        # A killed test run never touches the file: once reparented (ppid 1) the fake ends instead of looping forever.
+        '#waitfile '*) zmodload zsh/system; while [[ ! -e $dir/${step#'#waitfile '} ]]; do (( sysparams[ppid] != 1 )) || exit 1; sleep 0.05; done ;;
         '#stderr '*) print -r -u2 -- "${step#'#stderr '}" ;;
         '#mkhome '*) mkdir -p "$CODEX_HOME/${step#'#mkhome '}" ;;
         '#exit '*) exit ${step#'#exit '} ;;

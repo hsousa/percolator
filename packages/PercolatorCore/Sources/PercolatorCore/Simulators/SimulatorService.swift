@@ -19,7 +19,8 @@ private final class WorkerRegistry: Sendable {
 /// Simulator host surface: list/boot/shutdown, attach (worker lifecycle), ordered touch input, screenshots, controls.
 actor SimulatorService {
     static let maxEventsPerBatch = 64
-    static let maxPointer = 9
+    /// The worker is single-touch (`touch` refuses pointer ≠ 0, "multi-touch not supported"): refuse early here.
+    static let maxPointer = 0
     private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
     private let provider: SimulatorProvider
@@ -28,20 +29,26 @@ actor SimulatorService {
     private let workerFactory: @Sendable (String) -> any SimWorking
     private let attachments: any SimulatorAttaching
     private let registry = WorkerRegistry()
+    private let validator: SimulatorIDValidator
+    private var workerCapabilities: [String: Set<String>] = [:]
     private var closed = false
+    /// Attaches between factory and registration, by udid; `detach`/`shutdown`/`shutdownAll` clear them to abort.
+    private var attaching: [String: (token: Int, task: Task<Void, any Error>)] = [:]
+    private var nextAttachToken = 0
     private var lastInputSeq: [String: UInt64] = [:]
     /// Last queued input batch per udid: each batch awaits its predecessor, so batches never interleave across awaits.
     private var inputTail: [String: Task<Void, any Error>] = [:]
     private var pendingBatches: [String: Int] = [:]
 
     init(simctl: any SimctlRunning, workerFactory: @escaping @Sendable (String) -> any SimWorking,
-         attachments: any SimulatorAttaching) {
+         attachments: any SimulatorAttaching, validator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID) {
+        self.validator = validator
         self.simctl = simctl
         self.workerFactory = workerFactory
         self.attachments = attachments
-        provider = SimulatorProvider(simctl: simctl)
+        provider = SimulatorProvider(simctl: simctl, validator: validator)
         let registry = registry
-        controls = SimulatorControlService(simctl: simctl, workers: { registry.worker(for: $0) })
+        controls = SimulatorControlService(simctl: simctl, workers: { registry.worker(for: $0) }, validator: validator)
     }
 
     func isAttached(_ udid: String) -> Bool { registry.worker(for: udid) != nil }
@@ -56,23 +63,70 @@ actor SimulatorService {
     }
 
     func attach(_ params: SimulatorDeviceParams) async throws {
-        try SimulatorProvider.validate(params.udid)
+        let udid = params.udid
+        try validator(udid)
         // After `shutdownAll` nothing would stop a new worker.
-        if closed { throw ProtocolError(code: .simulatorUnavailable, message: "The simulator service is shutting down") }
-        guard registry.worker(for: params.udid) == nil else { return }
-        registry.insert(workerFactory(params.udid), for: params.udid)
-        lastInputSeq[params.udid] = 0
+        if closed { throw Self.shuttingDown }
+        guard registry.worker(for: udid) == nil else { return }
+        // An attach already in its hello: join it (one worker, one child) and share its outcome.
+        if let inFlight = attaching[udid] {
+            try await inFlight.task.value
+            return
+        }
+        nextAttachToken += 1
+        let token = nextAttachToken
+        let task = Task { try await self.startWorker(udid: udid, token: token) }
+        attaching[udid] = (token, task)
+        try await task.value
+    }
+
+    /// Factory + hello, then registers unless `detach`/`shutdown`/`shutdownAll` ran across the hello (token cleared).
+    private func startWorker(udid: String, token: Int) async throws {
+        let worker = workerFactory(udid)
+        defer { if attaching[udid]?.token == token { attaching[udid] = nil } }
+        // Hello first: a worker that can't answer is never left registered. `UnavailableWorker` answers with no capabilities.
+        let capabilities: Set<String>
+        do { capabilities = try await worker.capabilities() } catch {
+            await worker.stop()
+            throw error
+        }
+        guard !closed, attaching[udid]?.token == token else {
+            await worker.stop()
+            throw closed ? Self.shuttingDown
+                : ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while attaching")
+        }
+        registry.insert(worker, for: udid)
+        workerCapabilities[udid] = capabilities
+        lastInputSeq[udid] = 0
+    }
+
+    private static let shuttingDown = ProtocolError(code: .simulatorUnavailable, message: "The simulator service is shutting down")
+
+    /// The attached worker's current capabilities: its cached hello (no I/O while it runs); after a crash the worker
+    /// re-hellos on its relaunch, so a changed set is picked up here. Empty when not attached, the worker is unavailable,
+    /// or its hello fails (fused, stopped, timed out).
+    func capabilities(udid: String) async -> Set<String> {
+        guard let worker = registry.worker(for: udid) else { return [] }
+        guard let fresh = try? await worker.capabilities() else { return [] }
+        if registry.worker(for: udid) != nil { workerCapabilities[udid] = fresh }
+        return fresh
+    }
+
+    /// Clears a tripped crash fuse on the attached worker; no-op when not attached or the worker isn't fused.
+    func recover(udid: String) async {
+        await registry.worker(for: udid)?.recover()
     }
 
     func detach(_ params: SimulatorDeviceParams) async throws {
+        attaching[params.udid] = nil
         lastInputSeq[params.udid] = nil
         inputTail[params.udid] = nil
+        workerCapabilities[params.udid] = nil
         guard let worker = registry.remove(params.udid) else { return }
         await worker.stop()
     }
 
-    /// Input batches queued or running for `udid`.
-    // test seam
+    /// Input batches queued or running for `udid` (test seam).
     func pendingInputBatches(udid: String) -> Int { pendingBatches[udid] ?? 0 }
 
     func control(_ params: SimulatorControlParams) async throws { try await controls.apply(params) }
@@ -124,17 +178,25 @@ actor SimulatorService {
         }
     }
 
-    /// `simctl io <udid> screenshot --type=png -` writes the PNG to stdout (the `-` target, per `simctl io help`).
+    /// `simctl io <udid> screenshot --type=png --display=primary <file>`: Xcode 27's simctl ignores the documented `-`
+    /// (stdout) target and writes a file named `-` into its cwd, so the PNG goes to a file in a private 0700 temp dir that
+    /// is read back and removed. `--display=primary` names the main screen: foldables (iPhone Duo) have two displays and
+    /// simctl refuses to pick one ("Cannot choose between 2 displays"); there it captures `primary` (the cover screen,
+    /// 1398x2034), never the inner `primary-1`.
     func screenshot(_ params: SimulatorScreenshotParams) async throws -> SimulatorScreenshot {
-        try SimulatorProvider.validate(params.udid)
-        let png: Data
-        do { png = try await simctl.run(["io", params.udid, "screenshot", "--type=png", "-"]) } catch is CancellationError {
+        try validator(params.udid)
+        let directory = try await Self.makePrivateDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = directory.appending(path: "screenshot.png")
+        let arguments = ["io", params.udid, "screenshot", "--type=png", "--display=primary", target.path]
+        do { _ = try await simctl.run(arguments) } catch is CancellationError {
             throw CancellationError()
         } catch SimctlError.outputTooLarge {
             throw ProtocolError(code: .simulatorUnavailable, message: "simctl output was too large")
         } catch {
             throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't capture the simulator screen")
         }
+        let png = try await Self.readCapture(target)
         guard png.starts(with: Self.pngSignature) else {
             throw ProtocolError(code: .simulatorUnavailable, message: "The simulator didn't return a PNG image")
         }
@@ -144,6 +206,33 @@ actor SimulatorService {
                                               agent: agent)
         }
         return SimulatorScreenshot(png: try await Self.inlineCopy(of: png), attachmentID: id)
+    }
+
+    /// Largest capture file read back (simctl's stdout cap was 16 MiB; a foldable's inner display PNG is well under this).
+    static let maxCaptureBytes = 64 << 20
+
+    /// A fresh `percolator-sim-shot-<uuid>` directory in the temp dir, mode 0700 (created with it: never world-readable).
+    @concurrent private static func makePrivateDirectory() async throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "percolator-sim-shot-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't capture the simulator screen")
+        }
+        return directory
+    }
+
+    /// The capture file's bytes; empty when simctl left none (refused as not a PNG). Over `maxCaptureBytes` → too large.
+    @concurrent private static func readCapture(_ file: URL) async throws -> Data {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return Data() }
+        defer { try? handle.close() }
+        let data = (try? handle.read(upToCount: maxCaptureBytes + 1)) ?? nil
+        guard let data else { return Data() }
+        guard data.count <= maxCaptureBytes else {
+            throw ProtocolError(code: .simulatorUnavailable, message: "simctl output was too large")
+        }
+        return data
     }
 
     /// The PNG sent back in the response: `png` itself up to `AttachmentLimits.maxReadBytes`, else a smaller PNG re-encoded
@@ -171,8 +260,10 @@ actor SimulatorService {
     /// Closes the service: later `attach` calls throw.
     func shutdownAll() async {
         closed = true
+        attaching.removeAll()
         lastInputSeq.removeAll()
         inputTail.removeAll()
+        workerCapabilities.removeAll()
         for worker in registry.removeAll() { await worker.stop() }
     }
 }

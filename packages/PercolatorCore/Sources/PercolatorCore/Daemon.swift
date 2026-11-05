@@ -193,7 +193,8 @@ public final class Daemon: Sendable {
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [],
         systemAccountStatus: Bool = false, gitStatus: Bool = false, linkPreviews linkPreviewsOverride: LinkPreviewService? = nil,
         fullDiskAccess: FullDiskAccessProbe? = nil, xcslotBinary: URL? = XcslotHelper.url,
-        simctl: (any SimctlRunning)? = nil, simWorkerFactory: (@Sendable (String) -> any SimWorking)? = nil
+        simctl: (any SimctlRunning)? = nil, simWorkerFactory: (@Sendable (String) -> any SimWorking)? = nil,
+        simulatorIDValidator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID
     ) async throws {
         // Before any I/O: a path that can't be bound must not get as far as restoring terminals.
         let socketPath = paths.socket.path
@@ -292,7 +293,7 @@ public final class Daemon: Sendable {
                 guard let url = SimWorkerExecutable.url else { return UnavailableWorker() }
                 return SimWorkerClient(executable: url, udid: udid)
             },
-            attachments: attachmentService)
+            attachments: attachmentService, validator: simulatorIDValidator)
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,

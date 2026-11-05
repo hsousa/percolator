@@ -41,6 +41,22 @@ import Testing
         return lines
     }
 
+    @Test
+    func writeWithDeadlineThrowsWhenPipeStaysFull() async throws {
+        let process = try launch("sleep 600")
+        defer { Task { await process.terminate() } }
+        #expect(throws: ManagedProcessError.writeTimedOut) {
+            try process.write(Data(repeating: 0x61, count: 2 << 20), deadline: ContinuousClock.now.advanced(by: .milliseconds(200)))
+        }
+    }
+
+    @Test
+    func writeWithDeadlineSucceedsWhenChildDrains() async throws {
+        let process = try launch("cat > /dev/null")
+        defer { Task { await process.terminate() } }
+        try process.write(Data(repeating: 0x61, count: 2 << 20), deadline: ContinuousClock.now.advanced(by: .seconds(10)))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func keepsAStdoutTailWithThePartialLastLineWhenAsked() async throws {
         let process = try ManagedProcess.launch(

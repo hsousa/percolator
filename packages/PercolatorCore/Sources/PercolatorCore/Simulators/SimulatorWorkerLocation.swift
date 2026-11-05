@@ -17,4 +17,6 @@ struct UnavailableWorker: SimWorking {
     }
     var status: SimWorkerStatus { .stopped }
     func stop() async {}
+    func capabilities() async throws -> Set<String> { [] }
+    func recover() async {}
 }

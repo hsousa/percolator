@@ -33,6 +33,9 @@ import Testing
     /// import Protocol and Client like the app and never Core or Slots; nothing else in Core imports them, except
     /// Core's tests.
     static let coreToolTargets = ["PercolatorMCPKit", "percolator-mcp"]
+    /// The sim worker kit (#288) imports no Percolator module at all; Core's tests may use it.
+    static let simWorkerTargets = ["PercolatorSimWorkerKit", "percolator-sim-worker"]
+    static let simWorkerKitAllowedImports: Set<String> = []
     static let allowedToolTargetImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorMCPKit"]
     /// Module names the import parser collects besides `Percolator*`.
     static let otherGuardedModules: Set<String> = ["Slots"]
@@ -210,7 +213,7 @@ import Testing
 
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageSourcesImportOnlyLowerLayers(package: String) throws {
-        let skipped = package == "PercolatorCore" ? Self.coreToolTargets.map { "packages/PercolatorCore/Sources/\($0)" } : []
+        let skipped = package == "PercolatorCore" ? (Self.coreToolTargets + Self.simWorkerTargets).map { "packages/PercolatorCore/Sources/\($0)" } : []
         try Self.expectImports(
             in: "packages/\(package)/Sources", within: (Self.allowedSourceImports[package] ?? []).union([package]), skipping: skipped
         )
@@ -219,6 +222,18 @@ import Testing
     @Test(arguments: LayeringGuardTests.coreToolTargets)
     func coreToolTargetsImportOnlyProtocolAndClient(target: String) throws {
         try Self.expectImports(in: "packages/PercolatorCore/Sources/\(target)", within: Self.allowedToolTargetImports)
+    }
+
+    @Test(arguments: LayeringGuardTests.simWorkerTargets)
+    func simWorkerTargetsImportNoPercolatorModule(target: String) throws {
+        // The kit imports none; the executable imports only the kit.
+        let allowed: Set<String> = target == "PercolatorSimWorkerKit" ? Self.simWorkerKitAllowedImports : ["PercolatorSimWorkerKit"]
+        try Self.expectImports(in: "packages/PercolatorCore/Sources/\(target)", within: allowed)
+    }
+
+    @Test func simWorkerKitMayNotImportProtocol() {
+        let source = "import Foundation\nimport PercolatorProtocol\nimport PercolatorSimWorkerKit\n"
+        #expect(Self.importedModules(in: source).subtracting(Self.simWorkerKitAllowedImports) == ["PercolatorProtocol", "PercolatorSimWorkerKit"])
     }
 
     @Test func coreToolTargetsMayNotImportCore() {
@@ -230,7 +245,7 @@ import Testing
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageTestsImportOnlyLowerLayers(package: String) throws {
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
-        if package == "PercolatorCore" { allowed.formUnion(["PercolatorClient", "PercolatorMCPKit"]) }
+        if package == "PercolatorCore" { allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorSimWorkerKit"]) }
         try Self.expectImports(in: "packages/\(package)/Tests", within: allowed)
     }
 

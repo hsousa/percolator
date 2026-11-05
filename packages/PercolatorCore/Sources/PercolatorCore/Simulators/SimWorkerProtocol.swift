@@ -28,4 +28,6 @@ protocol SimWorking: Sendable {
     func send(_ request: SimWorkerRequest) async throws -> SimWorkerReply
     var status: SimWorkerStatus { get async }
     func stop() async
+    func capabilities() async throws -> Set<String>
+    func recover() async
 }

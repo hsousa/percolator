@@ -11,6 +11,8 @@ let package = Package(
         .executable(name: "percolator-pty-helper", targets: ["percolator-pty-helper"]),
         // The MCP server an agent runs to reach its session's browser tabs (#258). Ships next to percolatord.
         .executable(name: "percolator-mcp", targets: ["percolator-mcp"]),
+        // Per-simulator worker the daemon supervises (#288). Ships next to percolatord.
+        .executable(name: "percolator-sim-worker", targets: ["percolator-sim-worker"]),
     ],
     dependencies: [
         .package(path: "../PercolatorProtocol"),
@@ -66,11 +68,28 @@ let package = Package(
             dependencies: ["PercolatorMCPKit"],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
+        // percolator-sim-worker's logic (#288). Foundation only: never Protocol/Client/Core; Core never imports it.
+        .target(
+            name: "PercolatorSimWorkerKit",
+            exclude: ["AGENTS.md", "CLAUDE.md"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
+        .executableTarget(
+            name: "percolator-sim-worker",
+            dependencies: ["PercolatorSimWorkerKit"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
+        .testTarget(
+            name: "PercolatorSimWorkerKitTests",
+            dependencies: ["PercolatorSimWorkerKit"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
         .testTarget(
             name: "PercolatorCoreTests",
             dependencies: [
                 "PercolatorCore",
                 "PercolatorMCPKit",
+                "PercolatorSimWorkerKit",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
                 .product(name: "Slots", package: "PercolatorSlots"),

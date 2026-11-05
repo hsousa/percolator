@@ -80,14 +80,6 @@ struct ProcessSimctlRunner: SimctlRunning {
     var executable = URL(filePath: "/usr/bin/xcrun")
     var prefixArguments = ["simctl"]
 
-    init(deadline: Duration = .seconds(30), outputLimit: Int = 16 << 20,
-         executable: URL = URL(filePath: "/usr/bin/xcrun"), prefixArguments: [String] = ["simctl"]) {
-        self.deadline = deadline
-        self.outputLimit = outputLimit
-        self.executable = executable
-        self.prefixArguments = prefixArguments
-    }
-
     func run(_ arguments: [String]) async throws -> Data {
         let process = Process()
         process.executableURL = executable

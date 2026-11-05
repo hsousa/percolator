@@ -7,6 +7,8 @@ struct AttachmentService: SimulatorAttaching {
     let locate: @Sendable (AgentID) async -> (project: ProjectID, session: SessionID)?
     /// Bytes free for important use on the volume holding a path (nil = unreadable, the upload goes on). Tests inject one.
     var availableCapacity: @Sendable (URL) -> Int64? = AttachmentService.volumeAvailableCapacity
+    /// Writes `ingest`'s bytes into the staged file. Tests inject a failing one.
+    var writeStaged: @Sendable (Data, URL) async throws -> Void = AttachmentService.writeUpload
 
     /// Free space `attachment.begin` keeps beyond the upload's size.
     static let diskMargin: Int64 = 256 * 1024 * 1024
@@ -66,17 +68,19 @@ struct AttachmentService: SimulatorAttaching {
         let (location, session) = try await location(for: agent)
         try checkDiskSpace(for: Int64(data.count), name: name, in: location)
         let file = try store.makeUploadFile(in: location)
-        do {
-            let handle = try FileHandle(forWritingTo: file)
-            defer { try? handle.close() }
-            try handle.write(contentsOf: data)
-        } catch {
+        do { try await writeStaged(data, file) } catch {
             try? FileManager.default.removeItem(at: file)
             throw error
         }
         let upload = ConnectionUploads.Finished(agent: agent, session: session, location: location, name: name, mimeType: mimeType,
                                             size: Int64(data.count), file: file)
         return try await finish(upload).id
+    }
+
+    @concurrent static func writeUpload(_ data: Data, to file: URL) async throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.write(contentsOf: data)
     }
 
     @concurrent private static func examine(_ file: URL) async throws -> (AttachmentID, AttachmentKind) {

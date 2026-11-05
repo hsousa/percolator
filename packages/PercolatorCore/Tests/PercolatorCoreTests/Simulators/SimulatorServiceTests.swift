@@ -34,7 +34,8 @@ final class FactoryCalls: @unchecked Sendable {
 
     private func make(simctl: FakeSimctl = FakeSimctl(responses: []), worker: StubWorker = StubWorker(),
                       attach: RecordingAttacher = RecordingAttacher()) -> SimulatorService {
-        SimulatorService(simctl: simctl, workerFactory: { _ in worker }, attachments: attach)
+        SimulatorService(simctl: simctl, workerFactory: { _ in worker }, attachments: attach,
+                         validator: SimulatorProvider.validateLoose)
     }
 
     private func device(_ udid: String = "A1") -> SimulatorDeviceParams { SimulatorDeviceParams(sessionID: session, udid: udid) }
@@ -52,6 +53,136 @@ final class FactoryCalls: @unchecked Sendable {
         try await service.detach(device())
         #expect(await service.isAttached("A1") == false)
         #expect(await worker.stopped)
+    }
+
+    @Test func attachRunsHelloAndStoresCapabilities() async throws {
+        let service = make(worker: StubWorker(capabilities: ["framebuffer"]))
+        try await service.attach(device())
+        #expect(await service.capabilities(udid: "A1") == ["framebuffer"])
+    }
+
+    @Test func capabilitiesFollowTheWorkerAfterARelaunch() async throws {
+        let worker = StubWorker(capabilities: ["framebuffer"])
+        let service = make(worker: worker)
+        try await service.attach(device())
+        await worker.setCapabilities(["framebuffer", "hid"]) // the worker crashed, relaunched and re-helloed
+        #expect(await service.capabilities(udid: "A1") == ["framebuffer", "hid"])
+    }
+
+    @Test func capabilitiesOfAWorkerThatCannotAnswerAreEmpty() async throws {
+        let worker = StubWorker(capabilities: ["framebuffer"])
+        let service = make(worker: worker)
+        try await service.attach(device())
+        await worker.setFailingHello()
+        #expect(await service.capabilities(udid: "A1").isEmpty)
+    }
+
+    /// Starts an attach that parks in the worker's hello and returns once it is parked.
+    private func parkedAttach(_ service: SimulatorService, _ worker: StubWorker) async -> Task<Void, any Error> {
+        let task = Task { try await service.attach(device()) }
+        await worker.waitUntilHelloHeld()
+        return task
+    }
+
+    @Test func detachDuringHelloAbortsTheAttach() async throws {
+        let worker = StubWorker(holdCapabilities: true)
+        let service = make(worker: worker)
+        let attach = await parkedAttach(service, worker)
+        try await service.detach(device())
+        await worker.releaseCapabilities()
+        await #expect(throws: ProtocolError.self) { try await attach.value }
+        #expect(await service.isAttached("A1") == false)
+        #expect(await service.capabilities(udid: "A1").isEmpty)
+        #expect(await worker.stopped)
+    }
+
+    @Test func shutdownDuringHelloLeavesNothingAttached() async throws {
+        let worker = StubWorker(holdCapabilities: true)
+        let service = make(worker: worker)
+        let attach = await parkedAttach(service, worker)
+        try await service.shutdown(device())
+        await worker.releaseCapabilities()
+        await #expect(throws: ProtocolError.self) { try await attach.value }
+        #expect(await service.isAttached("A1") == false)
+        #expect(await worker.stopped)
+    }
+
+    @Test func shutdownAllDuringHelloThrowsAndRegistersNothing() async throws {
+        let worker = StubWorker(holdCapabilities: true)
+        let service = make(worker: worker)
+        let attach = await parkedAttach(service, worker)
+        await service.shutdownAll()
+        await worker.releaseCapabilities()
+        await #expect(throws: ProtocolError.self) { try await attach.value }
+        #expect(await service.isAttached("A1") == false)
+        #expect(await worker.stopped)
+    }
+
+    @Test func concurrentAttachesOfOneUdidShareOneWorker() async throws {
+        let worker = StubWorker(holdCapabilities: true, capabilities: ["framebuffer"])
+        let calls = FactoryCalls()
+        let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in calls.bump(); return worker },
+                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
+        let first = await parkedAttach(service, worker)
+        let second = Task { try await service.attach(device()) }
+        for _ in 0..<50 { await Task.yield() }
+        await worker.releaseCapabilities()
+        try await first.value
+        try await second.value
+        #expect(calls.value == 1)
+        #expect(await service.isAttached("A1"))
+        #expect(await service.capabilities(udid: "A1") == ["framebuffer"])
+        #expect(await worker.stopped == false)
+    }
+
+    @Test func attachFailsCleanlyWhenHelloFails() async {
+        let worker = StubWorker(helloFails: true)
+        let service = make(worker: worker)
+        await #expect(throws: (any Error).self) { try await service.attach(device()) }
+        #expect(await service.isAttached("A1") == false)
+        #expect(await service.capabilities(udid: "A1").isEmpty)
+        #expect(await worker.stopped)
+    }
+
+    @Test func detachClearsCapabilities() async throws {
+        let service = make(worker: StubWorker(capabilities: ["framebuffer"]))
+        try await service.attach(device())
+        try await service.detach(device())
+        #expect(await service.capabilities(udid: "A1").isEmpty)
+    }
+
+    @Test func recoverReachesAFusedWorker() async throws {
+        let worker = StubWorker(fused: true)
+        let service = make(worker: worker)
+        try await service.attach(device())
+        await service.recover(udid: "A1")
+        #expect(await worker.recoverCalls == 1)
+        #expect(await worker.status == .running)
+    }
+
+    @Test func recoverOnAnUnavailableWorkerOrUnattachedUdidIsANoOp() async throws {
+        let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in UnavailableWorker() },
+                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
+        try await service.attach(device())
+        #expect(await service.capabilities(udid: "A1").isEmpty)
+        await service.recover(udid: "A1")
+        await service.recover(udid: "B2")
+        #expect(await service.isAttached("A1"))
+    }
+
+    @Test func productionValidatorRejectsShortIDs() async {
+        let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in StubWorker() },
+                                       attachments: RecordingAttacher())
+        await #expect(throws: ProtocolError.self) { try await service.attach(device("A1")) }
+        #expect(await service.isAttached("A1") == false)
+    }
+
+    @Test func productionValidatorAcceptsAUUID() async throws {
+        let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in StubWorker() },
+                                       attachments: RecordingAttacher())
+        let udid = "3F2504E0-4F89-11D3-9A0C-0305E82C3301"
+        try await service.attach(device(udid))
+        #expect(await service.isAttached(udid))
     }
 
     @Test func inputDropsStaleBatchesAndAppliesInOrder() async throws {
@@ -115,7 +246,7 @@ final class FactoryCalls: @unchecked Sendable {
     @Test func attachingTwiceCreatesOneWorker() async throws {
         let calls = FactoryCalls()
         let service = SimulatorService(simctl: FakeSimctl(responses: []), workerFactory: { _ in calls.bump(); return StubWorker() },
-                                       attachments: RecordingAttacher())
+                                       attachments: RecordingAttacher(), validator: SimulatorProvider.validateLoose)
         try await service.attach(device())
         try await service.attach(device())
         #expect(calls.value == 1)
@@ -144,6 +275,8 @@ final class FactoryCalls: @unchecked Sendable {
             batch(1, 1.5), batch(1, -0.1), batch(1, .nan), batch(1, .infinity),
             batch(1, 0.5, y: 2), batch(1, 0.5, y: .nan),
             batch(1, 0.5, pointer: 10), batch(1, 0.5, pointer: -1),
+            batch(1, 0.5, pointer: 1), // the worker is single-touch: refused here, not at the worker
+            batch(1, 0.5, pointer: 9),
             batch(1, 0.5, count: 65)
         ]
         for params in bad {
@@ -195,8 +328,23 @@ final class FactoryCalls: @unchecked Sendable {
             SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
         #expect(result.png == Self.png)
         #expect(result.attachmentID == nil)
-        #expect(simctl.calls == [["io", "A1", "screenshot", "--type=png", "-"]])
+        // Xcode 27's simctl writes a file named `-` instead of stdout: the daemon names a file in a private 0700 dir.
+        let target = try #require(simctl.screenshotTargets.first)
+        #expect(simctl.calls == [["io", "A1", "screenshot", "--type=png", "--display=primary", target.path]])
+        #expect(target.directoryMode == 0o700)
+        let directory = (target.path as NSString).deletingLastPathComponent
+        #expect(!FileManager.default.fileExists(atPath: directory)) // read back, then removed
         #expect(await attach.ingested.isEmpty)
+    }
+
+    @Test func aFailedScreenshotLeavesNoTempDirectory() async throws {
+        let simctl = FakeSimctl(failures: [SimctlError.timedOut])
+        await #expect(throws: ProtocolError.self) {
+            _ = try await make(simctl: simctl).screenshot(SimulatorScreenshotParams(sessionID: session, udid: "A1", attachTo: nil))
+        }
+        let target = try #require(simctl.calls.first?.last)
+        #expect(target.hasPrefix("/"))
+        #expect(!FileManager.default.fileExists(atPath: (target as NSString).deletingLastPathComponent))
     }
 
     @Test func screenshotAttachCommitsToTheAgentStore() async throws {

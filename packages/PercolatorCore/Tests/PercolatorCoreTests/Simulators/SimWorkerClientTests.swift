@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorProtocol
 import Testing
+@testable import PercolatorSimWorkerKit
 @testable import PercolatorCore
 
 @Suite(.timeLimit(.minutes(1))) struct SimWorkerClientTests {
@@ -81,9 +82,12 @@ import Testing
         _ = try await client.capabilities()
         let inFlight = Task { try await client.send(SimWorkerRequest(op: "hang", args: [:])) }
         await worker.waitForLog(containing: "recv hang")
+        #expect(await client.timeoutCount == 1)
         await client.stop()
         await client.stop()
         await #expect(throws: ProtocolError.self) { _ = try await inFlight.value }
+        #expect(await client.pendingCount == 0)
+        #expect(await client.timeoutCount == 0)
         #expect(await client.status == .stopped)
     }
 
@@ -122,5 +126,273 @@ import Testing
         }
         #expect(worker.launchCount == 1)
         #expect(await client.status == .stopped)
+    }
+
+    @Test func requestTimeoutFailsAHungRequest() async throws {
+        let worker = try FakeSimWorker(capabilities: ["ax"], hangOnOp: "hang")
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", timeouts: SimWorkerTimeouts(standard: .seconds(1)))
+        _ = try await client.capabilities() // warm: child startup is not part of the measured timeout
+        let started = ContinuousClock.now
+        do {
+            _ = try await client.send(SimWorkerRequest(op: "hang", args: [:]))
+            Issue.record("expected a throw")
+        } catch let error as ProtocolError {
+            #expect(error.code == .simulatorUnavailable)
+            #expect(error.message.contains("timed out"))
+        }
+        #expect(ContinuousClock.now - started < .seconds(5))
+        // The child survived: a non-cached op round-trips on the same launch.
+        #expect(try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "a", "value": "b"])).ok)
+        #expect(worker.launchCount == 1)
+        #expect(await client.pendingCount == 0)
+        #expect(await client.timeoutCount == 0)
+        await client.stop()
+    }
+
+    @Test func cancellingASendRemovesItsPendingEntry() async throws {
+        let worker = try FakeSimWorker(capabilities: [], hangOnOp: "hang")
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1")
+        let inFlight = Task { try await client.send(SimWorkerRequest(op: "hang", args: [:])) }
+        await worker.waitForLog(containing: "recv hang")
+        inFlight.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await inFlight.value }
+        #expect(await client.pendingCount == 0)
+        #expect(await client.timeoutCount == 0)
+        await client.stop()
+    }
+
+    @Test func fullPipeWriteDoesNotBlockTheActor() async throws {
+        let worker = try FakeSimWorker(capabilities: [], neverReads: true)
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", writeTimeout: .seconds(5))
+        let sending = Task {
+            try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "k", "value": String(repeating: "a", count: 2 << 20)]))
+        }
+        try await Task.sleep(for: .milliseconds(300)) // the write is stuck on the full pipe by now
+        let probeStart = ContinuousClock.now
+        let status = await client.status
+        let pending = await client.pendingCount
+        #expect(ContinuousClock.now - probeStart < .milliseconds(500))
+        #expect(status == .running)
+        #expect(pending == 1) // still waiting: the write has not failed yet
+        await client.stop()
+        await #expect(throws: ProtocolError.self) { _ = try await sending.value }
+        #expect(await client.pendingCount == 0)
+        #expect(await client.timeoutCount == 0)
+    }
+
+    @Test func writeTimeoutFailsTheRequestAndKillsTheChild() async throws {
+        let worker = try FakeSimWorker(capabilities: [], neverReads: true)
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", restartDelay: .seconds(30), writeTimeout: .milliseconds(200))
+        do {
+            _ = try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "k", "value": String(repeating: "a", count: 2 << 20)]))
+            Issue.record("expected a throw")
+        } catch let error as ProtocolError {
+            #expect(error.code == .simulatorUnavailable)
+            #expect(error.message.contains("write failed"))
+        }
+        // The child was terminated: its output ended, so the crash path consumed the restart budget.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while await client.status == .running, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await client.status == .restarting)
+        #expect(await client.pendingCount == 0)
+        #expect(await client.timeoutCount == 0)
+        await client.stop()
+    }
+
+    @Test func sendFromAnAlreadyCancelledTaskThrowsWithoutLaunching() async throws {
+        let worker = try FakeSimWorker(capabilities: [])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1")
+        let sending = Task {
+            _ = try? await Task.sleep(for: .seconds(60)) // returns immediately once cancelled
+            return try await client.send(SimWorkerRequest(op: "hello", args: [:]))
+        }
+        sending.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await sending.value }
+        #expect(worker.launchCount == 0)
+        #expect(await client.status == .stopped)
+        #expect(await client.pendingCount == 0)
+        #expect(await client.timeoutCount == 0)
+        await client.stop()
+    }
+
+    @Test func aReplyDisarmsItsTimeout() async throws {
+        let worker = try FakeSimWorker(capabilities: ["ax"])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1",
+                                     timeouts: SimWorkerTimeouts(standard: .milliseconds(500), hello: .milliseconds(500)))
+        #expect(try await client.capabilities() == ["ax"])
+        #expect(await client.timeoutCount == 0)
+        try await Task.sleep(for: .milliseconds(900)) // well past the timeout: it must not fire a second resume
+        #expect(await client.pendingCount == 0)
+        #expect(await client.timeoutCount == 0)
+        #expect(try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "a", "value": "b"])).ok)
+        await client.stop()
+    }
+
+    @Test func oneRequestTimingOutDoesNotAffectAnotherThatReplies() async throws {
+        let worker = try FakeSimWorker(capabilities: ["ax"], hangOnOp: "hang")
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", timeouts: SimWorkerTimeouts(standard: .seconds(2)))
+        _ = try await client.capabilities()
+        let hanging = Task { try await client.send(SimWorkerRequest(op: "hang", args: [:])) }
+        await worker.waitForLog(containing: "recv hang")
+        let reply = try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "a", "value": "b"]))
+        #expect(reply.ok)
+        #expect(await client.pendingCount == 1)
+        #expect(await client.timeoutCount == 1)
+        do {
+            _ = try await hanging.value
+            Issue.record("expected a throw")
+        } catch let error as ProtocolError {
+            #expect(error.message.contains("timed out"))
+        }
+        #expect(await client.pendingCount == 0)
+        #expect(await client.timeoutCount == 0)
+        await client.stop()
+    }
+
+    @Test func failedLaunchConsumesRestartBudget() async throws {
+        let missing = FileManager.default.temporaryDirectory.appending(path: "no-such-worker-\(UUID().uuidString)")
+        let client = SimWorkerClient(executable: missing, udid: "A1", restartDelay: .milliseconds(20))
+        let request = SimWorkerRequest(op: "hello", args: [:])
+        do {
+            _ = try await client.send(request)
+            Issue.record("expected a throw")
+        } catch let error as ProtocolError {
+            #expect(error.code == .simulatorUnavailable)
+        }
+        #expect(await client.status == .restarting)
+        do {
+            _ = try await client.send(request)
+            Issue.record("expected a throw")
+        } catch let error as ProtocolError {
+            #expect(error.code == .simulatorUnavailable)
+        }
+        #expect(await client.status == .fused)
+        do {
+            _ = try await client.send(request)
+            Issue.record("expected a throw")
+        } catch let error as ProtocolError {
+            #expect(error.code == .workerFuse)
+        }
+        await client.stop()
+    }
+
+    @Test func recoverIsReachableThroughSimWorking() async throws {
+        let worker = try FakeSimWorker(capabilities: ["ax"], crashOnOp: "crash")
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", restartDelay: .milliseconds(5))
+        let working: any SimWorking = client
+        _ = try? await working.send(SimWorkerRequest(op: "crash", args: [:]))
+        _ = try? await working.send(SimWorkerRequest(op: "crash", args: [:]))
+        #expect(await working.status == .fused)
+        await working.recover()
+        #expect(try await working.capabilities() == ["ax"])
+        await working.stop()
+    }
+
+    // MARK: Wedge recovery
+
+    /// Waits (bounded) until the client leaves `.running`.
+    private func waitWhileRunning(_ client: SimWorkerClient) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while await client.status == .running, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test func consecutiveTimeoutsRestartAWedgedWorkerThroughTheCrashFuse() async throws {
+        let worker = try FakeSimWorker(capabilities: ["ax"], hangOnOp: "hang")
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", restartDelay: .milliseconds(10),
+                                     timeouts: SimWorkerTimeouts(standard: .milliseconds(300)))
+        _ = try await client.capabilities()
+        for attempt in 1...2 {
+            for _ in 0..<SimWorkerClient.wedgeLimit {
+                await #expect(throws: ProtocolError.self) { _ = try await client.send(SimWorkerRequest(op: "hang", args: [:])) }
+            }
+            try await waitWhileRunning(client)
+            // First wedge spends the one relaunch; the second, within `healthyUptime`, trips the fuse.
+            #expect(await client.status == (attempt == 1 ? .restarting : .fused))
+            if attempt == 1 {
+                #expect(try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "a", "value": "b"])).ok)
+                #expect(worker.launchCount == 2)
+            }
+        }
+        await client.stop()
+    }
+
+    @Test func fewerTimeoutsThanTheLimitKeepTheChild() async throws {
+        let worker = try FakeSimWorker(capabilities: ["ax"], hangOnOp: "hang")
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", timeouts: SimWorkerTimeouts(standard: .milliseconds(300)))
+        _ = try await client.capabilities()
+        for _ in 0..<(SimWorkerClient.wedgeLimit - 1) {
+            await #expect(throws: ProtocolError.self) { _ = try await client.send(SimWorkerRequest(op: "hang", args: [:])) }
+        }
+        #expect(await client.status == .running)
+        #expect(try await client.send(SimWorkerRequest(op: "axSet", args: ["key": "a", "value": "b"])).ok)
+        #expect(worker.launchCount == 1)
+        await client.stop()
+    }
+
+    @Test func workerReportedBusyRepliesCountAndAnOkReplyOfThatOpResetsThem() async throws {
+        let worker = try FakeSimWorker(capabilities: ["framebuffer"])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1", restartDelay: .milliseconds(10))
+        _ = try await client.capabilities()
+        let busy = SimWorkerRequest(op: "frame", args: ["busy": "1"]), fine = SimWorkerRequest(op: "frame", args: [:])
+        for _ in 0..<(SimWorkerClient.wedgeLimit - 1) { #expect(try await client.send(busy).ok == false) }
+        #expect(try await client.send(fine).ok) // resets the frame strikes
+        for _ in 0..<(SimWorkerClient.wedgeLimit - 1) { #expect(try await client.send(busy).ok == false) }
+        #expect(await client.status == .running)
+        #expect(worker.launchCount == 1)
+        _ = try await client.send(busy) // the limit: wedged capture queue, restart
+        try await waitWhileRunning(client)
+        #expect(await client.status == .restarting)
+        await client.stop()
+    }
+
+    @Test func aTimeoutQueuedBehindASlowerEarlierRequestDoesNotCount() async throws {
+        // The worker handles one request at a time: touches behind a cold axSet compile time out without a wedge.
+        let worker = try FakeSimWorker(capabilities: ["ax"], hangOnOps: ["axGet", "hang"])
+        let client = SimWorkerClient(executable: worker.executable, udid: "A1",
+                                     timeouts: SimWorkerTimeouts(standard: .milliseconds(300), axSettings: .seconds(30)))
+        _ = try await client.capabilities()
+        let slow = Task { try await client.send(SimWorkerRequest(op: "axGet", args: ["key": "reduceMotion"])) }
+        await worker.waitForLog(containing: "recv axGet")
+        for _ in 0..<(SimWorkerClient.wedgeLimit + 1) {
+            await #expect(throws: ProtocolError.self) { _ = try await client.send(SimWorkerRequest(op: "hang", args: [:])) }
+        }
+        #expect(await client.status == .running)
+        #expect(worker.launchCount == 1)
+        #expect(await client.pendingCount == 1)
+        await client.stop()
+        await #expect(throws: ProtocolError.self) { _ = try await slow.value }
+    }
+
+    // MARK: Per-op timeouts
+
+    @Test func eachOpGetsItsOwnReplyBudget() {
+        let timeouts = SimWorkerTimeouts()
+        #expect(timeouts.duration(for: "hello") == .seconds(90))
+        for op in ["axSet", "axGet", "axStatus"] { #expect(timeouts.duration(for: op) == .seconds(180)) }
+        for op in ["touch", "button", "rotate", "orientationSet", "frame", "unknown"] { #expect(timeouts.duration(for: op) == .seconds(30)) }
+    }
+
+    @Test func budgetsCoverTheWorkersOwnWorstCase() {
+        let timeouts = SimWorkerTimeouts()
+        // axSet/axGet on a cold cache: helper compile, then `simctl spawn`.
+        #expect(timeouts.axSettings > AXSettingsHelper.compileTimeout + AXSettingsHelper.spawnTimeout)
+        // hello: `xcode-select -p`, then three `xcrun --show-sdk-*` probes.
+        #expect(timeouts.hello > DeveloperDirectory.timeout + SDKIdentity.queryTimeout * 3)
+        // frame: the worker answers "frame timed out" before the client gives up on it.
+        #expect(Duration.milliseconds(SimWorkerTimeouts.maxFrameTimeoutMs) < timeouts.duration(for: "frame"))
+    }
+
+    @Test func frameTimeoutsAreClampedBelowTheClientBudget() {
+        func clamped(_ args: [String: String]) -> [String: String] {
+            SimWorkerTimeouts.prepared(SimWorkerRequest(op: "frame", args: args)).args
+        }
+        let cap = String(SimWorkerTimeouts.maxFrameTimeoutMs)
+        #expect(clamped(["timeoutMs": "30000"]) == ["timeoutMs": cap])
+        #expect(clamped(["timeoutMs": "999999999999"]) == ["timeoutMs": cap])
+        #expect(clamped(["timeoutMs": "1000"]) == ["timeoutMs": "1000"])
+        #expect(clamped([:]).isEmpty) // the worker's default (5 s) applies
+        #expect(clamped(["timeoutMs": "abc"]) == ["timeoutMs": "abc"]) // left for the worker to refuse
+        let touch = SimWorkerRequest(op: "touch", args: ["timeoutMs": "30000"])
+        #expect(SimWorkerTimeouts.prepared(touch).args == touch.args)
     }
 }

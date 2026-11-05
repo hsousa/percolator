@@ -1,6 +1,40 @@
 import Foundation
 import PercolatorProtocol
 
+/// Reply budget per worker op. The worker handles ONE request at a time (serial loop), so a slow op delays every request
+/// behind it; each budget must cover the worker's own worst case for that op (`SimWorkerClientTests` pins them against
+/// the kit's constants) so the client never gives up on work the worker is still legitimately doing.
+struct SimWorkerTimeouts: Sendable, Equatable {
+    /// touch/button/rotate/orientationSet/frame and anything unlisted.
+    var standard: Duration = .seconds(30)
+    /// `xcode-select -p` (10 s) + three `xcrun --show-sdk-*` probes (10 s each) + dlopen.
+    var hello: Duration = .seconds(90)
+    /// axSet/axGet/axStatus on a cold cache: helper compile (120 s) + `simctl spawn` (30 s).
+    var axSettings: Duration = .seconds(180)
+
+    /// `frame {timeoutMs}` is clamped to this, below `standard`, so the worker answers "frame timed out" first.
+    static let maxFrameTimeoutMs = 25_000
+
+    func duration(for op: String) -> Duration {
+        switch op {
+        case "hello": hello
+        case "axSet", "axGet", "axStatus": axSettings
+        default: standard
+        }
+    }
+
+    /// `request` as sent: a `frame` `timeoutMs` above `maxFrameTimeoutMs` is lowered to it (non-numbers are left for the
+    /// worker to refuse).
+    static func prepared(_ request: SimWorkerRequest) -> SimWorkerRequest {
+        guard request.op == "frame", let raw = request.args["timeoutMs"], !raw.isEmpty,
+              raw.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
+              (Int(raw) ?? .max) > maxFrameTimeoutMs else { return request }
+        var request = request
+        request.args["timeoutMs"] = String(maxFrameTimeoutMs)
+        return request
+    }
+}
+
 /// Supervises one `percolator-sim-worker` child: NDJSON requests on its stdin, replies on its stdout.
 ///
 /// Crash policy: the first crash allows one automatic relaunch; a second crash without 60 s (`healthyUptime`) of healthy
@@ -12,17 +46,40 @@ import PercolatorProtocol
 /// `stop()` is final: it sets `closed`, after which every `send` throws `simulatorUnavailable` and nothing relaunches
 /// (including a `send` that was waiting out the restart delay); `recover()` never reopens it.
 ///
+/// Concurrent sends are not ordered on the pipe: each write runs in its own task off the actor, so two requests sent
+/// back to back may reach the child in either order. Replies are matched by `id`, so callers must not rely on order.
+///
 /// Every launch gets a `generation`; a reader task from an earlier child carries its old generation and is ignored.
+///
+/// Wedge recovery: a hung CoreSimulator call blocks the worker's capture queue or HID transport while the process stays
+/// alive and keeps reading stdin. `wedgeLimit` consecutive wedge signals for one op (a request timeout that was not queued
+/// behind a still-pending earlier request, or an ok:false "framebuffer busy" / "hid timed out" reply) terminate the
+/// child; its exit takes the crash path (relaunch once, then the fuse). An ok reply of that op resets its count.
+///
+/// A cancelled `send` may still reach the worker and run: its write is already in flight.
 actor SimWorkerClient: SimWorking {
+    static let wedgeLimit = 3
+    /// Worker replies that mean "the device side is stuck", not "this request was bad".
+    static let wedgeMessages: Set<String> = ["framebuffer busy", "hid timed out"]
+
     private let executable: URL
     private let udid: String
     private let restartDelay: Duration
     private let healthyUptime: Duration
+    private let timeoutPolicy: SimWorkerTimeouts
+    private let writeTimeout: Duration
+    /// The child's environment: empty in production (tests point the helper cache at a temp dir).
+    private let environment: [String: String]
+    private var timeouts: [Int: Task<Void, Never>] = [:]
     private var process: ManagedProcess?
     private var generation = 0
     private var reader: Task<Void, Never>?
     private var budgetReset: Task<Void, Never>?
     private var pending: [Int: CheckedContinuation<SimWorkerReply, Error>] = [:]
+    /// Op name of each pending request, for wedge accounting.
+    private var pendingOps: [Int: String] = [:]
+    /// Consecutive wedge signals per op for the current launch.
+    private var wedgeStrikes: [String: Int] = [:]
     private var nextID = 1
     private var restartUsed = false
     private var restartNotBefore: ContinuousClock.Instant?
@@ -30,7 +87,12 @@ actor SimWorkerClient: SimWorking {
     private var cachedCapabilities: Set<String>?
     private var closed = false
 
-    init(executable: URL, udid: String, restartDelay: Duration = .seconds(1), healthyUptime: Duration = .seconds(60)) {
+    init(executable: URL, udid: String, restartDelay: Duration = .seconds(1), healthyUptime: Duration = .seconds(60),
+         timeouts: SimWorkerTimeouts = SimWorkerTimeouts(), writeTimeout: Duration = .seconds(5),
+         environment: [String: String] = [:]) {
+        timeoutPolicy = timeouts
+        self.environment = environment
+        self.writeTimeout = writeTimeout
         self.executable = executable
         self.udid = udid
         self.restartDelay = restartDelay
@@ -53,23 +115,91 @@ actor SimWorkerClient: SimWorking {
 
     func send(_ request: SimWorkerRequest) async throws -> SimWorkerReply {
         if closed { throw Self.stoppedError }
+        if Task.isCancelled { throw CancellationError() } // never launch a child for a caller that is already gone
         try await ensureRunning()
         guard let process else { throw ProtocolError(code: .simulatorUnavailable, message: "Simulator worker isn't running") }
-        var request = request
+        var request = SimWorkerTimeouts.prepared(request)
         request.id = nextID
         nextID += 1
         request.udid = udid
         var line = try JSONEncoder().encode(request)
         line.append(0x0A)
         let id = request.id
-        return try await withCheckedThrowingContinuation { continuation in
-            // Registered before the write so a reply or crash can't slip between; whoever removes the entry resumes it.
-            pending[id] = continuation
-            do {
-                try process.write(line)
-            } catch {
-                pending.removeValue(forKey: id)?.resume(throwing: ProtocolError(code: .simulatorUnavailable, message: "Simulator worker write failed"))
+        let timeout = timeoutPolicy.duration(for: request.op)
+        let op = request.op
+        let deadline = ContinuousClock.now.advanced(by: writeTimeout)
+        let payload = line
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<SimWorkerReply, Error>) in
+                // Registered before the write so a reply or crash can't slip between; whoever removes the entry resumes it.
+                pending[id] = continuation
+                pendingOps[id] = op
+                timeouts[id] = Task { [weak self] in
+                    guard (try? await Task.sleep(for: timeout)) != nil else { return }
+                    await self?.expire(id)
+                }
+                if Task.isCancelled {
+                    cancelPending(id)
+                    return
+                }
+                Task { [weak self] in
+                    do {
+                        try await Self.write(process, payload, deadline: deadline)
+                    } catch {
+                        await self?.writeFailed(id, error: error, process: process)
+                    }
+                }
             }
+        } onCancel: {
+            Task { await self.cancelPending(id) }
+        }
+    }
+
+    /// Runs the (possibly blocking) pipe write off the actor so `status`, `stop` and replies stay serviceable.
+    @concurrent private static func write(_ process: ManagedProcess, _ data: Data, deadline: ContinuousClock.Instant) async throws {
+        try process.write(data, deadline: deadline)
+    }
+
+    /// Number of requests awaiting a reply (test seam).
+    var pendingCount: Int { pending.count }
+
+    /// Number of armed request timeouts (test seam); always equals `pendingCount` once settled.
+    var timeoutCount: Int { timeouts.count }
+
+    private func removePending(_ id: Int) -> CheckedContinuation<SimWorkerReply, Error>? {
+        timeouts.removeValue(forKey: id)?.cancel()
+        pendingOps[id] = nil
+        return pending.removeValue(forKey: id)
+    }
+
+    private func cancelPending(_ id: Int) {
+        removePending(id)?.resume(throwing: CancellationError())
+    }
+
+    /// A request whose budget ran out. It counts as a wedge signal only when nothing sent before it is still pending: the
+    /// worker is serial, so a request queued behind a slow earlier one (a cold axSet compile) timing out is not a wedge.
+    private func expire(_ id: Int) {
+        let op = pendingOps[id]
+        let queuedBehindEarlier = pending.keys.contains { $0 < id }
+        guard let continuation = removePending(id) else { return }
+        continuation.resume(throwing: ProtocolError(code: .simulatorUnavailable, message: "Simulator worker timed out"))
+        if let op, !queuedBehindEarlier { strike(op) }
+    }
+
+    private func strike(_ op: String) {
+        let count = wedgeStrikes[op, default: 0] + 1
+        wedgeStrikes[op] = count
+        guard count >= Self.wedgeLimit, let wedged = process else { return }
+        wedgeStrikes.removeAll()
+        // Its output ends → `childEnded` → crash path (fails the rest, relaunch once, then the fuse).
+        Task { await wedged.terminate() }
+    }
+
+    private func writeFailed(_ id: Int, error: Error, process failed: ManagedProcess) {
+        removePending(id)?.resume(throwing: ProtocolError(code: .simulatorUnavailable, message: "Simulator worker write failed"))
+        // A stuck pipe means the child isn't reading: kill it so the crash path fails the rest.
+        if let error = error as? ManagedProcessError, error == .writeTimedOut {
+            Task { await failed.terminate() }
         }
     }
 
@@ -121,12 +251,13 @@ actor SimWorkerClient: SimWorking {
     }
 
     private func launch() throws {
-        let configuration = ProcessConfiguration(executable: executable, arguments: [udid], environment: [:],
+        let configuration = ProcessConfiguration(executable: executable, arguments: [udid], environment: environment,
                                                  currentDirectory: URL(filePath: "/"))
         let launched: ManagedProcess
         do {
             launched = try ManagedProcess.launch(configuration, maxLineLength: 32 << 20, outputHighWater: 64 << 20)
         } catch {
+            registerCrash()
             throw ProtocolError(code: .simulatorUnavailable, message: "Simulator worker failed to launch")
         }
         generation += 1
@@ -134,6 +265,7 @@ actor SimWorkerClient: SimWorking {
         process = launched
         state = .running
         restartNotBefore = nil
+        wedgeStrikes.removeAll()
         reader = Task { [weak self] in
             for await output in launched.output {
                 guard case let .line(data) = output, let reply = try? JSONDecoder().decode(SimWorkerReply.self, from: data) else { continue }
@@ -151,7 +283,15 @@ actor SimWorkerClient: SimWorking {
 
     private func deliver(_ reply: SimWorkerReply, generation: Int) {
         guard generation == self.generation else { return }
-        pending.removeValue(forKey: reply.id)?.resume(returning: reply)
+        let op = pendingOps[reply.id]
+        guard let continuation = removePending(reply.id) else { return }
+        continuation.resume(returning: reply)
+        guard let op else { return }
+        if reply.ok {
+            wedgeStrikes[op] = nil
+        } else if let message = reply.message, Self.wedgeMessages.contains(message) {
+            strike(op)
+        }
     }
 
     private func resetRestartBudget(generation: Int) {
@@ -166,6 +306,11 @@ actor SimWorkerClient: SimWorking {
         budgetReset = nil
         cachedCapabilities = nil
         failPending(ProtocolError(code: .simulatorUnavailable, message: "Simulator worker crashed"))
+        registerCrash()
+    }
+
+    /// A crash or failed launch: first spends the one relaunch, second trips the fuse.
+    private func registerCrash() {
         if restartUsed {
             state = .fused
         } else {
@@ -178,6 +323,9 @@ actor SimWorkerClient: SimWorking {
     private func failPending(_ error: ProtocolError) {
         let continuations = pending.values
         pending.removeAll()
+        pendingOps.removeAll()
+        for task in timeouts.values { task.cancel() }
+        timeouts.removeAll()
         for continuation in continuations { continuation.resume(throwing: error) }
     }
 }

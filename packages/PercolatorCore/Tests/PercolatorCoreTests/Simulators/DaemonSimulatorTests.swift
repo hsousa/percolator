@@ -22,14 +22,23 @@ import Testing
         }
     }
 
-    private static func start(_ simctl: FakeSimctl, worker: StubWorker = StubWorker()) async throws -> Rig {
+    /// `looseIDs: false` leaves `Daemon`'s own `simulatorIDValidator` default in place (the production check).
+    private static func start(_ simctl: FakeSimctl, worker: StubWorker = StubWorker(), looseIDs: Bool = true) async throws -> Rig {
         let temp = try TempDir()
         let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
-        let daemon = try await Daemon(
-            paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
-            simctl: simctl, simWorkerFactory: { _ in worker }
-        )
+        let daemon: Daemon
+        if looseIDs {
+            daemon = try await Daemon(
+                paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+                simctl: simctl, simWorkerFactory: { _ in worker }, simulatorIDValidator: SimulatorProvider.validateLoose
+            )
+        } else {
+            daemon = try await Daemon(
+                paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
+                simctl: simctl, simWorkerFactory: { _ in worker }
+            )
+        }
         try await daemon.start()
         let (client, _) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         guard case .project(let project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))),
@@ -43,8 +52,9 @@ import Testing
     private struct SetupFailed: Error {}
 
     /// Runs `body` over a fresh rig, torn down (awaited) on every path, thrown errors included.
-    private static func run(_ simctl: FakeSimctl, worker: StubWorker = StubWorker(), _ body: (Rig) async throws -> Void) async throws {
-        let rig = try await start(simctl, worker: worker)
+    private static func run(_ simctl: FakeSimctl, worker: StubWorker = StubWorker(), looseIDs: Bool = true,
+                            _ body: (Rig) async throws -> Void) async throws {
+        let rig = try await start(simctl, worker: worker, looseIDs: looseIDs)
         do { try await body(rig) } catch {
             await rig.stop()
             throw error
@@ -89,6 +99,20 @@ import Testing
         #expect(await worker.requests.count == 1)
         #expect(try await rig.client.request(.simulatorDetach(device)) == .accepted)
         #expect(await worker.stopped)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theDaemonsDefaultValidatorRejectsShortIDs() async throws {
+        let worker = StubWorker()
+        try await Self.run(FakeSimctl(script: []), worker: worker, looseIDs: false) { rig in
+            let device = SimulatorDeviceParams(sessionID: rig.session, udid: "A1")
+            guard case .failure(let error) = try await rig.client.request(.simulatorAttach(device)) else {
+                Issue.record("expected failure"); return
+            }
+            #expect(error.code == .invalidRequest)
+            #expect(error.message == "Not a simulator id")
+            #expect(await worker.requests.isEmpty)
         }
     }
 

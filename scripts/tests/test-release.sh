@@ -37,6 +37,7 @@ case "$1" in
     echo helper > "$contents/Helpers/percolator-pty-helper"
     echo xcslot > "$contents/Helpers/xcslot"
     [[ -n "${STUB_NO_MCP:-}" ]] || echo mcp > "$contents/Helpers/percolator-mcp"
+    [[ -n "${STUB_NO_SIM_WORKER:-}" ]] || echo simworker > "$contents/Helpers/percolator-sim-worker"
     [[ -n "${STUB_NO_MENUBAR:-}" ]] || { mkdir -p "$contents/Helpers/Percolator Menu.app/Contents/MacOS"; echo menu > "$contents/Helpers/Percolator Menu.app/Contents/MacOS/Percolator Menu"; }
     cat > "$contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -512,6 +513,9 @@ stops "a helper without the hardened runtime" "hardened runtime" STUB_NO_RUNTIME
 grep -q 'percolator-pty-helper' "$work/out"; check "the runtime refusal names the helper" $?
 stops "an MCP server without the hardened runtime" "percolator-mcp is not signed with the hardened runtime" STUB_NO_RUNTIME=percolator-mcp
 stops "a missing MCP server" "percolator-mcp is missing from the app" STUB_NO_MCP=1
+stops "a sim worker without the hardened runtime" "hardened runtime" STUB_NO_RUNTIME=percolator-sim-worker
+grep -q 'percolator-sim-worker is not signed with the hardened runtime' "$work/out"; check "the runtime refusal names the sim worker" $?
+stops "a missing sim worker" "percolator-sim-worker is missing from the app" STUB_NO_SIM_WORKER=1
 stops "a helper with get-task-allow" "get-task-allow entitlement" STUB_TASK_ALLOW=percolatord
 stops "a menu bar helper without the hardened runtime" "Percolator Menu.app is not signed with the hardened runtime" "STUB_NO_RUNTIME=Percolator Menu.app"
 stops "a menu bar helper with a bad signature" "verify failed for Percolator Menu.app" "STUB_VERIFY_FAIL=Percolator Menu.app"

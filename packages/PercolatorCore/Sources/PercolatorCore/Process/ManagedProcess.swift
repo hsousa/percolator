@@ -30,6 +30,8 @@ enum ManagedProcessError: Error, Equatable, Sendable {
     case spawnFailed(errno: Int32)
     case inputClosed
     case writeFailed(errno: Int32)
+    /// `write(_:deadline:)` found the pipe still full at the deadline (the child isn't reading stdin).
+    case writeTimedOut
     /// `PTYProcess` couldn't find `percolator-pty-helper` (see `PTYSpawnHelper`).
     case spawnHelperMissing
     /// The pty helper couldn't make the terminal its controlling terminal (`TIOCSCTTY`).
@@ -342,6 +344,16 @@ final class ManagedProcess: Sendable {
 
     /// Writes all of `data` to the child's stdin. Throws `inputClosed` if stdin is (or gets) closed mid-write.
     func write(_ data: Data) throws {
+        try write(data, deadline: nil)
+    }
+
+    /// Like `write(_:)`, but throws `writeTimedOut` if the pipe is still full once `deadline` passes (bytes already
+    /// written stay written).
+    func write(_ data: Data, deadline: ContinuousClock.Instant) throws {
+        try write(data, deadline: Optional(deadline))
+    }
+
+    private func write(_ data: Data, deadline: ContinuousClock.Instant?) throws {
         guard !data.isEmpty else { return }
         try writeGate.withLock { _ in
             var offset = 0
@@ -363,6 +375,7 @@ final class ManagedProcess: Sendable {
                 case .success:
                     // Pipe full: wait (without the lock) for room, re-checking for close every 50 ms.
                     // Polling a descriptor that was just closed only costs one wait round.
+                    if let deadline, ContinuousClock.now >= deadline { throw ManagedProcessError.writeTimedOut }
                     let fd = input.withLock { $0 }
                     if fd >= 0 {
                         var pollFD = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)

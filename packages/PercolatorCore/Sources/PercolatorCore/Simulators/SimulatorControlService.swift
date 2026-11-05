@@ -16,13 +16,17 @@ actor SimulatorControlService {
     private var busy: Set<String> = []
     private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
-    init(simctl: any SimctlRunning, workers: @escaping @Sendable (String) -> (any SimWorking)?) {
+    private let validator: SimulatorIDValidator
+
+    init(simctl: any SimctlRunning, workers: @escaping @Sendable (String) -> (any SimWorking)?,
+         validator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID) {
         self.simctl = simctl
         self.workers = workers
+        self.validator = validator
     }
 
     func apply(_ params: SimulatorControlParams) async throws {
-        try SimulatorProvider.validate(params.udid)
+        try validator(params.udid)
         let action = try Self.plan(params)
         await acquire(params.udid)
         defer { release(params.udid) }
@@ -36,8 +40,7 @@ actor SimulatorControlService {
         }
     }
 
-    /// Callers waiting behind the running call for `udid`.
-    // test seam
+    /// Callers waiting behind the running call for `udid` (test seam).
     func queuedCount(_ udid: String) -> Int { waiters[udid]?.count ?? 0 }
 
     private static func plan(_ params: SimulatorControlParams) throws -> Action {

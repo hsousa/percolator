@@ -1,10 +1,16 @@
 import Foundation
 import PercolatorProtocol
 
+typealias SimulatorIDValidator = @Sendable (String) throws -> Void
+
 /// iOS Simulator `DeviceProvider` (the only one for now; Android would be another). Lists, boots and shuts down.
 actor SimulatorProvider {
     private let simctl: any SimctlRunning
-    init(simctl: any SimctlRunning) { self.simctl = simctl }
+    private let validator: SimulatorIDValidator
+    init(simctl: any SimctlRunning, validator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID) {
+        self.simctl = simctl
+        self.validator = validator
+    }
 
     func devices() async throws -> [SimulatorDevice] {
         let data = try await map { try await simctl.run(["list", "devices", "-j"]) }
@@ -23,13 +29,14 @@ actor SimulatorProvider {
         }
         .sorted { $0.0 > $1.0 }
         .flatMap { $0.1.sorted { lhs, rhs in
-            // Booted first (what a user most likely wants), then by name.
-            (lhs.state == .booted) != (rhs.state == .booted) ? lhs.state == .booted : lhs.name < rhs.name
+            // Booted first (what a user most likely wants), then by name, then udid (stable for same-name devices).
+            if (lhs.state == .booted) != (rhs.state == .booted) { return lhs.state == .booted }
+            return lhs.name == rhs.name ? lhs.udid < rhs.udid : lhs.name < rhs.name
         } }
     }
 
     func boot(udid: String) async throws {
-        try Self.validate(udid)
+        try validator(udid)
         do { _ = try await map { try await simctl.run(["boot", udid]) } } catch let error as ProtocolError {
             if error.message.contains("current state: Booted") { return }
             throw error
@@ -37,7 +44,7 @@ actor SimulatorProvider {
     }
 
     func shutdown(udid: String) async throws {
-        try Self.validate(udid)
+        try validator(udid)
         do { _ = try await map { try await simctl.run(["shutdown", udid]) } } catch let error as ProtocolError {
             if error.message.contains("current state: Shutdown") { return }
             throw error
@@ -52,16 +59,10 @@ actor SimulatorProvider {
         return "\(platform) " + parts.dropFirst().joined(separator: ".")
     }
 
-    /// A udid reaches `simctl` as an argument, so it must never look like a flag or carry anything but id characters:
-    /// a canonical UUID, or (unit-test fixtures like `A1`) 1–36 hex digits and `-` not starting with `-`.
-    static func validate(_ udid: String) throws {
-        let isUUID = UUID(uuidString: udid) != nil
-        let isShortHexID = (1...36).contains(udid.count)
-            && !udid.hasPrefix("-")
-            && udid.allSatisfy { $0.isASCII && ($0.isHexDigit || $0 == "-") }
-        guard isUUID || isShortHexID else {
-            throw ProtocolError(code: .invalidRequest, message: "Not a simulator id")
-        }
+    /// A udid reaches `simctl` as an argument, so it must never look like a flag or carry anything but id characters.
+    /// Production check: a canonical UUID (what `simctl` hands out).
+    static func validateUUID(_ udid: String) throws {
+        guard UUID(uuidString: udid) != nil else { throw ProtocolError(code: .invalidRequest, message: "Not a simulator id") }
     }
 
     private func map<T>(_ body: () async throws -> T) async throws -> T {

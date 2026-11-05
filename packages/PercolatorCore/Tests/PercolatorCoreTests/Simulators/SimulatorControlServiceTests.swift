@@ -51,9 +51,16 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
         SimulatorControlParams(sessionID: session, udid: udid, setting: setting, value: value)
     }
 
+    @Test func negativeLatitudeIsPassedWithoutADoubleDash() async throws {
+        let simctl = FakeSimctl(responses: [Data()])
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
+        try await service.apply(params(.locationSet, "-12.5,3"))
+        #expect(simctl.calls == [["location", "A1", "set", "-12.500000,3.000000"]])
+    }
+
     @Test func publicSettingsGoThroughSimctl() async throws {
         let simctl = FakeSimctl(responses: [Data(), Data(), Data(), Data(), Data()])
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         try await service.apply(params(.appearance, "dark"))
         try await service.apply(params(.contentSize, "accessibility-large"))
         try await service.apply(params(.increaseContrast, "on"))
@@ -70,7 +77,7 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
 
     @Test func locationIsRebuiltFromTheParsedNumbers() async throws {
         let simctl = FakeSimctl(responses: [Data(), Data(), Data(), Data()])
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         for value in ["1e1,2E0", "0x1p3,-0x1p2", "-33.8688,151.2093", "+5,.5"] {
             try await service.apply(params(.locationSet, value))
         }
@@ -79,7 +86,7 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
 
     @Test func increaseContrastOffMapsToDisabled() async throws {
         let simctl = FakeSimctl(responses: [Data()])
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         try await service.apply(params(.increaseContrast, "off"))
         #expect(simctl.calls == [["ui", "A1", "increase_contrast", "disabled"]])
     }
@@ -87,7 +94,7 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
     @Test func accessibilitySettingsGoToTheWorker() async throws {
         let worker = StubWorker()
         let simctl = FakeSimctl(responses: [])
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in worker })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in worker }, validator: SimulatorProvider.validateLoose)
         try await service.apply(params(.reduceMotion, "on"))
         #expect(await worker.requests.map(\.op) == ["axSet"])
         #expect(await worker.requests.first?.args == ["key": "reduceMotion", "value": "on"])
@@ -95,14 +102,14 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
     }
 
     @Test func accessibilityWithoutAWorkerIsUnavailable() async {
-        let service = SimulatorControlService(simctl: FakeSimctl(responses: []), workers: { _ in nil })
+        let service = SimulatorControlService(simctl: FakeSimctl(responses: []), workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         await #expect(throws: ProtocolError.self) { try await service.apply(params(.voiceOver, "on")) }
     }
 
     @Test func rejectsBadValuesBeforeTouchingAnything() async {
         let simctl = FakeSimctl(responses: [])
         let worker = StubWorker()
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in worker })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in worker }, validator: SimulatorProvider.validateLoose)
         let bad: [(SimulatorSetting, String)] = [
             (.appearance, "sepia"), (.locationSet, "north"), (.locationSet, "91,0"), (.locationSet, "0,181"),
             (.locationSet, "nan,0"), (.locationSet, "1,2,3"), (.increaseContrast, "maybe"),
@@ -119,7 +126,7 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
 
     @Test func rejectsBadUDID() async {
         let simctl = FakeSimctl(responses: [])
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         do {
             try await service.apply(params(.appearance, "dark", udid: "../x"))
             Issue.record("expected a throw")
@@ -131,7 +138,7 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
 
     @Test func simctlFailureSurfacesAsUnavailable() async {
         let simctl = FakeSimctl(failures: [SimctlError.failed(status: 1, message: "no such device")])
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         do {
             try await service.apply(params(.appearance, "dark"))
             Issue.record("expected throw")
@@ -143,14 +150,17 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
 
     @Test(.timeLimit(.minutes(1))) func sameUDIDNeverOverlapsAndRunsFIFO() async throws {
         let simctl = GatedSimctl()
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         let values = ["light", "dark", "light", "dark", "light"]
         var tasks: [Task<Void, Error>] = []
         for (index, value) in values.enumerated() {
             tasks.append(Task { try await service.apply(params(.appearance, value)) })
             // Submit strictly in order: the first parks in simctl, each later one queues behind it.
-            if index == 0 { while simctl.parkedCount("A1") < 1 { await Task.yield() } }
-            else { while await service.queuedCount("A1") < index { await Task.yield() } }
+            if index == 0 {
+                while simctl.parkedCount("A1") < 1 { await Task.yield() }
+            } else {
+                while await service.queuedCount("A1") < index { await Task.yield() }
+            }
         }
         for index in 0..<values.count {
             while simctl.parkedCount("A1") < 1 { await Task.yield() }
@@ -167,7 +177,7 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
 
     @Test(.timeLimit(.minutes(1))) func differentUDIDsAreNotBlocked() async throws {
         let simctl = GatedSimctl()
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         let first = Task { try await service.apply(params(.appearance, "dark", udid: "A1")) }
         let second = Task { try await service.apply(params(.appearance, "dark", udid: "B2")) }
         while simctl.parkedCount("A1") < 1 || simctl.parkedCount("B2") < 1 { await Task.yield() }
@@ -180,7 +190,7 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
     @Test(.timeLimit(.minutes(1))) func aThrowingApplyReleasesTheDevice() async throws {
         let simctl = GatedSimctl()
         simctl.failFirstCall()
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         await #expect(throws: ProtocolError.self) { try await service.apply(params(.appearance, "dark")) }
         let next = Task { try await service.apply(params(.appearance, "light")) }
         while simctl.parkedCount("A1") < 1 { await Task.yield() }
@@ -190,7 +200,7 @@ private final class GatedSimctl: SimctlRunning, @unchecked Sendable {
 
     @Test(.timeLimit(.minutes(1))) func aCancelledQueuedCallerNeverRunsItsCommand() async throws {
         let simctl = GatedSimctl()
-        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil })
+        let service = SimulatorControlService(simctl: simctl, workers: { _ in nil }, validator: SimulatorProvider.validateLoose)
         let first = Task { try await service.apply(params(.appearance, "dark")) }
         while simctl.parkedCount("A1") < 1 { await Task.yield() }
         let second = Task { try await service.apply(params(.appearance, "light")) }

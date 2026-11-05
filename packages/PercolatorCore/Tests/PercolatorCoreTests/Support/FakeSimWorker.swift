@@ -2,14 +2,18 @@ import Foundation
 import Testing
 
 /// A zsh stand-in for `percolator-sim-worker`: reads one JSON request per line, answers `hello` with the capability list,
-/// logs `axSet` to `log()`, exits 9 on `crashOnOp`, goes silent (no reply) on `hangOnOp`.
-/// JSON is parsed with /usr/bin/python3 (Xcode command line tools).
+/// logs `axSet` to `log()`, exits 9 on `crashOnOp`, goes silent (no reply) on `hangOnOp` and every op in `hangOnOps`.
+/// `frame` replies ok, or ok:false "framebuffer busy" when its args carry `"busy":"1"` (a worker-reported wedge signal).
+/// `zsh -f`: no user startup files (hermetic, ~8 ms startup).
+/// JSON fields are extracted with zsh parameter expansion (flat one-line objects as `SimWorkerClient` encodes them).
+/// `neverReads` makes the child sleep without reading stdin (fills the pipe).
 final class FakeSimWorker: Sendable {
     let executable: URL
     private let logURL: URL
     private let directory: URL
 
-    init(capabilities: [String], crashOnOp: String? = nil, hangOnOp: String? = nil) throws {
+    init(capabilities: [String], crashOnOp: String? = nil, hangOnOp: String? = nil, hangOnOps: [String] = [],
+         neverReads: Bool = false) throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "fake-sim-worker-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         directory = dir
@@ -17,22 +21,32 @@ final class FakeSimWorker: Sendable {
         executable = dir.appending(path: "percolator-sim-worker")
         let caps = capabilities.joined(separator: ",")
         let crash = crashOnOp ?? "__never__"
-        let hang = hangOnOp ?? "__never__"
+        let hangs = ([hangOnOp ?? "__never__"] + hangOnOps).map { "'\($0)'" }.joined(separator: " ")
+        let reads = neverReads ? "sleep 600\nexit 0\n" : ""
         let script = """
-        #!/bin/zsh
+        #!/bin/zsh -f
         LOG='\(logURL.path)'
+        hangs=(\(hangs))
         print -r -- "launch $1" >> "$LOG"
+        \(reads)
         while IFS= read -r line; do
-          parsed=$(print -r -- "$line" | /usr/bin/python3 -c 'import sys,json;d=json.load(sys.stdin);a=d.get("args",{});print(d["id"],d["op"],a.get("key","-"),a.get("value","-"))')
-          set -- ${=parsed}
-          id=$1 op=$2
+          id=${${line#*\\"id\\":}%%[,\\}]*}
+          op=${${line#*\\"op\\":\\"}%%\\"*}
+          if [[ "$line" == *'"key":"'* ]]; then key=${${line#*\\"key\\":\\"}%%\\"*}; else key=-; fi
+          if [[ "$line" == *'"value":"'* ]]; then value=${${line#*\\"value\\":\\"}%%\\"*}; else value=-; fi
           print -r -- "recv $op" >> "$LOG"
           if [[ "$op" == '\(crash)' ]]; then exit 9; fi
-          if [[ "$op" == '\(hang)' ]]; then continue; fi
+          if (( ${hangs[(Ie)$op]} )); then continue; fi
           if [[ "$op" == hello ]]; then
             print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"capabilities\\":\\"\(caps)\\"}}"
+          elif [[ "$op" == frame ]]; then
+            if [[ "$line" == *'"busy":"1"'* ]]; then
+              print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"framebuffer busy\\"}"
+            else
+              print -r -- "{\\"id\\":$id,\\"ok\\":true}"
+            fi
           elif [[ "$op" == axSet ]]; then
-            print -r -- "axSet $3 $4" >> "$LOG"
+            print -r -- "axSet $key $value" >> "$LOG"
             print -r -- "{\\"id\\":$id,\\"ok\\":true}"
           else
             print -r -- "{\\"id\\":$id,\\"ok\\":false,\\"message\\":\\"unknown op\\"}"

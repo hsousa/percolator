@@ -78,4 +78,19 @@ import PercolatorProtocol
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: location.uploads.path).isEmpty)
     }
+
+    @Test func failedWriteLeavesNoTempFileAndPropagates() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        struct WriteFailed: Error {}
+        var service = try service(temp)
+        service.writeStaged = { _, _ in throw WriteFailed() }
+        let agent = AgentID(host: Self.host, local: "a")
+        let location = try service.store.location(project: Self.project, agent: agent)
+        await #expect(throws: WriteFailed.self) {
+            _ = try await service.ingest(data: AttachmentFileTests.png(), name: "x.png", mimeType: "image/png", agent: agent)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: location.uploads.path).isEmpty)
+        #expect(await service.store.index(in: location).isEmpty)
+    }
 }

@@ -19,6 +19,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorSlots/` `xcslot` build/test slot queue store, admission
   - `packages/PercolatorCore/Sources/PercolatorCore/` `Remote/`, `Agents/` (+`Providers/Codex/`, `Attachments/`), `Config/` (layers, trust gate, file editor, watcher), `Git/` (live `Session.git`), `Sessions/`, `Accounts/`, `Terminals/`, `MenuBar/`, `Files/`, `LinkPreviews/`, `Slots/`, `Icons/`, `Ports/` (session dev server discovery), `Notifications/` (host notifications: policy, `HostNotifier`), `Browser/` (`PortTunnel`: remote localhost tunnel), `Simulators/` (simulator service, controls, worker supervision)
   - `packages/PercolatorCore/Sources/PercolatorMCPKit/` `percolator-mcp` (agent browser tools MCP server, stdio)
+  - `packages/PercolatorCore/Sources/PercolatorSimWorkerKit/` `percolator-sim-worker` (per-simulator worker: NDJSON loop, op table, capability probe, framebuffer, HID, AX settings helper; Apple frameworks only, no Percolator module; embedded in `Contents/Helpers`)
 
 ## Build & Test
 
@@ -44,6 +45,7 @@ Lint: SwiftLintBuildToolPlugin (SwiftLintPlugins) on every package target incl. 
 - `packages/PercolatorProtocol`: wire models, envelopes, frame codec, transport, Noise. No deps.
 - `packages/PercolatorSlots`: library `Slots` (machine-wide slot queue store, admission) + `xcslot` CLI. Leaf, no deps. Only Core may depend on it; Protocol, Client, UI, app never.
 - `packages/PercolatorCore`: daemon logic + `percolatord`. Deps: Protocol, Slots. Also `percolator-mcp` (+`PercolatorMCPKit`): a daemon client, Protocol + Client only, never Core.
+- `packages/PercolatorCore/Sources/PercolatorSimWorkerKit` (+`percolator-sim-worker`): Apple frameworks only (Foundation, CoreGraphics, IOSurface, XPC, CryptoKit, ObjectiveC, Darwin), imports no Percolator module; Core never imports it (only `PercolatorCoreTests` do).
 - `packages/PercolatorClient`: connection, `DaemonStore`, `TrustCenter`, `AgentSession`(+`TasksModel`, shared per agent via `AgentSessionRegistry`). Deps: Protocol only.
 - `packages/PercolatorUI`: tokens + components iOS will reuse (`Agent/`, `Highlighting/`). Deps: Client. Third-party (MarkdownView, swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) allowed here only (Sparkle: the Mac app only).
 - `apps/mac`: app (`Sources`), menu bar helper (`MenuBar`, target `PercolatorMenuBar`), shared (`Shared`). Deps: Protocol, Client, UI; never Core. `LayeringGuardTests` (Protocol tests) enforces for packages, app sources, `project.yml`.

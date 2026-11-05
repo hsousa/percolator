@@ -105,4 +105,61 @@ final class BrowserTabTests: PercolatorUITestCase {
         XCTAssertTrue(element("browser-servers-empty").waitForExistence(timeout: 30), "the gone server is still listed")
         waitUntilGone(row)
     }
+
+    /// #263: the tab's ⋯ > Appearance overrides the page's `prefers-color-scheme` live (the page titles itself after the
+    /// media query on each `change`); System gives the page back the app's own scheme.
+    func testTheAppearanceMenuOverridesThePagesColorScheme() async throws {
+        let server = try FixtureHTTPServer(html: """
+        <!doctype html><html><head><title>start</title><script>
+        const q = matchMedia('(prefers-color-scheme: dark)');
+        const show = () => { document.title = q.matches ? 'Scheme dark' : 'Scheme light'; };
+        show(); q.addEventListener('change', show);
+        </script></head><body>scheme</body></html>
+        """)
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main", "work"])
+        launchApp()
+        XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
+        element("session-row-work").click()
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
+        element("toolbar-add").click()
+        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
+        element("add-browser").click()
+        let field = element("browser-url-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText(server.url + "\r")
+
+        let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "tab-browser:")).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        let light = tab.staticTexts["Scheme light"], dark = tab.staticTexts["Scheme dark"]
+        // The app's own scheme is the machine's (light or dark): whichever the page shows first is what System restores.
+        for _ in 0..<40 where !light.exists && !dark.exists {
+            _ = light.waitForExistence(timeout: 0.5)
+        }
+        let systemIsDark = dark.exists
+        XCTAssertTrue(systemIsDark || light.exists, "the page didn't title itself after its color scheme")
+
+        // The override opposite the app's scheme last, so both it and System visibly flip the page.
+        for (title, shown) in systemIsDark ? [("Dark", dark), ("Light", light)] : [("Light", light), ("Dark", dark)] {
+            pickAppearance(title)
+            XCTAssertTrue(shown.waitForExistence(timeout: 10), "\(title) didn't reach the page's prefers-color-scheme")
+        }
+        pickAppearance("System")
+        XCTAssertTrue((systemIsDark ? dark : light).waitForExistence(timeout: 10), "System didn't give the page the app's scheme back")
+    }
+
+    /// ⋯ > Appearance > `title` (by id, else by title).
+    private func pickAppearance(_ title: String) {
+        element("browser-menu").click()
+        let submenuByID = element("browser-menu-appearance")
+        let submenu = submenuByID.waitForExistence(timeout: 5) ? submenuByID : app.menuItems["Appearance"]
+        XCTAssertTrue(submenu.waitForExistence(timeout: 5), "the ⋯ menu has no Appearance")
+        submenu.click()
+        let byID = element("browser-menu-appearance-\(title.lowercased())")
+        let item = byID.waitForExistence(timeout: 5) ? byID : submenu.menuItems[title]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Appearance has no \(title)")
+        item.click()
+    }
 }

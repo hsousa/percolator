@@ -33,6 +33,8 @@ final class BrowserPage {
     private(set) var addressFocusRequests = 0
     /// While this window's tab drag lasts, what the tab shows instead of its web view (#265, `coverForTabDrag`).
     private(set) var dragCover: BrowserDragCover = .none
+    /// The tab's light/dark override in this window (#263); kept across tab switches and region moves with the page.
+    private(set) var appearance: BrowserAppearance = .system
 
     /// How long a drag waits for the page's snapshot before covering it with a plain surface (tests shorten it).
     @ObservationIgnored var dragSnapshotWait: Duration = .milliseconds(120)
@@ -156,6 +158,14 @@ final class BrowserPage {
     /// The navigation delegate cancelled `request` (`forwardDecision`): load it through its forward, as sent (a form
     /// POST keeps its method and body).
     fileprivate func loadForwarded(_ request: URLRequest) { load(request) }
+
+    /// Overrides the page's `prefers-color-scheme` (#263): the web view's own appearance, nil = the window's (System).
+    /// WebKit re-evaluates the media query and fires its `change` event without a reload.
+    func setAppearance(_ appearance: BrowserAppearance) {
+        guard appearance != self.appearance else { return }
+        self.appearance = appearance
+        webView.appearance = appearance.nsAppearance
+    }
 
     /// The page's tab is gone (or its window): the inspector closes and the forward leases are given back.
     func close() async {

@@ -234,6 +234,15 @@ struct BrowserTabView: View {
             .accessibilityIdentifier("browser-menu-reload")
         Toggle("Web Inspector", isOn: Binding(get: { page.isInspectorShown }, set: { _ in page.toggleInspector() }))
             .accessibilityIdentifier("browser-menu-inspector")
+        // Toggles, not a Picker: menu items keep their identifiers and the current one shows its checkmark (#263).
+        Menu("Appearance") {
+            ForEach(BrowserAppearance.allCases) { appearance in
+                Toggle(appearance.label, isOn: Binding(get: { page.appearance == appearance }, set: { _ in page.setAppearance(appearance) }))
+                    .accessibilityIdentifier(appearance.accessibilityIdentifier)
+                if appearance == .system { Divider() }
+            }
+        }
+        .accessibilityIdentifier("browser-menu-appearance")
         Divider()
         Button("Clear Site Data for \(siteHost ?? "This Site")…") { confirmingClear = true }
             .disabled(siteHost == nil)

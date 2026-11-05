@@ -191,8 +191,12 @@ import Testing
         try await peer.sendData(idA, Data("to-a".utf8))
         try await peer.sendData(idB, Data("to-b".utf8))
         #expect(await pollUntil { a.written == Data("to-a".utf8) && b.written == Data("to-b".utf8) })
-        b.feed(Data("from-b".utf8))
+        // A's frame is on the wire before B's, but B is read first (#296): `pumpDown` reads again only after its send
+        // returned, and a loopback send has delivered by then, so A's second read means its frame is already queued.
+        #expect(await pollUntil { a.receiveCount == 1 })  // A's pump waits in its first read
         a.feed(Data("from-a".utf8))
+        #expect(await pollUntil { a.receiveCount == 2 })
+        b.feed(Data("from-b".utf8))
         let fromB = await peer.readBytes(idB, count: 6)
         let fromA = await peer.readBytes(idA, count: 6)
         #expect(String(decoding: fromB.bytes, as: UTF8.self) == "from-b")

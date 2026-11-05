@@ -27,6 +27,75 @@ import Testing
             timeZone: TimeZone(identifier: "UTC")!)
     }
 
+    static func modelUsage(_ models: [ModelUsageWindow]?, five: Double? = nil) -> AccountUsage {
+        AccountUsage(
+            fiveHour: five.map { UsageWindow(utilization: $0, resetsAt: now.addingTimeInterval(3600)) },
+            updatedAt: now.addingTimeInterval(-120), modelWeekly: models)
+    }
+
+    static func model(_ name: String, _ utilization: Double, resetsIn: TimeInterval? = 86_400, minutes: Int? = nil) -> ModelUsageWindow {
+        ModelUsageWindow(
+            name: name,
+            window: UsageWindow(utilization: utilization, resetsAt: resetsIn.map { now.addingTimeInterval($0) }, durationMinutes: minutes))
+    }
+
+    @Test func modelWeeklyMapsInOrderTitledByModelName() throws {
+        let usage = Self.modelUsage([Self.model("Sonnet", 0.4), Self.model("Opus", 0.9, minutes: 300)], five: 0.1)
+        let row = try #require(Self.rows(usage: ["default": usage]).first)
+        #expect(row.modelWeekly.map(\.title) == ["Sonnet", "Opus"])
+        #expect(row.modelWeekly.map(\.fraction) == [0.4, 0.9])
+        #expect(row.modelWeekly[0].percentText == "40%")
+        #expect(row.modelWeekly[0].resetText.hasPrefix("Resets"))
+        #expect(row.modelWeekly[0].accessibilityLabel.hasPrefix("Sonnet"))
+    }
+
+    @Test func nilAndEmptyModelWeeklyGiveNoModelRows() throws {
+        for models in [nil, []] as [[ModelUsageWindow]?] {
+            let row = try #require(Self.rows(usage: ["default": Self.modelUsage(models, five: 0.2)]).first)
+            #expect(row.modelWeekly.isEmpty)
+            #expect(row.hasWindows)
+        }
+        let none = try #require(Self.rows(usage: ["default": Self.modelUsage([])]).first)
+        #expect(!none.hasWindows)
+    }
+
+    @Test func onlyModelWeeklyStillHasWindows() throws {
+        let row = try #require(Self.rows(usage: ["default": Self.modelUsage([Self.model("Sonnet", 0.3)])]).first)
+        #expect(row.fiveHour == nil && row.sevenDay == nil)
+        #expect(row.hasWindows)
+    }
+
+    @Test func modelWindowPastResetRendersLikeOtherWindows() throws {
+        let row = try #require(Self.rows(usage: ["default": Self.modelUsage([Self.model("Sonnet", 0.8, resetsIn: -60)])]).first)
+        #expect(row.modelWeekly[0].isPastReset)
+        #expect(row.modelWeekly[0].percentText == StatusBarModel.dash)
+        #expect(row.modelWeekly[0].level == .normal)
+    }
+
+    @Test func modelWeeklyWithoutResetTimeHasNoElapsed() throws {
+        let row = try #require(Self.rows(usage: ["default": Self.modelUsage([Self.model("Sonnet", 0.3, resetsIn: nil)])]).first)
+        #expect(row.modelWeekly[0].elapsed == nil && row.modelWeekly[0].resetText.isEmpty && !row.modelWeekly[0].isPastReset)
+    }
+
+    @Test func modelWeeklyOfAnUnknownAccountIsIgnored() {
+        let rows = Self.rows(usage: ["ghost": Self.modelUsage([Self.model("Sonnet", 0.3)])])
+        #expect(rows.count == 1 && rows[0].modelWeekly.isEmpty && !rows[0].hasWindows)
+    }
+
+    @Test func sixteenAndDuplicateModelNamesAllMap() throws {
+        let many = (0..<16).map { Self.model("M\($0)", Double($0) / 20) }
+        let row = try #require(Self.rows(usage: ["default": Self.modelUsage(many)]).first)
+        #expect(row.modelWeekly.map(\.title) == many.map(\.name))
+        let dup = try #require(Self.rows(usage: ["default": Self.modelUsage([Self.model("Sonnet", 0.1), Self.model("Sonnet", 0.2)])]).first)
+        #expect(dup.modelWeekly.map(\.fraction) == [0.1, 0.2])
+    }
+
+    @Test func aPeerListPastTheCapIsCutToTheCap() throws {
+        let many = (0..<(AccountUsage.maxModelWindows + 40)).map { Self.model("M\($0)", 0.1) }
+        let row = try #require(Self.rows(usage: ["default": Self.modelUsage(many)]).first)
+        #expect(row.modelWeekly.count == AccountUsage.maxModelWindows)
+    }
+
     @Test func systemOnlyProviderHasOneRowWithoutLabel() {
         let rows = Self.rows()
         #expect(rows.count == 1)

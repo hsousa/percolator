@@ -150,6 +150,34 @@ import Testing
         #expect(decoded == old)
     }
 
+    @Test func aMalformedModelWeeklyDecodesAsUnknownWithoutFailingTheEntry() throws {
+        let json = Data(#"{"updatedAt":"1970-01-01T00:00:00Z","plan":"Claude Pro","modelWeekly":[{"name":5,"window":{"utilization":0.1}}]}"#.utf8)
+        let usage = try PercolatorJSON.decoder().decode(AccountUsage.self, from: json)
+        #expect(usage.modelWeekly == nil)
+        #expect(usage.plan == "Claude Pro")
+    }
+
+    @Test func accountUsageModelWeeklyRoundTripsAndOldEntriesDecodeNil() throws {
+        let window = UsageWindow(utilization: 0.4, resetsAt: Self.date, durationMinutes: 10080)
+        let usage = AccountUsage(updatedAt: Self.date, modelWeekly: [ModelUsageWindow(name: "Sonnet", window: window)])
+        #expect(try Self.roundTrip(usage) == usage)
+        let empty = AccountUsage(updatedAt: Self.date, modelWeekly: [])
+        #expect(try Self.roundTrip(empty).modelWeekly == [])
+        let nilList = AccountUsage(updatedAt: Self.date)
+        let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(nilList)) as? [String: Any]
+        #expect(json?["modelWeekly"] == nil)
+        let old = Data(#"{"updatedAt":"1970-01-01T00:00:00Z"}"#.utf8)
+        #expect(try PercolatorJSON.decoder().decode(AccountUsage.self, from: old).modelWeekly == nil)
+    }
+
+    @Test func sanitizedModelNameStripsAndBounds() {
+        #expect(AccountUsage.sanitizedModelName(" \u{202E}Son\u{0007}net\u{200F}\n") == "Sonnet")
+        #expect(AccountUsage.sanitizedModelName("\u{2066}\u{0001} ") == nil)
+        let exact = String(repeating: "m", count: AccountUsage.maxModelNameLength)
+        #expect(AccountUsage.sanitizedModelName(exact) == exact)
+        #expect(AccountUsage.sanitizedModelName(exact + "m") == nil)
+    }
+
     @Test func agentWithTheNewFieldsRoundTrips() throws {
         let agent = Agent(
             id: Self.agentID, conversationID: "c", previousConversationIDs: [],

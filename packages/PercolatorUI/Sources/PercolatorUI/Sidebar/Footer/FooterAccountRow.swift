@@ -19,12 +19,15 @@ public struct FooterAccountRow: Equatable, Identifiable, Sendable {
     public var plan: String?
     public var fiveHour: StatusBarModel.WindowRow?
     public var sevenDay: StatusBarModel.WindowRow?
+    /// Per-model weekly windows in the daemon's order, each titled with the model's name; empty without any.
+    public var modelWeekly: [StatusBarModel.WindowRow]
     /// "Updated 2 min ago"; nil without a usage entry.
     public var updatedText: String?
 
     public init(
         id: String, provider: ProviderID, icon: ProviderIcon, providerName: String, accountLabel: String?, accountName: String,
-        plan: String?, fiveHour: StatusBarModel.WindowRow?, sevenDay: StatusBarModel.WindowRow?, updatedText: String?
+        plan: String?, fiveHour: StatusBarModel.WindowRow?, sevenDay: StatusBarModel.WindowRow?,
+        modelWeekly: [StatusBarModel.WindowRow] = [], updatedText: String?
     ) {
         self.id = id
         self.provider = provider
@@ -35,10 +38,11 @@ public struct FooterAccountRow: Equatable, Identifiable, Sendable {
         self.plan = plan
         self.fiveHour = fiveHour
         self.sevenDay = sevenDay
+        self.modelWeekly = modelWeekly
         self.updatedText = updatedText
     }
 
-    public var hasWindows: Bool { fiveHour != nil || sevenDay != nil }
+    public var hasWindows: Bool { fiveHour != nil || sevenDay != nil || !modelWeekly.isEmpty }
 }
 
 public enum FooterAccounts {
@@ -73,6 +77,14 @@ public enum FooterAccounts {
                         StatusBarModel.windowRow(
                             $0, fallbackTitle: StatusBarModel.sevenDayTitle, fallbackLength: StatusBarModel.sevenDayWindow,
                             now: now, locale: locale, timeZone: timeZone)
+                    },
+                    modelWeekly: (entry?.modelWeekly ?? []).prefix(AccountUsage.maxModelWindows).map { model in
+                        var row = StatusBarModel.windowRow(
+                            model.window, fallbackTitle: model.name, fallbackLength: StatusBarModel.sevenDayWindow,
+                            now: now, locale: locale, timeZone: timeZone)
+                        // The model's name, not a title derived from the window's length.
+                        row.title = model.name
+                        return row
                     },
                     updatedText: entry.map { StatusBarModel.updatedText($0.updatedAt, now: now, locale: locale) })
             }

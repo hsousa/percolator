@@ -2,7 +2,7 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The sidebar footer's popover for one account: `UsagePopover`'s limits section without the session's context item.
-/// "Plan usage limits · <plan>" with the account at its right, the 5-hour and weekly items (a dash and a tertiary bar
+/// "Plan usage limits · <plan>" with the account at its right, the 5-hour and weekly items, then one weekly item per model (each a dash and a tertiary bar
 /// past a reset), then when the figures were recorded.
 struct AccountUsagePopover: View {
     let row: FooterAccountRow
@@ -20,6 +20,9 @@ struct AccountUsagePopover: View {
                 VStack(alignment: .leading, spacing: UsagePopover.itemSpacing) {
                     if let window = row.fiveHour { item(window, id: "account-usage-5h") }
                     if let window = row.sevenDay { item(window, id: "account-usage-7d") }
+                    ForEach(Array(row.modelWeekly.enumerated()), id: \.offset) { index, window in
+                        item(window, id: "account-usage-model-\(index)")
+                    }
                 }
             } else {
                 Text("Usage appears after the first reply", bundle: .module).foregroundStyle(.secondary)

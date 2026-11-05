@@ -670,13 +670,25 @@ struct ClaudeAdapter {
 
     /// The windows of a `get_usage` answer: `rate_limits.five_hour` / `seven_day` carry `utilization` as 0-100 and an ISO 8601
     /// `resets_at`. nil when `rate_limits` is null (API key, no profile scope, or the usage endpoint refused: it answers 429
-    /// readily) or holds neither window.
+    /// readily) or holds neither window nor a `model_scoped` list.
+    ///
+    /// `rate_limits.model_scoped[]` (`display_name`, `utilization`, `resets_at`) are per-model weekly windows; claude filters
+    /// the list by the overage-included allowlist itself. Entries without a usable name or utilization are dropped, names
+    /// sanitized, at most `AccountUsage.maxModelWindows` kept. Key absent or not an array → `modelWeekly` nil (unknown);
+    /// an array, even one with nothing usable → a (possibly empty) list.
     static func usage(fromGetUsage payload: JSONValue) -> ProbedUsage? {
         let limits = payload["rate_limits"]
         let fiveHour = percentWindow(limits?["five_hour"], minutes: fiveHourMinutes)
         let sevenDay = percentWindow(limits?["seven_day"], minutes: sevenDayMinutes)
-        guard fiveHour != nil || sevenDay != nil else { return nil }
-        return ProbedUsage(fiveHour: fiveHour, sevenDay: sevenDay)
+        let modelWeekly = limits?["model_scoped"]?.arrayValue.map { entries in
+            Array(entries.compactMap { entry -> ModelUsageWindow? in
+                guard let name = entry["display_name"]?.stringValue.flatMap(AccountUsage.sanitizedModelName),
+                      let window = percentWindow(entry, minutes: sevenDayMinutes) else { return nil }
+                return ModelUsageWindow(name: name, window: window)
+            }.prefix(AccountUsage.maxModelWindows))
+        }
+        guard fiveHour != nil || sevenDay != nil || modelWeekly != nil else { return nil }
+        return ProbedUsage(fiveHour: fiveHour, sevenDay: sevenDay, modelWeekly: modelWeekly)
     }
 
     private static func percentWindow(_ window: JSONValue?, minutes: Int) -> UsageWindow? {

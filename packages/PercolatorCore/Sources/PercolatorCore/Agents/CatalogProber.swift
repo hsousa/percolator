@@ -215,7 +215,7 @@ actor CatalogProber {
         }
         let key = account == Account.defaultID ? systemAccount : account
         if result.planRead { await hostCache.recordPlan(result.plan, account: key, at: now()) }
-        if let usage = result.usage { await hostCache.recordUsage(usage.fiveHour, usage.sevenDay, account: key, at: now()) }
+        if let usage = result.usage { await hostCache.recordUsage(usage.fiveHour, usage.sevenDay, modelWeekly: usage.modelWeekly, account: key, at: now()) }
         return true
     }
 }

@@ -96,6 +96,53 @@ import Testing
         #expect(ClaudeAdapter.usage(fromGetUsage: try Self.payload(#"{"rate_limits":{"seven_day":{"utilization":10}}}"#))?.fiveHour == nil)
     }
 
+    private static func modelScoped(_ entries: String) throws -> ProbedUsage? {
+        ClaudeAdapter.usage(fromGetUsage: try payload(#"{"rate_limits":{"model_scoped":\#(entries)}}"#))
+    }
+
+    @Test func getUsageModelScopedEntriesBecomeSevenDayWindows() throws {
+        let entries = #"[{"display_name":"Sonnet","utilization":30,"resets_at":"2026-11-09T10:00:00Z"},{"display_name":"Opus","utilization":250}]"#
+        let usage = try #require(try Self.modelScoped(entries))
+        #expect(usage.fiveHour == nil && usage.sevenDay == nil)
+        #expect(usage.modelWeekly == [
+            ModelUsageWindow(name: "Sonnet", window: UsageWindow(
+                utilization: 0.3, resetsAt: Date(timeIntervalSince1970: 1_794_218_400), durationMinutes: ClaudeAdapter.sevenDayMinutes
+            )),
+            ModelUsageWindow(name: "Opus", window: UsageWindow(utilization: 1, resetsAt: nil, durationMinutes: 10080)),
+        ])
+    }
+
+    @Test func getUsageModelScopedAbsentIsUnknownAndEmptyIsEmpty() throws {
+        let plain = try #require(ClaudeAdapter.usage(fromGetUsage: try Self.payload(Self.usageAnswer)))
+        #expect(plain.modelWeekly == nil)
+        #expect(try Self.modelScoped("[]")?.modelWeekly == [])
+        // Not an array: unknown, and with no windows nothing to return.
+        #expect(try Self.modelScoped(#""x""#) == nil)
+        #expect(try Self.modelScoped("null") == nil)
+        let withWindow = ClaudeAdapter.usage(fromGetUsage: try Self.payload(#"{"rate_limits":{"seven_day":{"utilization":1},"model_scoped":{}}}"#))
+        #expect(withWindow?.modelWeekly == nil)
+    }
+
+    @Test func getUsageModelScopedDropsUnusableEntries() throws {
+        let long = String(repeating: "n", count: AccountUsage.maxModelNameLength + 1)
+        let entries = #"""
+        [{"utilization":10},{"display_name":"  ","utilization":10},{"display_name":"NoUtil"},{"display_name":"Nul","utilization":null},
+         "text",7,null,{"display_name":5,"utilization":1},{"display_name":"\#(long)","utilization":10},
+         {"display_name":"‮Bi\u0007di‏","utilization":20},{"display_name":"Keep","utilization":5}]
+        """#
+        let usage = try #require(try Self.modelScoped(entries))
+        #expect(usage.modelWeekly?.map(\.name) == ["Bidi", "Keep"])
+        let allBad = try #require(try Self.modelScoped(#"[{"utilization":1},"x"]"#))
+        #expect(allBad.modelWeekly == [])
+    }
+
+    @Test func getUsageModelScopedIsCapped() throws {
+        let entries = (0..<40).map { #"{"display_name":"M\#($0)","utilization":\#($0)}"# }.joined(separator: ",")
+        let usage = try #require(try Self.modelScoped("[\(entries)]"))
+        #expect(usage.modelWeekly?.count == AccountUsage.maxModelWindows)
+        #expect(usage.modelWeekly?.first?.name == "M0")
+    }
+
     @Test func theProbeSwitchIsAlwaysOnInReleaseAndOffInDebugOnlyForZero() {
         #expect(CatalogProbeSwitch.isEnabled(environment: [:], debug: false))
         #expect(CatalogProbeSwitch.isEnabled(environment: ["PERCOLATOR_CATALOG_PROBE": "0"], debug: false))
@@ -505,6 +552,31 @@ import Testing
                 catalogProbe: catalogProbe, catalogProbeTimeout: probeTimeout, systemAccountStatus: systemAccountStatus
             )
         }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aProbedModelScopedListReachesTheWelcomeSnapshot() async throws {
+        let r = try DaemonRig()
+        defer { r.temp.remove() }
+        let answer = #"{"rate_limits_available":true,"rate_limits":{"seven_day":{"utilization":7},"model_scoped":[{"display_name":"Sonnet","utilization":30,"resets_at":"2026-11-09T10:00:00Z"}]}}"#
+        try r.fake.enqueue([
+            "#control " + FakeLine.initializeResponse(models: [Self.opus], mode: "default", plan: "Claude Pro"),
+            "#control " + answer,
+        ])
+        let daemon = try await r.daemon(catalogProbe: true)
+        try await daemon.start()
+        let socket = r.paths.socket
+        let expected = [ModelUsageWindow(
+            name: "Sonnet",
+            window: UsageWindow(utilization: 0.3, resetsAt: Date(timeIntervalSince1970: 1_794_218_400), durationMinutes: ClaudeAdapter.sevenDayMinutes)
+        )]
+        let probed = await TerminalProbe.eventually {
+            guard let (client, welcome) = try? await DaemonClient.connect(socketPath: socket, clientKind: .test) else { return false }
+            await client.close()
+            return welcome.snapshot.usage[Account.defaultID]?.modelWeekly == expected
+        }
+        await daemon.stop()
+        #expect(probed)
     }
 
     @Test(.timeLimit(.minutes(1)))

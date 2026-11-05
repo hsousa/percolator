@@ -10,6 +10,7 @@ actor RecordingHostCache: HostCaching {
         var sevenDay: UsageWindow?
         var account: AccountID
         var at: Date
+        var modelWeekly: [ModelUsageWindow]?
     }
 
     private(set) var usage: [Usage] = []
@@ -17,8 +18,8 @@ actor RecordingHostCache: HostCaching {
     private(set) var catalogRecords: [(provider: ProviderID, models: [ModelInfo])] = []
     var catalogs: [[ModelInfo]] { catalogRecords.map(\.models) }
 
-    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) {
-        usage.append(Usage(fiveHour: fiveHour, sevenDay: sevenDay, account: account, at: date))
+    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, modelWeekly: [ModelUsageWindow]?, account: AccountID, at date: Date) {
+        usage.append(Usage(fiveHour: fiveHour, sevenDay: sevenDay, account: account, at: date, modelWeekly: modelWeekly))
     }
 
     func recordCatalog(_ models: [ModelInfo], provider: ProviderID) {

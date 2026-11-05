@@ -18,4 +18,6 @@ struct CatalogProbeResult: Equatable, Sendable {
 struct ProbedUsage: Equatable, Sendable {
     var fiveHour: UsageWindow?
     var sevenDay: UsageWindow?
+    /// nil = the answer had no per-model list (unknown); empty = it had one with nothing usable.
+    var modelWeekly: [ModelUsageWindow]?
 }

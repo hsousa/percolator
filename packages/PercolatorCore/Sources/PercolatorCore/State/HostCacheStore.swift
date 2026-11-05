@@ -142,7 +142,23 @@ actor HostCacheStore: HostCaching {
         usage.fiveHour = sanitized(usage.fiveHour)
         usage.sevenDay = sanitized(usage.sevenDay)
         usage.plan = usage.plan.flatMap(AccountUsage.sanitizedPlan)
+        usage.modelWeekly = usage.modelWeekly.map(sanitized(models:))
         return usage
+    }
+
+    /// Per-model windows: each window sanitized (non-finite dropped), names through `AccountUsage.sanitizedModelName`
+    /// (unusable dropped), duplicate names keep the first, at most `AccountUsage.maxModelWindows`.
+    private static func sanitized(models: [ModelUsageWindow]) -> [ModelUsageWindow] {
+        var seen = Set<String>()
+        var kept: [ModelUsageWindow] = []
+        for model in models {
+            guard kept.count < AccountUsage.maxModelWindows,
+                  let name = AccountUsage.sanitizedModelName(model.name),
+                  let window = sanitized(model.window),
+                  seen.insert(name).inserted else { continue }
+            kept.append(ModelUsageWindow(name: name, window: window))
+        }
+        return kept
     }
 
     /// Byte caps on catalog strings (the file is hand-editable, and Claude's answer is untrusted).
@@ -249,15 +265,18 @@ actor HostCacheStore: HostCaching {
         return issues
     }
 
-    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async {
+    /// `modelWeekly`: nil keeps the stored per-model list, a list (even empty) replaces it.
+    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, modelWeekly: [ModelUsageWindow]?, account: AccountID, at date: Date) async {
         let fiveHour = Self.sanitized(fiveHour), sevenDay = Self.sanitized(sevenDay)
-        guard fiveHour != nil || sevenDay != nil else { return }
+        let modelWeekly = modelWeekly.map(Self.sanitized(models:))
+        guard fiveHour != nil || sevenDay != nil || modelWeekly != nil else { return }
         if !Account.isSystem(account), !(await isKnownAccount(account)) { return }
         var entry = usage[account] ?? AccountUsage(updatedAt: date)
         if let fiveHour { entry.fiveHour = fiveHour }
         if let sevenDay { entry.sevenDay = sevenDay }
+        if let modelWeekly { entry.modelWeekly = modelWeekly }
         entry.updatedAt = date
-        if let old = usage[account], old.fiveHour == entry.fiveHour, old.sevenDay == entry.sevenDay,
+        if let old = usage[account], old.fiveHour == entry.fiveHour, old.sevenDay == entry.sevenDay, old.modelWeekly == entry.modelWeekly,
            date.timeIntervalSince(old.updatedAt) < Self.refreshInterval { return }
         guard usage[account] != nil || usage.count < Self.maxAccounts else { return }
         usage[account] = entry
@@ -277,7 +296,7 @@ actor HostCacheStore: HostCaching {
         guard let plan else {
             guard var entry = usage[account] else { return }
             entry.plan = nil
-            if entry.fiveHour == nil, entry.sevenDay == nil {
+            if entry.fiveHour == nil, entry.sevenDay == nil, entry.modelWeekly?.isEmpty ?? true {
                 usage[account] = nil
                 persist()
                 await state.removeUsage(account: account)
@@ -291,7 +310,7 @@ actor HostCacheStore: HostCaching {
         guard usage[account] != nil || usage.count < Self.maxAccounts else { return }
         var entry = usage[account] ?? AccountUsage(updatedAt: date)
         entry.plan = plan
-        if entry.fiveHour == nil, entry.sevenDay == nil { entry.updatedAt = date }
+        if entry.fiveHour == nil, entry.sevenDay == nil, entry.modelWeekly?.isEmpty ?? true { entry.updatedAt = date }
         usage[account] = entry
         persist()
         await state.setUsage(account: account, entry)

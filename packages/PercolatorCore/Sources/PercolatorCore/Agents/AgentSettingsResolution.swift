@@ -36,7 +36,7 @@ struct SettingsChange: Equatable, Sendable {
 /// The host-level cache of what each provider reports beyond one agent: each account's usage windows and plan, and per
 /// provider the model catalog and the slash command names.
 protocol HostCaching: Sendable {
-    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async
+    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, modelWeekly: [ModelUsageWindow]?, account: AccountID, at date: Date) async
     /// Replaces `provider`'s catalog (sanitized; an empty or equal one changes nothing); other providers' stay.
     func recordCatalog(_ models: [ModelInfo], provider: ProviderID) async
     /// Whether `provider` has a catalog stored (a stored account's probe records one only then).
@@ -58,7 +58,7 @@ protocol HostCaching: Sendable {
 
 /// Keeps nothing (until the host cache exists, and in tests that don't look).
 struct NoHostCache: HostCaching {
-    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async {}
+    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, modelWeekly: [ModelUsageWindow]?, account: AccountID, at date: Date) async {}
     func recordCatalog(_ models: [ModelInfo], provider: ProviderID) async {}
     func hasCatalog(provider: ProviderID) async -> Bool { false }
     func recordSlashCommands(_ names: [String], provider: ProviderID) async {}
@@ -69,5 +69,10 @@ struct NoHostCache: HostCaching {
 }
 
 extension HostCaching {
+    /// Windows only: the per-model list stays as stored.
+    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async {
+        await recordUsage(fiveHour, sevenDay, modelWeekly: nil, account: account, at: date)
+    }
+
     func recordSlashCommandDetails(_ details: [SlashCommandDetail], provider: ProviderID) async {}
 }

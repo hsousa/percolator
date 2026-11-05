@@ -58,6 +58,7 @@
 /// 59: notifications.subscribe (NotificationsSubscribeParams, answered accepted), the notification envelope (HostNotification, HostNotificationApproval), NotificationKind (#177)
 /// 60: simulator surface requests and results (#24).
 /// 61: NotificationKind.terminal, HostNotification.terminalID/title/body (#194)
+/// 62: AccountUsage.modelWeekly, ModelUsageWindow (#300)
 public enum ProtocolVersion {
-    public static let current = 61
+    public static let current = 62
 }

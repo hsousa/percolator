@@ -85,6 +85,17 @@ public struct UsageWindow: Codable, Hashable, Sendable {
     }
 }
 
+/// One per-model weekly window (Claude's `rate_limits.model_scoped`): `name` is the model's display name, `window` a 7-day window.
+public struct ModelUsageWindow: Codable, Hashable, Sendable {
+    public var name: String
+    public var window: UsageWindow
+
+    public init(name: String, window: UsageWindow) {
+        self.name = name
+        self.window = window
+    }
+}
+
 /// An account's subscription usage windows, and its plan as Claude reports it.
 public struct AccountUsage: Codable, Hashable, Sendable {
     public var fiveHour: UsageWindow?
@@ -93,9 +104,21 @@ public struct AccountUsage: Codable, Hashable, Sendable {
     public var updatedAt: Date
     /// Claude's `account.subscriptionType`, raw (`"Claude Pro"`); nil until an `initialize` answer reported one.
     public var plan: String?
+    /// Per-model weekly windows; added in 62. nil = unknown (older peer or cache; a cached list stays), empty = the account has none.
+    public var modelWeekly: [ModelUsageWindow]?
 
     /// Longest plan accepted, in UTF-8 bytes.
     public static let maxPlanLength = 64
+    /// Most per-model windows kept.
+    public static let maxModelWindows = 16
+    /// Longest model name accepted, in UTF-8 bytes.
+    public static let maxModelNameLength = 64
+
+    /// A model name fit to store and show (`sanitizedPlan`'s rules, limit `maxModelNameLength`).
+    public static func sanitizedModelName(_ raw: String) -> String? {
+        let name = DeviceName.stripped(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty || name.utf8.count > maxModelNameLength ? nil : name
+    }
 
     /// A plan fit to store and show: control characters and bidi marks removed (`DeviceName`'s rules), then trimmed;
     /// nil when nothing is left or it is longer than `maxPlanLength` bytes.
@@ -104,15 +127,16 @@ public struct AccountUsage: Codable, Hashable, Sendable {
         return plan.isEmpty || plan.utf8.count > maxPlanLength ? nil : plan
     }
 
-    public init(fiveHour: UsageWindow? = nil, sevenDay: UsageWindow? = nil, updatedAt: Date, plan: String? = nil) {
+    public init(fiveHour: UsageWindow? = nil, sevenDay: UsageWindow? = nil, updatedAt: Date, plan: String? = nil, modelWeekly: [ModelUsageWindow]? = nil) {
         self.fiveHour = fiveHour
         self.sevenDay = sevenDay
         self.updatedAt = updatedAt
         self.plan = plan
+        self.modelWeekly = modelWeekly
     }
 
     private enum CodingKeys: String, CodingKey {
-        case fiveHour, sevenDay, updatedAt, plan
+        case fiveHour, sevenDay, updatedAt, plan, modelWeekly
     }
 
     public init(from decoder: any Decoder) throws {
@@ -121,6 +145,8 @@ public struct AccountUsage: Codable, Hashable, Sendable {
         sevenDay = try container.decodeIfPresent(UsageWindow.self, forKey: .sevenDay)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         plan = try container.decodeIfPresent(String.self, forKey: .plan)
+        // A malformed list reads as unknown: it must not fail the whole entry (and with it a cache file or a Welcome).
+        modelWeekly = (try? container.decodeIfPresent([ModelUsageWindow].self, forKey: .modelWeekly)) ?? nil
     }
 }
 

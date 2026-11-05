@@ -9,8 +9,8 @@ actor LateHostCache: HostCaching {
 
     func set(_ cache: HostCacheStore) { inner = cache }
 
-    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, account: AccountID, at date: Date) async {
-        await inner?.recordUsage(fiveHour, sevenDay, account: account, at: date)
+    func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, modelWeekly: [ModelUsageWindow]?, account: AccountID, at date: Date) async {
+        await inner?.recordUsage(fiveHour, sevenDay, modelWeekly: modelWeekly, account: account, at: date)
     }
 
     func recordCatalog(_ models: [ModelInfo], provider: ProviderID) async {

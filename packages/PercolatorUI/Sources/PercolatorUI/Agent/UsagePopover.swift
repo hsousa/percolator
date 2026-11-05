@@ -99,7 +99,7 @@ struct UsageItem: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
-                Text(verbatim: title).fontWeight(.medium).foregroundStyle(.primary).layoutPriority(1)
+                Text(verbatim: title).fontWeight(.medium).foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 0)
                 Text(verbatim: detail).foregroundStyle(.secondary).lineLimit(1)
                 Text(verbatim: percent)

@@ -3,12 +3,6 @@ import PercolatorProtocol
 import XCTest
 
 final class RestoreUITests: PercolatorUITestCase {
-    // TODO(#108): these tests pass in the VM but fail on the author's machine (the app launches with no window),
-    // whatever the app does. Since macOS 27 the window state goes through the `com.apple.appkit.restoration_storage`
-    // service, and for exactly `com.butitworks.percolator.debug` it comes back without the `@SceneStorage` value; the
-    // same build under any other bundle ID restores fine. Likely stuck OS-side state: validate after a logout or
-    // reboot, and if they pass, close #108 as environmental.
-
     override var restoresWindows: Bool { true }
 
     /// Starts from no saved window state (the last run's would restore, or raise the "reopen windows?" alert).

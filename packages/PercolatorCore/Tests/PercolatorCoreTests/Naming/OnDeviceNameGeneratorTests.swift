@@ -60,7 +60,7 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
     static let answer = OnDeviceNameAnswer(title: "fix keychain launch crash.", branch: "Fix Keychain Launch Crash")
 
     private func generate(_ generator: OnDeviceNameGenerator, model: String = "apple", instructions: String? = "Prefer French.") async -> GeneratedName? {
-        await generator.generate(task: "the app crashes when the keychain item is missing", instructions: instructions, model: model, account: "work")
+        await generator.generate(task: "the app crashes when the keychain item is missing", instructions: instructions, model: model, provider: .claude, account: "work")
     }
 
     @Test func anAnswerIsNormalizedAndTheModelGetsTheRulesExamplesAndTask() async {
@@ -116,7 +116,7 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
         let task = Task {
             // Cancelled while waiting here, so `generate` starts already cancelled.
             try? await Task.sleep(for: .seconds(60))
-            return await generator.generate(task: "t", instructions: nil, model: "apple", account: nil)
+            return await generator.generate(task: "t", instructions: nil, model: "apple", provider: .claude, account: nil)
         }
         task.cancel()
         #expect(await task.value == nil)
@@ -127,7 +127,7 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
     func cancelledWhileTheModelRunsGivesNil() async {
         let model = FakeOnDeviceModel(.hang)
         let generator = OnDeviceNameGenerator(model: model)
-        let task = Task { await generator.generate(task: "t", instructions: nil, model: "apple", account: nil) }
+        let task = Task { await generator.generate(task: "t", instructions: nil, model: "apple", provider: .claude, account: nil) }
         await model.waitForCall()
         task.cancel()
         #expect(await task.value == nil)
@@ -143,7 +143,7 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
 
         let model = FakeOnDeviceModel(.stall(stall))
         let generator = OnDeviceNameGenerator(model: model, timeout: .seconds(60))
-        let task = Task { await generator.generate(task: "t", instructions: nil, model: "apple", account: nil) }
+        let task = Task { await generator.generate(task: "t", instructions: nil, model: "apple", provider: .claude, account: nil) }
         await model.waitForCall()
         let cancelled = ContinuousClock.now
         task.cancel()
@@ -152,16 +152,16 @@ final class FakeOnDeviceModel: OnDeviceNameModel {
     }
 
     @Test func theDefaultTimeoutIsTheOneShots() {
-        #expect(OnDeviceNameGenerator(model: FakeOnDeviceModel(.fail)).timeout == NameOneShot.defaultTimeout)
+        #expect(OnDeviceNameGenerator(model: FakeOnDeviceModel(.fail)).timeout == ProviderNameGenerator.defaultTimeout)
     }
 
     @Test func theRouterSendsOnlyTheTokenOnDevice() async {
         let onDevice = StubGenerator(reply: GeneratedName(title: "On Device", branch: "on-device"))
         let fallback = StubGenerator(reply: GeneratedName(title: "One Shot", branch: "one-shot"))
         let router = NameGeneratorRouter(onDevice: onDevice, fallback: fallback)
-        #expect(await router.generate(task: "t", instructions: "i", model: "Apple", account: "a")?.title == "On Device")
-        #expect(await router.generate(task: "t", instructions: "i", model: "haiku", account: "a")?.title == "One Shot")
+        #expect(await router.generate(task: "t", instructions: "i", model: "Apple", provider: .claude, account: "a")?.title == "On Device")
+        #expect(await router.generate(task: "t", instructions: "i", model: "haiku", provider: .codex, account: "a")?.title == "One Shot")
         #expect(await onDevice.calls == [StubGenerator.Call(task: "t", instructions: "i", model: "Apple", account: "a")])
-        #expect(await fallback.calls == [StubGenerator.Call(task: "t", instructions: "i", model: "haiku", account: "a")])
+        #expect(await fallback.calls == [StubGenerator.Call(task: "t", instructions: "i", model: "haiku", account: "a", provider: .codex)])
     }
 }

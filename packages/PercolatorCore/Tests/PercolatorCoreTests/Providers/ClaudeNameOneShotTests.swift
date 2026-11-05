@@ -1,0 +1,217 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+
+/// The `claude -p` naming one-shot, driven directly against a shell script standing in for `claude` (no tokens): its argv,
+/// working directory and environment, its output parsed or refused, and its process (group) always gone when it returns.
+@Suite struct ClaudeNameOneShotTests {
+    static let answer = #"{"type":"result","is_error":false,"result":"{\"title\":\"Fix It\",\"branch\":\"fix-it\"}"}"#
+
+    struct Rig {
+        let temp: TempDir
+        let home: URL
+        let claude: URL
+        let registry = ProcessGroupRegistry()
+
+        init() throws {
+            temp = try TempDir()
+            home = temp.url.appending(path: "home", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            claude = temp.url.appending(path: "claude")
+        }
+
+        func file(_ name: String) -> URL { temp.url.appending(path: name) }
+
+        /// The fake `claude`: records its pid, argv (NUL-separated), cwd, `CLAUDE_CONFIG_DIR` and stdin, then runs `body`.
+        func install(_ body: String) throws {
+            let script = """
+            #!/bin/sh
+            echo $$ > "\(file("pid").path)"
+            printf '%s\\0' "$@" > "\(file("argv").path)"
+            pwd > "\(file("cwd").path)"
+            printf '%s' "${CLAUDE_CONFIG_DIR:-none}" > "\(file("config-dir").path)"
+            cat > "\(file("stdin").path)"
+            \(body)
+            """
+            try script.write(to: claude, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        }
+
+        func request(binary: URL? = nil, model: String = "haiku", environment: [String: String] = [:]) -> NameRequest {
+            var env = ["PATH": "/usr/bin:/bin", "HOME": temp.url.path]
+            env.merge(environment) { _, new in new }
+            return NameRequest(
+                binary: binary ?? claude, environment: env, directory: home, task: "fix the flaky sync",
+                instructions: "Prefer short words.", model: model
+            )
+        }
+
+        func generate(_ request: NameRequest? = nil, timeout: Duration = .seconds(30)) async -> GeneratedName? {
+            await ClaudeNameOneShot.generate(request ?? self.request(), timeout: timeout, registry: registry)
+        }
+
+        var launched: Bool { FileManager.default.fileExists(atPath: file("pid").path) }
+
+        func pid() throws -> pid_t {
+            let text = try String(contentsOf: file("pid"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            return try #require(pid_t(text))
+        }
+
+        func argv() throws -> [String] {
+            var parts = try String(contentsOf: file("argv"), encoding: .utf8).components(separatedBy: "\0")
+            if parts.last == "" { parts.removeLast() }
+            return parts
+        }
+
+        func read(_ name: String) throws -> String {
+            try String(contentsOf: file(name), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aGoodAnswerIsTheNormalizedNameAndTheArgvIsTheSpecs() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        #expect(await r.generate() == GeneratedName(title: "Fix It", branch: "fix-it"))
+        #expect(try r.argv() == [
+            "-p", "--model", "haiku", "--output-format", "json", "--tools", "", "--setting-sources", "", "--disable-slash-commands",
+            "--no-session-persistence", "--strict-mcp-config",
+            "--system-prompt", NamingPrompt.system, NamingPrompt.user(task: "fix the flaky sync", instructions: "Prefer short words.")
+        ])
+        #expect(try r.read("cwd") == r.home.path)
+        #expect(try r.read("stdin").isEmpty, "stdin is closed at once")
+        #expect(try r.read("config-dir") == "none")
+        await ProviderNameGeneratorTests.expectGone(try r.pid())
+        #expect(r.registry.live.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theRequestsEnvironmentReachesTheProcess() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        _ = await r.generate(r.request(environment: ["CLAUDE_CONFIG_DIR": "/tmp/overlay"]))
+        #expect(try r.read("config-dir") == "/tmp/overlay")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theRequestedModelIsPassed() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        _ = await r.generate(r.request(model: "claude-sonnet-5"))
+        let argv = try r.argv()
+        let model = try #require(argv.firstIndex(of: "--model"))
+        #expect(argv[model + 1] == "claude-sonnet-5")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aMissingBinaryIsNil() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        #expect(await r.generate(r.request(binary: r.file("no-claude"))) == nil)
+        #expect(r.registry.live.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func badAnswersAreNil() async throws {
+        let answers = [
+            "echo 'not json at all'",
+            #"echo '{"is_error":true,"result":"{\"title\":\"Fix It\",\"branch\":\"fix-it\"}"}'"#,
+            #"echo '{"is_error":false,"result":"I would call it Fix It"}'"#,
+            #"echo '{"is_error":false,"result":"{\"title\":\"  \",\"branch\":\"fix-it\"}"}'"#,
+            #"echo '{"is_error":false,"result":"{\"title\":\"Fix It\",\"branch\":\"///\"}"}'"#,
+            "exit 0"
+        ]
+        for body in answers {
+            let r = try Rig()
+            defer { r.temp.remove() }
+            try r.install(body)
+            #expect(await r.generate() == nil, "\(body)")
+            #expect(r.launched)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aNonZeroExitIsNilEvenWithAGoodAnswer() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'; exit 1")
+        #expect(await r.generate() == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func chatterOnOtherLinesStillFindsTheAnswer() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install("echo 'warning: something'; echo '\(Self.answer)'")
+        #expect(await r.generate() == GeneratedName(title: "Fix It", branch: "fix-it"))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSlowClaudeTimesOutAndItsWholeGroupIsKilled() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install(#"sleep 60 & echo $! > "\#(r.file("child").path)"; wait"#)
+        let started = ContinuousClock.now
+        #expect(await r.generate(timeout: .seconds(1)) == nil)
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
+        await ProviderNameGeneratorTests.expectGone(try r.pid())
+        await ProviderNameGeneratorTests.expectGone(try #require(pid_t(try r.read("child"))))
+        #expect(r.registry.live.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingKillsTheOneShot() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install(#"sleep 60 & echo $! > "\#(r.file("child").path)"; wait"#)
+        let task = Task { await r.generate() }
+        let deadline = ContinuousClock.now + TestTiming.prompt
+        while !FileManager.default.fileExists(atPath: r.file("child").path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let started = ContinuousClock.now
+        task.cancel()
+        #expect(await task.value == nil)
+        #expect(ContinuousClock.now - started < TestTiming.prompt)
+        await ProviderNameGeneratorTests.expectGone(try r.pid())
+        await ProviderNameGeneratorTests.expectGone(try #require(pid_t(try r.read("child"))))
+        #expect(r.registry.live.isEmpty)
+    }
+
+    @Test func alreadyCancelledNeverLaunches() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await r.generate()
+        }
+        #expect(await task.value == nil)
+        #expect(!r.launched)
+    }
+
+    @Test func claudeNamesWithHaikuThroughTheSeam() async throws {
+        let provider = ClaudeProvider()
+        #expect(provider.namingModel(catalog: []) == "haiku")
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        let name = await provider.generateName(r.request(), timeout: .seconds(30), registry: r.registry)
+        #expect(name == GeneratedName(title: "Fix It", branch: "fix-it"))
+    }
+
+    /// The protocol's defaults: a provider that doesn't implement naming has no model and never launches.
+    @Test func aProviderWithoutNamingHasNoModelAndNoName() async throws {
+        let r = try Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        let provider = TestAliasProvider(ProviderID(rawValue: "alias"), loginScratch: r.temp.url)
+        #expect(provider.namingModel(catalog: []) == nil)
+        #expect(await provider.generateName(r.request(), timeout: .seconds(1), registry: r.registry) == nil)
+        #expect(!r.launched)
+    }
+}

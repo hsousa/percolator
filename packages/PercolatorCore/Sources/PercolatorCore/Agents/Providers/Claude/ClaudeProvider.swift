@@ -181,6 +181,16 @@ struct ClaudeProvider: AgentProvider {
         await CatalogProbe(timeout: timeout, registry: registry).run(configuration)
     }
 
+    // MARK: Naming
+
+    /// Haiku: Claude's cheapest model, whatever the catalog says.
+    func namingModel(catalog: [ModelInfo]) -> String? { "haiku" }
+
+    /// `ClaudeNameOneShot.generate`.
+    func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName? {
+        await ClaudeNameOneShot.generate(request, timeout: timeout, registry: registry)
+    }
+
     // MARK: Accounts
 
     /// `AccountEnvironment.overlay`: `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR`.

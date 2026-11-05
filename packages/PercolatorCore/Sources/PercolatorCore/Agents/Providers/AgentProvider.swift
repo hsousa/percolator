@@ -193,9 +193,21 @@ protocol AgentProvider: Sendable {
     /// Readies a turn's attachments (image conversion/encoding) before the runner writes the prompt. Called from a
     /// `@concurrent` step, never on an actor; must not block on anything but its own work.
     func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment]
+
+    // MARK: Naming
+
+    /// The provider's cheapest suitable model for naming (`"cheapest"`); nil when none can be told. `catalog` = the host's
+    /// model catalog for this provider (may be empty).
+    func namingModel(catalog: [ModelInfo]) -> String?
+    /// Names one task: one prompt, no tools. nil on any failure/timeout/cancel; the process(es) are gone on return.
+    func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName?
 }
 
 extension AgentProvider {
+    func namingModel(catalog: [ModelInfo]) -> String? { nil }
+
+    func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName? { nil }
+
     func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] { attachments }
 
     func makeAccountLogin(

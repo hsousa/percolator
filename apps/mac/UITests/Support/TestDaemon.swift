@@ -153,6 +153,10 @@ final class TestDaemon: @unchecked Sendable {
     /// suite writes its own config with a fake `gh`).
     static let hostToolsOff = codexOff + "," + linkPreviewsConfig(gh: "/nonexistent/percolator-ui-test-gh")
 
+    /// The naming config (leading comma included) for a daemon with `autoName`: the default `["apple","cheapest"]` would try
+    /// the host's real on-device model first; `cheapest` alone goes to the session's (fake) provider.
+    static let namingOnProvider = #","sessions":{"autoName":{"model":"cheapest"}}"#
+
     /// The `codex` config fragment (leading comma included): a missing binary.
     static let codexOff = #","codex":{"binaryPath":"/nonexistent/percolator-ui-test-codex"}"#
 

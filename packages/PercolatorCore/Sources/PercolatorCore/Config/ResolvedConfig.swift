@@ -21,7 +21,7 @@ public struct ResolvedXcslot: Sendable, Equatable {
 }
 
 public struct ResolvedAutoName: Sendable, Equatable {
-    public static let defaultModels = ["haiku"]
+    public static let defaultModels = ["apple", "cheapest"]
 
     public var enabled: Bool
     /// Tried in order until one names the session (`apple` = on device); never empty.

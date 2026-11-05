@@ -154,7 +154,7 @@ public final class Daemon: Sendable {
     ///     `CatalogProbeSwitch.isEnabled()`), so a test daemon never starts an extra `claude`.
     ///   - systemAccountStatus: Whether `start` reads who the System accounts are signed in as (`claude auth status`) in the
     ///     background (the executable passes `SystemStatusSwitch.isEnabled()`); off, a test daemon never starts that `claude`.
-    ///   - autoName: Whether prompt-first sessions are named by a `claude -p` one-shot (`SessionNamer`). Off unless asked
+    ///   - autoName: Whether prompt-first sessions are named in the background (`SessionNamer`). Off unless asked
     ///     for (the executable passes `AutoNameSwitch.isEnabled()`); without it a session keeps its placeholder name.
     ///   - gitStatus: Whether `start` runs `GitStatusService` (live `Session.git`, one FSEvents watcher per session). Off
     ///     unless asked for (the executable passes `GitStatusSwitch.isEnabled()`), so test daemons that don't care watch nothing.
@@ -269,7 +269,10 @@ public final class Daemon: Sendable {
             accountsProvider: accountsProvider.id, providers: providers
         )
         let namer = autoName
-            ? await Self.makeNamer(manager: manager, accounts: accounts, loader: loader, base: base, home: paths.root, registry: registry) : nil
+            ? await Self.makeNamer(
+                manager: manager, accounts: accounts, store: store, loader: loader, base: base, home: paths.root, registry: registry,
+                providers: providers
+            ) : nil
         let providerLaunches = Self.providerLaunches(providers: providers, except: accountsProvider.id, loader: loader, base: base)
         let accountService = AccountService(
             store: accounts, state: store, sessions: manager,
@@ -466,19 +469,21 @@ public final class Daemon: Sendable {
         SlotMonitor(environment: { await environment?() ?? ProcessInfo.processInfo.environment }, sessions: sessions)
     }
 
-    /// Prompt-first sessions get their names in the background, from a `claude -p` one-shot under the session's account,
-    /// installed on `manager`. Without one (`autoName: false`) a prompt-first session keeps its placeholder and no
-    /// `claude` starts.
+    /// Prompt-first sessions get their names in the background (`sessions.autoName.model` in order: `apple` on device,
+    /// every other a one-shot on the session's own provider under its account), installed on `manager`. Without one
+    /// (`autoName: false`) a prompt-first session keeps its placeholder and no naming one-shot starts.
     private static func makeNamer(
-        manager: SessionManager, accounts: AccountStore, loader: ConfigLoader, base: @escaping @Sendable () async -> [String: String],
-        home: URL, registry: ProcessGroupRegistry
+        manager: SessionManager, accounts: AccountStore, store: StateStore, loader: ConfigLoader,
+        base: @escaping @Sendable () async -> [String: String], home: URL, registry: ProcessGroupRegistry,
+        providers: AgentProviders
     ) async -> SessionNamer {
         let namer = SessionNamer(
             manager: manager,
             generator: NameGeneratorRouter(
                 onDevice: OnDeviceNameGenerator(),
-                fallback: NameOneShot(
-                    accounts: accounts, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: home, registry: registry
+                fallback: ProviderNameGenerator(
+                    accounts: accounts, providers: providers, catalog: { id in await store.modelCatalogs[id] ?? [] },
+                    config: { loader.load(repositoryRoot: nil).config }, environment: base, home: home, registry: registry
                 )
             ),
             resolver: ReferenceResolver(environment: base)

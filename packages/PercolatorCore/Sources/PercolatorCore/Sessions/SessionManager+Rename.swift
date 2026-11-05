@@ -18,6 +18,8 @@ struct NamingContext: Sendable {
     var directory: URL
     /// The one-shot runs under the session's pinned account (nil: the default).
     var account: AccountID?
+    /// The provider the one-shot runs on: the session's first agent's, Claude when it has none.
+    var provider: ProviderID
     /// An agent of the session has a usage limit in force: no one-shot runs.
     var limited = false
 }
@@ -135,6 +137,7 @@ extension SessionManager {
         let config = await configs.config(for: project)
         return NamingContext(
             autoName: config.autoName, directory: session.workspace(in: project), account: session.accountID,
+            provider: session.agents.first?.resolvedProvider ?? .claude,
             // The supervisor clears a limit when it resets, so one that is set is in force.
             limited: session.agents.contains { $0.limit != nil }
         )

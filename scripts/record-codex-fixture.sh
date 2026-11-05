@@ -6,7 +6,7 @@
 #   scripts/record-codex-fixture.sh schema            regenerate Fixtures/codex/schema/ and VERSION
 #   scripts/record-codex-fixture.sh SCENARIO...       record these scenarios (or `all`)
 #
-# Scenarios: turn, approval-accept, approval-decline, interrupt, resume, catalog, plan, user-input, auth-failure
+# Scenarios: turn, name, approval-accept, approval-decline, interrupt, resume, catalog, plan, user-input, auth-failure
 #
 # Environment: CODEX_MODEL (default: the server's default) and CODEX_EFFORT (default: low; the `turn` scenario uses medium so reasoning streams) pick the model.
 # Only the stable surface is used: stdio, no `experimentalApi`, clientInfo.name = percolator.
@@ -164,6 +164,47 @@ scenario_turn() {
   run_turn 'Run `ls -la` in the shell, then use apply_patch to create notes.txt containing the word hello, then answer in one short sentence.' workspace-write never
 }
 
+scenario_name() {
+  # Session auto-naming (#305): tool-less ephemeral thread, system prompt as baseInstructions, JSON answer via outputSchema.
+  # Texts mirror NamingPrompt.system / NamingPrompt.user(task:instructions: nil).
+  local system user model schema
+  system='You name coding sessions. Reply with only a JSON object {"title": ..., "branch": ...}. No tools, no explanation.'
+  user=$(cat <<'PROMPT'
+Name this coding session.
+Rules:
+- title: 3 to 5 words, Title Case. Start with a verb that names the outcome ("Fix", "Add", "Speed Up"); for a question or exploration use a noun phrase instead. Never use the words Session, Task, Help, Claude.
+- branch: 2 to 5 lowercase words joined by hyphens, the gist of the title. No type prefix (no feat/ or fix/), no slashes, no issue numbers.
+- Keep the user's own names for files, types and features (WebSocket, DaemonStore, keychain).
+- An issue number is added separately; never include one.
+
+Examples:
+Task: the app crashes on first launch when the keychain item is missing
+{"title": "Fix Keychain Launch Crash", "branch": "fix-keychain-launch-crash"}
+Task: add a toggle to group projects by their parent folder in the sidebar
+{"title": "Group Projects by Folder", "branch": "group-projects-by-folder"}
+Task: why is scrolling the transcript janky with big tables?
+{"title": "Transcript Scroll Performance", "branch": "transcript-scroll-performance"}
+Task: clean up
+{"title": "Tidy Up Codebase", "branch": "tidy-up-codebase"}
+
+Task: Fix the keychain crash when the app launches
+PROMPT
+)
+  schema='{"type":"object","properties":{"title":{"type":"string"},"branch":{"type":"string"}},"required":["title","branch"],"additionalProperties":false}'
+  open_server "$codex_home"
+  call model/list '{}'
+  # Cheapest suitable: description says "affordable", else an id ending -luna, else the first listed.
+  model=$(print -r -- "$response" | jq -r '[.result.data[] | select(.hidden | not)] as $m
+    | (([$m[] | select(.description | test("affordable"; "i"))][0]) // ([$m[] | select(.id | endswith("-luna"))][0]) // $m[0]).id')
+  print -u2 "naming model: $model"
+  call thread/start "$(jq -cn --arg c "$cwd" --arg m "$model" --arg s "$system" \
+    '{cwd:$c,model:$m,ephemeral:true,sandbox:"read-only",approvalPolicy:"never",approvalsReviewer:"user",baseInstructions:$s}')"
+  thread_id=$(print -r -- "$response" | jq -r '.result.thread.id')
+  call turn/start "$(jq -cn --arg t "$thread_id" --arg p "$user" --argjson o "$schema" --arg e "${CODEX_EFFORT:-low}" \
+    '{threadId:$t,input:[{type:"text",text:$p}],effort:$e,outputSchema:$o}')"
+  pump '.method == "turn/completed"'
+}
+
 scenario_approval_accept() {
   decision=accept
   open_server "$codex_home"
@@ -282,7 +323,7 @@ record_schema() {
 }
 
 (( $# )) || { print -u2 "usage: $0 schema | all | SCENARIO..."; exit 2; }
-scenarios=(turn approval-accept approval-decline interrupt resume catalog plan user-input auth-failure)
+scenarios=(turn name approval-accept approval-decline interrupt resume catalog plan user-input auth-failure)
 for arg in "$@"; do
   case $arg in
     schema) record_schema ;;

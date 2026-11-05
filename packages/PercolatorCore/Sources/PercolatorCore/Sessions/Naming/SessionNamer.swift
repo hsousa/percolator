@@ -3,7 +3,7 @@ import os
 import PercolatorProtocol
 
 /// Whether the daemon executable names prompt-first sessions (builds a `SessionNamer`). Always on in Release; a DEBUG
-/// daemon turns it off with `PERCOLATOR_AUTONAME=0`, so UI-test daemons start no naming `claude` unless a suite that
+/// daemon turns it off with `PERCOLATOR_AUTONAME=0`, so UI-test daemons start no naming one-shot unless a suite that
 /// tests naming leaves it on (any other value, or none, keeps it on). The variable is ignored in Release.
 public enum AutoNameSwitch {
     public static func isEnabled(environment: [String: String] = ProcessInfo.processInfo.environment, debug: Bool = PercolatorHome.isDebugBuild) -> Bool {
@@ -133,7 +133,9 @@ actor SessionNamer: SessionNaming {
     private func generate(task: String, models: [String], context: NamingContext) async -> GeneratedName? {
         for model in models {
             guard !Task.isCancelled else { return nil }
-            if let generated = await generator.generate(task: task, instructions: context.autoName.instructions, model: model, account: context.account) {
+            if let generated = await generator.generate(
+                task: task, instructions: context.autoName.instructions, model: model, provider: context.provider, account: context.account
+            ) {
                 return generated
             }
         }

@@ -52,15 +52,15 @@ extension SessionNamerTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func theDefaultModelNeverAsksTheOnDeviceModel() async throws {
-        let onDevice = StubGenerator(reply: Self.onDeviceName)
+    func theDefaultAsksTheOnDeviceModelThenTheProvidersCheapest() async throws {
+        let onDevice = StubGenerator(reply: nil)
         let r = try await Rig(onDevice: onDevice)
         defer { r.f.temp.remove() }
         let session = try await r.pendingSession()
         await r.namer.start(session: session.id, prompt: "fix it", match: nil, renameBranch: true)
         await r.namer.waitForIdle()
-        #expect(await onDevice.calls.isEmpty)
-        #expect(await r.generator.calls.map(\.model) == ["haiku"])
+        #expect(await onDevice.calls.map(\.model) == ["apple"])
+        #expect(await r.generator.calls.map(\.model) == ["cheapest"])
         #expect(try await r.stored(session.id).name == "Fix It")
     }
 

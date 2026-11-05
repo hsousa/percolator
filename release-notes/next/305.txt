@@ -1,0 +1,1 @@
+NEW: Session auto-naming now uses the session's own agent and account with its cheapest model, so Codex-only hosts name sessions too. (#305)

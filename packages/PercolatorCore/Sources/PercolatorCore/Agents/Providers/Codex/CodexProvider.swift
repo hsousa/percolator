@@ -358,6 +358,27 @@ struct CodexProvider: AgentProvider {
         }
     }
 
+    // MARK: Naming
+
+    /// The naming model when the catalog names none (recorded #305): an unknown id only fails that one-shot (placeholder kept).
+    static let fallbackNamingModel = "gpt-6-luna"
+
+    /// The catalog entry described as affordable, else the first id ending `-luna`, else `fallbackNamingModel`.
+    func namingModel(catalog: [ModelInfo]) -> String? {
+        let cheap = catalog.first { ($0.description ?? "").lowercased().contains("affordable") }
+            ?? catalog.first { $0.value.lowercased().hasSuffix("-luna") }
+        return cheap?.value ?? Self.fallbackNamingModel
+    }
+
+    /// `CodexNameOneShot.generate` on `app-server --listen stdio://` in the request's directory and environment.
+    func generateName(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> GeneratedName? {
+        // A Claude model (legacy `haiku`, `claude-…`) can't run here: nothing launches.
+        guard CodexSettings.model(request.model) != nil else { return nil }
+        return await CodexNameOneShot.generate(
+            request, configuration: CodexNameOneShot.configuration(for: request), timeout: timeout, registry: registry
+        )
+    }
+
     // MARK: Accounts
 
     /// The variable that points `codex` at an account's login and config (`~/.codex` by default).

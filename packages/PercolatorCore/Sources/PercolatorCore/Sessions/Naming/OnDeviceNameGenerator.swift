@@ -19,7 +19,7 @@ protocol OnDeviceNameModel: Sendable {
 }
 
 /// Names a session with Apple's on-device model (FoundationModels) for the reserved model token `apple`
-/// (`sessions.autoName.model`, any case); nil for any other model, so `NameGeneratorRouter` sends those to `NameOneShot`.
+/// (`sessions.autoName.model`, any case); nil for any other model, so `NameGeneratorRouter` sends those to `ProviderNameGenerator`.
 /// No account, no tokens, nothing leaves the Mac. The rules and examples are the one-shot's (`NamingPrompt`), as session
 /// instructions; the prompt is the task. Unavailable, a throw, the timeout, cancellation or an answer that normalizes to
 /// nothing gives nil (one `naming` info line, never the prompt). The model's task is not waited for after the timeout
@@ -31,7 +31,7 @@ struct OnDeviceNameGenerator: NameGenerating {
     let model: any OnDeviceNameModel
     let timeout: Duration
 
-    init(model: any OnDeviceNameModel = SystemOnDeviceNameModel(), timeout: Duration = NameOneShot.defaultTimeout) {
+    init(model: any OnDeviceNameModel = SystemOnDeviceNameModel(), timeout: Duration = ProviderNameGenerator.defaultTimeout) {
         self.model = model
         self.timeout = timeout
     }
@@ -41,7 +41,7 @@ struct OnDeviceNameGenerator: NameGenerating {
         model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == token
     }
 
-    func generate(task: String, instructions: String?, model name: String, account: AccountID?) async -> GeneratedName? {
+    func generate(task: String, instructions: String?, model name: String, provider: ProviderID, account: AccountID?) async -> GeneratedName? {
         guard Self.handles(name), !Task.isCancelled else { return nil }
         guard model.isAvailable else {
             Self.logger.info("on-device model unavailable; no on-device name")
@@ -134,15 +134,15 @@ private final class FirstOutcome: Sendable {
     }
 }
 
-/// Sends the on-device token to `onDevice` and every other model to `fallback` (`NameOneShot`); `SessionNamer` tries
+/// Sends the on-device token to `onDevice` and every other model to `fallback` (`ProviderNameGenerator`); `SessionNamer` tries
 /// each configured model through it in order.
 struct NameGeneratorRouter: NameGenerating {
     let onDevice: any NameGenerating
     let fallback: any NameGenerating
 
-    func generate(task: String, instructions: String?, model: String, account: AccountID?) async -> GeneratedName? {
+    func generate(task: String, instructions: String?, model: String, provider: ProviderID, account: AccountID?) async -> GeneratedName? {
         let generator = OnDeviceNameGenerator.handles(model) ? onDevice : fallback
-        return await generator.generate(task: task, instructions: instructions, model: model, account: account)
+        return await generator.generate(task: task, instructions: instructions, model: model, provider: provider, account: account)
     }
 }
 

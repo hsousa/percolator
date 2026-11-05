@@ -15,7 +15,7 @@ import Testing
         defer { f.temp.remove() }
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(issues.isEmpty)
-        #expect(config.autoName == ResolvedAutoName(enabled: true, models: ["haiku"], instructions: nil, references: []))
+        #expect(config.autoName == ResolvedAutoName(enabled: true, models: ["apple", "cheapest"], instructions: nil, references: []))
     }
 
     @Test func olderConfigWithSessionsButNoAutoNameStillLoads() throws {
@@ -25,7 +25,7 @@ import Testing
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(issues.isEmpty)
         #expect(config.defaultWorkspace == .root)
-        #expect(config.autoName.enabled && config.autoName.models == ["haiku"])
+        #expect(config.autoName.enabled && config.autoName.models == ["apple", "cheapest"])
     }
 
     @Test func globalSetsAllFields() throws {
@@ -188,7 +188,7 @@ import Testing
         try f.write(autoName(#"{"references": "nope", "enabled": "yes"}"#), to: f.repoFile)
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(issues.contains { $0.message.hasPrefix("Invalid config") })
-        #expect(config.autoName == ResolvedAutoName(enabled: true, models: ["haiku"], instructions: nil, references: []))
+        #expect(config.autoName == ResolvedAutoName(enabled: true, models: ["apple", "cheapest"], instructions: nil, references: []))
     }
 
     @Test func aHugeReferenceListStillLoadsAndGatesEveryResolve() throws {
@@ -245,6 +245,16 @@ import Testing
         #expect(config.autoName.models == ["Apple", "haiku"])
     }
 
+    @Test func legacyHaikuEntriesStillDecode() throws {
+        for (model, expected) in [(#""haiku""#, ["haiku"]), (#"["apple", "haiku"]"#, ["apple", "haiku"])] {
+            let f = try Fixture()
+            defer { f.temp.remove() }
+            try f.write(autoName(#"{"model": \#(model)}"#), to: f.global)
+            let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+            #expect(issues.isEmpty && config.autoName.models == expected, "\(model)")
+        }
+    }
+
     @Test func aModelStringIsAOneEntryList() throws {
         let f = try Fixture()
         defer { f.temp.remove() }
@@ -259,7 +269,7 @@ import Testing
             try f.write(autoName(#"{"model": \#(model)}"#), to: f.global)
             let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
             #expect(issues.isEmpty, "\(model)")
-            #expect(config.autoName.models == ["haiku"], "\(model)")
+            #expect(config.autoName.models == ["apple", "cheapest"], "\(model)")
         }
     }
 
@@ -289,8 +299,8 @@ import Testing
         #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo, trustsLocalLayer: true).config.autoName.models == ["opus"])
     }
 
-    /// A repo may name a flag-like model; it resolves as written (not gated) and `NameOneShot` refuses it at launch
-    /// (`NameOneShotTests.aModelThatLooksLikeAFlagNeverLaunches`).
+    /// A repo may name a flag-like model; it resolves as written (not gated) and `ProviderNameGenerator` refuses it at launch
+    /// (`ProviderNameGeneratorTests.aModelThatLooksLikeAFlagNeverLaunches`).
     @Test func aRepoFlagLikeModelResolvesUngated() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

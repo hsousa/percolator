@@ -16,7 +16,8 @@ public struct ReferenceConfig: Codable, Sendable, Equatable {
 }
 
 /// `sessions.autoName.model`: one model (`"haiku"`) or an ordered list tried until one names the session
-/// (`["apple", "haiku"]`). Decodes a string or an array of strings (anything else is a decode error, so the layer is
+/// (`["apple", "haiku"]`; unset or empty resolves to `["apple", "cheapest"]`). `apple` is the on-device model, `cheapest`
+/// the session's provider's own naming model, any other entry a literal model id. Decodes a string or an array of strings (anything else is a decode error, so the layer is
 /// skipped with an issue like any wrong type); a single entry encodes back as a string.
 public struct ModelList: Codable, Sendable, Equatable, ExpressibleByArrayLiteral, ExpressibleByStringLiteral {
     public var entries: [String]

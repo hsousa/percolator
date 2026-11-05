@@ -11,7 +11,7 @@ extension PercolatorUITestCase {
     /// the real one).
     func writeConfig(binary script: URL, isolatingClaudeConfig: Bool = false) throws {
         let env = isolatingClaudeConfig ? #","env":{"CLAUDE_CONFIG_DIR":"\#(claudeConfigDirectory.path)"}"# : ""
-        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.hostToolsOff)\#(env)}"#
+        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.hostToolsOff)\#(TestDaemon.namingOnProvider)\#(env)}"#
             .write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
@@ -64,7 +64,7 @@ extension PercolatorUITestCase {
         try "#!/bin/zsh -f\n\(namingOneShot(gated: gatedNaming))\(Self.awaitPrompt)\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.hostToolsOff)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
+        try #"{"claude":{"binaryPath":"\#(script.path)"}\#(TestDaemon.hostToolsOff)\#(TestDaemon.namingOnProvider)}"#.write(to: daemon.home.appending(path: "config.json"), atomically: true, encoding: .utf8)
     }
 
     /// A fake `claude` that answers the daemon's control requests, for the status bar. One process serves every turn: it

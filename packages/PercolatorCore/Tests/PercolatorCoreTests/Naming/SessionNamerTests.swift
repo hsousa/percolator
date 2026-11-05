@@ -11,6 +11,7 @@ actor StubGenerator: NameGenerating {
         var instructions: String?
         var model: String
         var account: AccountID?
+        var provider: ProviderID = .claude
     }
 
     private let gated: Bool
@@ -25,8 +26,8 @@ actor StubGenerator: NameGenerating {
         self.gated = gated
     }
 
-    func generate(task: String, instructions: String?, model: String, account: AccountID?) async -> GeneratedName? {
-        calls.append(Call(task: task, instructions: instructions, model: model, account: account))
+    func generate(task: String, instructions: String?, model: String, provider: ProviderID, account: AccountID?) async -> GeneratedName? {
+        calls.append(Call(task: task, instructions: instructions, model: model, account: account, provider: provider))
         if gated {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { continuation in
@@ -158,7 +159,7 @@ actor AttemptLog {
         #expect(stored.namePending == nil)
         #expect(try await r.branchExists("fix-it"))
         #expect(try await !r.branchExists("placeholder"))
-        #expect(await r.generator.calls == [StubGenerator.Call(task: "fix the flaky sync", instructions: nil, model: "haiku", account: nil)])
+        #expect(await r.generator.calls == [StubGenerator.Call(task: "fix the flaky sync", instructions: nil, model: "apple", account: nil)])
         // One upsert carries the name, the branch and the cleared flag together.
         guard case let .sessionUpserted(published) = try #require(await events.next()).event else { Issue.record("expected session.upserted"); return }
         #expect(published == stored)
@@ -184,6 +185,32 @@ actor AttemptLog {
         await r.namer.waitForIdle()
         #expect(await r.generator.calls == [StubGenerator.Call(task: "fix it", instructions: "Short.", model: "sonnet", account: account.id)])
         #expect(try await r.stored(created.id).name == "Fix It")
+    }
+
+    /// The session's first agent's provider reaches the generator.
+    @Test(.timeLimit(.minutes(1)))
+    func theSessionsProviderReachesTheGenerator() async throws {
+        let r = try await Rig()
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession()
+        _ = try await r.f.store.updateSession(session.id) { $0.agents[0].provider = .codex }
+        await r.namer.start(session: session.id, prompt: "fix it", match: nil, renameBranch: false)
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.map(\.provider) == [.codex])
+    }
+
+    /// An agent stored without a provider (older state) is Claude's, whatever the project's default says now.
+    @Test(.timeLimit(.minutes(1)))
+    func anAgentWithoutAProviderReachesTheGeneratorAsClaude() async throws {
+        let r = try await Rig()
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession()
+        _ = try await r.f.store.updateSession(session.id) { $0.agents[0].provider = nil }
+        _ = try await r.f.store.updateProject(r.project.id) { $0.defaultProvider = .codex }
+        #expect(await r.f.store.session(session.id)?.agents[0].provider == nil)
+        await r.namer.start(session: session.id, prompt: "fix it", match: nil, renameBranch: false)
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.map(\.provider) == [.claude])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -341,7 +368,7 @@ actor AttemptLog {
 
     @Test(.timeLimit(.minutes(1)))
     func aLimitedAgentLaunchesNoOneShot() async throws {
-        let r = try await Rig()
+        let r = try await Rig(localConfig: #"{"sessions": {"autoName": {"model": ["haiku", "cheapest"]}}}"#)
         defer { r.f.temp.remove() }
         let session = try await r.pendingSession()
         _ = try await r.f.store.updateSession(session.id) { session in
@@ -352,6 +379,20 @@ actor AttemptLog {
         #expect(await r.generator.calls.isEmpty)
         #expect(try await r.stored(session.id).name == "placeholder")
         #expect(try await r.stored(session.id).namePending == nil)
+    }
+
+    /// Only `apple` entries are tried for a limited agent: with the default list the generator sees just that one.
+    @Test(.timeLimit(.minutes(1)))
+    func aLimitedAgentStillTriesOnlyApple() async throws {
+        let r = try await Rig(reply: nil)
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession()
+        _ = try await r.f.store.updateSession(session.id) { session in
+            session.agents[0].limit = AgentLimit(kind: .session, resetsAt: Date().addingTimeInterval(3600))
+        }
+        await r.namer.start(session: session.id, prompt: "fix the flaky sync", match: nil, renameBranch: true)
+        await r.namer.waitForIdle()
+        #expect(await r.generator.calls.map(\.model) == ["apple"])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -462,8 +503,8 @@ actor AttemptLog {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let config = ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data(#"{"claude": {"binaryPath": "\#(script.path)"}}"#.utf8)))
         let home = f.temp.url.path
-        let oneShot = NameOneShot(
-            accounts: f.accounts, config: { config }, environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, home: f.paths.root,
+        let oneShot = ProviderNameGenerator(
+            accounts: f.accounts, catalog: { _ in [] }, config: { config }, environment: { ["PATH": "/usr/bin:/bin", "HOME": home] }, home: f.paths.root,
             registry: f.registry
         )
         let namer = SessionNamer(manager: f.manager, generator: oneShot, resolver: StubResolver(title: nil))
@@ -485,8 +526,8 @@ actor AttemptLog {
         #expect(archived.status == .archived)
         await namer.waitForIdle()
         #expect(ContinuousClock.now - started < TestTiming.prompt)
-        await NameOneShotTests.expectGone(pid)
-        await NameOneShotTests.expectGone(child)
+        await ProviderNameGeneratorTests.expectGone(pid)
+        await ProviderNameGeneratorTests.expectGone(child)
         #expect(f.registry.live.isEmpty)
         let stored = try #require(await f.store.session(created.id))
         #expect(stored.status == .archived)

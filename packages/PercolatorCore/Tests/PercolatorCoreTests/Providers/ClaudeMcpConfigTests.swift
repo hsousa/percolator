@@ -133,7 +133,7 @@ import Testing
     }
 
     @Test func theOneShotNamerStaysStrict() {
-        let arguments = NameOneShot.arguments(model: "haiku", task: "t", instructions: nil)
+        let arguments = ClaudeNameOneShot.arguments(model: "haiku", task: "t", instructions: nil)
         #expect(arguments.contains("--strict-mcp-config"))
         #expect(!arguments.contains("--mcp-config"))
     }

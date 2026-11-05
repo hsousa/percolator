@@ -3,9 +3,9 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-/// The `claude -p` one-shot that names a session, against a shell script standing in for `claude` (no tokens): its argv,
-/// environment and working directory, its output parsed or refused, and its process always gone when it returns.
-@Suite struct NameOneShotTests {
+/// The provider-neutral name generator, against a shell script standing in for `claude` (no tokens): which models, accounts
+/// and binaries it refuses before launching, and the account overlay a launch gets. The process itself: `ClaudeNameOneShotTests`.
+@Suite struct ProviderNameGeneratorTests {
     static let answer = #"{"type":"result","is_error":false,"result":"{\"title\":\"Fix It\",\"branch\":\"fix-it\"}"}"#
 
     struct Rig {
@@ -45,21 +45,30 @@ import Testing
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
         }
 
-        func oneShot(timeout: Duration = .seconds(30), binaryPath: String? = nil) -> NameOneShot {
+        /// `claude` plus a second registered provider (Claude under the id `second`, which has no naming).
+        func providers() -> AgentProviders {
+            AgentProviders([ClaudeProvider(), TestAliasProvider(Self.second, loginScratch: temp.url)])
+        }
+
+        static let second = ProviderID(rawValue: "second")
+
+        func oneShot(timeout: Duration = .seconds(30), binaryPath: String? = nil, providers: AgentProviders = .default) -> ProviderNameGenerator {
             // swiftlint:disable:next force_try
             let decoded = try! JSONDecoder().decode(
                 PercolatorConfig.self, from: Data(#"{"claude": {"binaryPath": "\#(binaryPath ?? claude.path)"}}"#.utf8)
             )
             let config = ResolvedConfig(decoded)
             let homePath = temp.url.path
-            return NameOneShot(
-                accounts: accounts, config: { config }, environment: { ["PATH": "/usr/bin:/bin", "HOME": homePath] },
+            return ProviderNameGenerator(
+                accounts: accounts, providers: providers, catalog: { _ in [] }, config: { config }, environment: { ["PATH": "/usr/bin:/bin", "HOME": homePath] },
                 home: home, timeout: timeout, registry: registry
             )
         }
 
-        func generate(_ shot: NameOneShot, account: AccountID? = nil) async -> GeneratedName? {
-            await shot.generate(task: "fix the flaky sync", instructions: "Prefer short words.", model: "haiku", account: account)
+        func generate(
+            _ shot: ProviderNameGenerator, account: AccountID? = nil, model: String = "haiku", provider: ProviderID = .claude
+        ) async -> GeneratedName? {
+            await shot.generate(task: "fix the flaky sync", instructions: "Prefer short words.", model: model, provider: provider, account: account)
         }
 
         var launched: Bool { FileManager.default.fileExists(atPath: file("pid").path) }
@@ -110,7 +119,7 @@ import Testing
         let r = try await Rig()
         defer { r.temp.remove() }
         try r.install("echo '\(Self.answer)'")
-        _ = await r.oneShot().generate(task: "t", instructions: nil, model: "claude-sonnet-5", account: nil)
+        _ = await r.oneShot().generate(task: "t", instructions: nil, model: "claude-sonnet-5", provider: .claude, account: nil)
         let argv = try r.argv()
         let model = try #require(argv.firstIndex(of: "--model"))
         #expect(argv[model + 1] == "claude-sonnet-5")
@@ -123,7 +132,7 @@ import Testing
         defer { r.temp.remove() }
         try r.install("echo '\(Self.answer)'")
         for model in ["--settings=/tmp/evil.json", "-x", "", "  "] {
-            #expect(await r.oneShot().generate(task: "t", instructions: nil, model: model, account: nil) == nil)
+            #expect(await r.oneShot().generate(task: "t", instructions: nil, model: model, provider: .claude, account: nil) == nil)
         }
         #expect(!r.launched)
     }
@@ -134,7 +143,7 @@ import Testing
         defer { r.temp.remove() }
         try r.install("echo '\(Self.answer)'")
         for model in ["apple", "Apple", " APPLE "] {
-            #expect(await r.oneShot().generate(task: "t", instructions: nil, model: model, account: nil) == nil)
+            #expect(await r.oneShot().generate(task: "t", instructions: nil, model: model, provider: .claude, account: nil) == nil)
         }
         #expect(!r.launched)
     }
@@ -190,83 +199,133 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func badAnswersAreNil() async throws {
-        let answers = [
-            "echo 'not json at all'",
-            #"echo '{"is_error":true,"result":"{\"title\":\"Fix It\",\"branch\":\"fix-it\"}"}'"#,
-            #"echo '{"is_error":false,"result":"I would call it Fix It"}'"#,
-            #"echo '{"is_error":false,"result":"{\"title\":\"  \",\"branch\":\"fix-it\"}"}'"#,
-            #"echo '{"is_error":false,"result":"{\"title\":\"Fix It\",\"branch\":\"///\"}"}'"#,
-            "exit 0"
-        ]
-        for body in answers {
-            let r = try await Rig()
-            defer { r.temp.remove() }
-            try r.install(body)
-            #expect(await r.generate(r.oneShot()) == nil, "\(body)")
-            #expect(r.launched)
-        }
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aNonZeroExitIsNilEvenWithAGoodAnswer() async throws {
-        let r = try await Rig()
-        defer { r.temp.remove() }
-        try r.install("echo '\(Self.answer)'; exit 1")
-        #expect(await r.generate(r.oneShot()) == nil)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func chatterOnOtherLinesStillFindsTheAnswer() async throws {
-        let r = try await Rig()
-        defer { r.temp.remove() }
-        try r.install("echo 'warning: something'; echo '\(Self.answer)'")
-        #expect(await r.generate(r.oneShot()) == GeneratedName(title: "Fix It", branch: "fix-it"))
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aSlowClaudeTimesOutAndItsWholeGroupIsKilled() async throws {
-        let r = try await Rig()
-        defer { r.temp.remove() }
-        try r.install(#"sleep 60 & echo $! > "\#(r.file("child").path)"; wait"#)
-        let started = ContinuousClock.now
-        #expect(await r.generate(r.oneShot(timeout: .seconds(1))) == nil)
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
-        await Self.expectGone(try r.pid())
-        await Self.expectGone(try #require(pid_t(try r.read("child"))))
-        #expect(r.registry.live.isEmpty)
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func cancellingKillsTheOneShot() async throws {
-        let r = try await Rig()
-        defer { r.temp.remove() }
-        try r.install(#"sleep 60 & echo $! > "\#(r.file("child").path)"; wait"#)
-        let shot = r.oneShot()
-        let task = Task { await r.generate(shot) }
-        let deadline = ContinuousClock.now + TestTiming.prompt
-        while !FileManager.default.fileExists(atPath: r.file("child").path), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let started = ContinuousClock.now
-        task.cancel()
-        #expect(await task.value == nil)
-        #expect(ContinuousClock.now - started < TestTiming.prompt)
-        await Self.expectGone(try r.pid())
-        await Self.expectGone(try #require(pid_t(try r.read("child"))))
-        #expect(r.registry.live.isEmpty)
-    }
-
-    @Test func alreadyCancelledNeverLaunches() async throws {
+    func cheapestIsTheProvidersNamingModel() async throws {
         let r = try await Rig()
         defer { r.temp.remove() }
         try r.install("echo '\(Self.answer)'")
-        let shot = r.oneShot()
-        let task = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            return await r.generate(shot)
+        for token in ["cheapest", " Cheapest "] {
+            try? FileManager.default.removeItem(at: r.file("argv"))
+            #expect(await r.generate(r.oneShot(), model: token) == GeneratedName(title: "Fix It", branch: "fix-it"), "\(token)")
+            let argv = try r.argv()
+            let model = try #require(argv.firstIndex(of: "--model"))
+            #expect(argv[model + 1] == "haiku")
         }
-        #expect(await task.value == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLiteralModelPassesThroughUnchanged() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        _ = await r.generate(r.oneShot(), model: "sonnet")
+        let argv = try r.argv()
+        #expect(argv[try #require(argv.firstIndex(of: "--model")) + 1] == "sonnet")
+    }
+
+    /// A provider without a naming model: `cheapest` has nothing to resolve to, so nothing launches.
+    @Test(.timeLimit(.minutes(1)))
+    func cheapestWithoutANamingModelIsNilAndLaunchesNothing() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        #expect(await r.generate(r.oneShot(providers: r.providers()), model: "cheapest", provider: Rig.second) == nil)
         #expect(!r.launched)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnregisteredProviderIsNilAndLaunchesNothing() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        #expect(await r.generate(r.oneShot(), model: "haiku", provider: ProviderID(rawValue: "nowhere")) == nil)
+        #expect(await r.generate(r.oneShot(), model: "cheapest", provider: ProviderID(rawValue: "nowhere")) == nil)
+        #expect(!r.launched)
+    }
+
+    /// The account must be the request's provider's, whichever provider that is.
+    @Test(.timeLimit(.minutes(1)))
+    func anAccountOfAnotherProviderThanTheRequestsNeverLaunches() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        let claude = try await r.accounts.create(label: "Work")
+        #expect(await r.generate(r.oneShot(providers: r.providers()), account: claude.id, model: "haiku", provider: Rig.second) == nil)
+        #expect(!r.launched)
+    }
+}
+
+/// Codex sessions: the generator hands the Codex provider a request under a Codex account's `CODEX_HOME`, never another
+/// provider's account nor one needing a new sign-in (`FakeCodex` replays the recorded `name` run).
+extension ProviderNameGeneratorTests {
+    static func codexShot(_ r: Rig, fake: FakeCodex, catalog: [ModelInfo] = []) -> ProviderNameGenerator {
+        // swiftlint:disable:next force_try
+        let decoded = try! JSONDecoder().decode(
+            PercolatorConfig.self, from: Data(#"{"codex": {"binaryPath": "\#(fake.executable.path)"}}"#.utf8)
+        )
+        let config = ResolvedConfig(decoded)
+        let base = fake.environment.merging(["PATH": "/usr/bin:/bin", "HOME": r.temp.url.path]) { _, new in new }
+        return ProviderNameGenerator(
+            accounts: r.accounts, catalog: { _ in catalog }, config: { config }, environment: { base }, home: r.home,
+            timeout: .seconds(30), registry: r.registry
+        )
+    }
+
+    static func generateCodex(_ shot: ProviderNameGenerator, account: AccountID?, model: String = "cheapest") async -> GeneratedName? {
+        await shot.generate(task: CodexNameOneShotTests.task, instructions: nil, model: model, provider: .codex, account: account)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCodexAccountOnACodexSessionRunsUnderItsCodexHomeWithTheCheapestModel() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        let fake = try FakeCodex.make(in: r.temp.url)
+        try fake.enqueue(try CodexNameOneShotTests.recorded())
+        let account = try await r.accounts.create(label: "Codex work", provider: .codex)
+        var catalog = try CodexNameOneShotTests.catalog()
+        catalog.append(ModelInfo(value: "gpt-9-luna", displayName: "Luna"))
+        let name = await Self.generateCodex(Self.codexShot(r, fake: fake, catalog: catalog), account: account.id)
+        #expect(name == GeneratedName(title: "Fix Keychain Launch Crash", branch: "fix-keychain-launch-crash"))
+        let directory = try await r.accounts.ensureConfigDir(account.id).standardizedFileURL.path
+        #expect(fake.launchCodexHomes().map { $0.map { URL(fileURLWithPath: $0).standardizedFileURL.path } } == [directory])
+        let thread = try #require(fake.stdinMessages().first { $0["method"]?.stringValue == "thread/start" }?["params"])
+        #expect(thread["model"] == .string("gpt-6-luna"))
+        #expect(thread["cwd"] == .string(r.home.path))
+        await Self.expectGone(try #require(fake.launchPIDs().first))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theDefaultAccountOnACodexSessionHasNoCodexHome() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        let fake = try FakeCodex.make(in: r.temp.url)
+        try fake.enqueue(try CodexNameOneShotTests.recorded())
+        let name = await Self.generateCodex(Self.codexShot(r, fake: fake), account: nil)
+        #expect(name == GeneratedName(title: "Fix Keychain Launch Crash", branch: "fix-keychain-launch-crash"))
+        #expect(fake.launchCodexHomes() == [nil])
+        let thread = try #require(fake.stdinMessages().first { $0["method"]?.stringValue == "thread/start" }?["params"])
+        #expect(thread["model"] == .string(CodexProvider.fallbackNamingModel), "an empty catalog gives the fallback")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aClaudeAccountOnACodexSessionIsRefused() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        let fake = try FakeCodex.make(in: r.temp.url)
+        try fake.enqueue(try CodexNameOneShotTests.recorded())
+        let claude = try await r.accounts.create(label: "Work")
+        #expect(await Self.generateCodex(Self.codexShot(r, fake: fake), account: claude.id) == nil)
+        #expect(fake.launchPIDs().isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aCodexAccountNeedingReauthNeverLaunches() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        let fake = try FakeCodex.make(in: r.temp.url)
+        try fake.enqueue(try CodexNameOneShotTests.recorded())
+        let account = try await r.accounts.create(label: "Codex work", provider: .codex)
+        _ = try await r.accounts.update(account.id) { $0.needsReauth = true }
+        #expect(await Self.generateCodex(Self.codexShot(r, fake: fake), account: account.id) == nil)
+        #expect(fake.launchPIDs().isEmpty)
     }
 }

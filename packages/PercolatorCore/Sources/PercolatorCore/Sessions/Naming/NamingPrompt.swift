@@ -1,6 +1,6 @@
 import Foundation
 
-/// The naming prompts (spec §2 "One-shot"): the `claude -p` one-shot's (`system` + `user`) and the on-device model's
+/// The naming prompts (spec §2 "One-shot"): the provider one-shots' (`system` + `user`) and the on-device model's
 /// (`onDeviceInstructions` + `onDevicePrompt`). Both carry the same rules and examples; only the one-shot is told to reply
 /// in JSON (the on-device answer is guided generation). Pure text, no I/O.
 enum NamingPrompt {

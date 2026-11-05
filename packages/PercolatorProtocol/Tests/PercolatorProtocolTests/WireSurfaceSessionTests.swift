@@ -44,11 +44,13 @@ extension WireSurfaceTests {
         60: ["fiveHour", "plan", "sevenDay", "updatedAt"],
         61: ["fiveHour", "plan", "sevenDay", "updatedAt"],
         62: ["fiveHour", "modelWeekly", "plan", "sevenDay", "updatedAt"],
+        63: ["fiveHour", "modelWeekly", "plan", "sevenDay", "updatedAt"],
     ]
 
     /// `ModelUsageWindow`'s JSON keys; pinned from version 62, which added it.
     static let modelUsageWindowFieldSurfaces: [Int: [String]] = [
         62: ["name", "window"],
+        63: ["name", "window"],
     ]
 
     @Test func currentVersionMatchesItsPinnedModelUsageWindowFields() throws {
@@ -169,6 +171,10 @@ extension WireSurfaceTests {
             "runningTasks", "settings", "turn", "turnStartedAt",
         ],
         62: [
+            "context", "conversationID", "effective", "id", "lastExit", "limit", "mode", "pendingRequest", "previousConversationIDs", "provider",
+            "runningTasks", "settings", "turn", "turnStartedAt",
+        ],
+        63: [
             "context", "conversationID", "effective", "id", "lastExit", "limit", "mode", "pendingRequest", "previousConversationIDs", "provider",
             "runningTasks", "settings", "turn", "turnStartedAt",
         ],
@@ -527,6 +533,19 @@ extension WireSurfaceTests {
             "BranchInfo": ["checkedOutIn", "name"],
             "SetAccountParams": ["accountID", "restart", "sessionID"],
         ],
+        63: [
+            "Session": [
+                "accountID", "agents", "browserTabs", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "projectID", "retitle",
+                "status", "terminals", "unread", "workspace",
+            ],
+            "SessionCreateParams": ["accountID", "autoName", "name", "projectID", "prompt", "provider", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+            "SetAccountParams": ["accountID", "restart", "sessionID"],
+        ],
     ]
 
     static let existingBranchEncodings: [Int: String] = [
@@ -556,6 +575,7 @@ extension WireSurfaceTests {
         60: #"{"existingBranch":{"name":"x"}}"#,
         61: #"{"existingBranch":{"name":"x"}}"#,
         62: #"{"existingBranch":{"name":"x"}}"#,
+        63: #"{"existingBranch":{"name":"x"}}"#,
     ]
 
     @Test func currentVersionMatchesItsPinnedPromptFirstFields() throws {
@@ -571,6 +591,7 @@ extension WireSurfaceTests {
             git: GitSummary(branch: "main")
         )
         session.layout = session.effectiveLayout
+        session.retitle = Retitle(turnsLeft: 3, renameBranch: true, prompt: "/ptr:issue 217")
         session.browserTabs = [BrowserTab(id: BrowserTabID(host: host, local: "b"), url: "https://example.com", title: "t")]
         let current = try [
             "Session": keys(session),

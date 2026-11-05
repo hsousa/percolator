@@ -417,6 +417,22 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// Marker for a session whose thin first prompt may still be re-named once the agent has more context. Added in 62 (#303).
+public struct Retitle: Codable, Hashable, Sendable {
+    /// Attempts still allowed.
+    public var turnsLeft: Int
+    /// May the re-name also rename the branch.
+    public var renameBranch: Bool
+    /// The thin first prompt (daemon-capped).
+    public var prompt: String
+
+    public init(turnsLeft: Int, renameBranch: Bool, prompt: String) {
+        self.turnsLeft = turnsLeft
+        self.renameBranch = renameBranch
+        self.prompt = prompt
+    }
+}
+
 public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var id: SessionID
     public var projectID: ProjectID
@@ -435,6 +451,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var accountID: AccountID?
     /// True while the daemon's one-shot may still rename the session; added in 37.
     public var namePending: Bool?
+    /// Pending re-name from more context; nil when none. Added in 62 (#303).
+    public var retitle: Retitle?
     /// The workspace's git state; nil until the daemon has read it. Added in 40.
     public var git: GitSummary?
     /// The session's browser tabs; nil when it has none. Added in 46 (#255).
@@ -454,6 +472,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         unread: Bool = false,
         accountID: AccountID? = nil,
         namePending: Bool? = nil,
+        retitle: Retitle? = nil,
         git: GitSummary? = nil,
         browserTabs: [BrowserTab]? = nil
     ) {
@@ -470,12 +489,13 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.unread = unread
         self.accountID = accountID
         self.namePending = namePending
+        self.retitle = retitle
         self.git = git
         self.browserTabs = browserTabs
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, git, browserTabs
+        case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -494,6 +514,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         unread = try container.decodeIfPresent(Bool.self, forKey: .unread) ?? false
         accountID = try container.decodeIfPresent(AccountID.self, forKey: .accountID)
         namePending = try container.decodeIfPresent(Bool.self, forKey: .namePending)
+        retitle = (try? container.decodeIfPresent(Retitle.self, forKey: .retitle)) ?? nil
         git = (try? container.decodeIfPresent(GitSummary.self, forKey: .git)) ?? nil
         browserTabs = (try? container.decodeIfPresent([BrowserTab].self, forKey: .browserTabs)) ?? nil
     }

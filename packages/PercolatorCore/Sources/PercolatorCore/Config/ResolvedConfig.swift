@@ -22,12 +22,16 @@ public struct ResolvedXcslot: Sendable, Equatable {
 
 public struct ResolvedAutoName: Sendable, Equatable {
     public static let defaultModels = ["apple", "cheapest"]
+    public static let defaultRetitleTurns = 3
+    public static let maxRetitleTurns = 10
 
     public var enabled: Bool
     /// Tried in order until one names the session (`apple` = on device); never empty.
     public var models: [String]
     public var instructions: String?
     public var references: [ReferenceConfig]
+    /// Agent turns after which the name is revisited with more context; 0 = never.
+    public var retitleTurns: Int = ResolvedAutoName.defaultRetitleTurns
 }
 
 /// Config with every default applied. Produced by `ConfigLoader`.
@@ -66,7 +70,8 @@ public struct ResolvedConfig: Sendable, Equatable {
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(
             enabled: auto?.enabled ?? true, models: auto?.model?.resolved(default: ResolvedAutoName.defaultModels) ?? ResolvedAutoName.defaultModels,
-            instructions: auto?.instructions, references: auto?.references ?? []
+            instructions: auto?.instructions, references: auto?.references ?? [],
+            retitleTurns: min(max(auto?.retitleTurns ?? ResolvedAutoName.defaultRetitleTurns, 0), ResolvedAutoName.maxRetitleTurns)
         )
         defaultWorkspace = config.sessions?.defaultWorkspace ?? .worktree
         worktreeDirectoryTemplate = config.worktrees?.directory

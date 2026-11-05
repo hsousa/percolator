@@ -44,7 +44,7 @@ extension SessionManager {
     /// worktree's HEAD is still on the stored branch; if something switched it (or detached it), git is left alone and
     /// `workspace.branch` follows HEAD, while the name still applies. The worktree's directory never moves.
     func renameSession(_ params: SessionRenameParams, origin: RenameOrigin) async throws -> Session {
-        guard let session = try await rename(params, origin: origin, onlyWhilePending: false) else {
+        guard let session = try await rename(params, origin: origin, gate: .none) else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
         return session
@@ -54,27 +54,42 @@ extension SessionManager {
     /// operation guard so a rename or archive that got there first always wins, and cleared in the same update. Nil (and
     /// nothing changed) when the session is gone, archived, missing or no longer pending; a held guard is `sessionBusy`.
     func applyGeneratedName(_ params: SessionRenameParams) async throws -> Session? {
-        try await rename(params, origin: .namer, onlyWhilePending: true)
+        try await rename(params, origin: .namer, gate: .pending)
     }
 
-    private func rename(_ params: SessionRenameParams, origin: RenameOrigin, onlyWhilePending: Bool) async throws -> Session? {
+    /// The re-title's rename (#303): applied only while the session still carries its `retitle` marker and is neither
+    /// archived nor missing, checked under the operation guard (a manual rename or archive that got there first clears the
+    /// marker and wins), and the marker cleared in the same update. Nil when ineligible; a held guard is `sessionBusy`.
+    func applyRetitle(_ params: SessionRenameParams) async throws -> Session? {
+        try await rename(params, origin: .namer, gate: .retitle)
+    }
+
+    /// What a rename must still find under the guard: nothing (`none`: the person's), a pending name, or a re-title marker.
+    /// A gated rename answers nil instead of throwing when the session is gone or no longer eligible.
+    private enum RenameGate { case none, pending, retitle }
+
+    private func rename(_ params: SessionRenameParams, origin: RenameOrigin, gate: RenameGate) async throws -> Session? {
         guard params.name != nil || params.branch != nil else {
             throw ProtocolError(code: .invalidRequest, message: "A rename needs a name or a branch")
         }
         let name = try params.name.map(Self.validatedSessionName)
         guard await store.session(params.sessionID) != nil else {
-            if onlyWhilePending { return nil }
+            if gate != .none { return nil }
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
         try await beginOperation(on: params.sessionID)
         defer { endOperation(on: params.sessionID) }
         // Re-read under the guard: an archive may have completed since the lookup.
         guard let current = await store.session(params.sessionID), let project = await store.project(current.projectID) else {
-            if onlyWhilePending { return nil }
+            if gate != .none { return nil }
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
-        if onlyWhilePending {
-            guard current.namePending == true, current.status != .archived, current.status != .missing else { return nil }
+        let live = current.status != .archived && current.status != .missing
+        switch gate {
+        case .none: break
+        case .pending: guard current.namePending == true, live else { return nil }
+        // A home adopted since the marker was armed is named after its project: nil, not the refusal below.
+        case .retitle: guard current.retitle != nil, live, project.homeSessionID != current.id else { return nil }
         }
         switch current.status {
         case .archived: throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived")
@@ -99,7 +114,9 @@ extension SessionManager {
 
         let branchUpdate = newBranch
         let disownsBranch = followedHead
-        let clearsPending = origin == .request || onlyWhilePending
+        let clearsPending = origin == .request || gate == .pending
+        // The person's rename (name or branch alone) is final: no re-title may follow. The re-title's own clears it too.
+        let clearsRetitle = gate == .retitle || (gate == .none && origin == .request)
         do {
             return try await store.updateSession(current.id) { session in
                 if let name { session.name = name }
@@ -109,6 +126,7 @@ extension SessionManager {
                     session.workspace = .worktree(path: path, branch: branchUpdate, baseRef: disownsBranch ? nil : baseRef, owned: owned)
                 }
                 if clearsPending { session.namePending = nil }
+                if clearsRetitle { session.retitle = nil }
             }
         } catch {
             // The store didn't take it: put the branch back so the stored workspace still names it.
@@ -134,6 +152,11 @@ extension SessionManager {
     func namingContext(for id: SessionID) async -> NamingContext? {
         guard let session = await store.session(id), session.namePending == true, session.status != .archived,
               let project = await store.project(session.projectID) else { return nil }
+        return await makeNamingContext(session: session, project: project)
+    }
+
+    /// The naming inputs of `session` (shared by the create-time name and the re-title).
+    func makeNamingContext(session: Session, project: Project) async -> NamingContext {
         let config = await configs.config(for: project)
         return NamingContext(
             autoName: config.autoName, directory: session.workspace(in: project), account: session.accountID,

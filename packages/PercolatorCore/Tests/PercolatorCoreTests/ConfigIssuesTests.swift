@@ -136,7 +136,8 @@ import Testing
             defaultWorkspace: .worktree,
             autoName: AutoNameConfig(
                 enabled: true, model: "haiku", instructions: "short",
-                references: [ReferenceConfig(pattern: "#(?<id>\\d+)", label: "issue", resolve: ["gh", "issue", "view", "{id}"])]
+                references: [ReferenceConfig(pattern: "#(?<id>\\d+)", label: "issue", resolve: ["gh", "issue", "view", "{id}"])],
+                retitleTurns: 5
             )
         ),
         worktrees: WorktreesConfig(directory: "~/w", baseRef: "main", branchPrefix: "p/"),

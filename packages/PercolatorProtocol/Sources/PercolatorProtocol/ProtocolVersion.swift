@@ -59,6 +59,7 @@
 /// 60: simulator surface requests and results (#24).
 /// 61: NotificationKind.terminal, HostNotification.terminalID/title/body (#194)
 /// 62: AccountUsage.modelWeekly, ModelUsageWindow (#300)
+/// 63: Session.retitle (Retitle{turnsLeft, renameBranch, prompt}) (#303)
 public enum ProtocolVersion {
-    public static let current = 62
+    public static let current = 63
 }

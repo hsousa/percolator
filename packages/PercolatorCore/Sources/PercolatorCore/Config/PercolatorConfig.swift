@@ -53,8 +53,10 @@ public struct AutoNameConfig: Codable, Sendable, Equatable {
     public var model: ModelList?
     public var instructions: String?
     public var references: [ReferenceConfig]?
+    /// Re-name the session after this many agent turns with more context; 0 disables (clamped 0...10 on resolve).
+    public var retitleTurns: Int?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case enabled, model, instructions, references }
+    enum CodingKeys: String, CodingKey, CaseIterable { case enabled, model, instructions, references, retitleTurns }
 }
 
 public struct SessionsConfig: Codable, Sendable, Equatable {
@@ -263,7 +265,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                     enabled: overlay.sessions?.autoName?.enabled ?? sessions?.autoName?.enabled,
                     model: overlay.sessions?.autoName?.model ?? sessions?.autoName?.model,
                     instructions: overlay.sessions?.autoName?.instructions ?? sessions?.autoName?.instructions,
-                    references: overlay.sessions?.autoName?.references ?? sessions?.autoName?.references
+                    references: overlay.sessions?.autoName?.references ?? sessions?.autoName?.references,
+                    retitleTurns: overlay.sessions?.autoName?.retitleTurns ?? sessions?.autoName?.retitleTurns
                 )
             ),
             worktrees: WorktreesConfig(

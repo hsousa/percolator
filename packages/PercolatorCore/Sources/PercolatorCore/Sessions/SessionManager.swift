@@ -43,6 +43,8 @@ public actor SessionManager {
     private var afterStop: (@Sendable () async -> Void)?
     /// Test seam: runs with the target name after a rename found the branch free, right before git renames it.
     var beforeBranchRename: (@Sendable (String) async -> Void)?
+    /// Test seam: runs after `armRetitle`'s checks, right before its store update.
+    var beforeRetitleArm: (@Sendable () async -> Void)?
     /// The most candidates (the name, then `-2`…) a generated branch tries before `branchExists`; lowered by tests.
     var maxBranchSuffix = 100
     /// Names prompt-first sessions; nil names nothing (the placeholder stays, `namePending` until the next start).
@@ -488,6 +490,8 @@ public actor SessionManager {
             $0.status = .archived
             $0.lastActivityAt = timestamp
             $0.unread = false
+            // An archived session is never renamed again, and unarchive must not bring a re-title back (#303).
+            $0.retitle = nil
             // A hand-off ends with the archive: its terminal goes below and `forget` stops its mirror.
             // Its tasks ended with its agents, and the archived session is never updated again to say so.
             for index in $0.agents.indices {

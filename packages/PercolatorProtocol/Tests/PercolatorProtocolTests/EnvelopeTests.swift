@@ -16,7 +16,7 @@ import Testing
 
     @Test func helloRequestGolden() throws {
         let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":62},"type":"req"}"#)
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":63},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -172,6 +172,33 @@ import Testing
         #expect(try JSONDecoder().decode(Session.self, from: data).namePending == nil)
         session.namePending = true
         #expect(try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session)).namePending == true)
+    }
+
+    @Test func sessionRetitleIsOptionalAndRoundTrips() throws {
+        var session = WireSurfaceTests.session
+        session.retitle = nil
+        let data = try JSONEncoder().encode(session)
+        #expect(!String(decoding: data, as: UTF8.self).contains("retitle"))
+        #expect(try JSONDecoder().decode(Session.self, from: data).retitle == nil)
+        let retitle = Retitle(turnsLeft: 3, renameBranch: true, prompt: "/ptr:issue 217")
+        session.retitle = retitle
+        #expect(try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session)).retitle == retitle)
+    }
+
+    /// A wrong-shaped marker (a newer or broken writer) costs only the marker, never the session.
+    @Test func aMalformedRetitleDecodesAsNilWithoutLosingTheSession() throws {
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(WireSurfaceTests.session)) as? [String: Any])
+        for bad: Any in [["turnsLeft": "three", "renameBranch": true, "prompt": "p"], "x", 3] {
+            json["retitle"] = bad
+            let decoded = try JSONDecoder().decode(Session.self, from: JSONSerialization.data(withJSONObject: json))
+            #expect(decoded.retitle == nil)
+            #expect(decoded.name == WireSurfaceTests.session.name)
+        }
+    }
+
+    @Test func retitleWireKeysArePinned() throws {
+        let data = try PercolatorJSON.encoder().encode(Retitle(turnsLeft: 2, renameBranch: false, prompt: "p"))
+        #expect(String(decoding: data, as: UTF8.self) == #"{"prompt":"p","renameBranch":false,"turnsLeft":2}"#)
     }
 
     @Test func projectBranchesRoundTrips() throws {

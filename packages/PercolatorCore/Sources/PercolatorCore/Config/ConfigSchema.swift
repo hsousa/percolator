@@ -86,7 +86,7 @@ extension SessionsConfig: ConfigTable {
 extension AutoNameConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .enabled, .model, .instructions: .value
+        case .enabled, .model, .instructions, .retitleTurns: .value
         case .references: .list(ReferenceConfig.schema)
         }
     }

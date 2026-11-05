@@ -129,6 +129,8 @@ extension SessionManager {
             sendNowArmed.removeValue(forKey: agentID)
             return
         }
+        // A session named from a thin prompt is named again from this turn's reply (#303); the namer runs it on its own.
+        if succeeded, session.retitle != nil { await namer?.retitle(session: sessionID, agent: agentID) }
         let queued = await !agents.queue(of: agentID, in: session).isEmpty
         guard queued || sendNowArmed[agentID] != nil else { return }
         await waitForOperation(on: sessionID)

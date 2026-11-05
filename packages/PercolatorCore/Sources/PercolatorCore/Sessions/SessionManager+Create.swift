@@ -8,10 +8,14 @@ protocol SessionNaming: Sendable {
     func start(session: SessionID, prompt: String, match: ReferenceMatch?, renameBranch: Bool) async
     /// The person renamed or archived the session: its naming (if any) is no longer wanted.
     func cancel(session: SessionID) async
+    /// A turn of `agent` ended successfully while the session carries a re-title marker (#303): try to name it again from
+    /// its prompt and the agent's reply. Returns at once; the attempt runs in a task of its own.
+    func retitle(session: SessionID, agent: AgentID) async
 }
 
 extension SessionNaming {
     func cancel(session: SessionID) async {}
+    func retitle(session: SessionID, agent: AgentID) async {}
 }
 
 extension SessionManager {

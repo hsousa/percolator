@@ -16,6 +16,27 @@ import Testing
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(issues.isEmpty)
         #expect(config.autoName == ResolvedAutoName(enabled: true, models: ["apple", "cheapest"], instructions: nil, references: []))
+        #expect(config.autoName.retitleTurns == ResolvedAutoName.defaultRetitleTurns)
+    }
+
+    @Test(arguments: [(0, 0), (1, 1), (10, 10), (99, 10), (-2, 0)])
+    func retitleTurnsIsClamped(raw: Int, expected: Int) throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"retitleTurns": \#(raw)}"#), to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.isEmpty)
+        #expect(config.autoName.retitleTurns == expected)
+    }
+
+    @Test func repoLayerOverridesGlobalRetitleTurns() throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"retitleTurns": 5}"#), to: f.global)
+        try f.write(autoName(#"{"retitleTurns": 0}"#), to: f.repoFile)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo).config.autoName.retitleTurns == 0)
+        try f.write(autoName(#"{"model": "opus"}"#), to: f.repoFile)
+        #expect(ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo).config.autoName.retitleTurns == 5)
     }
 
     @Test func olderConfigWithSessionsButNoAutoNameStillLoads() throws {
@@ -189,6 +210,16 @@ import Testing
         let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
         #expect(issues.contains { $0.message.hasPrefix("Invalid config") })
         #expect(config.autoName == ResolvedAutoName(enabled: true, models: ["apple", "cheapest"], instructions: nil, references: []))
+    }
+
+    @Test(arguments: [#""3""#, "2.5", "true", "[1]"])
+    func nonIntegerRetitleTurnsSkipsTheLayerWithAnIssue(raw: String) throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(autoName(#"{"retitleTurns": \#(raw)}"#), to: f.repoFile)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: f.repo)
+        #expect(issues.contains { $0.message.hasPrefix("Invalid config") })
+        #expect(config.autoName.retitleTurns == ResolvedAutoName.defaultRetitleTurns)
     }
 
     @Test func aHugeReferenceListStillLoadsAndGatesEveryResolve() throws {

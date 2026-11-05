@@ -135,6 +135,14 @@ enum NameNormalizer {
         text.hasSuffix("…") ? String(text.dropLast()) : text
     }
 
+    /// A command's arguments that name nothing by themselves: empty, or one token holding a digit (`217`, `#217`,
+    /// `ABC-123`): an issue reference, not words to name a session after (#303).
+    static func isBareReference(_ arguments: String) -> Bool {
+        let trimmed = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        return !trimmed.contains(where: \.isWhitespace) && trimmed.contains(where: \.isNumber)
+    }
+
     /// `text` without a leading slash command (`/ptr:issue rest` is `rest`; the command alone is empty).
     static func withoutLeadingCommand(_ text: String) -> String {
         guard text.hasPrefix("/") else { return text }

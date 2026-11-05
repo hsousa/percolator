@@ -1,0 +1,1 @@
+NEW: Sessions started with just a command or an issue reference (like /ptr:issue 217) now get a meaningful name after the first reply; names you set yourself are never touched. (#303)

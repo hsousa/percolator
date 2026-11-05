@@ -58,6 +58,13 @@ final class MenuBarHelperModel {
     var attention: AttentionCounts { store.attention }
     var isConnected: Bool { if case .connected = store.connection { true } else { false } }
 
+    /// The popover's status line: version and protocol while connected, reconnecting, or the mismatch.
+    var statusLine: MenuBarStatusLine {
+        let welcome = store.link.map { ($0.welcome.daemonVersion, $0.welcome.protocolVersion) }
+        return MenuBarStatusLine.make(
+            connection: store.connection, welcome: welcome, mismatch: store.mismatch, mismatchText: mismatchText)
+    }
+
     /// `2 running · 3 waiting`; nil while nothing is queued (or the queue isn't live).
     var queueLine: String? { Self.queueLine(for: slots.snapshot) }
 

@@ -16,7 +16,7 @@ public struct RunningTasksPresentation: Equatable, Sendable {
 }
 
 /// The capsule a sidebar row shows while its session runs tasks. A label, not a button. Inside a row that combines its
-/// children (`SessionRow`), its label joins the row's accessibility label and its identifier is not exposed.
+/// children (the sidebar row), its label joins the row's accessibility label and its identifier is not exposed.
 struct RunningTasksCapsule: View {
     let presentation: RunningTasksPresentation
 

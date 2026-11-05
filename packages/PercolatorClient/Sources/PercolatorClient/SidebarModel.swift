@@ -88,7 +88,13 @@ public struct SidebarModel: Equatable, Sendable {
 
         /// "<project> · <session>" for an attention list; the home (named after the project) reads "<project> · Home".
         public func attentionLabel(for row: Row) -> String {
-            "\(name) · \(row.id == home?.id ? String(localized: "Home") : row.name)"
+            let parts = attentionParts(for: row)
+            return "\(parts.project) · \(parts.session)"
+        }
+
+        /// The two halves of `attentionLabel`: the project and the session part ("Home" for the home).
+        public func attentionParts(for row: Row) -> (project: String, session: String) {
+            (name, row.id == home?.id ? String(localized: "Home") : row.name)
         }
     }
 

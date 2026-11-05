@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="18" height="18" viewBox="5.3 0 75 75" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:serif="http://www.serif.com/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2;">
+    <g id="Dev--Notification-" serif:id="Dev (Notification)" transform="matrix(0.102281,0,0,0.102281,-23.6132,-16.8415)">
+        <path d="M851.372,388.28C867.216,434.474 875,486.946 875,542.662C875,624.998 850.228,703.131 796.702,761.171C743.853,818.476 662.203,857.985 543.189,857.985L433.189,857.985C401.178,857.985 375.189,831.997 375.189,799.985C375.189,767.974 401.178,741.985 433.189,741.985L543.189,741.985C621.445,741.985 676.679,720.209 711.429,682.529C745.497,645.588 759,595.067 759,542.662C759,426.211 718.37,322 603,322L569,322C536.989,322 511,296.011 511,264C511,231.989 536.989,206 569,206L603,206C660.91,206 709.238,220.749 748.303,246.743C743.011,259.059 740.08,272.625 740.08,286.87C740.08,343.079 785.715,388.713 841.924,388.713C845.109,388.713 848.261,388.566 851.372,388.28Z"/>
+        <g transform="matrix(12.2665,0,0,12.2665,82.1765,106.455)">
+            <circle cx="61.937" cy="14.708" r="6.642"/>
+        </g>
+        <g transform="matrix(1,0,0,1,119,117.1)">
+            <circle cx="314" cy="274" r="33"/>
+            <circle cx="314" cy="390" r="39"/>
+            <circle cx="314" cy="530" r="55"/>
+        </g>
+    </g>
+</svg>

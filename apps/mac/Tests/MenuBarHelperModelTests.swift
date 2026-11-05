@@ -52,17 +52,18 @@ final class ManualSleep: Sendable {
 
 /// A daemon link whose `daemon.shutdown` answer the test picks.
 final class ShutdownLink: DaemonLink, Sendable {
-    let welcome = Welcome(
-        protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: HostID(rawValue: "mac"),
-        snapshot: Snapshot(projects: [], sessions: []), seq: 0
-    )
+    let welcome: Welcome
     let events: AsyncStream<SequencedEvent>
     private let continuation: AsyncStream<SequencedEvent>.Continuation
     private let state = Mutex<(seq: UInt64, requests: [Request], answer: Response, noticeFirst: Bool)>((0, [], .accepted, false))
     private let closed: AsyncStream<Void>
     private let closedContinuation: AsyncStream<Void>.Continuation
 
-    init() {
+    init(daemonVersion: String = "test") {
+        welcome = Welcome(
+            protocolVersion: ProtocolVersion.current, daemonVersion: daemonVersion, hostID: HostID(rawValue: "mac"),
+            snapshot: Snapshot(projects: [], sessions: []), seq: 0
+        )
         (events, continuation) = AsyncStream.makeStream(of: SequencedEvent.self)
         (closed, closedContinuation) = AsyncStream.makeStream(of: Void.self)
     }
@@ -124,6 +125,29 @@ final class ShutdownConnector: DaemonConnecting, Sendable {
     }
 }
 
+/// Hands out `first` at once and `second` only after `allowSecond()`: a daemon that drops and comes back later.
+final class ReconnectConnector: DaemonConnecting, Sendable {
+    private let links: Mutex<[ShutdownLink]>
+    private let gate: AsyncStream<Void>
+    private let gateContinuation: AsyncStream<Void>.Continuation
+
+    init(first: ShutdownLink, second: ShutdownLink) {
+        links = Mutex([first, second])
+        (gate, gateContinuation) = AsyncStream.makeStream(of: Void.self)
+    }
+
+    func allowSecond() { gateContinuation.yield() }
+
+    func connect() async throws -> any DaemonLink {
+        let isSecond = links.withLock { $0.count == 1 }
+        if isSecond {
+            for await _ in gate { break }
+        }
+        guard let link = links.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw ClientError.connectionClosed }
+        return link
+    }
+}
+
 @MainActor @Suite(.timeLimit(.minutes(1))) struct MenuBarHelperModelTests {
     final class Recorder {
         var prompts: [DaemonActionPrompt] = []
@@ -180,6 +204,41 @@ final class ShutdownConnector: DaemonConnecting, Sendable {
         #expect(recorder.prompts.map(\.action) == [action])
         #expect(link.shutdowns == [.daemonShutdown(DaemonShutdownParams(restart: restart))])
         #expect(recorder.failures.isEmpty)
+        await model.store.stop()
+    }
+
+    @Test func theStatusLineShowsTheConnectedDaemonsVersionAndProtocol() async {
+        let (model, link) = await connected(Recorder())
+        #expect(model.statusLine == .connected(version: link.welcome.daemonVersion, protocolVersion: link.welcome.protocolVersion))
+        await model.store.stop()
+    }
+
+    @Test func theStatusLineReadsReconnectingBeforeTheDaemonAnswers() async {
+        let model = model(HostScopeFixtures.NeverConnects(), recorder: Recorder(), sleep: ManualSleep())
+        model.start()
+        #expect(model.statusLine == .reconnecting)
+        await model.store.stop()
+    }
+
+    @Test func theStatusLineFollowsTheLinkAcrossAReconnect() async {
+        let first = ShutdownLink(daemonVersion: "1.0.0")
+        let second = ShutdownLink(daemonVersion: "2.0.0")
+        let connector = ReconnectConnector(first: first, second: second)
+        let model = MenuBarHelperModel(
+            store: DaemonStore(connector: connector, backoff: Backoff(initial: .milliseconds(10), maximum: .milliseconds(10))),
+            effects: MenuBarHelperModel.Effects(
+                confirm: { _ in true }, showFailure: { _ in }, terminate: { _ in }, parentPID: { 501 },
+                sleep: ManualSleep().sleeper)
+        )
+        model.start()
+        #expect(await HostScopeFixtures.eventually { model.isConnected })
+        #expect(model.statusLine == .connected(version: "1.0.0", protocolVersion: first.welcome.protocolVersion))
+        first.drop()
+        #expect(await HostScopeFixtures.eventually { !model.isConnected })
+        #expect(model.statusLine == .reconnecting)
+        connector.allowSecond()
+        #expect(await HostScopeFixtures.eventually { model.isConnected })
+        #expect(model.statusLine == .connected(version: "2.0.0", protocolVersion: second.welcome.protocolVersion))
         await model.store.stop()
     }
 

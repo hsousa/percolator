@@ -523,4 +523,14 @@ extension SidebarModelTests {
         let section = model.sections[0]
         #expect(section.rows(with: .running).map(section.attentionLabel(for:)) == ["alpha · Home", "alpha · busy"])
     }
+
+    @Test func theAttentionPartsSplitTheProjectFromTheSessionOrHome() {
+        let home = Fixtures.session("alpha", in: Self.alpha, status: .running, activity: 1)
+        let running = Fixtures.session("busy", in: Self.alpha, status: .running, activity: 9)
+        let model = SidebarModel(projects: [Self.withHome(Self.alpha, home.id)], sessions: [running, home])
+        let section = model.sections[0]
+        let parts = section.rows(with: .running).map(section.attentionParts(for:))
+        #expect(parts.map(\.project) == ["alpha", "alpha"])
+        #expect(parts.map(\.session) == ["Home", "busy"])
+    }
 }

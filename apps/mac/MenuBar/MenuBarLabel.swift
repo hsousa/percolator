@@ -1,8 +1,8 @@
 import PercolatorClient
 import SwiftUI
 
-/// The menu bar item: a cup when idle, the attention symbol while something waits, with a count.
-/// A menu bar label is a template image, so both draw in the menu bar's own color (not orange).
+/// The menu bar item: the Percolator glyph (P; D in Debug) with a count; while something waits, the badge variant of the
+/// glyph. A menu bar label is a template image, so it draws in the menu bar's own color (not orange).
 struct MenuBarLabel: View {
     let attention: AttentionCounts
 
@@ -10,7 +10,11 @@ struct MenuBarLabel: View {
         let waiting = attention.waiting
         let count = waiting > 0 ? waiting : attention.running
         HStack(spacing: 2) {
-            Image(systemName: waiting > 0 ? "exclamationmark.circle.fill" : "cup.and.saucer")
+            Image(MenuBarGlyph.assetName(waiting: waiting > 0))
+                .renderingMode(.template)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 18, height: 18)
             if count > 0 {
                 Text("\(count)").monospacedDigit()
             }

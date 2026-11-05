@@ -3,68 +3,88 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The helper's popover: what is waiting for you and what is running, each a button that opens the session in the
-/// app; the build/test queue's line (`2 running · 3 waiting`, omitted while idle) opening its list (read-only but for
-/// Run next: an extra's window can't host a confirmation, and Cancel lives in the app's popover); then Open Percolator and the daemon's Restart and Quit (each asks first). While This Mac's daemon isn't
-/// connected the rows are hidden (they would be stale) and the state shows instead.
+/// The helper's popover (#210): the status line (daemon version and protocol; reconnecting; mismatch), what is waiting
+/// and what is running (each row opens the session in the app), the build/test queue line (omitted while idle; opens
+/// its list, read-only but for Run next: an extra's window can't host a confirmation), then Open Percolator and the
+/// daemon's Restart and Quit (each asks first). While This Mac's daemon isn't connected the rows are hidden (they would
+/// be stale). Everything that appears or goes animates through `Motion.toggle`.
 struct MenuBarContent: View {
     private struct Entry: Identifiable {
-        /// "<project> · <session>", "<project> · Home" for the home.
+        /// "<project> · <session>", "<project> · Home" for the home (the accessibility label).
         let label: String
+        let parts: (project: String, session: String)
         let row: SidebarModel.Row
+        let icon: PercolatorUI.ProjectIcon
+        let tint: String?
         var id: SessionID { row.id }
     }
 
     let model: MenuBarHelperModel
     let opener: AppOpener
     @State private var showsQueue = false
+    /// The queue list's natural height: a ScrollView has no ideal height, so the popover would not grow for it.
+    @State private var queueListHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.m) {
+        let animation = Motion.toggle(reduceMotion: reduceMotion)
+        let summary = model.summary
+        let waiting = model.isConnected ? entries(in: summary, badge: .waiting) : []
+        let running = model.isConnected ? entries(in: summary, badge: .running) : []
+        VStack(alignment: .leading, spacing: 0) {
+            MenuBarStatusView(line: model.statusLine)
             if model.isConnected {
-                let summary = model.summary
-                let waiting = entries(in: summary, badge: .waiting)
-                let running = entries(in: summary, badge: .running)
-                if waiting.isEmpty && running.isEmpty {
-                    Text("Nothing running").foregroundStyle(.secondary)
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    VStack(alignment: .leading, spacing: 0) {
+                        if waiting.isEmpty && running.isEmpty { emptyState }
+                        group("Waiting for you", waiting, now: context.date)
+                        group("Running", running, now: context.date)
+                    }
                 }
-                group("Waiting for you", waiting)
-                group("Running", running)
+                .transition(.opacity)
                 queue
-            } else {
-                Text(model.mismatchText ?? String(localized: "Reconnecting…")).foregroundStyle(.secondary)
             }
-            Divider()
+            Divider().padding(.vertical, Spacing.s)
             Button("Open Percolator") { opener.openApp() }
+                .buttonStyle(MenuRowButtonStyle())
+                .accessibilityIdentifier("menu-bar-open")
             // Each asks first (an alert, run modally: the extra's window can't host a SwiftUI one).
             Button("Restart Daemon…") { Task { await model.restartDaemon() } }
+                .buttonStyle(MenuRowButtonStyle())
                 .accessibilityIdentifier("restart-daemon")
             Button("Quit Daemon…") { Task { await model.quitDaemon() } }
+                .buttonStyle(MenuRowButtonStyle(isDestructive: true))
                 .accessibilityIdentifier("quit-daemon")
+            Spacer().frame(height: Spacing.s)
         }
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsQueue)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.queueLine == nil)
-        .padding(Spacing.l)
-        .frame(width: 280, alignment: .leading)
+        .animation(animation, value: model.statusLine)
+        .animation(animation, value: model.isConnected)
+        .animation(animation, value: (waiting + running).map(\.id))
+        .animation(animation, value: showsQueue)
+        .animation(animation, value: model.queueLine == nil)
+        .frame(width: 300, alignment: .leading)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: Spacing.s) {
+            Image(systemName: "cup.and.saucer").font(.system(size: 28)).foregroundStyle(.tertiary)
+            Text("Nothing running").foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.xl)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("menu-bar-empty")
+        .transition(.opacity)
     }
 
     @ViewBuilder
     private var queue: some View {
         if let line = model.queueLine {
+            Divider().padding(.vertical, Spacing.s).transition(.opacity)
             Button { showsQueue.toggle() } label: {
-                HStack(spacing: Spacing.s) {
-                    Image(systemName: "hammer").foregroundStyle(.secondary)
-                    Text(verbatim: line).monospacedDigit()
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .imageScale(.small)
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(showsQueue ? 90 : 0))
-                }
-                .contentShape(Rectangle())
+                QueueRowContent(line: line, expanded: showsQueue)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MenuRowButtonStyle())
             .accessibilityIdentifier("menu-bar-slots")
             .accessibilityValue(showsQueue ? "expanded" : "collapsed")
             .transition(.opacity)
@@ -75,9 +95,12 @@ struct MenuBarContent: View {
                         onRunNext: { job in Task { await model.runNext(job) } },
                         onCancel: nil
                     )
+                    .menuInset()
+                    .padding(.vertical, Spacing.s)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { queueListHeight = $0 })
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 240)
+                .frame(height: min(queueListHeight, 240))
                 .transition(.opacity)
             }
         }
@@ -85,25 +108,52 @@ struct MenuBarContent: View {
 
     private func entries(in summary: SidebarModel, badge: SidebarModel.Badge) -> [Entry] {
         summary.sections.flatMap { section in
-            section.rows(with: badge).map { Entry(label: section.attentionLabel(for: $0), row: $0) }
+            let settings = model.store.projects.first { $0.id == section.id }?.settings
+            return section.rows(with: badge).map {
+                Entry(
+                    label: section.attentionLabel(for: $0), parts: section.attentionParts(for: $0), row: $0,
+                    icon: PercolatorUI.ProjectIcon(resolved: settings?.effectiveIcon), tint: ProjectTint.shown(settings))
+            }
         }
     }
 
     @ViewBuilder
-    private func group(_ title: LocalizedStringKey, _ entries: [Entry]) -> some View {
+    private func group(_ title: LocalizedStringKey, _ entries: [Entry], now: Date) -> some View {
         if !entries.isEmpty {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(title)
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .menuInset()
+                .padding(.top, Spacing.m).padding(.bottom, Spacing.xs)
+                .transition(.opacity)
             ForEach(entries) { entry in
-                Button {
-                    opener.open(session: entry.row.id)
-                } label: {
-                    SessionRow(
-                        name: entry.label, kind: entry.row.kind,
-                        badge: entry.row.badge,
-                        runningTasks: entry.row.runningTasks)
-                }
-                .buttonStyle(.plain)
+                MenuBarSessionRow(
+                    label: entry.label, parts: entry.parts, presentation: MenuBarRowPresentation(row: entry.row, now: now),
+                    icon: entry.icon, tint: entry.tint, action: { opener.open(session: entry.row.id) },
+                    id: entry.row.id)
+                    .transition(.opacity)
             }
         }
+    }
+}
+
+/// The queue line's content: icons follow the row's highlight like `MenuBarSessionRow`'s do; the text inherits the
+/// row's foreground.
+private struct QueueRowContent: View {
+    let line: String
+    let expanded: Bool
+    @Environment(\.menuRowHighlighted) private var highlighted
+
+    var body: some View {
+        let secondary = highlighted ? Color.white.opacity(0.8) : Color.secondary
+        HStack(spacing: Spacing.s) {
+            Image(systemName: "hammer").foregroundStyle(secondary)
+            Text(verbatim: line).monospacedDigit()
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .imageScale(.small)
+                .foregroundStyle(secondary)
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+        }
+        .contentShape(Rectangle())
     }
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="18" height="18" viewBox="5.3 0 75 75" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:serif="http://www.serif.com/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2;">
+    <g id="Dev" transform="matrix(0.102281,0,0,0.102281,-23.6132,-16.8415)">
+        <path d="M569,322C536.989,322 511,296.011 511,264C511,231.989 536.989,206 569,206L603,206C787.776,206 875,356.155 875,542.662C875,624.998 850.228,703.131 796.702,761.171C743.853,818.476 662.203,857.985 543.189,857.985L433.189,857.985C401.178,857.985 375.189,831.997 375.189,799.985C375.189,767.974 401.178,741.985 433.189,741.985L543.189,741.985C621.445,741.985 676.679,720.209 711.429,682.529C745.497,645.588 759,595.067 759,542.662C759,426.211 718.37,322 603,322L569,322Z"/>
+        <g transform="matrix(1,0,0,1,119,117.1)">
+            <circle cx="314" cy="274" r="33"/>
+            <circle cx="314" cy="390" r="39"/>
+            <circle cx="314" cy="530" r="55"/>
+        </g>
+    </g>
+</svg>

@@ -188,6 +188,16 @@ public enum ShimInstaller {
         return removed
     }
 
+    /// Whether every tool in `directory` is one of our shims (`xcslot shims install` ran there and wasn't undone).
+    public static func isInstalled(in directory: URL) -> Bool {
+        ShimTool.allCases.allSatisfy { tool in
+            let url = directory.appendingPathComponent(tool.rawValue)
+            guard fileType(url) == .typeRegular, let handle = try? FileHandle(forReadingFrom: url) else { return false }
+            defer { try? handle.close() }
+            return ShimScript.isShim(prefix: (try? handle.read(upToCount: 256)) ?? Data())
+        }
+    }
+
     private static func isExecutable755(_ url: URL) -> Bool {
         ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? Int) == 0o755
     }

@@ -17,12 +17,14 @@ struct ConfigFileEditor: Sendable {
         case bool(Bool)
         /// Members in order.
         case object([(String, JSONValue)])
+        case array([JSONValue])
 
         static func == (lhs: JSONValue, rhs: JSONValue) -> Bool {
             switch (lhs, rhs) {
             case let (.string(a), .string(b)): a == b
             case let (.bool(a), .bool(b)): a == b
             case let (.object(a), .object(b)): a.elementsEqual(b) { $0.0 == $1.0 && $0.1 == $1.1 }
+            case let (.array(a), .array(b)): a == b
             default: false
             }
         }
@@ -66,12 +68,13 @@ struct ConfigFileEditor: Sendable {
     /// Reads `file` (missing → `newFile`; removal on a missing file is a no-op), edits, checks the result parses, and
     /// writes atomically keeping the file's POSIX permissions. `.invalid` names the file by its last path component.
     /// `file` itself (`lstat`) must be a regular file or absent: a symbolic link (dangling or not) or anything else →
-    /// `.notRegularFile`, nothing written. Directory components are followed.
-    static func apply(file: URL, keyPath: [String], value: JSONValue?) throws(EditError) {
+    /// `.notRegularFile`, nothing written. Directory components are followed. `newFileMode`: the exact mode of a file this
+    /// creates (nil = 0666 & ~umask); an existing file's mode is always kept.
+    static func apply(file: URL, keyPath: [String], value: JSONValue?, newFileMode: Int? = nil) throws(EditError) {
         let name = file.lastPathComponent
         let target = file
         let manager = FileManager.default
-        var permissions: Int?
+        var permissions: Int? = newFileMode
         let existed = try regularFileExists(target, name: name)
         let text: String
         if existed {
@@ -142,6 +145,7 @@ struct ConfigFileEditor: Sendable {
         case let .string(string): encode(string)
         case let .bool(flag): flag ? "true" : "false"
         case let .object(members): "{" + members.map { "\(encode($0.0)): \(encode($0.1))" }.joined(separator: ", ") + "}"
+        case let .array(items): "[" + items.map { encode($0) }.joined(separator: ", ") + "]"
         }
     }
 

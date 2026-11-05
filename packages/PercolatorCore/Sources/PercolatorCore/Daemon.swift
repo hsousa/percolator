@@ -114,6 +114,8 @@ public final class Daemon: Sendable {
     private let gitStatusEnabled: Bool
     /// Internal for tests (subscriber counts).
     let slots: SlotMonitor
+    /// `host.setSetting` and `Snapshot.hostSettings` (#212); seeded at `start`.
+    let hostSettings: HostSettingsService
     /// Internal for tests.
     let remote: RemoteService
     /// Host notifications to subscribed connections (#177).
@@ -194,7 +196,7 @@ public final class Daemon: Sendable {
         heartbeatInterval: Duration = .seconds(2), catalogProbe: Bool = false, catalogProbeTimeout: Duration = CatalogProber.defaultTimeout,
         autoName: Bool = false, protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [],
         systemAccountStatus: Bool = false, gitStatus: Bool = false, linkPreviews linkPreviewsOverride: LinkPreviewService? = nil,
-        fullDiskAccess: FullDiskAccessProbe? = nil, xcslotBinary: URL? = XcslotHelper.url,
+        fullDiskAccess: FullDiskAccessProbe? = nil, hostSettingsProbes: HostSettingsService.Probes = .system, xcslotBinary: URL? = XcslotHelper.url,
         simctl: (any SimctlRunning)? = nil, simWorkerFactory: (@Sendable (String) -> any SimWorking)? = nil,
         simulatorIDValidator: @escaping SimulatorIDValidator = SimulatorProvider.validateUUID,
         frameEncoderFactory: @escaping FrameEncoderFactory = { VideoToolboxEncoder() }
@@ -246,6 +248,7 @@ public final class Daemon: Sendable {
             store: store, configs: ProjectConfigs(loader: ConfigLoader(paths: paths), worktrees: WorktreeService()), watches: watches
         )
         let slots = Self.makeSlots(environment: environment, sessions: store)
+        let hostSettings = Self.makeHostSettings(paths: paths, loader: loader, slots: slots, store: store, probes: hostSettingsProbes)
         let manager = SessionManager(
             store: store, worktrees: WorktreeService(), configLoader: ConfigLoader(paths: paths), agents: agents,
             terminals: terminals, accounts: accounts, paths: paths, hostID: hostID, cleaner: Self.makeCleaner(environment: environment)
@@ -299,9 +302,10 @@ public final class Daemon: Sendable {
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
-            fullDiskAccess: fullDiskAccess, simulators: simulators,
+            fullDiskAccess: fullDiskAccess, simulators: simulators, hostSettings: hostSettings,
             simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) }
         )
+        self.hostSettings = hostSettings
         self.simulators = simulators
         self.simulatorLanes = lanes
         self.shutdownRequests = shutdownRequests
@@ -492,6 +496,17 @@ public final class Daemon: Sendable {
         SlotMonitor(environment: { await environment?() ?? ProcessInfo.processInfo.environment }, sessions: sessions)
     }
 
+    /// `host.setSetting`: config keys to the global `config.json`, pool budgets through the slot monitor's store; publishes
+    /// through the store (`host.settings`, `Snapshot.hostSettings`).
+    private static func makeHostSettings(
+        paths: PercolatorPaths, loader: ConfigLoader, slots: SlotMonitor, store: StateStore, probes: HostSettingsService.Probes
+    ) -> HostSettingsService {
+        HostSettingsService(
+            configFile: paths.configFile, loader: loader, setPoolBudget: { try await slots.setBudget(pool: $0, budget: $1) },
+            knownPools: { await slots.poolNames() }, probes: probes, publish: { await store.setHostSettings($0) }
+        )
+    }
+
     /// Prompt-first sessions get their names in the background (`sessions.autoName.model` in order: `apple` on device,
     /// every other a one-shot on the session's own provider under its account), installed on `manager`. Without one
     /// (`autoName: false`) a prompt-first session keeps its placeholder and no naming one-shot starts.
@@ -645,6 +660,8 @@ public final class Daemon: Sendable {
             // waiting on the login shell; a capture that changes it publishes once it lands).
             await agents.refreshProviders(publish: false)
             if let fullDiskAccess { await manager.store.restoreFullDiskAccess(fullDiskAccess.check()) }
+            // Before the first Welcome, without an event: `Snapshot.hostSettings` is never nil once serving.
+            await manager.store.restoreHostSettings(await hostSettings.current())
             // The System accounts are listed from the first Welcome (no sign-in state yet); their state is read in the
             // background, since `claude auth status` can take a while.
             await accountService.refreshSystemAccounts(readStatus: false, silently: true)

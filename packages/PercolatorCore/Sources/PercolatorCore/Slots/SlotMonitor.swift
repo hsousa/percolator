@@ -237,6 +237,20 @@ actor SlotMonitor: SlotSubscribing {
         if !subscribers.isEmpty { await refresh() }
     }
 
+    /// Writes `pool`'s machine-wide budget (`PoolConfig.setBudget`) on `io`, then refreshes subscribers so it shows.
+    func setBudget(pool: String, budget: Int) async throws {
+        let store = await resolvedStore()
+        try await onIO { try store.setBudget(pool: pool, budget: budget) }
+        if !subscribers.isEmpty { await refresh() }
+    }
+
+    /// `xcode`, `vm` and every pool the store holds (an unreadable store adds none).
+    func poolNames() async -> Set<String> {
+        let store = await resolvedStore()
+        let listed = (try? await onIO { try store.snapshot().pools.map(\.name) }) ?? []
+        return Set(listed).union([PoolConfig.xcodePool, PoolConfig.vmPool])
+    }
+
     private enum CancelOutcome: Sendable {
         case signalled, gone
         case failed(Int32)

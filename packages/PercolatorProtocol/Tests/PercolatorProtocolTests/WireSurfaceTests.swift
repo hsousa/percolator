@@ -103,6 +103,7 @@ import Testing
         case .invitationCancel: "invitation.cancel"
         case .daemonShutdown: "daemon.shutdown"
         case .hostCheckAccess: "host.checkAccess"
+        case .hostSetSetting: "host.setSetting"
         case .portOpen: "port.open"
         case .simulatorList: "simulator.list"
         case .simulatorBoot: "simulator.boot"
@@ -195,6 +196,7 @@ import Testing
         case .invitationResult: "invitation.result"
         case .daemonStopping: "daemon.stopping"
         case .hostAccessUpdated: "host.access"
+        case .hostSettingsUpdated: "host.settings"
         }
     }
 
@@ -382,6 +384,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
         64: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        65: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -435,6 +439,7 @@ import Testing
         62: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         63: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         64: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        65: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -457,6 +462,7 @@ import Testing
         62: ["mac", "ios", "cli", "test", "tool"],
         63: ["mac", "ios", "cli", "test", "tool"],
         64: ["mac", "ios", "cli", "test", "tool"],
+        65: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     /// How `PercolatorJSON` encodes `Date(timeIntervalSince1970: 0.25)`; pinned from version 57 (earlier versions wrote
@@ -470,6 +476,7 @@ import Testing
         62: "1970-01-01T00:00:00.250Z",
         63: "1970-01-01T00:00:00.250Z",
         64: "1970-01-01T00:00:00.250Z",
+        65: "1970-01-01T00:00:00.250Z",
     ]
 
     @Test func currentVersionMatchesItsPinnedDateEncoding() throws {
@@ -496,6 +503,7 @@ import Testing
         62: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
         63: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
         64: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
+        65: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -586,6 +594,7 @@ import Testing
             .invitationCreate, .invitationCancel(id: "i"),
             .daemonShutdown(DaemonShutdownParams(restart: true)),
             .hostCheckAccess,
+            .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
             .portOpen(PortOpenParams(port: 80)),
             .portClose(PortCloseParams(streamID: 0x8000_0001)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting], viewing: [session.id])),
@@ -666,6 +675,7 @@ import Testing
             .pairingResult(PairingResult(id: "p", outcome: .approved)), .devicesUpdated([]),
             .invitationResult(InvitationResult(id: "i", outcome: .paired)), .remoteStatusUpdated(RemoteStatus(enabled: false, listening: [], connections: 0)),
             .hostAccessUpdated(HostAccess(fullDiskAccess: true)), .daemonStopping(DaemonStopping(restart: false)),
+            .hostSettingsUpdated(HostSettingsWireTests.sample),
         ]
     }
 
@@ -806,6 +816,9 @@ import Testing
         64: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
              "browserTab", "portOpened", "simulators", "simulatorScreenshot", "simulatorAttached", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        65: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "portOpened", "simulators", "simulatorScreenshot", "simulatorAttached", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -872,6 +885,8 @@ import Testing
         62: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         63: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         64: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
+        65: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
+             "host.settings"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -938,6 +953,7 @@ import Testing
         62: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
         63: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
         64: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
+        65: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -988,6 +1004,7 @@ import Testing
         62: [96, 96, 96],
         63: [96, 96, 96],
         64: [96, 96, 96],
+        65: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -1037,6 +1054,7 @@ import Testing
         62: ["expired": 1, "used": 2, "invalid": 3],
         63: ["expired": 1, "used": 2, "invalid": 3],
         64: ["expired": 1, "used": 2, "invalid": 3],
+        65: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -1145,6 +1163,7 @@ import Testing
         62: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         63: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         64: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
+        65: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1235,5 +1254,6 @@ extension WireSurfaceTests {
         62: [64, 96, 96],
         63: [64, 96, 96],
         64: [64, 96, 96],
+        65: [64, 96, 96],
     ]
 }

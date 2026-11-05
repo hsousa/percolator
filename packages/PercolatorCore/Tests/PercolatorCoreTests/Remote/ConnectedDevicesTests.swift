@@ -155,11 +155,61 @@ import Testing
         f.temp.remove()
     }
 
+    // MARK: Device.isCurrent
+
+    @Test func markCurrentMarksOnlyTheMatchingDevice() {
+        let a = Device(id: "d-a", name: "A", publicKey: "k", addedAt: Date(timeIntervalSince1970: 1))
+        let b = Device(id: "d-b", name: "B", publicKey: "k", addedAt: Date(timeIntervalSince1970: 2), isCurrent: true)
+        #expect(DaemonServer.markCurrent([a, b], deviceID: "d-a").map(\.isCurrent) == [true, nil])
+        #expect(DaemonServer.markCurrent([a, b], deviceID: nil).map(\.isCurrent) == [nil, nil])
+        #expect(DaemonServer.markCurrent([a, b], deviceID: "d-x").map(\.isCurrent) == [nil, nil])
+    }
+
+    @Test func deviceListMarksOnlyTheRequestingRemoteDevice() async throws {
+        let f = try await RemoteFixture()
+        let keyA = Curve25519.KeyAgreement.PrivateKey()
+        let keyB = Curve25519.KeyAgreement.PrivateKey()
+        let a = try await f.pair(keyA, name: "A")
+        let b = try await f.pair(keyB, name: "B")
+        let (peerA, _) = try await connect(f, key: keyA)
+        let (peerB, _) = try await connect(f, key: keyB)
+        let local = try await f.local()
+        func current(_ response: Response) -> [String: Bool?] {
+            guard case .devices(let list) = response else { return [:] }
+            return Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.isCurrent) })
+        }
+        #expect(current(try await peerA.request(.deviceList)) == [a.id: true, b.id: nil])
+        #expect(current(try await peerB.request(.deviceList)) == [a.id: nil, b.id: true])
+        #expect(current(try await local.request(.deviceList)) == [a.id: nil, b.id: nil])
+        await f.finish()
+    }
+
+    @Test func pushedDeviceListsAreMarkedPerConnection() async throws {
+        let f = try await RemoteFixture()
+        let keyA = Curve25519.KeyAgreement.PrivateKey()
+        let keyB = Curve25519.KeyAgreement.PrivateKey()
+        let a = try await f.pair(keyA, name: "A")
+        let b = try await f.pair(keyB, name: "B")
+        let (peerA, _) = try await connect(f, key: keyA)
+        let (peerB, _) = try await connect(f, key: keyB)
+        let local = try await f.local()
+        await f.store.publishNotice(.devicesUpdated([a, b]))
+        func marks(_ peer: Peer) async throws -> [Bool?] {
+            while true {
+                if case .devicesUpdated(let list) = try await peer.event() { return list.map(\.isCurrent) }
+            }
+        }
+        #expect(try await marks(peerA) == [true, nil])
+        #expect(try await marks(peerB) == [nil, true])
+        #expect(try await marks(local) == [nil, nil])
+        await f.finish()
+    }
+
     // MARK: Who sees remote.status
 
-    @Test func remoteStatusEventsAreLocalOnly() async throws {
+    @Test func remoteStatusEventsReachRemoteConnectionsToo() async throws {
         let status = RemoteStatus(enabled: true, listening: [], connections: 0)
-        #expect(DaemonServer.isLocalOnly(.remoteStatusUpdated(status)))
+        #expect(!DaemonServer.isLocalOnly(.remoteStatusUpdated(status)))
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
@@ -167,14 +217,15 @@ import Testing
         let local = try await f.local()
         _ = try await f.invite()
         await f.store.publishNotice(.projectUpserted(Self.marker))
-        // The remote connection skips the status the invitation published; the local one gets it first.
-        #expect(try await remote.event(includingStatus: true) == .projectUpserted(Self.marker))
-        guard case .remoteStatusUpdated(let pushed) = try await local.event(includingStatus: true) else {
-            Issue.record("expected remote.status")
-            return
+        // Both connections get the status the invitation published, link included.
+        for peer in [remote, local] {
+            guard case .remoteStatusUpdated(let pushed) = try await peer.event(includingStatus: true) else {
+                Issue.record("expected remote.status")
+                return
+            }
+            #expect(pushed.invitation != nil)
+            #expect(try await peer.event() == .projectUpserted(Self.marker))
         }
-        #expect(pushed.invitation != nil)
-        #expect(try await local.event() == .projectUpserted(Self.marker))
         await f.finish()
     }
 

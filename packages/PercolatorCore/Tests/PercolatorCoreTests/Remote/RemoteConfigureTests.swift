@@ -328,21 +328,20 @@ private struct NoKey: Error {}
 
     // MARK: Local only
 
-    @Test func remoteCallerIsRefusedForConfigureAndInterfaces() async throws {
-        let f = try await RemoteFixture()
+    @Test func remoteCallerMayConfigureAndListInterfaces() async throws {
+        let interfaces = [RemoteInterface(name: "en0", address: "192.168.1.5", label: "Wi-Fi (en0)", kind: .wifi)]
+        let f = try await RemoteFixture(listInterfaces: { interfaces })
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
         let (remote, _, _) = try await f.remoteClient(key: key)
         try await remote.hello()
-        for request in [Request.remoteConfigure(RemoteConfigureParams(enabled: false)), .remoteInterfaces] {
-            let error = try #require(failure(try await remote.request(request)))
-            #expect(error.code == .invalidRequest)
-            #expect(error.message == "\(request.method) is only accepted from this Mac")
-        }
-        #expect(f.configBytes() == nil)
-        #expect(f.remote.enabled)
+        #expect(try await remote.request(.remoteInterfaces) == .remoteInterfaces(interfaces))
+        let changed = try #require(status(try await remote.request(.remoteConfigure(RemoteConfigureParams(invitationOnly: true)))))
+        #expect(changed.invitationOnly == true)
+        #expect(f.remote.invitationOnly)
+        #expect(f.configBytes() != nil)
         let methods = await f.handler.methods
-        #expect(!methods.contains("remote.configure") && !methods.contains("remote.interfaces"))
+        #expect(methods.contains("remote.configure") && methods.contains("remote.interfaces"))
         await f.finish()
     }
 
@@ -357,7 +356,7 @@ private struct NoKey: Error {}
         await f.finish()
     }
 
-    @Test func remoteStatusShowsTheConfigurationToRemoteCallersButStillRedacts() async throws {
+    @Test func remoteStatusShowsTheConfigurationAndInvitationToRemoteCallers() async throws {
         let f = try await RemoteFixture(bind: ["127.0.0.1", "192.0.2.1"])
         await f.remote.recordListener(
             listening: ["127.0.0.1:7777"], failure: "cannot listen on 192.0.2.1", failures: ["192.0.2.1": "cannot listen on 192.0.2.1"],
@@ -372,7 +371,7 @@ private struct NoKey: Error {}
         let localStatus = try #require(status(try await local.request(.remoteStatus)))
         let remoteStatus = try #require(status(try await remote.request(.remoteStatus)))
         #expect(localStatus.invitation == invitation)
-        #expect(remoteStatus.invitation == nil)
+        #expect(remoteStatus.invitation == invitation)
         #expect(remoteStatus.pendingPairing == nil)
         for status in [localStatus, remoteStatus] {
             #expect(status.bind == ["127.0.0.1", "192.0.2.1"])

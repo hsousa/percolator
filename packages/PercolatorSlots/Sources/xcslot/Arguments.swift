@@ -45,6 +45,7 @@ extension Error {
         case .invalidPool(let pool): "invalid pool \(pool)"
         case .seqExhausted(let pool): "sequence exhausted in pool \(pool)"
         case .released: "ticket released"
+        case .invalidConfig(let reason): "invalid config: \(reason)"
         case nil: "\(self)"
         }
     }

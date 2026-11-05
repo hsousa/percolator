@@ -264,7 +264,7 @@ actor RemoteService {
         )
     }
 
-    /// Publishes `remote.status` (a notice: local connections only, `DaemonServer.isLocalOnly`) unless it equals the one
+    /// Publishes `remote.status` (a notice for every connection) unless it equals the one
     /// published last. Calls run one at a time in arrival order, so the status a call publishes is read after every change
     /// that preceded the call. Every change is published once; a configure that rebinds may also publish from
     /// `recordListener` (once per distinct listener snapshot) on top of configure's own final publish.

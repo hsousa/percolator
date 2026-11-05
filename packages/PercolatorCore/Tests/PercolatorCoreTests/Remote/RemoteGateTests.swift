@@ -68,7 +68,7 @@ import Testing
         await f.finish()
     }
 
-    @Test func remoteConnectionsNeverSeePairingOrDeviceEvents() async throws {
+    @Test func remoteConnectionsSeePairingAndDeviceEvents() async throws {
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
@@ -76,52 +76,78 @@ import Testing
         try await remote.hello()
         let local = try await f.local()
         let info = PairingInfo(id: "x", code: "123456", expiresAt: Date(timeIntervalSince1970: 1_800_000_000))
-        await f.store.publishNotice(.pairingRequested(info))
-        await f.store.publishNotice(.pairingResult(PairingResult(id: "x", outcome: .denied)))
-        await f.store.publishNotice(.devicesUpdated([]))
-        await f.store.publishNotice(.projectUpserted(project))
-        #expect(try await remote.event() == .projectUpserted(project))
-        // Local connections get all of them, in order.
-        #expect(try await local.event() == .pairingRequested(info))
-        #expect(try await local.event() == .pairingResult(PairingResult(id: "x", outcome: .denied)))
-        #expect(try await local.event() == .devicesUpdated([]))
-        #expect(try await local.event() == .projectUpserted(project))
+        let expected: [Event] = [
+            .pairingRequested(info), .pairingResult(PairingResult(id: "x", outcome: .denied)), .devicesUpdated([]), .projectUpserted(project),
+        ]
+        for event in expected { await f.store.publishNotice(event) }
+        // Remote and local connections both get all of them, in order.
+        for event in expected { #expect(try await remote.event() == event) }
+        for event in expected { #expect(try await local.event() == event) }
         await f.finish()
     }
 
-    @Test func remoteCallerCannotApproveOrDeny() async throws {
+    @Test func remoteConnectionsNeverSeeTheStoppingNotice() async throws {
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
-        let (other, _, info) = try await pending(f, source: "10.0.0.2")
         let (remote, _, _) = try await f.remoteClient(key: key)
         try await remote.hello()
-        for request in [Request.pairingApprove(id: info.id), .pairingDeny(id: info.id)] {
-            guard case .failure(let error) = try await remote.request(request) else { Issue.record("expected a refusal"); continue }
-            #expect(error.code == .invalidRequest)
-        }
-        #expect(await f.remote.pairing.pending?.id == info.id)
-        #expect(await f.devices.all().count == 1)
-        // Other remote requests are allowed.
-        guard case .devices(let list) = try await remote.request(.deviceList) else { Issue.record("expected devices"); return }
-        #expect(list.count == 1)
-        _ = other
+        await f.store.publishNotice(.daemonStopping(DaemonStopping(restart: false)))
+        await f.store.publishNotice(.projectUpserted(project))
+        #expect(try await remote.event() == .projectUpserted(project))
         await f.finish()
     }
 
-    @Test func remoteStatusShowsThePendingPairingToLocalConnectionsOnly() async throws {
+    @Test func remoteCallerCanApproveAndEveryoneHearsTheResult() async throws {
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        try await remote.hello()
         let local = try await f.local()
+        let (other, _, info) = try await pending(f, key: Curve25519.KeyAgreement.PrivateKey(), source: "10.0.0.2")
+        #expect(try await remote.event() == .pairingRequested(info))
+        #expect(try await local.event() == .pairingRequested(info))
+        #expect(try await remote.request(.pairingApprove(id: info.id)) == .pairing(info))
+        #expect(try await other.event() == .pairingResult(PairingResult(id: info.id, outcome: .approved)))
+        #expect(await f.remote.pairing.pending == nil)
+        #expect(await f.devices.all().count == 2)
+        // Both subscribers hear the result (their order against the new device list is not fixed).
+        for peer in [remote, local] {
+            var seen: [Event] = []
+            while !(seen.contains { $0.name == "pairing.result" } && seen.contains { $0.name == "devices" }) {
+                seen.append(try await peer.event())
+            }
+            #expect(seen.contains(.pairingResult(PairingResult(id: info.id, outcome: .approved))))
+        }
+        await f.finish()
+    }
+
+    @Test func remoteCallerCanDeny() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (remote, _, _) = try await f.remoteClient(key: key)
+        try await remote.hello()
+        let (other, _, info) = try await pending(f, source: "10.0.0.2")
+        #expect(try await remote.event() == .pairingRequested(info))
+        #expect(try await remote.request(.pairingDeny(id: info.id)) == .pairing(info))
+        #expect(try await other.event() == .pairingResult(PairingResult(id: info.id, outcome: .denied)))
+        #expect(await other.closes())
+        #expect(await f.devices.all().count == 1)
+        await f.finish()
+    }
+
+    @Test func remoteStatusShowsThePendingPairingToRemoteConnectionsToo() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
         let (other, _, info) = try await pending(f, source: "10.0.0.2")
         let (remote, _, _) = try await f.remoteClient(key: key)
         try await remote.hello()
         guard case .remoteStatus(let remoteStatus) = try await remote.request(.remoteStatus) else { Issue.record("expected a status"); return }
-        #expect(remoteStatus.pendingPairing == nil)
+        #expect(remoteStatus.pendingPairing == info)
         #expect(remoteStatus.enabled)
-        guard case .remoteStatus(let localStatus) = try await local.request(.remoteStatus) else { Issue.record("expected a status"); return }
-        #expect(localStatus.pendingPairing == info)
         _ = other
         await f.finish()
     }

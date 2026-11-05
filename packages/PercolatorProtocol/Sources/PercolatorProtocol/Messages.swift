@@ -56,13 +56,16 @@ public struct Snapshot: Codable, Hashable, Sendable {
     public var slashCommandDetails: [ProviderID: [SlashCommandDetail]]
     /// Whether the daemon has Full Disk Access (`HostAccess.fullDiskAccess`); nil from a daemon that predates it. Added in 44 (#243).
     public var fullDiskAccess: Bool?
+    /// The host's settings (`host.setSetting`); nil from a daemon that predates it, and when the field doesn't decode
+    /// (a bad value never costs the whole welcome). Added in 65 (#212).
+    public var hostSettings: HostSettings?
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
         providers: [ProviderInfo] = [], modelCatalogs: [ProviderID: [ModelInfo]] = [:], projectGrouping: ProjectGrouping? = nil,
         defaultAccountID: AccountID? = nil, defaultAccountIDs: [ProviderID: AccountID] = [:],
         slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
-        slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:]
+        slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -76,10 +79,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.slashCommands = slashCommands
         self.slashCommandDetails = slashCommandDetails
         self.fullDiskAccess = fullDiskAccess
+        self.hostSettings = hostSettings
     }
 
     private enum CodingKeys: String, CodingKey {
-        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess
+        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
+            hostSettings
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -97,6 +102,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands) ?? [:]
         slashCommandDetails = try container.decodeIfPresent([ProviderID: [SlashCommandDetail]].self, forKey: .slashCommandDetails) ?? [:]
         fullDiskAccess = try container.decodeIfPresent(Bool.self, forKey: .fullDiskAccess)
+        hostSettings = (try? container.decodeIfPresent(HostSettings.self, forKey: .hostSettings)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -113,6 +119,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         try container.encode(slashCommands, forKey: .slashCommands)
         if !slashCommandDetails.isEmpty { try container.encode(slashCommandDetails, forKey: .slashCommandDetails) }
         try container.encodeIfPresent(fullDiskAccess, forKey: .fullDiskAccess)
+        try container.encodeIfPresent(hostSettings, forKey: .hostSettings)
     }
 }
 

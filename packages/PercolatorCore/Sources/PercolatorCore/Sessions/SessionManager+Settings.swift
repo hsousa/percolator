@@ -318,7 +318,7 @@ extension SessionManager {
         }
     }
 
-    private static func protocolError(_ error: ConfigFileEditor.EditError, file: URL) -> ProtocolError {
+    static func protocolError(_ error: ConfigFileEditor.EditError, file: URL) -> ProtocolError {
         switch error {
         case .invalid(let name, let reason):
             ProtocolError(code: .configFileInvalid, message: "\(name) isn't valid JSON5: \(reason)")

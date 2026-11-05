@@ -108,23 +108,22 @@ import Testing
         await f.finish()
     }
 
-    @Test func remoteCallerIsRefusedForCreateAndCancel() async throws {
+    @Test func remoteCallerCreatesAndCancelsInvitations() async throws {
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
         let (remote, _, _) = try await f.remoteClient(key: key)
         try await remote.hello()
-        for request in [Request.invitationCreate, .invitationCancel(id: "x")] {
-            guard case .failure(let error) = try await remote.request(request) else { Issue.record("expected a refusal"); continue }
-            #expect(error.code == .invalidRequest)
-        }
+        guard case .invitation(let invitation) = try await remote.request(.invitationCreate) else { Issue.record("expected an invitation"); return }
+        #expect(await f.remote.invitations?.open?.id == invitation.id)
+        #expect(try await remote.request(.invitationCancel(id: invitation.id)) == .accepted)
         #expect(await f.remote.invitations?.open == nil)
         let methods = await f.handler.methods
-        #expect(!methods.contains("invitation.create") && !methods.contains("invitation.cancel"))
+        #expect(methods.contains("invitation.create") && methods.contains("invitation.cancel"))
         await f.finish()
     }
 
-    @Test func remoteStatusHidesTheInvitationFromRemoteCallers() async throws {
+    @Test func remoteStatusShowsTheInvitationToRemoteCallers() async throws {
         for only in [false, true] {
             let f = try await RemoteFixture(invitationOnly: only)
             let key = Curve25519.KeyAgreement.PrivateKey()
@@ -137,14 +136,14 @@ import Testing
                   case .remoteStatus(let remoteStatus) = try await remote.request(.remoteStatus)
             else { Issue.record("expected statuses"); return }
             #expect(localStatus.invitation == invitation)
-            #expect(remoteStatus.invitation == nil)
+            #expect(remoteStatus.invitation == invitation)
             #expect(remoteStatus.invitationOnly == only)
             #expect(localStatus.invitationOnly == only)
             await f.finish()
         }
     }
 
-    @Test func invitationResultIsLocalOnly() async throws {
+    @Test func invitationResultReachesRemoteConnectionsToo() async throws {
         let f = try await RemoteFixture()
         let key = Curve25519.KeyAgreement.PrivateKey()
         try await f.pair(key)
@@ -154,14 +153,17 @@ import Testing
         let result = InvitationResult(id: "x", outcome: .expired)
         await f.store.publishNotice(.invitationResult(result))
         await f.store.publishNotice(.projectUpserted(project))
+        #expect(try await remote.event() == .invitationResult(result))
         #expect(try await remote.event() == .projectUpserted(project))
         #expect(try await local.event() == .invitationResult(result))
         #expect(try await local.event() == .projectUpserted(project))
-        #expect(DaemonServer.isLocalOnly(.invitationResult(result)))
-        // Cancelling through the service tells the local peer.
+        #expect(!DaemonServer.isLocalOnly(.invitationResult(result)))
+        // Cancelling through the service tells both peers.
         let (invitation, _) = try await f.invite()
         #expect(await f.remote.handle(.invitationCancel(id: invitation.id)) == .accepted)
-        #expect(try await local.event() == .invitationResult(InvitationResult(id: invitation.id, outcome: .cancelled)))
+        let cancelled = Event.invitationResult(InvitationResult(id: invitation.id, outcome: .cancelled))
+        #expect(try await local.event() == cancelled)
+        #expect(try await remote.event() == cancelled)
         await f.finish()
     }
 

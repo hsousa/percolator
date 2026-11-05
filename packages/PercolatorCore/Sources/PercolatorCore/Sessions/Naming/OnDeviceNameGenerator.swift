@@ -159,6 +159,12 @@ struct OnDeviceSessionName {
 struct SystemOnDeviceNameModel: OnDeviceNameModel {
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "naming")
 
+    /// Whether the model can answer now, without logging (`host.settings`' `appleModelAvailable`, read per hello).
+    static var availableNow: Bool {
+        if case .available = SystemLanguageModel.default.availability { return true }
+        return false
+    }
+
     var isAvailable: Bool {
         switch SystemLanguageModel.default.availability {
         case .available:

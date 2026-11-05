@@ -61,6 +61,7 @@
 /// 62: AccountUsage.modelWeekly, ModelUsageWindow (#300)
 /// 63: Session.retitle (Retitle{turnsLeft, renameBranch, prompt}) (#303)
 /// 64: simulator attach result, video lane data frames (#289).
+/// 65: host.setSetting, Snapshot.hostSettings, host.settings, Device.isCurrent, remote requests open to paired devices (#212)
 public enum ProtocolVersion {
-    public static let current = 64
+    public static let current = 65
 }

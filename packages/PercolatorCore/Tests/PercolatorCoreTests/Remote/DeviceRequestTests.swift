@@ -43,6 +43,23 @@ import Testing
         await f.finish()
     }
 
+    @Test func aRemoteDeviceMayRevokeItselfAndItsConnectionCloses() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let device = try await f.pair(key)
+        let (peer, _, _) = try await f.remoteClient(key: key)
+        try await peer.hello()
+        try await peer.send(.deviceRevoke(id: device.id))
+        // The answer may or may not beat the close; nothing else may arrive, and the connection must end.
+        while let envelope = await peer.next() {
+            if case .event = envelope { continue }
+            if case .response(_, let response) = envelope { #expect(response == .accepted) }
+        }
+        #expect(await f.devices.all().isEmpty)
+        #expect(await pollUntil { f.server.connectedDeviceIDs().isEmpty })
+        await f.finish()
+    }
+
     @Test func revokeOfAnUnknownDeviceIsNotFoundAndPublishesNothing() async throws {
         let f = try await RemoteFixture()
         _ = try await f.devices.add(name: "Phone", key: key(1))

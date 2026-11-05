@@ -69,6 +69,8 @@ public actor StateStore {
     public private(set) var providers: [ProviderInfo] = []
     /// Whether the daemon has Full Disk Access (`FullDiskAccessProbe`); nil when this daemon doesn't probe (tests).
     public private(set) var fullDiskAccess: Bool?
+    /// The host's settings (`HostSettingsService`); nil when this daemon runs none (tests).
+    public private(set) var hostSettings: HostSettings?
     /// The `DeviceStore` revision last published (`setDevices`).
     private var devicesRevision = 0
     /// Whether projects are grouped by parent folder (`project-grouping.json`); `projects` and snapshots follow it.
@@ -259,7 +261,7 @@ public actor StateStore {
             projects: projects, sessions: sessionsByID.values.sorted(by: Self.createdFirst), accounts: accounts,
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, projectGrouping: projectGrouping,
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
-            fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails
+            fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings
         )
     }
 
@@ -560,6 +562,18 @@ public actor StateStore {
         guard value != fullDiskAccess else { return }
         fullDiskAccess = value
         hub.publish(.hostAccessUpdated(HostAccess(fullDiskAccess: value)))
+    }
+
+    /// Seeds the host's settings at startup without an event.
+    func restoreHostSettings(_ value: HostSettings) {
+        hostSettings = value
+    }
+
+    /// Records the host's settings and publishes `host.settings`, only when they changed.
+    func setHostSettings(_ value: HostSettings) {
+        guard value != hostSettings else { return }
+        hostSettings = value
+        hub.publish(.hostSettingsUpdated(value))
     }
 
     /// Replaces the provider list and publishes it (`providers`), only when it changed.

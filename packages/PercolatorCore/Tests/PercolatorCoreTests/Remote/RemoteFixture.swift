@@ -267,6 +267,8 @@ final class Peer {
         for event in stashed { Issue.record("unread event \(event)") }
         stashed = []
         while let envelope = await next() {
+            // `remote.status` follows nearly every remote change and reaches remote connections too (see `event`).
+            if case .event(let sequenced) = envelope, case .remoteStatusUpdated = sequenced.event { continue }
             Issue.record("expected the connection to close, got \(envelope)")
         }
         return true

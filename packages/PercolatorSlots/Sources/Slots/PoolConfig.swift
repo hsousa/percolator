@@ -8,6 +8,8 @@ public enum SlotError: Error, Equatable, Sendable {
     case released
     /// The pool's `seq` reached `UInt64.max`.
     case seqExhausted(String)
+    /// `config.json` can't be updated (unparseable, wrong shape) or the value is out of range; the file is untouched.
+    case invalidConfig(String)
     /// A system call failed: what was attempted, and `errno`.
     case system(String, Int32)
 }
@@ -17,6 +19,8 @@ public enum PoolConfig {
     public static let xcodePool = "xcode"
     public static let vmPool = "vm"
     public static let defaultVMBudget = 2
+    /// The largest budget `setBudget` writes.
+    public static let maxBudget = 64
 
     public static func isValidPoolName(_ name: String) -> Bool {
         !name.isEmpty && name.utf8.count <= 64
@@ -64,7 +68,8 @@ public enum PoolConfig {
         return max(1, defaultBudget(pool: pool, performanceCores: performanceCores()))
     }
 
-    static func configuredBudget(pool: String, configFile: URL) -> Int? {
+    /// `pools.<pool>.budget` from `configFile`; nil when missing, not a number, or the file is missing or corrupt.
+    public static func configuredBudget(pool: String, configFile: URL) -> Int? {
         guard let data = StoreFiles.read(configFile, limit: StoreFiles.maxConfigBytes),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let pools = object["pools"] as? [String: Any],
@@ -74,5 +79,52 @@ public enum PoolConfig {
         let value = budget.doubleValue
         guard value.isFinite, value > Double(Int.min), value < Double(Int.max) else { return nil }
         return Int(value)
+    }
+
+    /// Sets `pools.<pool>.budget` in `configFile` (read-modify-write under `.config.lock` beside it, atomic rename),
+    /// keeping every other key and pool. A missing file (or directory) is created. Throws `invalidPool`, or
+    /// `invalidConfig` for a budget outside 1...`maxBudget` or a file that isn't a JSON object with object `pools` and
+    /// pool entries (unreadable, unparseable, too large): the file is then untouched.
+    public static func setBudget(pool: String, budget: Int, configFile: URL) throws {
+        try validate(pool)
+        guard (1...maxBudget).contains(budget) else { throw SlotError.invalidConfig("budget \(budget) is outside 1...\(maxBudget)") }
+        let directory = configFile.deletingLastPathComponent()
+        try StoreFiles.createDirectory(directory)
+        try FileLock.withLock(at: directory.appending(path: ".config.lock").path) {
+            var object = try existingConfig(configFile)
+            var pools: [String: Any] = [:]
+            if let existing = object["pools"] {
+                guard let dictionary = existing as? [String: Any] else { throw SlotError.invalidConfig("pools is not an object") }
+                pools = dictionary
+            }
+            var entry: [String: Any] = [:]
+            if let existing = pools[pool] {
+                guard let dictionary = existing as? [String: Any] else { throw SlotError.invalidConfig("pools.\(pool) is not an object") }
+                entry = dictionary
+            }
+            entry["budget"] = budget
+            pools[pool] = entry
+            object["pools"] = pools
+            let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+            try StoreFiles.writeAtomically(data + Data("\n".utf8), to: configFile)
+        }
+    }
+
+    /// The parsed file; empty when missing. Anything else that isn't a readable JSON object throws.
+    private static func existingConfig(_ file: URL) throws -> [String: Any] {
+        let fd: Int32
+        do {
+            fd = try FileLock.open(file.path, flags: O_RDONLY)
+        } catch SlotError.system(_, ENOENT) {
+            return [:]
+        }
+        defer { FileLock.close(fd) }
+        guard let data = StoreFiles.read(fd: fd, limit: StoreFiles.maxConfigBytes) else {
+            throw SlotError.invalidConfig("config.json can't be read or is over \(StoreFiles.maxConfigBytes) bytes")
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SlotError.invalidConfig("config.json is not a JSON object")
+        }
+        return object
     }
 }

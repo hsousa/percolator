@@ -117,6 +117,8 @@ public enum Request: Sendable, Equatable {
     case daemonShutdown(DaemonShutdownParams)
     /// `host.checkAccess`: re-probe whether the daemon has Full Disk Access; answered `.hostAccess`. Added in 44 (#243).
     case hostCheckAccess
+    /// `host.setSetting`: change one allowlisted host setting (`HostSettingKey`); answered `.accepted`, then `host.settings`. Added in 65 (#212).
+    case hostSetSetting(HostSettingParams)
     /// `port.open`: dial the host's own loopback port; answered `.portOpened`. Added in 56 (#259).
     case portOpen(PortOpenParams)
     /// Simulator surface (#24), added in 60. `simulator.list` answers `.simulators`, `simulator.screenshot` answers
@@ -227,6 +229,7 @@ public enum Request: Sendable, Equatable {
         case .invitationCancel: "invitation.cancel"
         case .daemonShutdown: "daemon.shutdown"
         case .hostCheckAccess: "host.checkAccess"
+        case .hostSetSetting: "host.setSetting"
         case .portOpen: "port.open"
         case .simulatorList: "simulator.list"
         case .simulatorBoot: "simulator.boot"
@@ -321,6 +324,7 @@ public enum Request: Sendable, Equatable {
         case .slotsPrioritize(let params): try container.encode(params, forKey: key)
         case .slotsCancel(let params): try container.encode(params, forKey: key)
         case .portOpen(let params): try container.encode(params, forKey: key)
+        case .hostSetSetting(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
         case .simulatorBoot(let params), .simulatorShutdown(let params), .simulatorAttach(let params),
              .simulatorDetach(let params): try container.encode(params, forKey: key)
@@ -419,6 +423,7 @@ public enum Request: Sendable, Equatable {
         case "invitation.cancel": .invitationCancel(id: try container.decode(String.self, forKey: key))
         case "daemon.shutdown": .daemonShutdown(try container.decodeIfPresent(DaemonShutdownParams.self, forKey: key) ?? DaemonShutdownParams())
         case "host.checkAccess": .hostCheckAccess
+        case "host.setSetting": .hostSetSetting(try container.decode(HostSettingParams.self, forKey: key))
         case "port.open": .portOpen(try container.decode(PortOpenParams.self, forKey: key))
         case "simulator.list": .simulatorList(try container.decode(SessionTarget.self, forKey: key))
         case "simulator.boot": .simulatorBoot(try container.decode(SimulatorDeviceParams.self, forKey: key))
@@ -660,7 +665,7 @@ public enum Event: Sendable, Equatable {
     /// The full paired-device list, sent whenever it changes.
     case devicesUpdated([Device])
     /// The remote status, pushed whenever it changes (connections, configuration, pairing, invitation). Carries no state.
-    /// Local connections only: it carries `pendingPairing` and `invitation` (whose link holds the invitation's secret).
+    /// Carries `pendingPairing` and `invitation`; every connection gets it (a paired device has full authority over pairing and invitations).
     case remoteStatusUpdated(RemoteStatus)
     /// An invitation ended (see `InvitationResult`). Carries no state.
     case invitationResult(InvitationResult)
@@ -668,6 +673,9 @@ public enum Event: Sendable, Equatable {
     case daemonStopping(DaemonStopping)
     /// The host's Full Disk Access state, pushed when it changes (the daemon re-probes on `host.checkAccess` and on every hello). Carries no state. Added in 44 (#243).
     case hostAccessUpdated(HostAccess)
+    /// The host's settings (`Snapshot.hostSettings`), pushed whenever they change (a `host.setSetting`, or a re-resolve on a non-tool hello). Carries
+    /// state: the whole new value, which a client applies to its `Snapshot.hostSettings`. Added in 65 (#212).
+    case hostSettingsUpdated(HostSettings)
 
     public var name: String {
         switch self {
@@ -690,6 +698,7 @@ public enum Event: Sendable, Equatable {
         case .invitationResult: "invitation.result"
         case .daemonStopping: "daemon.stopping"
         case .hostAccessUpdated: "host.access"
+        case .hostSettingsUpdated: "host.settings"
         }
     }
 
@@ -715,6 +724,7 @@ public enum Event: Sendable, Equatable {
         case .invitationResult(let result): try container.encode(result, forKey: key)
         case .daemonStopping(let notice): try container.encode(notice, forKey: key)
         case .hostAccessUpdated(let access): try container.encode(access, forKey: key)
+        case .hostSettingsUpdated(let settings): try container.encode(settings, forKey: key)
         }
     }
 
@@ -739,6 +749,7 @@ public enum Event: Sendable, Equatable {
         case "invitation.result": .invitationResult(try container.decode(InvitationResult.self, forKey: key))
         case "daemon.stopping": .daemonStopping(try container.decode(DaemonStopping.self, forKey: key))
         case "host.access": .hostAccessUpdated(try container.decode(HostAccess.self, forKey: key))
+        case "host.settings": .hostSettingsUpdated(try container.decode(HostSettings.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

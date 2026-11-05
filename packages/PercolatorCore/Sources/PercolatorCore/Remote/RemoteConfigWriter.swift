@@ -7,8 +7,13 @@ import PercolatorProtocol
 struct RemoteConfigWriter: Sendable {
     let file: URL
 
-    /// Throws `ProtocolError(.invalidRequest)` when the existing file doesn't parse; the file is then untouched.
+    /// Throws `ProtocolError(.invalidRequest)` when the existing file doesn't parse; the file is then untouched. Under
+    /// `GlobalConfigWrites` (a concurrent `host.setSetting` can't lose this change, nor this one its).
     func write(_ remote: ResolvedRemote) throws {
+        try GlobalConfigWrites.run { try writeUnlocked(remote) }
+    }
+
+    private func writeUnlocked(_ remote: ResolvedRemote) throws {
         var object: [String: Any] = [:]
         if let data = try readExisting(), !data.isEmpty {
             do {

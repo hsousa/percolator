@@ -66,6 +66,9 @@ import Testing
         device.connected = true
         #expect(try roundTrip(device) == device)
         #expect(try roundTrip(device).connected == true)
+        device.isCurrent = true
+        #expect(try roundTrip(device) == device)
+        #expect(try roundTrip(device).isCurrent == true)
         let status = RemoteStatus(enabled: true, listening: [], connections: 0, hostKey: "AB:CD")
         #expect(try roundTrip(status) == status)
         #expect(try roundTrip(status).hostKey == "AB:CD")
@@ -75,6 +78,7 @@ import Testing
         let deviceJSON = #"{"id":"d-1","name":"n","publicKey":"k","addedAt":"1970-01-01T00:00:00Z"}"#
         let device = try PercolatorJSON.decoder().decode(Device.self, from: Data(deviceJSON.utf8))
         #expect(device.connected == nil)
+        #expect(device.isCurrent == nil)
         let statusJSON = #"{"enabled":true,"listening":[],"connections":1}"#
         let status = try PercolatorJSON.decoder().decode(RemoteStatus.self, from: Data(statusJSON.utf8))
         #expect(status.hostKey == nil)

@@ -24,12 +24,17 @@ public struct SlotStore: Sendable {
 
     public var sims: SimRegistry { SimRegistry(root: root) }
 
+    /// `<root>/config.json` (machine-wide pool budgets).
+    public var configFile: URL { root.appending(path: "config.json") }
+
     /// Env (`XCSLOT_BUDGET` for `xcode`, `XCSLOT_VM_BUDGET` for `vm`) > `config.json` > default; never below 1.
     public func budget(pool: String, environment: [String: String]) -> Int {
-        PoolConfig.budget(
-            pool: pool, environment: environment, configFile: root.appending(path: "config.json"),
-            performanceCores: PoolConfig.performanceCores
-        )
+        PoolConfig.budget(pool: pool, environment: environment, configFile: configFile, performanceCores: PoolConfig.performanceCores)
+    }
+
+    /// Writes `pool`'s machine-wide budget to `config.json` (`PoolConfig.setBudget`).
+    public func setBudget(pool: String, budget: Int) throws {
+        try PoolConfig.setBudget(pool: pool, budget: budget, configFile: configFile)
     }
 
     /// Adds a waiting ticket for this process, locked for the returned `HeldTicket`'s life. `weight` below 1 counts as 1.

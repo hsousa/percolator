@@ -51,6 +51,8 @@ public final class DaemonStore {
     /// Whether this host's daemon has Full Disk Access: from Welcome, `host.access` and `checkFullDiskAccess()`'s answer;
     /// nil from a daemon that doesn't report it (older), and until connected.
     public private(set) var fullDiskAccess: Bool?
+    /// Build queue and Session naming (#212): Welcome, then `host.settings`; nil until connected or from an older daemon.
+    public private(set) var hostSettings: HostSettings?
     /// The models each provider offers on this host; a provider is missing until known. Each `modelCatalog` event
     /// replaces only its provider's list (#220).
     public private(set) var modelCatalogs: [ProviderID: [ModelInfo]] = [:]
@@ -437,6 +439,7 @@ public final class DaemonStore {
         usage = welcome.snapshot.usage
         providers = welcome.snapshot.providers
         fullDiskAccess = welcome.snapshot.fullDiskAccess
+        hostSettings = welcome.snapshot.hostSettings
         modelCatalogs = welcome.snapshot.modelCatalogs
         slashCommandsByProvider = welcome.snapshot.slashCommands
         slashCommandDetailsByProvider = welcome.snapshot.slashCommandDetails
@@ -494,6 +497,7 @@ public final class DaemonStore {
             invitation = nil
             invitationResult = result
         case .hostAccessUpdated(let access): fullDiskAccess = access.fullDiskAccess
+        case .hostSettingsUpdated(let settings): hostSettings = settings
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.
@@ -553,14 +557,6 @@ public final class DaemonStore {
         guard case .project(let project) = try await send(.projectAdd(ProjectAddParams(path: path))) else { throw ClientError.unexpectedResponse }
         if !projects.contains(where: { $0.id == project.id }) { upsert(project) }
         return project
-    }
-
-    /// Lists a folder on the host for Add Project (`host.browse`); nil = the daemon's starting folder. Plain request.
-    public func browseHost(path: String?) async throws -> HostDirectory {
-        guard case .hostDirectory(let directory) = try await send(.hostBrowse(HostBrowseParams(path: path))) else {
-            throw ClientError.unexpectedResponse
-        }
-        return directory
     }
 
     /// What `createSession` with the same parameters would make (branch, directory, name), without making it.

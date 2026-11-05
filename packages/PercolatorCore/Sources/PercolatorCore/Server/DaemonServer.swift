@@ -195,7 +195,8 @@ public final class DaemonServer: @unchecked Sendable {
                     admitted: { [weak self] deviceID in
                         await beforeAdmission?(deviceID)
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
-                    }
+                    },
+                    deviceID: { [weak self] in self?.lock.withLock { self?.connections[id]?.deviceID } }
                 )
                 // Unregistered after `serve` has released the limiter ticket, so the status published below counts it
                 // gone. `stop()` unregisters every connection itself (nothing is published then: the daemon is going away).
@@ -384,12 +385,14 @@ public final class DaemonServer: @unchecked Sendable {
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
         portTunnel: PortTunnelConfiguration = PortTunnelConfiguration(), simulatorLanes: SimulatorLanes? = nil, connectionID: UUID = UUID(),
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, kind: ConnectionKind = .local, remote: RemoteService? = nil,
-        gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true }
+        gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true },
+        deviceID: @escaping @Sendable () -> String? = { nil }
     ) async {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
             notifications: notifications, slots: slots, sessions: sessions, attachments: attachments, portTunnel: portTunnel,
-            simulatorLanes: simulatorLanes, connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens
+            simulatorLanes: simulatorLanes, connectionID: connectionID, streamStopTimeout: streamStopTimeout, kind: kind, remote: remote, toolTokens: toolTokens,
+            deviceID: deviceID
         )
         switch kind {
         case .local:
@@ -596,12 +599,16 @@ public final class DaemonServer: @unchecked Sendable {
                             let tokens = served.toolTokens
                             forwarding = Task {
                                 for await event in subscription where event.seq > welcome.seq {
-                                    // Pairing and device notices are for people at the host only.
+                                    // The stopping notice is for people at the host only.
                                     if kind.isRemote, Self.isLocalOnly(event.event) { continue }
                                     if let scope {
                                         guard scope.admits(event.event) else { continue }
                                         // Revoked: stop (the connection is cancelled below).
                                         guard await tokens?.scope(for: token ?? "") == scope else { break }
+                                    }
+                                    var event = event
+                                    if kind.isRemote, case .devicesUpdated(let devices) = event.event {
+                                        event.event = .devicesUpdated(Self.markCurrent(devices, deviceID: served.deviceID()))
                                     }
                                     do {
                                         try await connection.send(Envelope.event(event).frame())
@@ -630,12 +637,8 @@ public final class DaemonServer: @unchecked Sendable {
                     case _ where toolScope != nil:
                         // Scoped: nothing is served here (streams, topics); the handler's allowlist decides.
                         break
-                    case .pairingApprove where kind.isRemote, .pairingDeny where kind.isRemote,
-                        .invitationCreate where kind.isRemote, .invitationCancel where kind.isRemote,
-                        .remoteConfigure where kind.isRemote, .remoteInterfaces where kind.isRemote,
-                        .daemonShutdown where kind.isRemote:
-                        // Approval, invitations and remote access settings must come from a person at the host, and
-                        // stopping the daemon must come from a person at the host.
+                    case .daemonShutdown where kind.isRemote:
+                        // Stopping the daemon must come from a person at the host.
                         let failure = ProtocolError(code: .invalidRequest, message: "\(request.method) is only accepted from this Mac")
                         try await send(.failure(failure), id: id, on: connection)
                         continue
@@ -969,7 +972,9 @@ public final class DaemonServer: @unchecked Sendable {
                         if let attachmentWork { response = await attachmentWork() } else {
                             response = await handler.handle(request, connection: connectionID, isRemote: kind.isRemote, scope: scope)
                         }
-                        if kind.isRemote { response = Self.forRemote(response) }
+                        if kind.isRemote, case .devices(let devices) = response {
+                            response = .devices(Self.markCurrent(devices, deviceID: served.deviceID()))
+                        }
                         _ = try? await send(response, id: id, on: connection)
                     }
                 }

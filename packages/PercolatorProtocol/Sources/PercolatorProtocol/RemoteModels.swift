@@ -10,14 +10,17 @@ public struct Device: Codable, Sendable, Hashable, Identifiable {
     public var lastSeen: Date?
     /// Whether the device has a live adopted connection right now (nil from older daemons).
     public var connected: Bool?
+    /// Set per connection by the daemon: this is the device asking (nil for local connections and older daemons).
+    public var isCurrent: Bool?
 
-    public init(id: String, name: String, publicKey: String, addedAt: Date, lastSeen: Date? = nil, connected: Bool? = nil) {
+    public init(id: String, name: String, publicKey: String, addedAt: Date, lastSeen: Date? = nil, connected: Bool? = nil, isCurrent: Bool? = nil) {
         self.id = id
         self.name = name
         self.publicKey = publicKey
         self.addedAt = addedAt
         self.lastSeen = lastSeen
         self.connected = connected
+        self.isCurrent = isCurrent
     }
 }
 

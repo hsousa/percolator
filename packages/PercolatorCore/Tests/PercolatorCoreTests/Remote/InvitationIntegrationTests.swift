@@ -156,7 +156,7 @@ private func hello(_ peer: Peer, invitation: InvitationProof?) async throws -> R
         await daemon.stop()
     }
 
-    @Test func aPairedRemoteDeviceCannotCreateInvitations() async throws {
+    @Test func aPairedRemoteDeviceCanCreateInvitations() async throws {
         let home = try Home()
         defer { home.temp.remove() }
         let daemon = try await home.daemon()
@@ -168,8 +168,8 @@ private func hello(_ peer: Peer, invitation: InvitationProof?) async throws -> R
         let (peer, joinProof) = try await join(port: port, link: link)
         guard case .welcome = try await hello(peer, invitation: joinProof) else { Issue.record("expected a welcome"); return }
         let response = try await peer.request(.invitationCreate)
-        guard case .failure = response else { Issue.record("expected a refusal, got \(response)"); return }
-        #expect(await daemon.remoteStatus.invitation == nil)
+        guard case .invitation(let created) = response else { Issue.record("expected an invitation, got \(response)"); return }
+        #expect(await daemon.remoteStatus.invitation == created)
         peer.transport.cancel()
         await local.close()
         await daemon.stop()

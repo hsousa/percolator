@@ -140,6 +140,15 @@ import PercolatorProtocol
         }
     }
 
+    /// `host.setSetting` is host-level, never a scoped (tool) request: denied before anything is written.
+    @Test func hostSetSettingIsHostLevelAndDenied() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let request = Request.hostSetSetting(HostSettingParams(key: HostSettingKey.autoNameEnabled, value: .bool(false)))
+        expectDenied(await scoped(rig, request), "\(request.method)")
+        #expect(request.simulatorSessionID == nil)
+    }
+
     @Test func requestsWithoutAScopeAreRoutedAsBefore() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
@@ -237,6 +246,7 @@ import PercolatorProtocol
             .invitationCancel(id: "i"),
             .daemonShutdown(DaemonShutdownParams(restart: false)),
             .hostCheckAccess,
+            .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotShims, value: .bool(false))),
             .slotsSubscribe,
             .slotsUnsubscribe,
             .slotsPrioritize(SlotPrioritizeParams(sessionID: session, minutes: 30)),
@@ -263,7 +273,7 @@ import PercolatorProtocol
         ]
     }
 
-    static let kindCount = 99
+    static let kindCount = 100
 
     /// Exhaustive on purpose (no `default`): a new `Request` case fails to compile here. Give it the next index, bump
     /// `kindCount`, and add a sample to `samples`.
@@ -368,6 +378,7 @@ import PercolatorProtocol
         case .simulatorControl: 96
         case .simulatorInput: 97
         case .simulatorScreenshot: 98
+        case .hostSetSetting: 99
         }
     }
 }

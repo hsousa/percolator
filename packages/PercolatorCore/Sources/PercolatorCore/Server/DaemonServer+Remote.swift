@@ -3,7 +3,7 @@ import Foundation
 import PercolatorProtocol
 
 /// The remote gate of `DaemonServer`: the Noise handshake, the paired-device check and an unknown device's pending
-/// pairing, plus what a remote connection may see (local-only events, redacted responses, session topics).
+/// pairing, plus what a remote connection may see (the local-only stopping notice, session topics).
 extension DaemonServer {
     /// What one connection's served loop needs, past any gate.
     struct Served: Sendable {
@@ -30,24 +30,24 @@ extension DaemonServer {
         let remote: RemoteService?
         /// Validates a `.tool` hello's token (nil: every `.tool` hello is refused).
         let toolTokens: ToolTokenRegistry?
+        /// The paired device this connection was admitted as (nil: local, or not yet admitted).
+        let deviceID: @Sendable () -> String?
     }
 
-    /// Events only local connections receive: pairing prompts and results, invitation results, the device list and the
-    /// daemon's stopping notice.
+    /// Events only local connections receive: the daemon's stopping notice (a paired device may not stop the daemon).
     static func isLocalOnly(_ event: Event) -> Bool {
-        switch event {
-        case .pairingRequested, .pairingResult, .devicesUpdated, .remoteStatusUpdated, .invitationResult, .daemonStopping: true
-        default: false
-        }
+        if case .daemonStopping = event { return true }
+        return false
     }
 
-    /// `response` as a remote connection may see it: a pending pairing is for people at the host only, like the
-    /// pairing notices (`isLocalOnly`).
-    static func forRemote(_ response: Response) -> Response {
-        guard case .remoteStatus(var status) = response else { return response }
-        status.pendingPairing = nil
-        status.invitation = nil  // The link holds the invitation's secret.
-        return .remoteStatus(status)
+    /// `devices` with `isCurrent` set on the one `deviceID` names and nil on the others (a local connection has no
+    /// device: all nil).
+    static func markCurrent(_ devices: [Device], deviceID: String?) -> [Device] {
+        devices.map { device in
+            var device = device
+            device.isCurrent = deviceID != nil && device.id == deviceID ? true : nil
+            return device
+        }
     }
 
     static func notSubscribed(_ session: SessionID) -> ProtocolError {

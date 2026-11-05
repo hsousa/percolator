@@ -57,13 +57,15 @@ public struct RequestHandler: RequestHandling {
     /// Video lane stream id for a `simulator.attach` from (connection, udid, session): `Daemon` passes
     /// `SimulatorLanes.allocateStreamID`; the default (bare test handlers) is a fixed video stream id.
     let simulatorStreamID: @Sendable (UUID, String, SessionID) async -> UInt32
+    /// Nil: `host.setSetting` isn't available (tests that build a bare handler).
+    let hostSettings: HostSettingsService?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
         diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, slots: (any SlotSubscribing)? = nil,
         accounts: AccountService? = nil, remote: RemoteService? = nil, hostID: HostID, gate: VersionGate, shutdown: ShutdownRequests? = nil,
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil,
-        simulators: SimulatorService? = nil,
+        simulators: SimulatorService? = nil, hostSettings: HostSettingsService? = nil,
         simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 }
     ) {
         self.manager = manager
@@ -82,6 +84,7 @@ public struct RequestHandler: RequestHandling {
         self.fullDiskAccess = fullDiskAccess
         self.simulators = simulators
         self.simulatorStreamID = simulatorStreamID
+        self.hostSettings = hostSettings
     }
 
     public func handle(_ request: Request) async -> Response {
@@ -207,6 +210,10 @@ public struct RequestHandler: RequestHandling {
                 return await handleRemote(request)
             case .hostCheckAccess:
                 return await checkFullDiskAccess()
+            case .hostSetSetting(let params):
+                guard let hostSettings else { return .failure(ProtocolError(code: .invalidRequest, message: "Host settings aren't available")) }
+                try await hostSettings.set(params)
+                return .accepted
             case .daemonShutdown(let params):
                 return await requestShutdown(params)
             case .accountList, .accountCreate, .accountRename, .accountRemove, .accountRefresh, .accountLogin, .accountLoginSubmitCode, .accountLoginCancel,
@@ -241,6 +248,8 @@ public struct RequestHandler: RequestHandling {
             await agents.refreshProviders()
             // Re-probed on every hello: a grant made since shows without a restart (TCC checks each open).
             if let fullDiskAccess { await store.setFullDiskAccess(fullDiskAccess.check()) }
+            // Likewise: Apple Intelligence turned on, user shims installed, or `config.json` edited by hand since.
+            await hostSettings?.refresh()
         }
         let state = await store.welcomeState()
         return .welcome(Welcome(

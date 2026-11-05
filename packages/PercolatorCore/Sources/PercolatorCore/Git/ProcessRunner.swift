@@ -69,10 +69,10 @@ public struct ProcessRunner: CommandRunning {
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectory
         if let environment { process.environment = environment }
-        let inPipe = input.map { _ in Pipe() }
+        let inPipe = input.map { _ in SpawnGate.makePipe() }
         process.standardInput = inPipe ?? FileHandle.nullDevice
-        let outPipe = Pipe()
-        let errPipe = Pipe()
+        let outPipe = SpawnGate.makePipe()
+        let errPipe = SpawnGate.makePipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
 

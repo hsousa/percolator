@@ -101,7 +101,7 @@ struct ProcessSimctlRunner: SimctlRunning {
     private static let killQueue = DispatchQueue(label: "percolator.simctl.deadline", qos: .userInitiated)
 
     private static func runBlocking(_ process: Process, state: RunState, deadline: Double, limit: Int) throws -> Data {
-        let out = Pipe(), err = Pipe()
+        let out = SpawnGate.makePipe(), err = SpawnGate.makePipe()
         process.standardOutput = out
         process.standardError = err
         process.standardInput = FileHandle.nullDevice

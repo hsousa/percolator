@@ -475,8 +475,11 @@ public final class Daemon: Sendable {
     ) async -> SessionNamer {
         let namer = SessionNamer(
             manager: manager,
-            generator: NameOneShot(
-                accounts: accounts, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: home, registry: registry
+            generator: NameGeneratorRouter(
+                onDevice: OnDeviceNameGenerator(),
+                fallback: NameOneShot(
+                    accounts: accounts, config: { loader.load(repositoryRoot: nil).config }, environment: base, home: home, registry: registry
+                )
             ),
             resolver: ReferenceResolver(environment: base)
         )

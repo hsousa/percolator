@@ -59,9 +59,10 @@ struct NameOneShot: NameGenerating {
     }
 
     func generate(task: String, instructions: String?, model: String, account: AccountID?) async -> GeneratedName? {
-        // The model may come from a repo's config: one that would read as a flag never reaches the command line.
+        // The model may come from a repo's config: one that would read as a flag never reaches the command line, nor
+        // does the on-device token (`OnDeviceNameGenerator` answers it).
         let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !Task.isCancelled, !model.isEmpty, !model.hasPrefix("-") else { return nil }
+        guard !Task.isCancelled, !model.isEmpty, !model.hasPrefix("-"), !OnDeviceNameGenerator.handles(model) else { return nil }
         let id = account ?? Account.defaultID
         if id != Account.defaultID {
             guard let stored = await accounts.account(id) else { return nil }

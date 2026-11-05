@@ -1,38 +1,71 @@
 import Foundation
 
-/// The one-shot's prompts (spec §2 "One-shot"). Pure text, no I/O.
+/// The naming prompts (spec §2 "One-shot"): the `claude -p` one-shot's (`system` + `user`) and the on-device model's
+/// (`onDeviceInstructions` + `onDevicePrompt`). Both carry the same rules and examples; only the one-shot is told to reply
+/// in JSON (the on-device answer is guided generation). Pure text, no I/O.
 enum NamingPrompt {
     static let system = #"You name coding sessions. Reply with only a JSON object {"title": ..., "branch": ...}. No tools, no explanation."#
+
+    private static let rules = [
+        "Rules:",
+        "- title: 3 to 5 words, Title Case. Start with a verb that names the outcome (\"Fix\", \"Add\", \"Speed Up\"); "
+            + "for a question or exploration use a noun phrase instead. Never use the words Session, Task, Help, Claude.",
+        "- branch: 2 to 5 lowercase words joined by hyphens, the gist of the title. No type prefix (no feat/ or fix/), no slashes, no issue numbers.",
+        "- Keep the user's own names for files, types and features (WebSocket, DaemonStore, keychain).",
+        "- An issue number is added separately; never include one."
+    ]
+
+    /// Few-shot examples, in order. A bare one-line instruction without them names a keychain crash "main-feature" on device.
+    private static let examples: [(task: String, title: String, branch: String)] = [
+        ("the app crashes on first launch when the keychain item is missing", "Fix Keychain Launch Crash", "fix-keychain-launch-crash"),
+        ("add a toggle to group projects by their parent folder in the sidebar", "Group Projects by Folder", "group-projects-by-folder"),
+        ("why is scrolling the transcript janky with big tables?", "Transcript Scroll Performance", "transcript-scroll-performance"),
+        ("clean up", "Tidy Up Codebase", "tidy-up-codebase")
+    ]
+
+    /// The rules, then `instructions` (global config) when it has text.
+    private static func rules(instructions: String?) -> [String] {
+        guard let extra = instructions?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty else { return rules }
+        return rules + [extra]
+    }
 
     /// `task` is the prompt with its reference removed, or the resolved issue title. `instructions` (global config) is
     /// added after the rules when it has text.
     static func user(task: String, instructions: String?) -> String {
-        var lines = [
-            "Name this coding session.",
-            "Rules:",
-            "- title: 3 to 5 words, Title Case. Start with a verb that names the outcome (\"Fix\", \"Add\", \"Speed Up\"); "
-                + "for a question or exploration use a noun phrase instead. Never use the words Session, Task, Help, Claude.",
-            "- branch: 2 to 5 lowercase words joined by hyphens, the gist of the title. No type prefix (no feat/ or fix/), no slashes, no issue numbers.",
-            "- Keep the user's own names for files, types and features (WebSocket, DaemonStore, keychain).",
-            "- An issue number is added separately; never include one."
-        ]
-        if let extra = instructions?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
-            lines.append(extra)
+        var lines = ["Name this coding session."] + rules(instructions: instructions) + ["", "Examples:"]
+        for example in examples {
+            lines += ["Task: \(example.task)", #"{"title": "\#(example.title)", "branch": "\#(example.branch)"}"#]
         }
-        lines += [
-            "",
-            "Examples:",
-            "Task: the app crashes on first launch when the keychain item is missing",
-            #"{"title": "Fix Keychain Launch Crash", "branch": "fix-keychain-launch-crash"}"#,
-            "Task: add a toggle to group projects by their parent folder in the sidebar",
-            #"{"title": "Group Projects by Folder", "branch": "group-projects-by-folder"}"#,
-            "Task: why is scrolling the transcript janky with big tables?",
-            #"{"title": "Transcript Scroll Performance", "branch": "transcript-scroll-performance"}"#,
-            "Task: clean up",
-            #"{"title": "Tidy Up Codebase", "branch": "tidy-up-codebase"}"#,
-            "",
-            "Task: \(task)"
-        ]
+        lines += ["", "Task: \(task)"]
         return lines.joined(separator: "\n")
+    }
+
+    /// Only the on-device model needs these (the one-shot prompt is pinned): it copies words from the examples into a
+    /// vague task ("fix it" became "Fix WebSocket DaemonStore Issue") and drops the branch's leading verb.
+    static let onDeviceRules = [
+        "- The task alone decides the words: for a vague task (\"fix it\") use a generic title like \"Fix Unspecified Issue\"; "
+            + "never invent files, types or features it doesn't mention, and don't reuse words from the examples.",
+        "- branch: begin with the title's first word, lowercased (\"Fix Keychain Launch Crash\" -> fix-keychain-launch-crash)."
+    ]
+
+    /// The "keep the user's own names" rule without its sample names: the on-device model puts them in vague titles.
+    private static func withoutNameExamples(_ rule: String) -> String {
+        rule.replacingOccurrences(of: " (WebSocket, DaemonStore, keychain)", with: "")
+    }
+
+    /// The on-device session's instructions: the same rules (+ `instructions`) and examples, no JSON wording.
+    static func onDeviceInstructions(instructions: String?) -> String {
+        var lines = ["You name coding sessions. Give each task a title and a branch name."] + rules(instructions: nil).map(withoutNameExamples) + onDeviceRules
+        if let extra = instructions?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty { lines.append(extra) }
+        lines += ["", "Examples:"]
+        for example in examples {
+            lines += ["Task: \(example.task)", "Title: \(example.title)", "Branch: \(example.branch)"]
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The on-device prompt: the task alone (the rules are in the instructions).
+    static func onDevicePrompt(task: String) -> String {
+        "Task: \(task)"
     }
 }

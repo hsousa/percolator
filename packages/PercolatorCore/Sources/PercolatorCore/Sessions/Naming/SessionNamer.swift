@@ -89,10 +89,15 @@ actor SessionNamer: SessionNaming {
 
     private func name(_ session: SessionID, prompt: String, match: ReferenceMatch?, renameBranch: Bool) async {
         guard let context = await manager.namingContext(for: session) else { return }
-        // A limit in force would only fail the one-shot (and spend nothing useful): keep the placeholder.
-        guard !context.limited else {
-            Self.logger.info("\(session, privacy: .public)'s agent is limited; no naming one-shot")
-            return
+        // A limit in force would only fail the one-shot (and spend nothing useful): only the on-device model (no account)
+        // is still tried; without it the placeholder stays.
+        var models = context.autoName.models
+        if context.limited {
+            models = models.filter(OnDeviceNameGenerator.handles)
+            guard !models.isEmpty else {
+                Self.logger.info("\(session, privacy: .public)'s agent is limited; no naming one-shot")
+                return
+            }
         }
         // With a reference, what is named is the prompt with the reference and a leading command removed.
         var task: String? = match.map { NameNormalizer.withoutLeadingCommand($0.remainder) } ?? prompt
@@ -107,9 +112,7 @@ actor SessionNamer: SessionNaming {
             Self.logger.info("nothing to name \(session, privacy: .public) from; the placeholder stays")
             return
         }
-        guard let generated = await generator.generate(
-            task: task, instructions: context.autoName.instructions, model: context.autoName.model, account: context.account
-        ), !Task.isCancelled else {
+        guard let generated = await generate(task: task, models: models, context: context), !Task.isCancelled else {
             Self.logger.info("no generated name for \(session, privacy: .public); the placeholder stays")
             return
         }
@@ -124,6 +127,17 @@ actor SessionNamer: SessionNaming {
         } catch {
             Self.logger.info("generated name for \(session, privacy: .public) not applied: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Each model in order (`sessions.autoName.model`) until one answers; nil when none does or once cancelled.
+    private func generate(task: String, models: [String], context: NamingContext) async -> GeneratedName? {
+        for model in models {
+            guard !Task.isCancelled else { return nil }
+            if let generated = await generator.generate(task: task, instructions: context.autoName.instructions, model: model, account: context.account) {
+                return generated
+            }
+        }
+        return nil
     }
 
     /// `applyGeneratedName`, tried again while another operation holds the session (a prompt starting, a terminal

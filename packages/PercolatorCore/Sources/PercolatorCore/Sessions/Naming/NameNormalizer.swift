@@ -32,8 +32,14 @@ enum NameNormalizer {
               envelope.isError != true, let result = envelope.result,
               let open = result.firstIndex(of: "{"), let close = result.lastIndex(of: "}"), open < close,
               let inner = try? JSONDecoder().decode(Inner.self, from: Data(result[open ... close].utf8)),
-              let title = title(inner.title), let branch = branch(inner.branch)
+              let name = generated(title: inner.title, branch: inner.branch)
         else { return nil }
+        return name
+    }
+
+    /// A model's raw title and branch normalized (`title(_:)`, `branch(_:)`); nil when either normalizes to nothing.
+    static func generated(title rawTitle: String, branch rawBranch: String) -> GeneratedName? {
+        guard let title = title(rawTitle), let branch = branch(rawBranch) else { return nil }
         return GeneratedName(title: title, branch: branch)
     }
 

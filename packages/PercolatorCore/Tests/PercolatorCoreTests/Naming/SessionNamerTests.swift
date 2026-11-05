@@ -100,7 +100,7 @@ actor AttemptLog {
 
         init(
             reply: GeneratedName? = SessionNamerTests.fixIt, gated: Bool = false, resolved: String? = nil, localConfig: String? = nil,
-            busyRetries: Int = SessionNamer.defaultBusyRetries
+            busyRetries: Int = SessionNamer.defaultBusyRetries, onDevice: (any NameGenerating)? = nil
         ) async throws {
             f = try await ManagerFixture.make()
             if let localConfig {
@@ -110,8 +110,11 @@ actor AttemptLog {
             generator = StubGenerator(reply: reply, gated: gated)
             resolver = StubResolver(title: resolved)
             let attempts = attempts
+            // With `onDevice`, routed as the daemon does: `apple` there, every other model to `generator`.
+            let stub = generator
+            let routed: any NameGenerating = onDevice.map { NameGeneratorRouter(onDevice: $0, fallback: stub) } ?? stub
             namer = SessionNamer(
-                manager: f.manager, generator: generator, resolver: resolver, busyRetries: busyRetries, busyRetryDelay: .milliseconds(20),
+                manager: f.manager, generator: routed, resolver: resolver, busyRetries: busyRetries, busyRetryDelay: .milliseconds(20),
                 onAttempt: { await attempts.record($0) }
             )
             await f.manager.setNamer(namer)

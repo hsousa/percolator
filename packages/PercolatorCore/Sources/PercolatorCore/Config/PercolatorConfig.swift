@@ -15,10 +15,41 @@ public struct ReferenceConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case pattern, label, resolve }
 }
 
+/// `sessions.autoName.model`: one model (`"haiku"`) or an ordered list tried until one names the session
+/// (`["apple", "haiku"]`). Decodes a string or an array of strings (anything else is a decode error, so the layer is
+/// skipped with an issue like any wrong type); a single entry encodes back as a string.
+public struct ModelList: Codable, Sendable, Equatable, ExpressibleByArrayLiteral, ExpressibleByStringLiteral {
+    public var entries: [String]
+
+    public init(_ entries: [String]) { self.entries = entries }
+    public init(arrayLiteral elements: String...) { entries = elements }
+    public init(stringLiteral value: String) { entries = [value] }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let single = try? container.decode(String.self) {
+            entries = [single]
+        } else {
+            entries = try container.decode([String].self)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        if entries.count == 1 { try container.encode(entries[0]) } else { try container.encode(entries) }
+    }
+
+    /// Trimmed, empty entries dropped; `fallback` when nothing is left.
+    func resolved(default fallback: [String]) -> [String] {
+        let kept = entries.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return kept.isEmpty ? fallback : kept
+    }
+}
+
 /// `sessions.autoName`: naming a new session from its first prompt. `instructions` is global-only.
 public struct AutoNameConfig: Codable, Sendable, Equatable {
     public var enabled: Bool?
-    public var model: String?
+    public var model: ModelList?
     public var instructions: String?
     public var references: [ReferenceConfig]?
 

@@ -128,6 +128,17 @@ import Testing
         #expect(!r.launched)
     }
 
+    /// `apple` is the on-device model's token: never passed to `claude` as `--model`.
+    @Test func theOnDeviceTokenNeverLaunches() async throws {
+        let r = try await Rig()
+        defer { r.temp.remove() }
+        try r.install("echo '\(Self.answer)'")
+        for model in ["apple", "Apple", " APPLE "] {
+            #expect(await r.oneShot().generate(task: "t", instructions: nil, model: model, account: nil) == nil)
+        }
+        #expect(!r.launched)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aStoredAccountRunsUnderItsOverlay() async throws {
         let r = try await Rig()

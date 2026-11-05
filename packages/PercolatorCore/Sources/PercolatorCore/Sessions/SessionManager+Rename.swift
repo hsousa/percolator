@@ -12,7 +12,7 @@ enum RenameOrigin: Sendable {
 
 /// The trust-filtered config and workspace of a session the namer is naming.
 struct NamingContext: Sendable {
-    /// `model`, `instructions`; references were already matched at create.
+    /// `models`, `instructions`; references were already matched at create.
     var autoName: ResolvedAutoName
     /// Where a reference's resolver runs: the session's workspace.
     var directory: URL

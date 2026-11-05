@@ -21,8 +21,11 @@ public struct ResolvedXcslot: Sendable, Equatable {
 }
 
 public struct ResolvedAutoName: Sendable, Equatable {
+    public static let defaultModels = ["haiku"]
+
     public var enabled: Bool
-    public var model: String
+    /// Tried in order until one names the session (`apple` = on device); never empty.
+    public var models: [String]
     public var instructions: String?
     public var references: [ReferenceConfig]
 }
@@ -62,7 +65,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     init(_ config: PercolatorConfig) {
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(
-            enabled: auto?.enabled ?? true, model: auto?.model ?? "haiku", instructions: auto?.instructions, references: auto?.references ?? []
+            enabled: auto?.enabled ?? true, models: auto?.model?.resolved(default: ResolvedAutoName.defaultModels) ?? ResolvedAutoName.defaultModels,
+            instructions: auto?.instructions, references: auto?.references ?? []
         )
         defaultWorkspace = config.sessions?.defaultWorkspace ?? .worktree
         worktreeDirectoryTemplate = config.worktrees?.directory

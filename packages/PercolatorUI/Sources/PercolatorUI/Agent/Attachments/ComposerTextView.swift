@@ -1,0 +1,174 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+
+/// The composer's text field (#270): a `ComposerNSTextView` showing attachment tokens as chips, bound to the model string
+/// (`[Image #n]`/`[File #n]`) and a model-offset selection. SwiftUI text changes are applied as minimal edits that can't be
+/// undone (the field's own undo manager is replaced: typing, paste, deletes undo, ⌘Z never crosses a SwiftUI change); one
+/// arriving while the person composes (marked text) discards the composition first. An update that doesn't change the
+/// binding leaves a composition alone; the field's text is written back once it ends.
+///
+/// Keys: ↑ ↓ Tab Esc Return go to `onKey` first; Return it leaves calls `onSubmit`, Shift-Return adds a line. Height: the
+/// text's lines up to `maxLines`, scrolling beyond. `focus` ↔ first responder both ways. Disabled = not editable, not
+/// selectable, gives up focus. Accessibility id `composer-field` (on the text view: don't add the modifier to this view),
+/// text field role, value = model text. Details: `ComposerNSTextView+Behaviour.swift`.
+struct ComposerTextView: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var selection: ComposerSelection
+    var placeholder: String
+    var isDisabled: Bool
+    var chipStyles: [Int: ComposerChipStyle]
+    /// A plain `Bool` (not `FocusState`): SwiftUI refuses a `FocusState` value no `.focused` view takes, and `.focused` on
+    /// this view hung the main thread (SwiftUI's focus vs the text view's first responder).
+    var focus: Binding<Bool>
+    var maxLines: Int = 8
+    var onSubmit: () -> Void
+    var onKey: (ComposerKey) -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let (scroll, field) = ComposerNSTextView.makeScrollable()
+        field.chipStyles = chipStyles
+        field.loadModelText(text)
+        field.delegate = context.coordinator
+        field.onFocusChange = { [weak coordinator = context.coordinator] in coordinator?.focusChanged($0) }
+        context.coordinator.field = field
+        context.coordinator.update(from: self)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.update(from: self)
+    }
+
+    /// The proposed width (else the current one) and the text's height at it (`fittingHeight`).
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard let field = context.coordinator.field else { return nil }
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? nsView.frame.width
+        guard width > 0 else { return nil }
+        return CGSize(width: width, height: field.fittingHeight(forWidth: width))
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        weak var field: ComposerNSTextView?
+        private var text: Binding<String>?
+        private var selection: Binding<ComposerSelection>?
+        /// The values last taken from or given to the bindings: a binding still equal to one is stale (the field's is newer),
+        /// a different one is a request from SwiftUI.
+        private var syncedText: String?
+        private var syncedSelection: ComposerSelection?
+        private var isUpdating = false
+        private var pushScheduled = false
+        private var focus: Binding<Bool>?
+        /// The focus last requested from or reported by the field: a binding equal to it asks for nothing.
+        private var syncedFocus: Bool?
+        private var undo = UndoManager()
+
+        func update(from view: ComposerTextView) {
+            text = view.$text
+            selection = view.$selection
+            focus = view.focus
+            guard let field else { return }
+            isUpdating = true
+            defer { isUpdating = false }
+            field.isDisabled = view.isDisabled
+            field.placeholderString = view.placeholder
+            field.maxLines = view.maxLines
+            field.onKey = view.onKey
+            field.onSubmit = view.onSubmit
+            field.chipStyles = view.chipStyles
+            updateFocus(view.focus.wrappedValue, field: field)
+            // A binding other than the last synced text is SwiftUI's request (Send's clear, a slash pick): it wins over a
+            // composition, which is dropped (else its end would write the old text back). A stale one waits for it.
+            if view.text != syncedText { field.discardComposition() }
+            if !field.hasMarkedText() {
+                let before = field.modelText
+                field.setModelText(view.text)
+                if field.modelText != before { forgetUndo() }
+                syncedText = view.text
+                if view.selection != syncedSelection {
+                    syncedSelection = view.selection
+                    field.modelSelection = view.selection
+                }
+            }
+            // The edit moved the caret, or the field holds other text (composing, a stripped U+FFFC): written back after
+            // this update pass (a binding written during one is dropped), unless SwiftUI changes it again first.
+            if field.modelText != view.text || field.modelSelection != view.selection { schedulePush() }
+        }
+
+        private func schedulePush() {
+            guard !pushScheduled else { return }
+            pushScheduled = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                pushScheduled = false
+                guard let field, !isUpdating else { return }
+                if let text, text.wrappedValue == syncedText { pushText(field.modelText) }
+                if let selection, selection.wrappedValue == syncedSelection { pushSelection(field.modelSelection) }
+            }
+        }
+
+        /// The field changed (typing, paste, undo, a committed composition): it wins.
+        private func push() {
+            guard let field, !isUpdating else { return }
+            pushText(field.modelText)
+            pushSelection(field.modelSelection)
+        }
+
+        private func pushText(_ model: String) {
+            syncedText = model
+            if let text, text.wrappedValue != model { text.wrappedValue = model }
+        }
+
+        private func pushSelection(_ current: ComposerSelection) {
+            syncedSelection = current
+            if let selection, selection.wrappedValue != current { selection.wrappedValue = current }
+        }
+
+        /// A focus value SwiftUI changed is asked of the field (once: the field's own reports are synced, so they never come
+        /// back as requests). One the field refuses while in a window (disabled) is written back as `false`.
+        private func updateFocus(_ wanted: Bool, field: ComposerNSTextView) {
+            guard wanted != syncedFocus else { return }
+            syncedFocus = wanted
+            field.requestFocus(wanted)
+            if wanted, let window = field.window, window.firstResponder !== field { focusChanged(false) }
+        }
+
+        /// The field became or stopped being first responder (also as asked): the binding follows, after the update pass
+        /// when this happened during one.
+        func focusChanged(_ focused: Bool) {
+            syncedFocus = focused
+            guard isUpdating else { return writeFocus(focused) }
+            Task { @MainActor [weak self] in
+                guard let self, syncedFocus == focused else { return }
+                writeFocus(focused)
+            }
+        }
+
+        private func writeFocus(_ focused: Bool) {
+            if let focus, focus.wrappedValue != focused { focus.wrappedValue = focused }
+        }
+
+        /// The field's own (never the window's: its entries would mix with other fields', e.g. the Files filter's).
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
+
+        /// SwiftUI replaced the text: a fresh undo manager, so neither that change (⌘Z after a send would bring the prompt
+        /// back) nor the edits before it (their offsets no longer apply) can be undone.
+        private func forgetUndo() {
+            field?.breakUndoCoalescing()
+            undo = UndoManager()
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isUpdating else { return }
+            push()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isUpdating else { return }
+            push()
+        }
+    }
+}
+#endif

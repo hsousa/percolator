@@ -85,42 +85,6 @@ import UniformTypeIdentifiers
             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 9)!
     }
 
-    /// A text field as AppKit's field editor sees it: its delegate (Swift doesn't declare NSTextField's conformance).
-    final class Field: NSTextField, NSTextViewDelegate {}
-
-    /// The pieces of a window around the composer's field: the field, its field editor, the monitor laid over the field.
-    static func scene() -> (field: Field, editor: NSTextView, monitor: NSView, other: Field) {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
-        let field = Field(frame: NSRect(x: 10, y: 10, width: 200, height: 20))
-        let monitor = NSView(frame: field.frame)
-        let other = Field(frame: NSRect(x: 10, y: 300, width: 200, height: 20))
-        for view in [field, monitor, other] { root.addSubview(view) }
-        let editor = NSTextView()
-        editor.isFieldEditor = true
-        editor.delegate = field
-        return (field, editor, monitor, other)
-    }
-
-    @Test func onlyTheComposersOwnFieldEditorTakesThePaste() {
-        let (_, editor, monitor, other) = Self.scene()
-        #expect(ComposerPasteMonitor.takesPaste(firstResponder: editor, monitor: monitor))
-        editor.delegate = other // another text field in the window (the Files filter)
-        #expect(!ComposerPasteMonitor.takesPaste(firstResponder: editor, monitor: monitor))
-        // A terminal or any other view first: its paste is its own.
-        #expect(!ComposerPasteMonitor.takesPaste(firstResponder: NSView(), monitor: monitor))
-        #expect(!ComposerPasteMonitor.takesPaste(firstResponder: nil, monitor: monitor))
-        let plain = NSTextView()
-        #expect(!ComposerPasteMonitor.takesPaste(firstResponder: plain, monitor: monitor))
-    }
-
-    /// While an input method composes (marked text), ⌘V is the field's.
-    @Test func markedTextPassesThrough() {
-        let (_, editor, monitor, _) = Self.scene()
-        editor.setMarkedText("か", selectedRange: NSRange(location: 0, length: 1), replacementRange: NSRange(location: NSNotFound, length: 0))
-        #expect(editor.hasMarkedText())
-        #expect(!ComposerPasteMonitor.takesPaste(firstResponder: editor, monitor: monitor))
-    }
-
     /// Only ⌘V is taken (caps lock doesn't matter); ⌥⇧⌘V (Paste and Match Style) and a bare V go to the field.
     @Test func onlyCommandVIsAPaste() {
         #expect(ComposerPasteMonitor.isPaste(Self.key("v", .command)))

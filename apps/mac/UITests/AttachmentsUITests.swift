@@ -67,6 +67,23 @@ final class AttachmentsUITests: PercolatorUITestCase {
         XCTAssertTrue(NSPasteboard.general.setData(data, forType: .png))
     }
 
+    private func waitForField(toEqual text: String, timeout: TimeInterval = 10) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: element("composer-field"))
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    private func hasKeyboardFocus(_ element: XCUIElement) -> Bool {
+        (element.value(forKey: "hasKeyboardFocus") as? Bool) ?? false
+    }
+
+    /// A text in the sent prompt's bubble (the transcript's only bubble) whose value or label contains `text`. The bubble
+    /// draws `[Image #n]` / `[File #n]` of an attached item as the run `Image #n` / `File #n`.
+    private func bubbleText(containing text: String) -> XCUIElement {
+        let bubble = app.scrollViews["transcript"].firstMatch.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'prompt-bubble-'")).firstMatch
+        return bubble.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", text, text)).firstMatch
+    }
+
     private func removeAttachment(_ number: Int) {
         element("attachment-\(number)").hover()
         let remove = element("attachment-remove-\(number)")
@@ -162,9 +179,122 @@ final class AttachmentsUITests: PercolatorUITestCase {
         field.typeKey("a", modifierFlags: .command)
         field.typeKey("x", modifierFlags: .command)
         waitForState(1, "detached")
+        XCTAssertTrue(waitForFieldText(containing: "[Image #1]", false), "field: \(fieldText())")
+        // The chip cut as its token text: pasting it makes a chip again, the same item's.
         field.typeKey("v", modifierFlags: .command)
         waitForState(1, "placed")
+        XCTAssertTrue(waitForFieldText(containing: "[Image #1]"), "field: \(fieldText())")
         XCTAssertFalse(element("attachment-2").exists, "pasting the token text attached something")
+    }
+
+    // MARK: Chips in the field (#270)
+
+    /// The chip is one character: one Backspace right after it deletes it whole, its item turns detached (`⚠ #1`), and Undo
+    /// puts it back.
+    func testBackspaceAfterAChipDeletesItWholeAndDetachesItsItem() async throws {
+        let notes = daemon.home.appending(path: "notes.txt")
+        try "some notes\n".write(to: notes, atomically: true, encoding: .utf8)
+        try await start(attaching: notes)
+        attachViaMenu()
+        XCTAssertTrue(element("attachment-strip").waitForExistence(timeout: 10))
+        waitForState(1, "placed")
+        XCTAssertTrue(waitForField(toEqual: "[File #1]"), "field: \(fieldText())")
+        focusFieldAtEnd()
+        element("composer-field").typeKey(.delete, modifierFlags: [])
+        waitForState(1, "detached")
+        XCTAssertTrue(waitForFieldText(containing: "[File #1]", false), "field: \(fieldText())")
+        XCTAssertFalse(fieldText().contains("[File #"), "Backspace left part of the token: \(fieldText())")
+        XCTAssertTrue(element("attachment-1").exists, "a detached item stays in the strip")
+
+        element("composer-field").typeKey("z", modifierFlags: .command)
+        waitForState(1, "placed")
+        XCTAssertTrue(waitForField(toEqual: "[File #1]"), "field: \(fieldText())")
+    }
+
+    /// A `/command` typed after a chip still opens the popover, and completing it keeps the chip and leaves the caret after
+    /// the command. A turn runs first so claude's list (compact, context, review) is known.
+    func testTheSlashPopoverWorksAfterAChip() async throws {
+        try await start()
+        let field = element("composer-field")
+        field.click()
+        field.typeText("hello")
+        field.typeKey(.return, modifierFlags: [])
+        let reply = app.scrollViews["transcript"].firstMatch.staticTexts
+            .matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 20), "the first turn never answered")
+
+        attachViaMenu()
+        waitForState(1, "placed")
+        XCTAssertTrue(waitForField(toEqual: "[Image #1]"), "field: \(fieldText())")
+        focusFieldAtEnd()
+        app.typeText(" /comp")
+        XCTAssertTrue(element("slash-command-compact").waitForExistence(timeout: 10), "no popover for a command after a chip")
+        field.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(waitForField(toEqual: "[Image #1] /compact "), "field: \(fieldText())")
+        waitUntilGone("slash-popover")
+        app.typeText("Z")
+        XCTAssertTrue(waitForField(toEqual: "[Image #1] /compact Z"), "the caret isn't after the completion: \(fieldText())")
+        waitForState(1, "placed")
+    }
+
+    /// Shift-Return adds a line and sends nothing; plain Return sends. The bubble shows the chip as the run `Image #1`, not
+    /// the raw token, and the attachment row sits under it.
+    func testShiftReturnAddsALineAndReturnSendsWithTheChip() async throws {
+        try await start()
+        attachViaMenu()
+        waitForState(1, "placed")
+        focusFieldAtEnd()
+        let field = element("composer-field")
+        app.typeText(" look")
+        field.typeKey(.return, modifierFlags: .shift)
+        app.typeText("here")
+        XCTAssertTrue(waitForField(toEqual: "[Image #1] look\nhere"), "field: \(fieldText())")
+        XCTAssertFalse(transcriptAttachment(1).waitForExistence(timeout: 2), "Shift-Return sent the prompt")
+
+        field.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(transcriptAttachment(1).waitForExistence(timeout: 20), "Return didn't send")
+        waitUntilGone("attachment-strip")
+        XCTAssertTrue(bubbleText(containing: "Image #1").waitForExistence(timeout: 10), "the bubble doesn't show the chip's run")
+        XCTAssertFalse(bubbleText(containing: "[Image #1]").exists, "the bubble shows the raw token")
+        XCTAssertTrue(bubbleText(containing: "here").exists)
+    }
+
+    /// A typed token naming no attachment is no attached file: no strip item, and it is sent and shown as literal text.
+    func testATypedStrayTokenStaysLiteralText() async throws {
+        try await start()
+        attachViaMenu()
+        waitForState(1, "placed")
+        focusFieldAtEnd()
+        app.typeText(" and [Image #7]")
+        XCTAssertTrue(waitForField(toEqual: "[Image #1] and [Image #7]"), "field: \(fieldText())")
+        XCTAssertFalse(element("attachment-7").exists, "typing a token attached something")
+
+        element("composer-field").typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(transcriptAttachment(1).waitForExistence(timeout: 20), "Return didn't send")
+        XCTAssertTrue(bubbleText(containing: "[Image #7]").waitForExistence(timeout: 10), "the stray token isn't literal in the bubble")
+        XCTAssertTrue(bubbleText(containing: "Image #1").exists)
+        XCTAssertFalse(transcriptAttachment(7).exists)
+    }
+
+    /// Tab and Esc (no popover) never edit the field: Tab inserts no tab character, Esc keeps the text, the chip and focus.
+    func testTabAndEscapeLeaveTheChipAndTextAlone() async throws {
+        try await start()
+        attachViaMenu()
+        waitForState(1, "placed")
+        focusFieldAtEnd()
+        let field = element("composer-field")
+        app.typeText(" hi")
+        XCTAssertTrue(waitForField(toEqual: "[Image #1] hi"), "field: \(fieldText())")
+
+        field.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForField(toEqual: "[Image #1] hi"), "Esc changed the field: \(fieldText())")
+        XCTAssertTrue(hasKeyboardFocus(field), "Esc took focus from the field")
+        waitForState(1, "placed")
+
+        field.typeKey(.tab, modifierFlags: [])
+        XCTAssertFalse(fieldText().contains("\t"), "Tab typed a tab character: \(fieldText())")
+        XCTAssertTrue(waitForField(toEqual: "[Image #1] hi"), "Tab changed the field: \(fieldText())")
+        waitForState(1, "placed")
     }
 
     func testSendingShowsTheAttachmentRowInTheTranscript() async throws {

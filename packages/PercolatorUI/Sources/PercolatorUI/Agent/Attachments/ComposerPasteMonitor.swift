@@ -2,10 +2,10 @@ import AppKit
 import PercolatorClient
 import SwiftUI
 
-/// ⌘V in the composer's field attaches file URLs or image data (#130). SwiftUI's `onPasteCommand` never sees ⌘V on a
-/// `TextField` (the AppKit field editor pastes first), so a local key-down monitor takes it while `isActive` (the field
-/// is focused) and the window's first responder is this field's own field editor (`takesPaste`: the monitor view lies
-/// over the field, as its background); anything not attachable falls through to the field's own paste.
+/// ⌘V in the composer's field attaches file URLs or image data (#130). The field (`ComposerNSTextView`) pastes in
+/// `paste(_:)` before any SwiftUI command sees it, so a local key-down monitor takes ⌘V while `isActive` (the field is
+/// focused) and the window's first responder is this composer's field (`takesPaste`: the monitor view lies under the
+/// field, as its background); anything not attachable falls through to the field's own paste (text, tokens as chips).
 struct ComposerPasteMonitor: NSViewRepresentable {
     var isActive: Bool
     var pasteboard = AttachmentPasteboard.system
@@ -17,12 +17,13 @@ struct ComposerPasteMonitor: NSViewRepresentable {
             && event.charactersIgnoringModifiers?.lowercased() == "v"
     }
 
-    /// The first responder is the field editor of the text field under `monitor` (its delegate's frame holds the monitor's
-    /// centre, in the same window), not composing marked text (an input method's ⌘V is its own). Anything else first
-    /// (a terminal, another field such as the Files filter) keeps its paste.
+    /// The first responder is the composer's chip field (`ComposerNSTextView.isComposerField`) under `monitor` (its scroll
+    /// view's frame holds the monitor's centre, in the same window), not composing marked text (an input method's ⌘V is its
+    /// own). Anything else first (a terminal, another text view, a field editor such as the Files filter's) keeps its paste.
     static func takesPaste(firstResponder: NSResponder?, monitor: NSView) -> Bool {
-        guard let editor = firstResponder as? NSTextView, editor.isFieldEditor, !editor.hasMarkedText(),
-              let field = editor.delegate as? NSView, field.window === monitor.window else { return false }
+        guard ComposerNSTextView.isComposerField(firstResponder), let text = firstResponder as? NSTextView, !text.hasMarkedText(),
+              text.window === monitor.window else { return false }
+        let field: NSView = text.enclosingScrollView ?? text
         let fieldFrame = field.convert(field.bounds, to: nil)
         let monitorFrame = monitor.convert(monitor.bounds, to: nil)
         return fieldFrame.contains(NSPoint(x: monitorFrame.midX, y: monitorFrame.midY))

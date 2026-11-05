@@ -1,0 +1,56 @@
+import CoreGraphics
+import PercolatorClient
+import SwiftUI
+
+/// The composer's text field (#270): `ComposerTextView`, attachment tokens drawn as chips, bound to `text` (model string)
+/// and `selection` (model offsets). Keys: ↑ ↓ Tab Esc Return reach `handleSlashKey` first; a Return it leaves sends only
+/// while no popover shows (Return with the popover up and a pick refused, a command in flight, sends nothing; after a pick
+/// runs the popover stays dismissed on its text, so a later Return sends and `canSend` refuses while it runs).
+extension Composer {
+    /// Disabled (terminal mode) dims the field, as the plain `TextField` dimmed its text.
+    static func fieldOpacity(isDisabled: Bool) -> Double { isDisabled ? 0.5 : 1 }
+
+    var field: some View {
+        ComposerTextView(
+            text: $text, selection: $selection,
+            placeholder: isDisabled
+                ? String(localized: "The conversation is open in a terminal", bundle: .module)
+                : String(localized: "Message the agent", bundle: .module),
+            isDisabled: isDisabled,
+            chipStyles: ComposerChipStyles.styles(attachments: attachments, text: text, thumbnails: chipThumbnails.mapValues(\.image)),
+            focus: focus,
+            onSubmit: { if SlashPopoverRules.submitsOnReturn(popoverShowing: slashRows != nil) { send() } },
+            onKey: { handleSlashKey($0) })
+            .opacity(Self.fieldOpacity(isDisabled: isDisabled))
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { slashFieldMinX = $0 }
+            .background { pasteMonitor }
+            .task(id: chipThumbnailKey) { await loadChipThumbnails() }
+    }
+
+    private var chipThumbnailKey: [ComposerChipThumbnails.Key] {
+        guard let input = attachmentsInput else { return [] }
+        return ComposerChipThumbnails.key(items: attachments.items) { input.draft.uploads.source(of: $0) }
+    }
+
+    /// Decodes each image item's local original off the main actor (chip size ×3); items without one draw the icon.
+    private func loadChipThumbnails() async {
+        guard let input = attachmentsInput else {
+            chipThumbnails = [:]
+            return
+        }
+        let plan = ComposerChipThumbnails.plan(items: attachments.items, existing: chipThumbnails) { input.draft.uploads.source(of: $0) }
+        var loaded = plan.reused
+        let pixels = Int(ComposerChipImage.iconSide * 3)
+        for job in plan.jobs {
+            let decoded = await HighlightedText.cancellable { DecodedThumbnail(image: ComposerChipThumbnails.decode(job.source, maxPixels: pixels)) }
+            guard !Task.isCancelled else { return }
+            if let image = decoded?.image { loaded[job.number] = ComposerChipThumbnails.Entry(token: job.token, image: image) }
+        }
+        chipThumbnails = loaded
+    }
+}
+
+/// A decoded thumbnail handed from the decoding task to the main actor (`CGImage` is `Sendable`).
+private struct DecodedThumbnail: Sendable {
+    let image: CGImage?
+}

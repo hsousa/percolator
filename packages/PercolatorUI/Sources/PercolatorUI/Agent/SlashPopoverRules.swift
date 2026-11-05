@@ -133,6 +133,29 @@ enum SlashPopoverRules {
     }
 }
 
+/// What a key the field hands over (`ComposerKey`) does while the popover shows (#270): move the highlight to a row,
+/// complete or pick a row (by index), dismiss, or nothing (the field's own behaviour).
+enum SlashKeyAction: Equatable { case ignore, highlight(Int), complete(Int), pick(Int), dismiss }
+
+extension SlashPopoverRules {
+    /// ↑/↓ move the highlight (wrapping), Tab completes, Return picks, Esc dismisses; every key is ignored while no popover
+    /// shows (`rowCount` 0). Modifiers and marked text never get here (the field's `onKey` sees bare keys only).
+    static func keyAction(_ key: ComposerKey, rowCount: Int, highlighted: Int) -> SlashKeyAction {
+        guard rowCount > 0 else { return .ignore }
+        let current = min(max(0, highlighted), rowCount - 1)
+        return switch key {
+        case .up: .highlight(moved(current, by: -1, count: rowCount))
+        case .down: .highlight(moved(current, by: 1, count: rowCount))
+        case .tab: .complete(current)
+        case .returnKey: .pick(current)
+        case .escape: .dismiss
+        }
+    }
+
+    /// A Return the popover left (none shows, or a pick refused while a command runs) sends only while none shows.
+    static func submitsOnReturn(popoverShowing: Bool) -> Bool { !popoverShowing }
+}
+
 /// What a pick leaves in the field: its text, the caret (an index into `text`), and whether the command then runs.
 struct SlashPick: Equatable {
     let text: String

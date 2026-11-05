@@ -98,11 +98,9 @@ extension Composer {
         Task {
             let described = await ComposerAttachmentFlow.describe(sources)
             guard let draft, !isDisabled else { return }
-            var range: Range<String.Index>?
-            if case .selection(let selected)? = selection?.indices { range = selected }
-            let result = draft.attach(described, text: text, selection: range)
+            let result = draft.attach(described, text: text, selection: selection.indexRange(in: text))
             text = result.text
-            if let caret = result.caret { selection = TextSelection(insertionPoint: caret) }
+            if let after = result.selection { selection = after }
             if let message = result.notice ?? extra { raise(.attachment(message)) }
             focus.wrappedValue = true
         }
@@ -115,11 +113,9 @@ extension Composer {
     }
 
     func insertAtCaret(_ token: String) {
-        var range: Range<String.Index>?
-        if case .selection(let selected)? = selection?.indices { range = selected }
-        let result = ComposerTokenInsertion.insert(token, into: text, replacing: range)
+        let result = ComposerTokenInsertion.insert(token, into: text, replacing: selection.indexRange(in: text))
         text = result.text
-        selection = TextSelection(insertionPoint: result.caret)
+        selection = ComposerSelection(insertionPoint: result.caret, in: result.text)
         focus.wrappedValue = true
     }
 
@@ -155,8 +151,8 @@ extension Composer {
     /// A queued message's Edit: its text after what the field holds and, with a draft, its items back in the strip.
     func restore(_ insertion: ComposerInsertion) {
         defer {
-            // The bound selection would keep the old caret (the start of an empty field): typing goes on after the text.
-            selection = TextSelection(insertionPoint: text.endIndex)
+            // The field would move the old caret with the edit (the start of an empty field): typing goes on after the text.
+            selection = .end(of: text)
         }
         guard let draft else {
             text = ComposerState.text(afterTaking: insertion.text, current: text)

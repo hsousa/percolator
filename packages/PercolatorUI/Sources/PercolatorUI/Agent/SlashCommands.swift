@@ -38,12 +38,12 @@ enum SlashCommands {
             isWholeField: start == text.startIndex && end == text.endIndex)
     }
 
-    /// The token at the field's caret: an insertion point (nil = none known yet: the end of the text); a real selection
-    /// (a non-empty range, several ranges) has none.
-    static func token(in text: String, selection: TextSelection?) -> SlashToken? {
+    /// The token at the field's caret (model offsets, converted by `ComposerSelection.indexRange`; nil = none known yet:
+    /// the end of the text); a real selection (a non-empty range) has none.
+    static func token(in text: String, selection: ComposerSelection?) -> SlashToken? {
         guard let selection else { return token(in: text, caret: text.endIndex) }
-        guard case .selection(let range) = selection.indices, range.isEmpty else { return nil }
-        return token(in: text, caret: range.lowerBound)
+        guard selection.range.isEmpty else { return nil }
+        return token(in: text, caret: selection.indexRange(in: text).lowerBound)
     }
 
     /// The field once `command` is completed: `/command ` (the space ends the `/word`, so the popover goes).

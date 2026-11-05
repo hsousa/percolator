@@ -1,6 +1,3 @@
-#if os(macOS)
-import AppKit
-#endif
 import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
@@ -72,7 +69,8 @@ struct Composer: View {
     let session: AgentSession
     /// From the daemon (`AgentActivity`): Interrupt shows while a turn runs (Send beside it only with text).
     let isTurnActive: Bool
-    let focus: FocusState<Bool>.Binding
+    /// The field is first responder, both ways (`ComposerTextView.focus`: a plain Bool, not `FocusState`).
+    let focus: Binding<Bool>
     /// The conversation runs in a terminal: nothing can be sent from here.
     var isDisabled = false
     /// Called as a prompt is sent, before the daemon echoes it.
@@ -110,8 +108,10 @@ struct Composer: View {
     @State var notice: ComposerNotice?
     /// The text an attach or Edit left together with the notice it raised: that change doesn't dismiss it.
     @State var noticeHeldFor: String?
-    /// The field's caret/selection, which finds the `/command` token being typed anywhere in the prompt (#269).
-    @State var selection: TextSelection?
+    /// The field's caret/selection (model offsets), which finds the `/command` token being typed anywhere in the prompt (#269).
+    @State var selection: ComposerSelection
+    /// Image attachments' local thumbnails for their chips, by number (`loadChipThumbnails`).
+    @State var chipThumbnails: [Int: ComposerChipThumbnails.Entry] = [:]
     @State var importing = false
     @State var canPasteImage = false
     @State var dropTargeted = false
@@ -124,12 +124,12 @@ struct Composer: View {
     /// The glass capsule's frame (global), which the surface floats the popover above.
     @State private var slashCapsuleFrame: CGRect = .zero
     /// The field's leading edge (global x), where the popover's rows' text lines up (an attach button may precede it).
-    @State private var slashFieldMinX: CGFloat = 0
+    @State var slashFieldMinX: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.providerInfo) private var providerInfo
 
     init(
-        session: AgentSession, isTurnActive: Bool, focus: FocusState<Bool>.Binding, isDisabled: Bool = false,
+        session: AgentSession, isTurnActive: Bool, focus: Binding<Bool>, isDisabled: Bool = false,
         initialText: String = "", onSend: @escaping () -> Void = {}, onDraftChange: @escaping (String) -> Void = { _ in },
         statusBar: StatusBarModel.Input? = nil, onPick: ((AgentSettings) async -> Void)? = nil,
         onOpenTerminal: (() -> Void)? = nil, onClear: (() async throws -> Void)? = nil,
@@ -157,6 +157,7 @@ struct Composer: View {
         self.providerSlashCommands = providerSlashCommands
         self.attachmentsInput = attachments
         _text = State(initialValue: initialText)
+        _selection = State(initialValue: .end(of: initialText))
     }
 
     /// The window's draft for this agent (attachments, kept press), outliving this view; nil without attachments.
@@ -194,7 +195,7 @@ struct Composer: View {
         return SlashPopoverRules.visible(rows, at: key, dismissed: slashDismissed).map { ($0, token) }
     }
 
-    private var slashRows: [SlashRow]? { slashState?.rows }
+    var slashRows: [SlashRow]? { slashState?.rows }
 
     var body: some View {
         let state = slashState
@@ -262,25 +263,7 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: Spacing.m) {
                 if attachmentsInput != nil { attachMenu }
-                TextField(text: $text, selection: $selection, axis: .vertical) {
-                    if isDisabled {
-                        Text("The conversation is open in a terminal", bundle: .module)
-                    } else {
-                        Text("Message the agent", bundle: .module)
-                    }
-                }
-                .textFieldStyle(.plain)
-                .lineLimit(1...8)
-                // A handled key press never submits. Return reaches here with the popover showing only when
-                // `handleSlashKey` ignored it (a command in flight): then nothing is sent. After a pick runs, the popover
-                // stays dismissed on its text, so a later Return sends through here and `canSend` refuses while it runs.
-                .onSubmit { if slashRows == nil { send() } }
-                .onKeyPress(keys: [.upArrow, .downArrow, .tab, .return, .escape]) { handleSlashKey($0) }
-                .disabled(isDisabled)
-                .focused(focus)
-                .accessibilityIdentifier("composer-field")
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { slashFieldMinX = $0 }
-                .background { pasteMonitor }
+                field
                 if showsInterrupt {
                     if showsSendWhileBusy {
                         sendButton.transition(.opacity.combined(with: .scale))
@@ -366,46 +349,23 @@ struct Composer: View {
         text = next
     }
 
-    /// ↑/↓ move the popover's highlight (wrapping, announced), Tab completes, Return picks (`pickSlash`; mid-prompt it
-    /// only completes), Esc dismisses it until the text or the caret's token changes. Ignored (the field's own behaviour) while no popover shows or with Shift, Control, Option or
-    /// Command held, except Shift-Return, which adds a line (`insertLineBreak`). Arrow keys carry the numeric-pad/function
-    /// flags, so only those four count.
-    private func handleSlashKey(_ press: KeyPress) -> KeyPress.Result {
-        let modifiers = press.modifiers.intersection([.shift, .control, .option, .command])
-        if press.key == .return, modifiers == .shift { return insertLineBreak() }
-        // An input method composing (marked text) owns its keys: Return/Tab commit the composition, never a pick.
-        guard let (rows, token) = slashState, modifiers.isEmpty, !fieldHasMarkedText() else { return .ignored }
-        let current = SlashPopoverRules.highlightedIndex(slashHighlightID, in: rows)
-        switch press.key {
-        case .upArrow, .downArrow:
-            let row = rows[SlashPopoverRules.moved(current, by: press.key == .upArrow ? -1 : 1, count: rows.count)]
-            slashHighlightID = row.id
-            AccessibilityNotification.Announcement("/" + row.name).post()
-        case .tab: pickSlash(rows[current], forceComplete: true)
-        case .return: return pickSlash(rows[current], forceComplete: false) ? .handled : .ignored
-        case .escape: slashDismissed = SlashDismissal(text: text, range: token.range)
-        default: return .ignored
+    /// A key the field hands over (`ComposerKey`: bare, no marked text; the field adds Shift-Return's line itself): ↑/↓
+    /// move the popover's highlight (wrapping, announced), Tab completes, Return picks (`pickSlash`; mid-prompt it only
+    /// completes), Esc dismisses it until the text or the caret's token changes (`SlashPopoverRules.keyAction`). False
+    /// (the field's own behaviour) while no popover shows, and for a Return whose pick was refused.
+    func handleSlashKey(_ key: ComposerKey) -> Bool {
+        let state = slashState
+        let rows = state?.rows ?? []
+        switch SlashPopoverRules.keyAction(key, rowCount: rows.count, highlighted: SlashPopoverRules.highlightedIndex(slashHighlightID, in: rows)) {
+        case .ignore: return false
+        case .highlight(let index):
+            slashHighlightID = rows[index].id
+            AccessibilityNotification.Announcement("/" + rows[index].name).post()
+        case .complete(let index): pickSlash(rows[index], forceComplete: true)
+        case .pick(let index): return pickSlash(rows[index], forceComplete: false)
+        case .dismiss: if let token = state?.token { slashDismissed = SlashDismissal(text: text, range: token.range) }
         }
-        return .handled
-    }
-
-    /// The focused field editor holds marked text (an input method mid-composition).
-    private func fieldHasMarkedText() -> Bool {
-        #if os(macOS)
-        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
-        #else
-        false
-        #endif
-    }
-
-    /// Shift-Return: a line break at the insertion point. A Return the field gets back from `onKeyPress` (`.ignored`)
-    /// arrives without its Shift and submits, so the field's text view is asked for the line break directly.
-    private func insertLineBreak() -> KeyPress.Result {
-        #if os(macOS)
-        NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil) ? .handled : .ignored
-        #else
-        .ignored
-        #endif
+        return true
     }
 
     /// Replaces the caret's token with `row` (`SlashPopoverRules.pick`, the caret after it) and, when the token is the
@@ -418,14 +378,14 @@ struct Composer: View {
         let pick = SlashPopoverRules.pick(row, token: token, in: text, forceComplete: forceComplete)
         if pick.runs, isBusy { return false }
         text = pick.text
-        selection = TextSelection(insertionPoint: pick.caret)
+        selection = ComposerSelection(insertionPoint: pick.caret, in: pick.text)
         guard pick.runs else { return true }
         slashDismissed = SlashDismissal(text: pick.text, range: pick.text.startIndex..<pick.text.endIndex)
         send()
         return true
     }
 
-    private func send() {
+    func send() {
         guard ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled) else { return }
         let prompt = text
         let action = SlashCommandPlan.action(

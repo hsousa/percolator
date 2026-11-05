@@ -1,0 +1,43 @@
+/// The composer field's selection in model UTF-16 offsets (tokens as `[Image #n]`); an empty range is a caret (#270). The
+/// composer's string code (`SlashCommands`, `ComposerTokenInsertion`, attach, restore, picks) works on `String.Index`es:
+/// `indexRange(in:)` and `init(_:in:)` convert.
+struct ComposerSelection: Equatable {
+    var range: Range<Int>
+}
+
+extension ComposerSelection {
+    init(_ range: Range<String.Index>, in text: String) {
+        let utf16 = text.utf16
+        let lower = utf16.distance(from: utf16.startIndex, to: range.lowerBound)
+        self.init(range: lower..<(lower + utf16.distance(from: range.lowerBound, to: range.upperBound)))
+    }
+
+    init(insertionPoint: String.Index, in text: String) { self.init(insertionPoint..<insertionPoint, in: text) }
+
+    /// A caret after the last character.
+    static func end(of text: String) -> ComposerSelection { ComposerSelection(range: text.utf16.count..<text.utf16.count) }
+
+    /// The range in `text`: offsets past the end (a selection from an older text) clamp to it, offsets inside a character
+    /// (a surrogate half, a joined emoji) round down to its start, so the result is always valid in `text`.
+    func indexRange(in text: String) -> Range<String.Index> {
+        let lower = Self.index(range.lowerBound, in: text)
+        return lower..<max(lower, Self.index(range.upperBound, in: text))
+    }
+
+    private static func index(_ offset: Int, in text: String) -> String.Index {
+        let utf16 = text.utf16
+        guard offset > 0 else { return text.startIndex }
+        guard offset < utf16.count else { return text.endIndex }
+        var index = utf16.index(utf16.startIndex, offsetBy: offset)
+        while String.Index(index, within: text) == nil { index = utf16.index(before: index) }
+        return index
+    }
+}
+
+/// Keys the field hands to `onKey` before acting on them (slash popover); `true` = handled.
+enum ComposerKey: Equatable { case up, down, tab, escape, returnKey }
+
+extension ComposerAttachmentFlow.Attached {
+    /// The caret after the inserted tokens; nil when nothing was inserted (the selection stays).
+    var selection: ComposerSelection? { caret.map { ComposerSelection(insertionPoint: $0, in: text) } }
+}

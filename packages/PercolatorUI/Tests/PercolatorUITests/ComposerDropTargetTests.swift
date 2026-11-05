@@ -280,16 +280,18 @@ final class RecordingDestination: NSView {
     }
 }
 
-/// The composer's field under the drop target, as `Composer` lays them out: AppKit's own drag lookup gives file drags
-/// to the drop target over the text, plain-text drags to the field's editor, and clicks still reach the field.
+/// The composer's chip field under the drop target, as `Composer` lays them out: AppKit's own drag lookup gives file
+/// drags to the drop target over the text, plain-text drags (and chip moves) to the field, and clicks still reach it.
 @MainActor @Suite(.serialized) struct ComposerDropTargetTests {
     struct Stand: View {
         @State var text = "hello world, some text to drop on"
-        @FocusState var focused: Bool
+        @State var selection = ComposerSelection(range: 0..<0)
+        @State var focused = false
         var body: some View {
             VStack {
-                TextField(text: $text, axis: .vertical) { Text(verbatim: "Message") }
-                    .textFieldStyle(.plain).lineLimit(1...8).focused($focused)
+                ComposerTextView(
+                    text: $text, selection: $selection, placeholder: "Message", isDisabled: false, chipStyles: [:],
+                    focus: $focused, onSubmit: {}, onKey: { _ in false })
             }
             .padding(20)
             .overlay {
@@ -324,11 +326,10 @@ final class RecordingDestination: NSView {
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         let clock = ContinuousClock(), deadline = clock.now + .seconds(5)
-        while !(window.firstResponder is NSTextView), clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        let editor = try #require(window.firstResponder as? NSTextView)
-        #expect(editor.isFieldEditor)
-        // The field's editor would take a file drop itself (and insert the path): what made the drop target necessary.
-        #expect(editor.registeredDraggedTypes.contains(Self.filenames))
+        while !(window.firstResponder is ComposerNSTextView), clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let editor = try #require(window.firstResponder as? ComposerNSTextView)
+        // The field would take a file drop itself (and insert the path): what made the drop target necessary.
+        #expect(editor.registeredDraggedTypes.contains(Self.filenames) || editor.registeredDraggedTypes.contains(.fileURL))
         let overText = editor.convert(NSPoint(x: 20, y: editor.bounds.midY), to: nil)
 
         let fileDrag = try Self.dragDestination(in: window, at: overText, types: [.fileURL, Self.filenames, .string, Self.legacyString])

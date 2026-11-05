@@ -52,8 +52,10 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
     public var isEmpty: Bool { items.isEmpty }
     public static let maxNumber = 1_000_000
 
-    // Computed: `Regex` isn't `Sendable`, so a stored static trips strict concurrency.
-    private static var token: Regex<(Substring, Substring)> { /\[(?:Image|File) #(\d+)\]/ }
+    /// An attachment token: (whole, `Image`|`File`, digits). The one token rule: the composer field's chips and the
+    /// transcript's token runs (PercolatorUI) match with it too. Computed: `Regex` isn't `Sendable`, so a stored static trips
+    /// strict concurrency.
+    public static var tokenRegex: Regex<(Substring, Substring, Substring)> { /\[(Image|File) #(\d+)\]/ }
     private static var missing: Regex<(Substring, Substring)> { /No attachment ([0-9a-f]+)/ }
 
     public static func tokenText(_ number: Int, kind: AttachmentKind) -> String {
@@ -62,7 +64,7 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
 
     /// The numbers of the tokens in `text`, in order of appearance (duplicates and strays included).
     public static func numbers(in text: String) -> [Int] {
-        text.matches(of: token).compactMap { Int($0.output.1) }
+        text.matches(of: tokenRegex).compactMap { Int($0.output.2) }
     }
 
     public func item(_ number: Int) -> Item? { items.first { $0.number == number } }
@@ -106,9 +108,9 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
             nextNumber += 1
         }
         var burned: [Int: Int] = [:]
-        let out = text.replacing(Self.token) { match in
-            guard let old = Int(match.output.1) else { return String(match.output.0) }
-            let word = match.output.0.hasPrefix("[Image") ? "Image" : "File"
+        let out = text.replacing(Self.tokenRegex) { match in
+            guard let old = Int(match.output.2) else { return String(match.output.0) }
+            let word = String(match.output.1)
             if let new = renumbered[old], let kind = kinds[new] { return Self.tokenText(new, kind: kind) }
             if let fresh = burned[old] { return "[\(word) #\(fresh)]" }
             let fresh = min(nextNumber, Self.maxNumber + 1) // past every item number once the numbers ran out
@@ -123,7 +125,7 @@ public struct ComposerAttachments: Hashable, Sendable, Codable {
     public mutating func remove(_ number: Int, from text: String) -> String {
         items.removeAll { $0.number == number }
         var result = text
-        while let match = result.matches(of: Self.token).first(where: { Int($0.output.1) == number }) {
+        while let match = result.matches(of: Self.tokenRegex).first(where: { Int($0.output.2) == number }) {
             var range = match.range
             if range.lowerBound > result.startIndex, result[result.index(before: range.lowerBound)] == " " {
                 range = result.index(before: range.lowerBound)..<range.upperBound

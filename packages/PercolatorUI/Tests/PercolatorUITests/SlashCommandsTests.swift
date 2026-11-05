@@ -70,10 +70,10 @@ import Testing
     @Test func aRealSelectionHasNoToken() {
         let text = "run /co"
         let start = text.index(text.startIndex, offsetBy: 4)
-        #expect(SlashCommands.token(in: text, selection: TextSelection(range: start..<text.endIndex)) == nil)
-        #expect(SlashCommands.token(in: text, selection: TextSelection(insertionPoint: text.endIndex))?.query == "co")
+        #expect(SlashCommands.token(in: text, selection: ComposerSelection(start..<text.endIndex, in: text)) == nil)
+        #expect(SlashCommands.token(in: text, selection: ComposerSelection(insertionPoint: text.endIndex, in: text))?.query == "co")
         #expect(SlashCommands.token(in: text, selection: nil)?.query == "co", "no caret known yet: the end of the text")
-        #expect(SlashCommands.token(in: text, selection: TextSelection(insertionPoint: start)) == nil)
+        #expect(SlashCommands.token(in: text, selection: ComposerSelection(insertionPoint: start, in: text)) == nil)
     }
 
     @Test func completingReplacesTheSlashWord() {

@@ -33,7 +33,8 @@ public struct AgentSurfaceView: View {
     let onFork: (@MainActor @Sendable (MessageTarget) -> Void)?
     let attachments: ComposerAttachmentsInput?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @FocusState private var composerFocused: Bool
+    /// The composer's field is first responder (both ways; a plain Bool: `ComposerTextView.focus`).
+    @State private var composerFocused = false
     /// Bumped on every send from here so the transcript re-pins to the bottom.
     @State private var followRequest = 0
     /// The composer holds no text (it reports it): a queued message's Edit is offered only then.
@@ -175,8 +176,8 @@ public struct AgentSurfaceView: View {
                 providerSlashCommands: ProviderInfo.effective(provider).slashCommands, attachments: attachments,
                 commandDetails: commandDetails
             )
-            // A click in the composer chooses it even when SwiftUI's focus state never left it (another surface took
-            // first responder behind its back, e.g. the terminal opened by ⌘T), so `composerFocused` doesn't change.
+            // A click in the composer chooses it even when `composerFocused` doesn't change (the field already first
+            // responder while this surface wasn't the chosen one).
             .simultaneousGesture(TapGesture().onEnded { onFocusGained?() })
             .contentColumn()
             if activity.mode != .terminal, let statusBar, let onPick {

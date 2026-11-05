@@ -61,12 +61,22 @@ public struct PromptBlock: View {
         }
     }
 
+    /// Attachment tokens as chip runs when any matches (`PromptTokenRuns`), else the plain text. The raw `message.text`
+    /// stays what the accessibility label, Copy and retry use.
     private var text: some View {
-        Text(verbatim: message.text)
+        bodyText
             .font(.body)
             .multilineTextAlignment(.leading)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var bodyText: Text {
+        if let runs = PromptTokenRuns.attributed(text: message.text, attachments: message.attachments) {
+            Text(runs)
+        } else {
+            Text(verbatim: message.text)
+        }
     }
 
     /// The top `clampHeight` of the text, fading out over its last `fadeHeight`. The text below still lays out (clipping

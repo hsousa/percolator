@@ -222,6 +222,14 @@ import Testing
         #expect(height == RowHeightEstimator.rowInsets + PromptBubbleMetrics.attachmentRowHeight + MessageActions.stripHeight)
     }
 
+    /// Chips show `Image #n` for `[Image #n]` (same line height, never longer), so the estimate over the raw text stays right.
+    @Test func aPromptWithATokenEstimatesLikePlainTextOfTheSameLength() {
+        let token = "see [Image #2] now"
+        let plain = estimate(prompt(String(repeating: "x", count: token.count)))
+        let with = estimate(.row(.prompt(UserMessage(id: "p", text: token, parentToolUseID: nil, attachments: [Self.entry]))))
+        #expect(with == plain + PromptBubbleMetrics.attachmentRowHeight + PromptBubbleMetrics.attachmentRowSpacing)
+    }
+
     @Test func attachmentsWithoutInfoDrawNoRow() {
         let bare = UserMessage(id: "p", text: "hi", parentToolUseID: nil, attachments: [PromptAttachment(number: 1, id: Self.image.id)])
         #expect(estimate(.row(.prompt(bare))) == estimate(prompt("hi")))

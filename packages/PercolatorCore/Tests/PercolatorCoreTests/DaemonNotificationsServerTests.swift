@@ -285,4 +285,46 @@ import PercolatorProtocol
         #expect(pushed?.sessionID == home)
         #expect(pushed?.kind == .finished)
     }
+
+    /// `Daemon` wires its terminals' OSC alerts into the notifier (#194): a program in a terminal nobody is attached to
+    /// prints OSC 777, and a subscribed client gets one `terminal` notification with the sanitized text.
+    @Test func theDaemonPushesATerminalsOSCNotification() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let repo = try await GitFixture.makeRepository(in: temp.url, name: "snout")
+        let shell = try FakeShell(directory: temp.url)
+        let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment, terminalShell: shell.executable)
+        try await daemon.start()
+        defer { await daemon.stop() }
+        var client = try await EnvelopeClient.connect(to: paths.socket)
+        defer { client.connection.cancel() }
+
+        try await client.send(1, .projectAdd(ProjectAddParams(path: repo.path)))
+        var project: Project?
+        while project == nil, let envelope = try await client.next() {
+            if case .response(_, .failure(let error)) = envelope { Issue.record("unexpected failure \(error)"); return }
+            if case .response(1, .project(let added)) = envelope { project = added }
+        }
+        let home = try #require(project?.homeSessionID)
+        try await client.send(2, .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.terminal])))
+        var accepted = false
+        while !accepted, let envelope = try await client.next() {
+            if case .response(_, .failure(let error)) = envelope { Issue.record("unexpected failure \(error)"); return }
+            if case .response(2, .accepted) = envelope { accepted = true }
+        }
+        let terminal = try await daemon.manager.openTerminal(TerminalOpenParams(sessionID: home, preset: nil, cols: 80, rows: 24))
+        let line = #"printf \033]777;notify;Tests\342\200\217;12  passed\001\033\\"# + "\n"
+        #expect(await daemon.terminals.write(Data(line.utf8), to: terminal.id))
+        var pushed: HostNotification?
+        while pushed == nil, let envelope = try await client.next() {
+            if case .response(_, .failure(let error)) = envelope { Issue.record("unexpected failure \(error)"); return }
+            if case .notification(let notification) = envelope { pushed = notification }
+        }
+        #expect(pushed?.sessionID == home)
+        #expect(pushed?.kind == .terminal)
+        #expect(pushed?.terminalID == terminal.id)
+        #expect(pushed?.title == "Tests")
+        #expect(pushed?.body == "12 passed")
+    }
 }

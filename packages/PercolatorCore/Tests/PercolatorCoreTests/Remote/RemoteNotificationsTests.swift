@@ -22,6 +22,12 @@ import PercolatorProtocol
         await held.push(HostNotification(id: "n1", sessionID: Self.session, kind: .finished))
         guard case .notification(let pushed)? = await peer.next() else { Issue.record("expected a notification"); return }
         #expect(pushed.id == "n1")
+        // A terminal's notification (#194) reaches the device with its terminal and text.
+        let terminal = TerminalID(host: HostID(rawValue: "t"), local: "term")
+        let alert = HostNotification(id: "n2", sessionID: Self.session, kind: .terminal, terminalID: terminal, title: "Build", body: "done")
+        await held.push(alert)
+        guard case .notification(let pushedAlert)? = await peer.next() else { Issue.record("expected a terminal notification"); return }
+        #expect(pushedAlert == alert)
 
         #expect(await f.remote.handle(.deviceRevoke(id: device.id)) == .accepted)
         #expect(await peer.closes())

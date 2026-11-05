@@ -99,4 +99,46 @@ import PercolatorProtocol
         #expect(result?.limitKind == .session)
         #expect(result?.resetsAt == nil)
     }
+
+    @Test func terminalCarriesIdTitleAndBody() {
+        let session = Self.session()
+        let terminal = TerminalID(host: Self.host, local: "t1")
+        let event = HostNotification(
+            id: "n1", sessionID: session.id, kind: .terminal, terminalID: terminal, title: "Build", body: "done")
+        let result = map(event, [session])
+        #expect(result?.kind == .terminal)
+        #expect(result?.terminalID == terminal)
+        #expect(result?.title == "Build")
+        #expect(result?.body == "done")
+        #expect(result?.detail == nil)
+        #expect(result?.sessionName == "main")
+    }
+
+    @Test func terminalWithoutTitleBodyOrTerminalStillMaps() {
+        let result = map(Self.event(.terminal), [Self.session()])
+        #expect(result?.kind == .terminal)
+        #expect(result?.terminalID == nil)
+        #expect(result?.title == nil)
+        #expect(result?.body == nil)
+    }
+
+    @Test func terminalForAnUnknownSessionMapsToNil() {
+        #expect(map(Self.event(.terminal, session: "gone"), [Self.session()]) == nil)
+    }
+
+    @Test func nonTerminalKindsCarryNoTerminalFields() {
+        for kind in NotificationKind.allCases where kind != .terminal {
+            let result = map(Self.event(kind), [Self.session()])
+            #expect(result?.terminalID == nil)
+            #expect(result?.title == nil)
+            #expect(result?.body == nil)
+        }
+    }
+
+    @Test func anOldShapeNotificationWithoutTheNewFieldsDecodesAndMaps() throws {
+        let json = #"{"id":"n1","sessionID":"h:s","kind":"finished"}"#
+        let event = try JSONDecoder().decode(HostNotification.self, from: Data(json.utf8))
+        #expect(event.terminalID == nil && event.title == nil && event.body == nil)
+        #expect(map(event, [Self.session()])?.kind == .finished)
+    }
 }

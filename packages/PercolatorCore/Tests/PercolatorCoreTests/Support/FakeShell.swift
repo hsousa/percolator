@@ -4,7 +4,7 @@ import Foundation
 /// A stand-in login shell for PTY tests: a zsh script that answers a few commands read from the terminal.
 /// It ignores the `-l -i` arguments a real shell would get (but prints `-c` arguments as `RUN:`).
 ///
-/// Commands: `echo X`, `size`, `ctty` (`CTTY:yes` if `/dev/tty` opens, else `CTTY:no`), `env NAME`, `pid`, `spew N`, `member` (a `sleep` in the same group, its pid printed),
+/// Commands: `echo X`, `printf FORMAT` (escapes like `\033`/`\a` interpreted, no newline added), `size`, `ctty` (`CTTY:yes` if `/dev/tty` opens, else `CTTY:no`), `env NAME`, `pid`, `spew N`, `member` (a `sleep` in the same group, its pid printed),
 /// `holder` (a `sleep` in its own session that keeps the terminal as stdio, so it holds the slave open; its pid in `holder.pid`), `exit N`.
 struct FakeShell {
     let directory: URL
@@ -29,6 +29,7 @@ struct FakeShell {
         while IFS= read -r line; do
           case $line in
             'echo '*) print -r -- "${line#echo }" ;;
+            'printf '*) printf "${line#printf }" ;;
             size) stty size ;;
             ctty) { : > /dev/tty } 2>/dev/null && print -r CTTY:yes || print -r CTTY:no ;;
             'env '*) print -r -- "${(P)${line#env }}" ;;

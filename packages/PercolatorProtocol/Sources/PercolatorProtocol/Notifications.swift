@@ -3,6 +3,8 @@ import Foundation
 /// What a host notification is about. Added in 59 (#177).
 public enum NotificationKind: String, Codable, CaseIterable, Sendable {
     case waiting, finished, stopped, limitReached, limitReset
+    /// A terminal asked for attention via OSC 9 / OSC 777. Added in 61 (#194).
+    case terminal
 }
 
 /// `notifications.subscribe`: the kinds this connection wants pushed as `notification` envelopes (empty = unsubscribe)
@@ -50,8 +52,8 @@ public struct HostNotificationApproval: Codable, Hashable, Sendable {
     }
 }
 
-/// A host event pushed to subscribed connections (`notification` envelope). Carries ids and non-content metadata only.
-/// Added in 59 (#177).
+/// A host event pushed to subscribed connections (`notification` envelope). Carries ids and metadata; the only content
+/// is `title`/`body` of a `terminal` notification (daemon-sanitized terminal-supplied text). Added in 59 (#177).
 public struct HostNotification: Codable, Hashable, Sendable {
     /// Unique per notification (UUID string).
     public let id: String
@@ -62,10 +64,16 @@ public struct HostNotification: Codable, Hashable, Sendable {
     /// Set for `limitReached`/`limitReset`.
     public let limitKind: AgentLimit.Kind?
     public let resetsAt: Date?
+    /// Set for `terminal`. Added in 61 (#194).
+    public let terminalID: TerminalID?
+    /// Set for `terminal`: sanitized plain text from the terminal, nil when it sent none. Added in 61 (#194).
+    public let title: String?
+    public let body: String?
 
     public init(
         id: String, sessionID: SessionID, kind: NotificationKind,
-        approval: HostNotificationApproval? = nil, limitKind: AgentLimit.Kind? = nil, resetsAt: Date? = nil
+        approval: HostNotificationApproval? = nil, limitKind: AgentLimit.Kind? = nil, resetsAt: Date? = nil,
+        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -73,5 +81,8 @@ public struct HostNotification: Codable, Hashable, Sendable {
         self.approval = approval
         self.limitKind = limitKind
         self.resetsAt = resetsAt
+        self.terminalID = terminalID
+        self.title = title
+        self.body = body
     }
 }

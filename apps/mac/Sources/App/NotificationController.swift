@@ -21,30 +21,69 @@ struct NotificationContent: Equatable, Sendable {
     let body: String
     /// The tool approval the notification's Allow / Deny answer; nil: no actions.
     var approval: ApprovalRef?
-    /// A "long build/test job finished" notice (#192): its own identifier, so it never replaces (or is replaced by) the
-    /// session's turn notification.
-    var isSlot = false
+    var form: Form = .turn
+    /// Names the source under the title; empty: none. Always set for a terminal's: its title is any text the terminal
+    /// sent, so alone it could pose as an agent or host notification.
+    var subtitle: String = ""
 
-    /// One delivered notification per session per host: a later one replaces the earlier. Host-qualified, so equal
+    /// Which of a session's notifications this is; each form has its own identifier, so none replaces another's.
+    enum Form: Equatable, Sendable {
+        /// The agent's turn notification (waiting, finished, stopped, limits): one per session.
+        case turn
+        /// A "long build/test job finished" notice (#192).
+        case slot
+        /// A terminal's OSC 9/777 notification (#194), one per terminal (nil: the daemon named none).
+        case terminal(TerminalID?)
+    }
+
+    var isSlot: Bool { form == .slot }
+
+    /// One delivered turn notification per session per host: a later one replaces the earlier. Host-qualified, so equal
     /// session ids on two hosts never replace (or remove) each other's; never a pairing's form (`pairing-<id>`).
-    /// A slot notice is `<host>|<session>|slot`.
+    /// A slot notice is `<host>|<session>|slot`, a terminal's `<host>|<session>|terminal|<terminal id or none>`.
     var identifier: String {
-        isSlot ? Self.slotIdentifier(host: host, session: sessionID) : Self.identifier(host: host, session: sessionID)
+        switch form {
+        case .turn: Self.identifier(host: host, session: sessionID)
+        case .slot: Self.slotIdentifier(host: host, session: sessionID)
+        case .terminal(let terminal): Self.terminalIdentifier(host: host, session: sessionID, terminal: terminal)
+        }
     }
 
     static func identifier(host: HostRef, session: SessionID) -> String { "\(host.rawValue)|\(session.description)" }
 
     static func slotIdentifier(host: HostRef, session: SessionID) -> String { identifier(host: host, session: session) + "|slot" }
 
-    /// What posting this removes first: a turn notification replaces the session's earlier forms (the bare pre-upgrade
-    /// id); a slot notice removes nothing (it replaces only an earlier slot notice, by its own identifier).
-    var staleIdentifiers: [String] {
-        isSlot ? [] : Self.deliveredIdentifiers(host: host, session: sessionID).filter { $0 != identifier }
+    static func terminalIdentifier(host: HostRef, session: SessionID, terminal: TerminalID?) -> String {
+        terminalPrefix(host: host, session: session) + (terminal?.description ?? "none")
     }
 
-    /// What reading a session removes: its turn notification (every form) and its slot notice.
+    /// What every terminal notification of the session starts with (terminal ids are open-ended: matched by prefix).
+    static func terminalPrefix(host: HostRef, session: SessionID) -> String {
+        identifier(host: host, session: session) + "|terminal|"
+    }
+
+    /// What posting this removes first: a turn notification replaces the session's earlier forms (the bare pre-upgrade
+    /// id); a slot or terminal notice removes nothing (it replaces only an earlier one of its own, by identifier).
+    var staleIdentifiers: [String] {
+        form == .turn ? Self.deliveredIdentifiers(host: host, session: sessionID).filter { $0 != identifier } : []
+    }
+
+    /// What reading a session removes by fixed identifier: its turn notification (every form) and its slot notice.
+    /// Its terminal notifications are removed by the identifiers the controller tracked (`deliveredTerminals`).
     static func readIdentifiers(host: HostRef, session: SessionID) -> [String] {
         deliveredIdentifiers(host: host, session: session) + [slotIdentifier(host: host, session: session)]
+    }
+
+    /// Whether `identifier` is a terminal notification of the session (any of its terminals).
+    static func isTerminal(_ identifier: String, host: HostRef, session: SessionID) -> Bool {
+        identifier.hasPrefix(terminalPrefix(host: host, session: session))
+    }
+
+    /// Whether losing the session removes the delivered notification `identifier`: every form, terminal
+    /// notifications of any of its terminals included.
+    static func isRead(_ identifier: String, host: HostRef, session: SessionID) -> Bool {
+        readIdentifiers(host: host, session: session).contains(identifier)
+            || isTerminal(identifier, host: host, session: session)
     }
 
     /// Every identifier a delivered notification for this session on this host may have: the host-qualified one, and
@@ -71,7 +110,7 @@ struct NotificationContent: Equatable, Sendable {
         let ran = SlotStatus.age(notice.ran)
         let body = String(localized: "\(sessionName) · \(notice.label) finished (waited \(waited), ran \(ran))")
         return NotificationContent(
-            host: host, hostName: hostName, sessionID: notice.sessionID, title: title, body: body, isSlot: true
+            host: host, hostName: hostName, sessionID: notice.sessionID, title: title, body: body, form: .slot
         )
     }
 
@@ -113,6 +152,25 @@ struct NotificationContent: Equatable, Sendable {
         return reached + " " + String(localized: "Resets at \(time).")
     }
 
+    /// A terminal's notification: its own title (else the session's name, else "Terminal") over its body. Both are the
+    /// daemon-sanitized text the terminal sent, shown as plain text.
+    static func terminal(from notification: SessionNotification, host: HostRef, hostName: String?) -> NotificationContent {
+        let supplied = [notification.title, notification.sessionName]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        var title = supplied ?? String(localized: "Terminal")
+        let name = notification.sessionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var subtitle = name.isEmpty ? String(localized: "Terminal") : String(localized: "\(name) · Terminal")
+        if let hostName {
+            title = "\(hostName) · \(title)"
+            subtitle = "\(hostName) · \(subtitle)"
+        }
+        return NotificationContent(
+            host: host, hostName: hostName, sessionID: notification.sessionID, title: title,
+            body: notification.body ?? "", form: .terminal(notification.terminalID), subtitle: subtitle
+        )
+    }
+
     static func make(from notification: SessionNotification, host: HostRef, hostName: String?) -> NotificationContent {
         var title = notification.projectName.isEmpty
             ? notification.sessionName : "\(notification.projectName) · \(notification.sessionName)"
@@ -127,6 +185,7 @@ struct NotificationContent: Equatable, Sendable {
         case .stopped: body = notification.detail ?? String(localized: "Stopped.")
         case .limitReached: body = limitBody(kind: notification.limitKind, resetsAt: notification.resetsAt)
         case .limitReset: body = String(localized: "Limit reset. You can continue.")
+        case .terminal: return terminal(from: notification, host: host, hostName: hostName)
         }
         return NotificationContent(
             host: host, hostName: hostName, sessionID: notification.sessionID, title: title, body: body,
@@ -245,10 +304,15 @@ struct PairingNotificationContent: Equatable, Sendable {
 /// What the controller needs from the system's notification centre. `UserNotificationCenter` is the real one.
 protocol NotificationPosting: Sendable {
     /// One notification per session per host at a time: a later one for the same session replaces the earlier (a slot
-    /// notice replaces only a slot notice).
+    /// notice replaces only a slot notice, a terminal's only that terminal's).
     func post(_ content: NotificationContent) async
-    /// Removes the session's turn notification and its slot notice.
+    /// Removes the session's turn notification (every form) and its slot notice; never a terminal's (cheap: no scan).
     func removeDelivered(host: HostRef, session: SessionID) async
+    /// Removes the delivered notifications with exactly these identifiers; fire-and-forget (no delivered-list fetch).
+    func removeDelivered(identifiers: [String])
+    /// Removes every delivered terminal notification of the session by scanning the delivered list (ids not tracked:
+    /// a gone session, or ones from an earlier process).
+    func removeDeliveredTerminals(host: HostRef, session: SessionID) async
     /// Removes every delivered session notification of `host` (the host was removed).
     func removeAllDelivered(host: HostRef) async
     /// One notification per pairing request; clicking it shows the pairing prompt.
@@ -315,6 +379,9 @@ final class NotificationController {
     /// since (a push can overtake the upsert carrying its request: until the mirror shows it, its absence there is
     /// lag, not an answer). Cleared with the notification (removed, read, replaced, session gone).
     private var deliveredApprovals: [SessionID: DeliveredApproval] = [:]
+    /// The identifiers of the terminal notifications posted per session (a set: the same terminal replaces its own), so
+    /// reading removes them by identifier without fetching the delivered list. Cleared when removed.
+    private var deliveredTerminals: [SessionID: Set<String>] = [:]
     private var task: Task<Void, Never>?
     private var eventsTask: Task<Void, Never>?
     private var filterTask: Task<Void, Never>?
@@ -400,11 +467,16 @@ final class NotificationController {
     func receive(_ notification: SessionNotification) async {
         let id = notification.sessionID
         guard !viewing().contains(id), sessions()[id] != nil else { return }
-        // A later post for the session replaces the delivered one (same identifier), approval or not.
-        deliveredApprovals[id] = notification.approval.map {
-            DeliveredApproval(request: $0.request, shown: Self.approvalRequestID(in: sessions()[id]) == $0.request)
+        // A later turn post for the session replaces the delivered one (same identifier), approval or not; a terminal
+        // notification has its own identifier and leaves a delivered approval (and its tracking) alone.
+        if notification.kind != .terminal {
+            deliveredApprovals[id] = notification.approval.map {
+                DeliveredApproval(request: $0.request, shown: Self.approvalRequestID(in: sessions()[id]) == $0.request)
+            }
         }
-        await center.post(NotificationContent.make(from: notification, host: host, hostName: hostName()))
+        let content = NotificationContent.make(from: notification, host: host, hostName: hostName())
+        if notification.kind == .terminal { deliveredTerminals[id, default: []].insert(content.identifier) }
+        await center.post(content)
     }
 
     /// Follows the host's build/test queue for "long job finished" notices (`SlotNotificationPolicy`).
@@ -469,6 +541,7 @@ final class NotificationController {
 
     /// The host was removed: its delivered notifications point at nothing any more.
     func removeAllDelivered() async {
+        deliveredTerminals = [:]
         await center.removeAllDelivered(host: host)
     }
 
@@ -480,7 +553,10 @@ final class NotificationController {
         // Every delivered notification (finished, waiting, approval, limit) of a gone session: a click would open nothing.
         for id in vanished.sorted(by: { $0.description < $1.description }) {
             deliveredApprovals[id] = nil
+            deliveredTerminals[id] = nil
             await center.removeDelivered(host: host, session: id)
+            // Its terminals' ids may predate this process or this controller: scan the delivered list.
+            await center.removeDeliveredTerminals(host: host, session: id)
         }
         await removeAnsweredApprovals(in: current)
         await read(viewing(), in: current)
@@ -527,6 +603,10 @@ final class NotificationController {
         for id in shown {
             deliveredApprovals[id] = nil
             await center.removeDelivered(host: host, session: id)
+            // Tracked ids only; terminal notifications from an earlier process stay until the session is gone.
+            if let terminals = deliveredTerminals.removeValue(forKey: id) {
+                center.removeDelivered(identifiers: terminals.sorted())
+            }
             if current[id]?.unread == true { await markSeen(id) }
         }
     }

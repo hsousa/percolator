@@ -43,6 +43,8 @@ actor TerminalSupervisor: TerminalAttaching {
     }
 
     nonisolated let hub = TerminalOutputHub()
+    /// OSC 9/777 notifications from the terminals' output (#194), rate-limited per terminal.
+    nonisolated let alerts: TerminalAlertRouter
     private let store: StateStore
     private let configs: ProjectConfigs
     private let environment: EnvironmentProvider
@@ -94,8 +96,10 @@ actor TerminalSupervisor: TerminalAttaching {
         flushMaxStaleness: Duration = TerminalSupervisor.flushMaxStaleness,
         scrollbackCapacity: Int = TerminalOutputHub.defaultScrollbackCapacity,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        alertLimiter: TerminalAlertRateLimiter = TerminalAlertRateLimiter()
     ) {
+        self.alerts = TerminalAlertRouter(limiter: alertLimiter)
         self.store = store
         self.configs = configs
         self.environment = environment
@@ -264,11 +268,19 @@ actor TerminalSupervisor: TerminalAttaching {
     /// must already be open.
     private func launch(_ info: TerminalInfo, in sessionID: SessionID, projectID: ProjectID, _ configuration: PTYConfiguration) throws {
         let id = info.id
-        let process = try PTYProcess.launch(configuration, registry: registry) { [hub] data in hub.append(data, to: id) }
+        // A scanner per launch (#194): only the process's own bytes are scanned, never seeded scrollback or the
+        // restored/restarted markers (those go straight to the hub), and a restart starts from a clean state.
+        // None for an agent's own terminal (hand-off / terminal mode): the agent CLI may print OSC 9 itself, which would
+        // duplicate the daemon's waiting/finished notification for the same session.
+        let scanner = info.agentID == nil ? OSCNotificationScanner() : nil
+        let process = try PTYProcess.launch(configuration, registry: registry) { [hub, alerts] data in
+            hub.append(data, to: id)
+            if let scanner { alerts.route(scanner.feed(data), session: sessionID, terminal: id) }
+        }
         entries[id] = Entry(
             process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: scrollbackStore(projectID)
         )
-        entries[id]?.watcher = Task { await self.watch(id, process) }
+        entries[id]?.watcher = Task { await self.watch(id, process, scanner: scanner) }
     }
 
     /// Clients only ever see typed errors: a store failure (a session that vanished, a failed write) becomes one.
@@ -305,6 +317,11 @@ actor TerminalSupervisor: TerminalAttaching {
 
     func setAgentTerminalExitHandler(_ handler: (@Sendable (AgentID, TerminalID) async -> Void)?) {
         onAgentTerminalExit = handler
+    }
+
+    /// Where OSC 9/777 notifications go (#194): called on a pty reader thread with sanitized text, so it must not block.
+    nonisolated func setTerminalAlertHandler(_ handler: TerminalAlertRouter.Handler?) {
+        alerts.setHandler(handler)
     }
 
     func setAgentCommandProvider(_ provider: AgentCommandProvider?) {
@@ -401,8 +418,10 @@ actor TerminalSupervisor: TerminalAttaching {
 
     // MARK: Exit
 
-    private func watch(_ id: TerminalID, _ process: PTYProcess) async {
+    private func watch(_ id: TerminalID, _ process: PTYProcess, scanner: OSCNotificationScanner?) async {
         let termination = await process.waitForExit()
+        // A partial OSC left by the dead process must not outlive it.
+        scanner?.reset()
         await recordExit(of: id, termination)
     }
 
@@ -516,6 +535,7 @@ actor TerminalSupervisor: TerminalAttaching {
         flushed[id] = nil
         observed[id] = nil
         dirtySince[id] = nil
+        alerts.limiter.forget(id)
         entry.scrollback?.remove(id)
         if let failure { throw Self.protocolError(failure) }
     }

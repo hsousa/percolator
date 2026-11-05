@@ -97,6 +97,14 @@ actor HostNotifier: NotificationSubscribing {
         await withCheckedContinuation { settledWaiters.append((seq, $0)) }
     }
 
+    /// A terminal's OSC 9/777 notification (#194): `title`/`body` already sanitized by the scanner (empty = none).
+    /// Delivered like the policy's, through each subscriber's `kinds` and `viewing`; never touches the baseline.
+    func terminalNotification(session: SessionID, terminal: TerminalID, title: String?, body: String?) {
+        let title = title.flatMap { $0.isEmpty ? nil : $0 }, body = body.flatMap { $0.isEmpty ? nil : $0 }
+        guard title != nil || body != nil else { return }
+        deliver(HostNotification(id: makeID(), sessionID: session, kind: .terminal, terminalID: terminal, title: title, body: body))
+    }
+
     private func remove(_ id: UUID) {
         subscribers[id] = nil
     }

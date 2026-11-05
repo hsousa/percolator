@@ -15,6 +15,8 @@ final class FakeCenter: NotificationPosting, Sendable {
         var pairings: [PairingNotificationContent] = []
         var removedPairings: [String] = []
         var removedHosts: [HostRef] = []
+        var removedIdentifiers: [[String]] = []
+        var scanned: [HostSession] = []
     }
 
     private let state = Mutex(State())
@@ -23,10 +25,17 @@ final class FakeCenter: NotificationPosting, Sendable {
     var pairings: [PairingNotificationContent] { state.withLock { $0.pairings } }
     var removedPairings: [String] { state.withLock { $0.removedPairings } }
     var removedHosts: [HostRef] { state.withLock { $0.removedHosts } }
+    var removedIdentifiers: [[String]] { state.withLock { $0.removedIdentifiers } }
+    /// Sessions whose delivered list was scanned for terminal notifications (the fetch the read path must avoid).
+    var scanned: [HostSession] { state.withLock { $0.scanned } }
 
     func post(_ content: NotificationContent) async { state.withLock { $0.posted.append(content) } }
     func removeDelivered(host: HostRef, session: SessionID) async {
         state.withLock { $0.removed.append(HostSession(host: host, session: session)) }
+    }
+    func removeDelivered(identifiers: [String]) { state.withLock { $0.removedIdentifiers.append(identifiers) } }
+    func removeDeliveredTerminals(host: HostRef, session: SessionID) async {
+        state.withLock { $0.scanned.append(HostSession(host: host, session: session)) }
     }
     func removeAllDelivered(host: HostRef) async { state.withLock { $0.removedHosts.append(host) } }
     func postPairing(_ content: PairingNotificationContent) async { state.withLock { $0.pairings.append(content) } }
@@ -845,12 +854,212 @@ final class FakeCenter: NotificationPosting, Sendable {
 
     @Test func aSlotPostKeepsTheTurnNotificationAndReadingRemovesBoth() {
         let turn = NotificationContent(host: .local, hostName: nil, sessionID: Self.id, title: "t", body: "b")
-        let slot = NotificationContent(host: .local, hostName: nil, sessionID: Self.id, title: "t", body: "b", isSlot: true)
+        let slot = NotificationContent(host: .local, hostName: nil, sessionID: Self.id, title: "t", body: "b", form: .slot)
         #expect(slot.staleIdentifiers.isEmpty)
         // A turn notification still replaces This Mac's pre-upgrade bare form, never the slot notice.
         #expect(turn.staleIdentifiers == ["h:s"])
         let read = NotificationContent.readIdentifiers(host: .local, session: Self.id)
         #expect(read.contains(turn.identifier))
         #expect(read.contains(slot.identifier))
+    }
+
+    // MARK: Terminal notifications (#194)
+
+    static let terminalID = TerminalID(host: host, local: "t1")
+
+    static func terminal(
+        title: String?, body: String?, terminal: TerminalID? = terminalID, sessionName: String = "main"
+    ) -> SessionNotification {
+        SessionNotification(
+            sessionID: id, kind: .terminal, sessionName: sessionName, projectName: "demo", detail: nil,
+            terminalID: terminal, title: title, body: body
+        )
+    }
+
+    @Test func aTerminalNotificationShowsItsTitleAndBody() {
+        let content = NotificationContent.make(from: Self.terminal(title: "Build", body: "done"), host: .local, hostName: nil)
+        #expect(content.title == "Build")
+        #expect(content.body == "done")
+        #expect(content.approval == nil)
+        #expect(content.categoryIdentifier == nil)
+        let remote = NotificationContent.make(from: Self.terminal(title: "Build", body: "done"), host: Self.studio, hostName: "Studio")
+        #expect(remote.title == "Studio · Build")
+    }
+
+    @Test func aTerminalNotificationWithoutATitleIsTitledBySession() {
+        let content = NotificationContent.make(from: Self.terminal(title: nil, body: "done"), host: .local, hostName: nil)
+        #expect(content.title == "main")
+        #expect(content.body == "done")
+        // A blank title is no title.
+        let blank = NotificationContent.make(from: Self.terminal(title: "  ", body: "done"), host: .local, hostName: nil)
+        #expect(blank.title == "main")
+    }
+
+    @Test func aTerminalNotificationWithNeitherTitleNorSessionNameSaysTerminal() {
+        // The session is unknown to the mapping (no name): never a blank title, never a crash.
+        let content = NotificationContent.make(
+            from: Self.terminal(title: nil, body: "done", terminal: nil, sessionName: ""), host: .local, hostName: nil
+        )
+        #expect(content.title == "Terminal")
+        #expect(content.body == "done")
+        #expect(content.identifier == "local|h:s|terminal|none")
+        let titleOnly = NotificationContent.make(from: Self.terminal(title: "Ping", body: nil), host: .local, hostName: nil)
+        #expect(titleOnly.title == "Ping")
+        #expect(titleOnly.body.isEmpty)
+    }
+
+    @Test func aTerminalNotificationForASessionTheMirrorLacksIsNotPosted() async {
+        let rig = Rig()
+        rig.sessions = [:]
+        await rig.controller.receive(Self.terminal(title: "Build", body: "done"))
+        #expect(rig.center.posted.isEmpty)
+    }
+
+    @Test func terminalIdentifiersNeverReplaceTheTurnNotificationOrEachOther() {
+        let turn = NotificationContent.make(from: Self.notification(.finished), host: .local, hostName: nil)
+        let first = NotificationContent.make(from: Self.terminal(title: nil, body: "a"), host: .local, hostName: nil)
+        let other = NotificationContent.make(
+            from: Self.terminal(title: nil, body: "b", terminal: TerminalID(host: Self.host, local: "t2")), host: .local, hostName: nil
+        )
+        let unnamed = NotificationContent.make(from: Self.terminal(title: nil, body: "c", terminal: nil), host: .local, hostName: nil)
+        let slot = NotificationContent(host: .local, hostName: nil, sessionID: Self.id, title: "t", body: "b", form: .slot)
+        #expect(first.identifier == "local|h:s|terminal|h:t1")
+        #expect(Set([turn, first, other, unnamed, slot].map(\.identifier)).count == 5)
+        // The same terminal again replaces its own notification only.
+        let again = NotificationContent.make(from: Self.terminal(title: nil, body: "z"), host: .local, hostName: nil)
+        #expect(again.identifier == first.identifier)
+        #expect(first.staleIdentifiers.isEmpty)
+        #expect(!turn.staleIdentifiers.contains(first.identifier))
+        // Another host's same session and terminal ids stay apart.
+        let remote = NotificationContent.make(from: Self.terminal(title: nil, body: "a"), host: Self.studio, hostName: "Studio")
+        #expect(remote.identifier != first.identifier)
+        #expect(NotificationContent.isIdentifier(remote.identifier, of: Self.studio))
+    }
+
+    @Test func readingOrLosingTheSessionRemovesItsTerminalNotificationsOnly() {
+        let first = NotificationContent.make(from: Self.terminal(title: nil, body: "a"), host: .local, hostName: nil)
+        let unnamed = NotificationContent.make(from: Self.terminal(title: nil, body: "c", terminal: nil), host: .local, hostName: nil)
+        let turn = NotificationContent.make(from: Self.notification(.finished), host: .local, hostName: nil)
+        for identifier in [first.identifier, unnamed.identifier, turn.identifier, "h:s", "local|h:s|slot"] {
+            #expect(NotificationContent.isRead(identifier, host: .local, session: Self.id))
+        }
+        // Another session (one whose id merely starts the same), another host, a pairing: kept.
+        let otherSession = NotificationContent.make(
+            from: SessionNotification(
+                sessionID: SessionID(host: Self.host, local: "s2"), kind: .terminal, sessionName: "x", projectName: "",
+                detail: nil, terminalID: Self.terminalID, body: "b"
+            ), host: .local, hostName: nil
+        )
+        #expect(!NotificationContent.isRead(otherSession.identifier, host: .local, session: Self.id))
+        #expect(!NotificationContent.isRead("remote:h-studio|h:s|terminal|h:t1", host: .local, session: Self.id))
+        #expect(!NotificationContent.isRead("pairing-p1", host: .local, session: Self.id))
+    }
+
+    @Test func aTerminalPostKeepsTheDeliveredApprovalTracked() async {
+        let rig = await Self.delivered("r1")
+        // A terminal notification lands beside the approval: it neither replaces it nor forgets it.
+        await rig.controller.receive(Self.terminal(title: nil, body: "ping"))
+        #expect(rig.center.posted.count == 2)
+        // The approval is answered elsewhere: its notification is removed (the terminal one stays).
+        await rig.controller.sessionsChanged(Self.session(status: .idle))
+        #expect(rig.center.removed == [Self.sessionKey])
+    }
+
+    @Test func aViewedSessionsTerminalNotificationIsNotPosted() async {
+        let rig = Rig()
+        rig.viewing = [Self.id]
+        await rig.controller.receive(Self.terminal(title: "Build", body: "done"))
+        #expect(rig.center.posted.isEmpty)
+        rig.viewing = []
+        await rig.controller.receive(Self.terminal(title: "Build", body: "done"))
+        #expect(rig.center.posted.map(\.identifier) == ["local|h:s|terminal|h:t1"])
+        // Clicking it opens the session.
+        #expect(NotificationClick(userInfo: rig.center.posted[0].userInfo) == .session(HostSession(host: .local, session: Self.id)))
+    }
+
+    @Test func aGoneSessionsTerminalNotificationIsRemoved() async {
+        let rig = Rig()
+        await rig.controller.sessionsChanged(Self.session())
+        await rig.controller.receive(Self.terminal(title: nil, body: "ping"))
+        await rig.controller.sessionsChanged([:])
+        let gone = HostSession(host: .local, session: Self.id)
+        #expect(rig.center.removed == [gone])
+        // The delivered list is scanned too (ids from an earlier process are not tracked).
+        #expect(rig.center.scanned == [gone])
+    }
+
+    @Test func readingASessionRemovesExactlyItsTrackedTerminalIdentifiersWithoutScanning() async {
+        let rig = Rig()
+        let other = TerminalID(host: Self.host, local: "t2")
+        await rig.controller.receive(Self.terminal(title: nil, body: "a"))
+        await rig.controller.receive(Self.terminal(title: nil, body: "b", terminal: other))
+        await rig.controller.receive(Self.terminal(title: nil, body: "c", terminal: nil))
+        rig.viewing = [Self.id]
+        await rig.controller.viewingChanged(Self.session())
+        #expect(rig.center.removed == [Self.sessionKey])
+        #expect(rig.center.removedIdentifiers.count == 1)
+        #expect(Set(rig.center.removedIdentifiers[0]) == [
+            "local|h:s|terminal|h:t1", "local|h:s|terminal|h:t2", "local|h:s|terminal|none",
+        ])
+        #expect(rig.center.scanned.isEmpty)
+        // Tracking is cleared: reading again removes no terminal identifiers and still never scans.
+        await rig.controller.viewingChanged(Self.session())
+        #expect(rig.center.removedIdentifiers.count == 1)
+        #expect(rig.center.scanned.isEmpty)
+    }
+
+    @Test func aTerminalPostedAgainIsTrackedOnce() async {
+        let rig = Rig()
+        await rig.controller.receive(Self.terminal(title: nil, body: "a"))
+        await rig.controller.receive(Self.terminal(title: nil, body: "b"))
+        rig.viewing = [Self.id]
+        await rig.controller.viewingChanged(Self.session())
+        #expect(rig.center.removedIdentifiers == [["local|h:s|terminal|h:t1"]])
+    }
+
+    @Test func readingOneSessionLeavesAnotherSessionsTerminalNotificationsTracked() async {
+        let rig = Rig()
+        let second = SessionID(host: Self.host, local: "s2")
+        rig.sessions[second] = Session(
+            id: second, projectID: Self.project.id, name: "other", workspace: .root, status: .idle, agents: [],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+        await rig.controller.receive(Self.terminal(title: nil, body: "a"))
+        await rig.controller.receive(SessionNotification(
+            sessionID: second, kind: .terminal, sessionName: "other", projectName: "demo", detail: nil,
+            terminalID: Self.terminalID, body: "z"
+        ))
+        rig.viewing = [second]
+        await rig.controller.viewingChanged(rig.sessions)
+        #expect(rig.center.removedIdentifiers == [["local|h:s2|terminal|h:t1"]])
+        rig.viewing = [Self.id]
+        await rig.controller.viewingChanged(rig.sessions)
+        #expect(rig.center.removedIdentifiers.last == ["local|h:s|terminal|h:t1"])
+    }
+
+    @Test func aReadWithNothingTrackedRemovesNoTerminalIdentifiers() async {
+        let rig = Rig()
+        rig.viewing = [Self.id]
+        await rig.controller.viewingChanged(Self.session())
+        #expect(rig.center.removed == [Self.sessionKey])
+        #expect(rig.center.removedIdentifiers.isEmpty)
+        #expect(rig.center.scanned.isEmpty)
+    }
+
+    @Test func aTerminalNotificationAlwaysNamesItsSourceInTheSubtitle() {
+        let content = NotificationContent.make(from: Self.terminal(title: "Build", body: "done"), host: .local, hostName: nil)
+        #expect(content.subtitle == "main · Terminal")
+        let remote = NotificationContent.make(from: Self.terminal(title: "Build", body: "done"), host: Self.studio, hostName: "Studio")
+        #expect(remote.subtitle == "Studio · main · Terminal")
+        // A title posing as an agent notification still sits above the real source.
+        let spoof = NotificationContent.make(from: Self.terminal(title: "demo · main", body: "Waiting for you."), host: .local, hostName: nil)
+        #expect(spoof.title == "demo · main")
+        #expect(spoof.subtitle == "main · Terminal")
+        // No session name: the subtitle is still never empty.
+        let unnamed = NotificationContent.make(from: Self.terminal(title: nil, body: "x", sessionName: ""), host: .local, hostName: nil)
+        #expect(unnamed.title == "Terminal")
+        #expect(unnamed.subtitle == "Terminal")
+        // The other forms have none.
+        #expect(NotificationContent.make(from: Self.notification(.finished), host: .local, hostName: nil).subtitle.isEmpty)
     }
 }

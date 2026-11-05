@@ -54,6 +54,22 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    @Test func theDefaultFilterIncludesTerminalAndItsPushIsDelivered() async {
+        #expect(Self.all.contains(.terminal))
+        let link = ScriptedLink(welcome: Self.welcome())
+        let store = await connected(link)
+        #expect(link.subscribes.first?.kinds.contains(.terminal) == true)
+        let terminal = TerminalID(host: Self.main.id.host, local: "t1")
+        link.notify(HostNotification(
+            id: "t", sessionID: Self.main.id, kind: .terminal, terminalID: terminal, title: "Build", body: nil))
+        let got = await next(store)
+        #expect(got.map(\.kind) == [.terminal])
+        #expect(got.first?.terminalID == terminal)
+        #expect(got.first?.title == "Build")
+        #expect(got.first?.body == nil)
+        await store.stop()
+    }
+
     @Test func aFilterSetBetweenLinksIsSentOnlyToTheNext() async {
         let first = ScriptedLink(welcome: Self.welcome())
         let second = ScriptedLink(welcome: Self.welcome())

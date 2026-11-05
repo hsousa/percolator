@@ -323,7 +323,7 @@ public final class Daemon: Sendable {
         self.gitStatus = gitStatusService
         self.slots = slots
         self.remote = remote
-        let notifier = Self.makeNotifier(store: store, hub: hub)
+        let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
         self.notifier = notifier
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
@@ -343,12 +343,19 @@ public final class Daemon: Sendable {
         })
     }
 
-    /// Host notifications (#177), seeded from the store's sessions and the hub seq they reflect (`welcomeState`).
-    private static func makeNotifier(store: StateStore, hub: EventHub) -> HostNotifier {
-        HostNotifier(hub: hub, initialSessions: {
+    /// Host notifications (#177), seeded from the store's sessions and the hub seq they reflect (`welcomeState`), and the
+    /// terminals' OSC 9/777 alerts (#194; set in `init`, before any terminal is restored).
+    private static func makeNotifier(store: StateStore, hub: EventHub, terminals: TerminalSupervisor) -> HostNotifier {
+        let notifier = HostNotifier(hub: hub, initialSessions: {
             let state = await store.welcomeState()
             return (state.snapshot.sessions, state.seq)
         })
+        // Runs on a pty reader thread: hands off, never waits on the notifier.
+        terminals.setTerminalAlertHandler { [weak notifier] session, terminal, title, body in
+            guard let notifier else { return }
+            Task { await notifier.terminalNotification(session: session, terminal: terminal, title: title, body: body) }
+        }
+        return notifier
     }
 
     /// The agents' percolator MCP server (#258): config files a crashed daemon left are swept first (before any agent

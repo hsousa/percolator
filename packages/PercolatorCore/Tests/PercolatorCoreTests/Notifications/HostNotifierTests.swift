@@ -318,4 +318,51 @@ actor Collected {
         await rig.notifier.stop()
         #expect(await pollUntil { await collected.finished })
     }
+
+    // MARK: Terminal (#194)
+
+    @Test func aTerminalNotificationCarriesItsTerminalAndText() async {
+        let rig = await Rig([Self.session("a")])
+        let a = SessionID(host: Self.host, local: "a"), terminal = TerminalID(host: Self.host, local: "t")
+        let collected = Collected.pump(await rig.notifier.subscribe(kinds: Self.all, viewing: []))
+        await rig.notifier.terminalNotification(session: a, terminal: terminal, title: "Build", body: "done")
+        await rig.notifier.terminalNotification(session: a, terminal: terminal, title: nil, body: "only body")
+        await rig.notifier.terminalNotification(session: a, terminal: terminal, title: "", body: "") // nothing to say
+        let got = await items(collected, count: 2)
+        #expect(got == [
+            HostNotification(id: "n1", sessionID: a, kind: .terminal, terminalID: terminal, title: "Build", body: "done"),
+            HostNotification(id: "n2", sessionID: a, kind: .terminal, terminalID: terminal, title: nil, body: "only body"),
+        ])
+        await rig.notifier.stop()
+    }
+
+    @Test func aTerminalNotificationRespectsKindsAndViewing() async {
+        let rig = await Rig([Self.session("a"), Self.session("b")])
+        let a = SessionID(host: Self.host, local: "a"), b = SessionID(host: Self.host, local: "b")
+        let terminal = TerminalID(host: Self.host, local: "t")
+        let withoutTerminal = Collected.pump(await rig.notifier.subscribe(kinds: Self.all.subtracting([.terminal]), viewing: []))
+        let viewingA = Collected.pump(await rig.notifier.subscribe(kinds: [.terminal], viewing: [a]))
+        let sentinel = Collected.pump(await rig.notifier.subscribe(kinds: Self.all, viewing: []))
+        await rig.notifier.terminalNotification(session: a, terminal: terminal, title: nil, body: "for a")
+        await rig.notifier.terminalNotification(session: b, terminal: terminal, title: nil, body: "for b")
+        #expect(await items(sentinel, count: 2).map(\.body) == ["for a", "for b"])
+        #expect(await items(viewingA, count: 1).map(\.body) == ["for b"])
+        #expect(await withoutTerminal.items.isEmpty)
+        await rig.notifier.stop()
+    }
+
+    @Test func aTerminalNotificationForARemovedSessionIsHarmless() async {
+        let rig = await Rig([Self.session("a")])
+        let a = SessionID(host: Self.host, local: "a")
+        let collected = Collected.pump(await rig.notifier.subscribe(kinds: Self.all, viewing: []))
+        await rig.removeProject(Self.project)
+        await rig.notifier.terminalNotification(session: a, terminal: TerminalID(host: Self.host, local: "t"), title: nil, body: "late")
+        // Never seeded the baseline: the session coming back later is baseline, not a transition.
+        await rig.upsert(Self.session("a", status: .waiting))
+        #expect(await items(collected, count: 1).map(\.kind) == [.terminal])
+        #expect(await rig.notifier.subscriberCount == 1)
+        await rig.notifier.stop()
+        // And after stop, nothing to deliver to.
+        await rig.notifier.terminalNotification(session: a, terminal: TerminalID(host: Self.host, local: "t"), title: nil, body: "after stop")
+    }
 }

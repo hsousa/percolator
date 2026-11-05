@@ -14,7 +14,7 @@ public struct ApprovalRef: Equatable, Hashable, Sendable {
 
 /// Something worth telling the person about a session: it needs them, finished, or stopped.
 public struct SessionNotification: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case waiting, finished, stopped, limitReached, limitReset }
+    public enum Kind: Equatable, Sendable { case waiting, finished, stopped, limitReached, limitReset, terminal }
 
     public let sessionID: SessionID
     public let kind: Kind
@@ -31,11 +31,20 @@ public struct SessionNotification: Equatable, Sendable {
     public let approval: ApprovalRef?
     /// The approval's tool (e.g. `Bash`), for `.waiting` with `approval`; its short detail is `detail`.
     public let tool: String?
+    /// For `.terminal`: the terminal that raised it (nil when the daemon sent none).
+    public let terminalID: TerminalID?
+    /// For `.terminal`: the daemon-sanitized text the terminal supplied (plain text, never markup); nil when it sent none.
+    public let title: String?
+    public let body: String?
 
     public init(
         sessionID: SessionID, kind: Kind, sessionName: String, projectName: String, detail: String?, resetsAt: Date? = nil,
-        limitKind: AgentLimit.Kind? = nil, approval: ApprovalRef? = nil, tool: String? = nil
+        limitKind: AgentLimit.Kind? = nil, approval: ApprovalRef? = nil, tool: String? = nil,
+        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil
     ) {
+        self.terminalID = terminalID
+        self.title = title
+        self.body = body
         self.approval = approval
         self.tool = tool
         self.resetsAt = resetsAt

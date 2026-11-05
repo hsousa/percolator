@@ -94,12 +94,13 @@ extension UserNotificationCenter: NotificationPosting {
         let body = UNMutableNotificationContent()
         body.title = content.title
         body.body = content.body
+        body.subtitle = content.subtitle
         body.userInfo = content.userInfo
         if let category = content.categoryIdentifier { body.categoryIdentifier = category }
         // Host-qualified: a newer notification for the same session on the same host replaces the delivered one. One
         // This Mac delivered under the pre-upgrade bare id is removed, so it is replaced too rather than shown twice.
         let identifier = content.identifier
-        // A slot notice lives beside the turn notification: it replaces only an earlier slot notice.
+        // A slot or terminal notice lives beside the turn notification: it replaces only an earlier one of its own.
         let stale = content.staleIdentifiers
         if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale) }
         do {
@@ -114,6 +115,17 @@ extension UserNotificationCenter: NotificationPosting {
         center.removeDeliveredNotifications(
             withIdentifiers: NotificationContent.readIdentifiers(host: host, session: session)
         )
+    }
+
+    func removeDelivered(identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    func removeDeliveredTerminals(host: HostRef, session: SessionID) async {
+        let rest = await center.deliveredNotifications().map(\.request.identifier)
+            .filter { NotificationContent.isTerminal($0, host: host, session: session) }
+        removeDelivered(identifiers: rest)
     }
 
     func removeAllDelivered(host: HostRef) async {
@@ -167,6 +179,8 @@ extension UserNotificationCenter: UNUserNotificationCenterDelegate {
 struct NullNotificationCenter: NotificationPosting {
     func post(_ content: NotificationContent) async {}
     func removeDelivered(host: HostRef, session: SessionID) async {}
+    func removeDelivered(identifiers: [String]) {}
+    func removeDeliveredTerminals(host: HostRef, session: SessionID) async {}
     func removeAllDelivered(host: HostRef) async {}
     func postPairing(_ content: PairingNotificationContent) async {}
     func removePairing(id: String) async {}

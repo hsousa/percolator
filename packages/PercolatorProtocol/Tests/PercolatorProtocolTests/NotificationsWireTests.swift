@@ -11,8 +11,10 @@ import Testing
     static let sample = HostNotification(
         id: "n1", sessionID: session, kind: .waiting,
         approval: HostNotificationApproval(agent: agent, request: "r1"),
-        limitKind: .weekly, resetsAt: Date(timeIntervalSince1970: 0)
+        limitKind: .weekly, resetsAt: Date(timeIntervalSince1970: 0),
+        terminalID: terminal, title: "t", body: "b"
     )
+    static let terminal = TerminalID(host: HostID(rawValue: "h"), local: "t1")
 
     private static func roundTrip(_ envelope: Envelope) throws -> Envelope {
         try PercolatorJSON.decoder().decode(Envelope.self, from: PercolatorJSON.encoder().encode(envelope))
@@ -82,6 +84,39 @@ import Testing
         #expect(decoded.approval == HostNotificationApproval(agent: Self.agent, request: "r1"))
         #expect(decoded.limitKind == .weekly)
         #expect(decoded.resetsAt == Date(timeIntervalSince1970: 0))
+    }
+
+    @Test func terminalNotificationGoldenJSON() throws {
+        let note = HostNotification(
+            id: "n6", sessionID: Self.session, kind: .terminal, terminalID: Self.terminal, title: "Build", body: "done; ok")
+        let json = String(decoding: try PercolatorJSON.encoder().encode(note), as: UTF8.self)
+        #expect(json == #"{"body":"done; ok","id":"n6","kind":"terminal","sessionID":"h:s1","terminalID":"h:t1","title":"Build"}"#)
+        #expect(try PercolatorJSON.decoder().decode(HostNotification.self, from: Data(json.utf8)) == note)
+        let envelope = Envelope.notification(note)
+        #expect(try Self.roundTrip(envelope) == envelope)
+    }
+
+    @Test func terminalNotificationWithoutTitleOrBodyRoundTrips() throws {
+        let note = HostNotification(id: "n7", sessionID: Self.session, kind: .terminal, terminalID: Self.terminal)
+        let object = try #require(try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(note)) as? [String: Any])
+        #expect(Set(object.keys) == ["id", "kind", "sessionID", "terminalID"])
+        let decoded = try PercolatorJSON.decoder().decode(HostNotification.self, from: PercolatorJSON.encoder().encode(note))
+        #expect(decoded == note && decoded.title == nil && decoded.body == nil)
+    }
+
+    @Test func oldShapeNotificationDecodesWithNewFieldsNil() throws {
+        let json = #"{"id":"n8","sessionID":"h:s1","kind":"finished"}"#
+        let decoded = try PercolatorJSON.decoder().decode(HostNotification.self, from: Data(json.utf8))
+        #expect(decoded.terminalID == nil && decoded.title == nil && decoded.body == nil)
+    }
+
+    @Test func subscribeKeepsTerminalDropsUnknownKinds() throws {
+        let json = #"{"kinds":["terminal","bogus","waiting",7],"viewing":[]}"#
+        let decoded = try PercolatorJSON.decoder().decode(NotificationsSubscribeParams.self, from: Data(json.utf8))
+        #expect(decoded.kinds == [.terminal, .waiting])
+        let rt = try PercolatorJSON.decoder().decode(
+            NotificationsSubscribeParams.self, from: PercolatorJSON.encoder().encode(NotificationsSubscribeParams(kinds: [.terminal])))
+        #expect(rt.kinds == [.terminal])
     }
 
     @Test func notificationWithUnknownKindFailsDecode() {

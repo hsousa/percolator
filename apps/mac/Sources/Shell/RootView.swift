@@ -259,9 +259,14 @@ private struct SceneSideEffects: View {
     private var quickSwitch: [SidebarModel.QuickSwitchItem] {
         let store = host.store
         return SidebarModel(
-            projects: store.projects, sessions: store.sidebarSessions, filter: scene.state.sidebarFilter,
-            groupByParent: store.projectGrouping.groupByParent, collapsedGroups: scene.state.collapsedParentPaths
+            projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
+            collapsedGroups: scene.state.collapsedGroupIDs
         ).quickSwitch
+    }
+
+    /// The shown host's sidebar groups (`DaemonStore.sidebar`), in layout order.
+    private var groupIDs: [GroupID] {
+        host.store.sidebar.entries.compactMap { if case .group(let group) = $0 { group.id } else { nil } }
     }
 
     /// Every browser tab on the shown host.
@@ -297,9 +302,7 @@ private struct SceneSideEffects: View {
             // a collapsed group: its group expands.
             .onChange(of: selectionAnchor, initial: true) { _, anchor in
                 guard anchor.resolved, let id = anchor.session, let session = host.store.session(id) else { return }
-                // A home Add Project selected before its session arrived is revealed now (filter cleared).
-                scene.revealIfPending(session, in: host.store.projects)
-                scene.expandGroup(containing: session, in: host.store.projects)
+                scene.expandGroup(containing: session, in: host.store.sidebar, projects: host.store.projects)
             }
             // A removed selected host falls back to This Mac (nothing selected).
             .onChange(of: app.knownHostRefs) { _, known in scene.reconcile(withHosts: known) }
@@ -308,8 +311,14 @@ private struct SceneSideEffects: View {
             .onChange(of: ShownStore(host.store), initial: true) { _, shown in
                 if case .connected = shown.connection {
                     scene.reconcile(with: host.store.sessions)
+                    scene.reconcile(withGroups: groupIDs)
                     Task { await host.trust.refreshAll() }
                 }
+            }
+            // A group deleted here or by another client: its collapse key goes (only from a connected layout).
+            .onChange(of: groupIDs) { _, groups in
+                guard case .connected = host.store.connection else { return }
+                scene.reconcile(withGroups: groups)
             }
             // A project removed here or by another window/client: drop what this window still holds for it, reconcile.
             .onChange(of: StoreMembership(host.store)) { _, membership in
@@ -389,8 +398,7 @@ private struct SceneSideEffects: View {
 
     private func consumePendingSelection() {
         guard appearsActive, let target = app.takePendingSelection() else { return }
-        let store = app.scope(for: target.host)?.store
-        scene.show(target, sessions: store?.sessions ?? [], projects: store?.projects ?? [])
+        scene.show(target)
     }
 
     /// The next provider loss, in the active window with nothing else up (#235).

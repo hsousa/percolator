@@ -31,12 +31,14 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var settings: ProjectSettings?
     /// The User layer when it cannot live in `.percolator.local.json` (non-git project, or a migration fallback). Added in 49 (#248).
     public var userSettings: ProjectUserSettings?
+    /// When the project was added; nil for projects that predate it. Added in 66 (#304).
+    public var createdAt: Date?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
         defaultAccountID: AccountID? = nil, agentDefaults: AgentSettings? = nil,
         slashCommands: [ProviderID: [String]]? = nil, homeSessionID: SessionID? = nil, defaultProvider: ProviderID? = nil,
-        settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil
+        settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -51,11 +53,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.defaultProvider = defaultProvider
         self.settings = settings
         self.userSettings = userSettings
+        self.createdAt = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands, homeSessionID
-        case defaultProvider, settings, userSettings
+        case defaultProvider, settings, userSettings, createdAt
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a `project.json` written before 39) is Claude's.
@@ -78,6 +81,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         defaultProvider = try container.decodeIfPresent(ProviderID.self, forKey: .defaultProvider)
         settings = try container.decodeIfPresent(ProjectSettings.self, forKey: .settings)
         userSettings = try container.decodeIfPresent(ProjectUserSettings.self, forKey: .userSettings)
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) unless the encoder's userInfo sets
@@ -99,6 +103,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(defaultProvider, forKey: .defaultProvider)
         try container.encodeIfPresent(settings, forKey: .settings)
         try container.encodeIfPresent(userSettings, forKey: .userSettings)
+        try container.encodeIfPresent(createdAt, forKey: .createdAt)
     }
 
     /// The folder holding the project: the path without its last component (`/` for a root-level path; trailing slashes ignored). Paths are absolute (validated when a project is added); an empty or relative path is read as rooted, so `""` maps to `/`. Added in 26.
@@ -107,28 +112,6 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         guard !components.isEmpty else { return "/" }
         components.removeLast()
         return "/" + components.joined(separator: "/")
-    }
-}
-
-/// Whether the sidebar groups projects by their parent folder. Added in 26.
-public struct ProjectGrouping: Codable, Hashable, Sendable {
-    public var groupByParent: Bool
-
-    public static let `default` = ProjectGrouping(groupByParent: false)
-
-    public init(groupByParent: Bool) {
-        self.groupByParent = groupByParent
-    }
-}
-
-/// The `projects.order` event: the grouping in force and the project ids in the daemon's order. Added in 26.
-public struct ProjectOrder: Codable, Hashable, Sendable {
-    public var grouping: ProjectGrouping
-    public var ids: [ProjectID]
-
-    public init(grouping: ProjectGrouping, ids: [ProjectID]) {
-        self.grouping = grouping
-        self.ids = ids
     }
 }
 

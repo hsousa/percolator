@@ -23,8 +23,8 @@ import Testing
     }
 
     /// The sidebar's rows for `sessions` home excluded.
-    private static func rows(_ sessions: [Session], filter: String = "") -> [SidebarModel.Row] {
-        SidebarModel(projects: [project], sessions: sessions, filter: filter).sections.flatMap(\.rows)
+    private static func rows(_ sessions: [Session]) -> [SidebarModel.Row] {
+        SidebarModel(projects: [project], sessions: sessions).sections.flatMap(\.rows)
     }
 
     private static func account(_ id: AccountID, needsReauth: Bool = false) -> Account {

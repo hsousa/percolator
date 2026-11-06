@@ -1,6 +1,9 @@
 import Darwin
+import PercolatorProtocol
 import XCTest
 
+/// Collapsing a custom sidebar group (#304): per window, kept across a relaunch and a force-kill, and a restored
+/// selection inside a collapsed group opens it.
 final class CollapseGroupsUITests: PercolatorUITestCase {
     override var restoresWindows: Bool { true }
 
@@ -12,24 +15,21 @@ final class CollapseGroupsUITests: PercolatorUITestCase {
         try? FileManager.default.removeItem(at: saved)
     }
 
-    /// work/{zeta, alpha} and play/mid, each with its home (the project header) and one worktree session (distinct
-    /// names), grouped by folder.
-    private func seedAndGroup() async throws {
-        _ = try await daemon.seed(projectName: "zeta", parent: "work", sessions: ["home", "zs"])
-        _ = try await daemon.seed(projectName: "alpha", parent: "work", sessions: ["home", "as"])
-        _ = try await daemon.seed(projectName: "mid", parent: "play", sessions: ["home", "ms"])
+    /// Group "Work" = {zeta, alpha}, group "Play" = {mid}, each project with its home (the project header) and one
+    /// worktree session (distinct names). Returns Work's id.
+    @discardableResult
+    private func seedAndGroup() async throws -> GroupID {
+        let zeta = try await daemon.seed(projectName: "zeta", sessions: ["home", "zs"])
+        let alpha = try await daemon.seed(projectName: "alpha", sessions: ["home", "as"])
+        let mid = try await daemon.seed(projectName: "mid", sessions: ["home", "ms"])
+        let work = try await daemon.createGroup("Work", containing: [zeta.project.id, alpha.project.id])
+        try await daemon.createGroup("Play", containing: [mid.project.id])
         launchApp()
-        let toggle = element("group-by-folder")
-        XCTAssertTrue(toggle.waitForExistence(timeout: 20), "group-by-folder not exposed")
-        toggle.click()
-        XCTAssertTrue(workHeader().waitForExistence(timeout: 10))
+        XCTAssertTrue(workHeader().waitForExistence(timeout: 20), "group-header-Work not shown")
+        return work
     }
 
-    /// The group header of the `work` folder (its identifier carries the daemon's full path).
-    private func workHeader() -> XCUIElement {
-        let predicate = NSPredicate(format: "identifier BEGINSWITH 'group-header-' AND identifier ENDSWITH '/work'")
-        return app.descendants(matching: .any).matching(predicate).firstMatch
-    }
+    private func workHeader() -> XCUIElement { element("group-header-Work") }
 
     private func waitForGone(_ identifier: String, timeout: TimeInterval = 10) {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !self.element(identifier).exists }, object: nil)
@@ -85,10 +85,10 @@ final class CollapseGroupsUITests: PercolatorUITestCase {
     }
 
     func testCollapsedGroupsComeBackAfterAForceKill() async throws {
-        try await seedAndGroup()
+        let work = try await seedAndGroup()
         workHeader().click()
         expectCollapsed(true)
-        try await waitForWindowCopy(containing: ["collapsedGroups", "/work"])
+        try await waitForWindowCopy(containing: ["collapsedGroups", work.local])
 
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.butitworks.percolator.debug")
         let pid = try XCTUnwrap(running.first?.processIdentifier)

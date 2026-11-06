@@ -46,9 +46,9 @@ import Testing
         requests.set({ _ in false }, release: { released.withLock { $0 += 1 } })  // the coordinator already began
         var events = f.hub.subscribe().makeAsyncIterator()
         #expect(await handler(f, shutdown: requests).handle(.daemonShutdown(DaemonShutdownParams(restart: true))) == .accepted)
-        // The next event is the grouping's, not a stopping notice.
-        _ = try await f.manager.setProjectGrouping(ProjectGrouping(groupByParent: true))
-        guard case .projectsOrder? = await events.next()?.event else { Issue.record("a stopping notice was published"); return }
+        // The next event is the sidebar's, not a stopping notice.
+        _ = try await f.manager.applySidebar(SidebarApplyParams(ops: [.setProjectSort(.alphabetical)]))
+        guard case .sidebar? = await events.next()?.event else { Issue.record("a stopping notice was published"); return }
         #expect(released.withLock { $0 } == 0)  // nothing was claimed, so nothing is released
     }
 
@@ -77,11 +77,11 @@ import Testing
         #expect(await nextStopping(&events) == DaemonStopping(restart: false))
         #expect(try await client.request(.daemonShutdown(DaemonShutdownParams(restart: true))) == .accepted)
         #expect(asked.withLock { $0 } == [false, true])
-        // Events are ordered: a grouping change after the second request is published after any notice it would have made.
-        _ = try await client.request(.projectsSetGrouping(ProjectGrouping(groupByParent: true)))
+        // Events are ordered: a sidebar change after the second request is published after any notice it would have made.
+        _ = try await client.request(.sidebarApply(SidebarApplyParams(ops: [.setProjectSort(.alphabetical)])))
         while let event = await events.next() {
             if case .daemonStopping = event.event { Issue.record("a second daemon.stopping arrived"); break }
-            if case .projectsOrder = event.event { break }
+            if case .sidebar = event.event { break }
         }
         await client.close()
         await daemon.stop()

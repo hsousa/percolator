@@ -55,10 +55,10 @@ import Testing
         let events = AsyncStream<SequencedEvent>.makeStream().stream
         let result: Result<Session, ProtocolError>
 
-        init(host: HostID, result: Result<Session, ProtocolError>, projects: [Project] = []) {
+        init(host: HostID, result: Result<Session, ProtocolError>, projects: [Project] = [], sidebar: SidebarLayout? = nil) {
             welcome = Welcome(
                 protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host,
-                snapshot: Snapshot(projects: projects, sessions: []), seq: 0
+                snapshot: Snapshot(projects: projects, sessions: [], sidebar: sidebar), seq: 0
             )
             self.result = result
         }
@@ -216,23 +216,25 @@ import Testing
         await store.stop()
     }
 
-    /// The restored session is revealed as a shown one is: a filter hiding it is cleared, its collapsed group expanded.
-    @Test func restoringRevealsTheRestoredSessionInTheSidebar() async {
+    /// A group holding `session`'s project (#304).
+    static let group = GroupID(host: host, local: "g")
+    static let groupedLayout = SidebarLayout(entries: [.group(SidebarGroup(id: group, name: "Work", projectIDs: [session.projectID]))])
+
+    /// The restored session's collapsed group expands, as for a selected one.
+    @Test func restoringExpandsTheRestoredSessionsCollapsedGroup() async {
         let project = Project(id: Self.session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
         var restored = Self.session
         restored.status = .idle
-        let link = UnarchiveLink(host: Self.host, result: .success(restored), projects: [project])
+        let link = UnarchiveLink(host: Self.host, result: .success(restored), projects: [project], sidebar: Self.groupedLayout)
         let store = DaemonStore(connector: SingleLinkConnector(link))
         store.start()
         #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
         let model = SceneModel()
-        model.state.sidebarFilter = "zzz"
-        model.state.setGroup(project.parentPath, collapsed: true)
+        model.state.setGroup(Self.group, collapsed: true)
         let failure = await WorkspaceActions(store: store, scene: model).restore(restored.id)
         #expect(failure == nil)
         #expect(model.selectedSessionID == restored.id)
-        #expect(model.state.sidebarFilter == "")
-        #expect(!model.state.isCollapsed(group: project.parentPath))
+        #expect(!model.state.isCollapsed(group: Self.group))
         await store.stop()
     }
 
@@ -400,7 +402,7 @@ import Testing
     @Test func restoresWhatItEncoded() {
         let model = SceneModel()
         model.state.selectedSession = Self.session.id
-        model.state.sidebarFilter = "x"
+        model.state.setGroup(Self.group, collapsed: true)
         let restored = SceneModel()
         restored.restore(from: model.encoded, knownHosts: [.local]) { _ in nil }
         #expect(restored.state == model.state)
@@ -527,92 +529,85 @@ import Testing
         #expect(model.trustReview != nil)
     }
 
-    @Test func showingAFilteredOutSessionRevealsItButAnArchivedOneOnlySelects() {
-        let project = Project(id: Self.session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
+    /// Showing a session (notification, link) only selects it; an archived one (opened from Home) reveals nothing, and
+    /// a collapsed group is left to the selection's side effect (`RootView`'s `selectionAnchor`).
+    @Test func showingASessionOnlySelectsIt() {
         let model = SceneModel()
-        model.state.sidebarFilter = "zzz"
-        model.show(HostSession(host: .local, session: Self.session.id), sessions: [Self.session], projects: [project])
-        #expect(model.selectedSessionID == Self.session.id)
-        #expect(model.state.sidebarFilter == "")
-
-        // An archived session is in no sidebar list (it is opened from Home): selected, the filter left alone.
+        model.state.setGroup(Self.group, collapsed: true)
         var archived = Self.session
         archived.status = .archived
-        let hidden = SceneModel()
-        hidden.state.sidebarFilter = "zzz"
-        hidden.show(HostSession(host: .local, session: archived.id), sessions: [archived], projects: [project])
-        #expect(hidden.selectedSessionID == archived.id)
-        #expect(hidden.state.sidebarFilter == "zzz")
-
-        // A session the store doesn't know (yet) is still selected, and nothing is revealed.
-        let unknown = SceneModel()
-        unknown.state.sidebarFilter = "zzz"
-        unknown.show(HostSession(host: .local, session: archived.id), sessions: [], projects: [project])
-        #expect(unknown.selectedSessionID == archived.id)
-        #expect(unknown.state.sidebarFilter == "zzz")
+        model.show(HostSession(host: .local, session: archived.id))
+        #expect(model.selectedSessionID == archived.id)
+        #expect(model.state.isCollapsed(group: Self.group))
     }
 
-    /// Add Project's project, its home `Self.session`; the filter hides both.
+    /// Add Project's project, its home `Self.session`.
     private static let addedProject = Project(
         id: session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true, homeSessionID: session.id
     )
 
-    @Test func showingAnAddedProjectWhoseHomeIsKnownSelectsAndRevealsIt() {
+    @Test func showingAnAddedProjectSelectsItsHome() {
         let model = SceneModel()
-        model.state.sidebarFilter = "zzz"
-        model.show(project: Self.addedProject, sessions: [Self.session], projects: [Self.addedProject])
+        model.show(project: Self.addedProject, sessions: [Self.session], layout: .empty, projects: [Self.addedProject])
         #expect(model.selectedSessionID == Self.session.id)
-        #expect(model.state.sidebarFilter == "")
-        #expect(model.pendingReveal == nil)
     }
 
     /// Show It on the home already selected: no selection change, so `show` itself expands the hand-collapsed group.
     @Test func showingTheAlreadySelectedHomeExpandsItsCollapsedGroup() {
         let model = SceneModel()
         model.selectedSessionID = Self.session.id
-        model.state.setGroup(Self.addedProject.parentPath, collapsed: true)
-        model.show(project: Self.addedProject, sessions: [Self.session], projects: [Self.addedProject])
+        model.state.setGroup(Self.group, collapsed: true)
+        model.show(project: Self.addedProject, sessions: [Self.session], layout: Self.groupedLayout, projects: [Self.addedProject])
         #expect(model.selectedSessionID == Self.session.id)
-        #expect(!model.state.isCollapsed(group: Self.addedProject.parentPath))
+        #expect(!model.state.isCollapsed(group: Self.group))
     }
 
-    @Test func anAddedProjectsHomeArrivingAfterTheAnswerIsRevealedThen() {
+    /// A home whose session event hasn't arrived is selected; its group expands later through the selection's side
+    /// effect, so nothing changes here.
+    @Test func anAddedProjectsUnknownHomeIsSelectedWithoutExpanding() {
         let model = SceneModel()
-        model.state.sidebarFilter = "zzz"
-        model.show(project: Self.addedProject, sessions: [], projects: [Self.addedProject])
+        model.state.setGroup(Self.group, collapsed: true)
+        model.show(project: Self.addedProject, sessions: [], layout: Self.groupedLayout, projects: [Self.addedProject])
         #expect(model.selectedSessionID == Self.session.id)
-        #expect(model.state.sidebarFilter == "zzz")
-        #expect(model.pendingReveal == Self.session.id)
-
-        model.revealIfPending(Self.session, in: [Self.addedProject])
-        #expect(model.state.sidebarFilter == "")
-        #expect(model.pendingReveal == nil)
-
-        // Only once: a later resolve of the same session leaves a new filter alone.
-        model.state.sidebarFilter = "zzz"
-        model.revealIfPending(Self.session, in: [Self.addedProject])
-        #expect(model.state.sidebarFilter == "zzz")
-    }
-
-    @Test func aPendingRevealIsDroppedWhenTheSelectionMovesAwayFirst() {
-        let model = SceneModel()
-        model.state.sidebarFilter = "zzz"
-        model.show(project: Self.addedProject, sessions: [], projects: [Self.addedProject])
-        let other = SessionID(host: Self.host, local: "other")
-        model.selectedSessionID = other
-        #expect(model.pendingReveal == nil)
-
-        model.revealIfPending(Self.session, in: [Self.addedProject])
-        #expect(model.selectedSessionID == other)
-        #expect(model.state.sidebarFilter == "zzz")
+        #expect(model.state.isCollapsed(group: Self.group))
     }
 
     @Test func aProjectWithoutAHomeIsNotShown() {
         let model = SceneModel()
         let homeless = Project(id: Self.session.projectID, name: "demo", path: "/tmp/demo", isGitRepository: true)
-        model.show(project: homeless, sessions: [Self.session], projects: [homeless])
+        model.show(project: homeless, sessions: [Self.session], layout: .empty, projects: [homeless])
         #expect(model.selectedSessionID == nil)
-        #expect(model.pendingReveal == nil)
+    }
+
+    /// The selected session's project sits in a collapsed group: expanding by selection opens it; a top-level project
+    /// changes nothing (no state write).
+    @Test func expandingForASelectionOpensOnlyItsCollapsedGroup() {
+        let model = SceneModel()
+        let other = GroupID(host: Self.host, local: "other")
+        model.state.setGroup(Self.group, collapsed: true)
+        model.state.setGroup(other, collapsed: true)
+        model.expandGroup(containing: Self.session, in: Self.groupedLayout, projects: [Self.addedProject])
+        #expect(!model.state.isCollapsed(group: Self.group))
+        #expect(model.state.isCollapsed(group: other))
+
+        let loose = SceneModel()
+        loose.state.setGroup(Self.group, collapsed: true)
+        let before = loose.state
+        loose.expandGroup(containing: Self.session, in: .empty, projects: [Self.addedProject])
+        #expect(loose.state == before)
+    }
+
+    /// Deleting the group that holds the selected session's project: its collapse key goes, the selection stays.
+    @Test func reconcilingGroupsDropsADeletedGroupsKeyAndKeepsTheSelection() {
+        let model = SceneModel()
+        model.selectedSessionID = Self.session.id
+        model.state.setGroup(Self.group, collapsed: true)
+        model.reconcile(withGroups: [Self.group])
+        #expect(model.state.isCollapsed(group: Self.group))
+        model.reconcile(withGroups: [])
+        #expect(!model.state.isCollapsed(group: Self.group))
+        #expect(model.state.collapsedGroups.isEmpty)
+        #expect(model.selectedSessionID == Self.session.id)
     }
 
     @Test func theWindowViewsTheShownHostsSessionOnlyWhileActiveAndAvailable() {
@@ -660,7 +655,6 @@ import Testing
         var stored = ClientSceneState()
         stored.selectHost(Self.studio)
         stored.selectedSession = Self.session.id
-        stored.sidebarFilter = "kept"
         var asked: [HostRef] = []
         let model = SceneModel()
         model.restore(from: stored.encoded(), knownHosts: [.local]) { ref in
@@ -669,7 +663,6 @@ import Testing
         }
         #expect(model.selectedHost == .local)
         #expect(model.selectedSessionID == nil)
-        #expect(model.state.sidebarFilter == "kept")
         #expect(asked == [.local])
     }
 

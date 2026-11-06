@@ -78,13 +78,18 @@ public struct SidebarProjectHeaderView: View {
     private let hovering: Bool
     private let onNewSession: () -> Void
     private let respond: ((PermissionDecision) -> Void)?
+    private let leadingPadding: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// `leadingPadding`: the tile's distance from the row's leading edge (`SidebarMetrics.memberProjectLeading` or
+    /// `topLevelProjectLeading`); session rows under it take `SidebarMetrics.sessionTextInset(projectLeading:)`.
     public init(
         projectName: String, icon: ProjectIcon, iconImage: ProjectTileImage? = nil, tint: String?, home: SidebarRowContent?,
         providerBadge: ProviderBadge.Label? = nil, selected: Bool, hovering: Bool,
+        leadingPadding: CGFloat = SidebarMetrics.headerHorizontalPadding,
         onNewSession: @escaping () -> Void, respond: ((PermissionDecision) -> Void)? = nil
     ) {
+        self.leadingPadding = leadingPadding
         self.projectName = projectName
         self.icon = icon
         self.iconImage = iconImage
@@ -100,12 +105,13 @@ public struct SidebarProjectHeaderView: View {
     public init(
         projectName: String, icon: ProjectIcon, iconImage: ProjectTileImage? = nil, tint: String?, home: SidebarModel.Row?, fallbackBranch: String? = nil,
         providerBadge: ProviderBadge.Label? = nil, selected: Bool, hovering: Bool,
+        leadingPadding: CGFloat = SidebarMetrics.headerHorizontalPadding,
         onNewSession: @escaping () -> Void, respond: ((PermissionDecision) -> Void)? = nil
     ) {
         self.init(
             projectName: projectName, icon: icon, iconImage: iconImage, tint: tint,
             home: home.map { SidebarRowContent(row: $0, fallbackBranch: fallbackBranch) }, providerBadge: providerBadge,
-            selected: selected, hovering: hovering, onNewSession: onNewSession, respond: respond
+            selected: selected, hovering: hovering, leadingPadding: leadingPadding, onNewSession: onNewSession, respond: respond
         )
     }
 
@@ -154,7 +160,8 @@ public struct SidebarProjectHeaderView: View {
                 .accessibilityIdentifier("new-session-\(projectName)")
             }
         }
-        .padding(.horizontal, SidebarMetrics.headerHorizontalPadding)
+        .padding(.leading, leadingPadding)
+        .padding(.trailing, SidebarMetrics.headerHorizontalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsNewSession)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: isFull)

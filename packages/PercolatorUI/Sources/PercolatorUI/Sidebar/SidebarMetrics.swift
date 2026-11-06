@@ -9,8 +9,17 @@ public enum SidebarMetrics {
     /// The hairline around a project image.
     public static let tileHairline: CGFloat = 1
     public static let headerHorizontalPadding: CGFloat = Spacing.s
+    /// A group member's header leading padding (#304): the tile sits inset from the group header's folder glyph.
+    public static let memberProjectLeading: CGFloat = headerHorizontalPadding
+    /// A top-level (ungrouped) project header's leading padding (#304): its tile's left edge lines up with a group
+    /// header's folder glyph (the List places a selectable row's content ~10pt further in than a group header's, so the
+    /// glyph's 10pt padding lands ~6pt left of a member's tile: VM-measured on macOS 27, `SidebarGroupsUITests`).
+    public static let topLevelProjectLeading: CGFloat = 0
     /// Where a session row's text starts: the header's padding, its tile and the gap before the project name.
-    public static let sessionTextInset: CGFloat = headerHorizontalPadding + tile + Spacing.m
+    public static let sessionTextInset: CGFloat = sessionTextInset(projectLeading: headerHorizontalPadding)
+
+    /// Where a session row's text starts under a project header with `projectLeading` padding: in line with its name.
+    public static func sessionTextInset(projectLeading: CGFloat) -> CGFloat { projectLeading + tile + Spacing.m }
     /// The state glyph's square; the unread dot inside it.
     public static let glyph: CGFloat = 14
     public static let unreadDot: CGFloat = 9

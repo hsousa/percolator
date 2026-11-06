@@ -42,8 +42,8 @@ public struct Snapshot: Codable, Hashable, Sendable {
     /// The models each provider offers on this host; a provider is missing until the daemon has its list. Added in 39
     /// (replacing 24's `modelCatalog`, Claude's list).
     public var modelCatalogs: [ProviderID: [ModelInfo]]
-    /// The host's project grouping; nil from a daemon that predates it. Added in 26.
-    public var projectGrouping: ProjectGrouping?
+    /// The host's sidebar layout (effective); nil from a daemon that predates it. Added in 66 (#304).
+    public var sidebar: SidebarLayout?
     /// The host-wide default account; nil is the Default account (and what a daemon that predates it sends). Added in 33.
     public var defaultAccountID: AccountID?
     /// Each provider's host-wide default account; a provider with none (the Default account) has no entry, and
@@ -62,7 +62,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
-        providers: [ProviderInfo] = [], modelCatalogs: [ProviderID: [ModelInfo]] = [:], projectGrouping: ProjectGrouping? = nil,
+        providers: [ProviderInfo] = [], modelCatalogs: [ProviderID: [ModelInfo]] = [:], sidebar: SidebarLayout? = nil,
         defaultAccountID: AccountID? = nil, defaultAccountIDs: [ProviderID: AccountID] = [:],
         slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
         slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil
@@ -73,7 +73,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.usage = usage
         self.providers = providers
         self.modelCatalogs = modelCatalogs
-        self.projectGrouping = projectGrouping
+        self.sidebar = sidebar
         self.defaultAccountID = defaultAccountID
         self.defaultAccountIDs = defaultAccountIDs
         self.slashCommands = slashCommands
@@ -83,7 +83,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case projects, sessions, accounts, usage, providers, modelCatalogs, projectGrouping, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
+        case projects, sessions, accounts, usage, providers, modelCatalogs, sidebar, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
             hostSettings
     }
 
@@ -96,7 +96,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         usage = try container.decodeIfPresent([AccountID: AccountUsage].self, forKey: .usage) ?? [:]
         providers = try container.decodeIfPresent([ProviderInfo].self, forKey: .providers) ?? []
         modelCatalogs = try container.decodeIfPresent([ProviderID: [ModelInfo]].self, forKey: .modelCatalogs) ?? [:]
-        projectGrouping = try container.decodeIfPresent(ProjectGrouping.self, forKey: .projectGrouping)
+        sidebar = try container.decodeIfPresent(SidebarLayout.self, forKey: .sidebar)
         defaultAccountID = try container.decodeIfPresent(AccountID.self, forKey: .defaultAccountID)
         defaultAccountIDs = try container.decodeIfPresent([ProviderID: AccountID].self, forKey: .defaultAccountIDs) ?? [:]
         slashCommands = try container.decodeIfPresent([ProviderID: [String]].self, forKey: .slashCommands) ?? [:]
@@ -113,7 +113,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         try container.encode(usage, forKey: .usage)
         try container.encode(providers, forKey: .providers)
         try container.encode(modelCatalogs, forKey: .modelCatalogs)
-        try container.encodeIfPresent(projectGrouping, forKey: .projectGrouping)
+        try container.encodeIfPresent(sidebar, forKey: .sidebar)
         try container.encodeIfPresent(defaultAccountID, forKey: .defaultAccountID)
         try container.encode(defaultAccountIDs, forKey: .defaultAccountIDs)
         try container.encode(slashCommands, forKey: .slashCommands)
@@ -683,7 +683,7 @@ public struct ProjectRemoval: Codable, Hashable, Sendable {
     }
 }
 
-/// The `project.removed` event: the project and its sessions are gone (a `projects.order` follows). Added in 42.
+/// The `project.removed` event: the project and its sessions are gone (a `sidebar` event follows). Added in 42.
 public struct ProjectRemoved: Codable, Hashable, Sendable {
     public var projectID: ProjectID
 

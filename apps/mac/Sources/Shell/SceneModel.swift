@@ -5,7 +5,7 @@ import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 
-/// One window's state: its selection, tab selections and filter (restored on relaunch), plus transient UI state.
+/// One window's state: its selection, tab selections and collapsed groups (restored on relaunch), plus transient UI state.
 @MainActor @Observable
 final class SceneModel {
     /// This window's identity for `AppModel.setViewing`.
@@ -289,18 +289,10 @@ final class SceneModel {
 
     var selectedSessionID: SessionID? {
         get { state.selectedSession }
-        set {
-            state.selectedSession = newValue
-            // Selecting anything else drops a reveal still waiting for its session (`show(project:)`).
-            if newValue != pendingReveal { pendingReveal = nil }
-        }
+        set { state.selectedSession = newValue }
     }
 
-    /// A project home `show(project:)` selected before its session reached the store: revealed once it arrives
-    /// (`revealIfPending`), dropped when the selection moves elsewhere first. Transient.
-    private(set) var pendingReveal: SessionID?
-
-    /// The sessions ⌘1–9 reach, in the order the sidebar shows them (this window's filter applies). Kept here, set only
+    /// The sessions ⌘1–9 reach, in the order the sidebar shows them (collapsed groups' projects left out). Kept here, set only
     /// when it changes, so the Session menu follows this alone and not every session update.
     private(set) var quickSwitch: [SidebarModel.QuickSwitchItem] = []
 
@@ -359,38 +351,23 @@ final class SceneModel {
     /// Shows a session a notification or a session link asked for: its host first (another host clears the
     /// session and the host's transient state), then the session. The scope of a host selected this way exists already
     /// (`AppModel.takePendingSelection` drops unknown hosts); the connect-time reconcile then checks the session
-    /// against that host's sessions. `sessions` and `projects` are the target host's: a session found there is revealed
-    /// in the sidebar (its project's archive shown if it is archived, a filter that hides it cleared).
-    func show(_ target: HostSession, sessions: [Session] = [], projects: [Project] = []) {
+    /// against that host's sessions. A live session's collapsed group expands through the selection's side effect
+    /// (`RootView`'s `selectionAnchor`); an archived one is in no sidebar list (opened from Home): nothing to reveal.
+    func show(_ target: HostSession) {
         selectHost(target.host)
-        if let session = sessions.first(where: { $0.id == target.session }) { state.reveal(session, in: projects) }
         selectedSessionID = target.session
     }
 
-    /// Shows a project Add Project added or pointed at: its home selected and revealed (a filter hiding it cleared).
-    /// `project.add`'s answer can beat the home's session event: then the reveal waits for it (`revealIfPending`).
-    /// A known home's collapsed group expands here (the home may be selected already, so the selection's side effect,
-    /// `RootView`'s `selectionAnchor`, may not run); a pending one's expands through that side effect when it resolves.
-    /// `sessions` and `projects` are the shown host's.
-    func show(project: Project, sessions: [Session], projects: [Project]) {
+    /// Shows a project Add Project added or pointed at: its home selected. A known home's collapsed group expands here
+    /// (the home may be selected already, so the selection's side effect, `RootView`'s `selectionAnchor`, may not run);
+    /// a home whose session event hasn't arrived yet expands through that side effect when it resolves. `sessions`,
+    /// `layout` and `projects` are the shown host's.
+    func show(project: Project, sessions: [Session], layout: SidebarLayout, projects: [Project]) {
         guard let homeID = project.homeSessionID else { return }
         selectedSessionID = homeID
         if let home = sessions.first(where: { $0.id == homeID }) {
-            pendingReveal = nil
-            state.reveal(home, in: projects)
-            // Already selected (Show It on the shown home): the selection's side effect won't run, so expand here.
-            expandGroup(containing: home, in: projects)
-        } else {
-            pendingReveal = homeID
+            expandGroup(containing: home, in: layout, projects: projects)
         }
-    }
-
-    /// Reveals `session` when it is the selected home `show(project:)` is still waiting for.
-    func revealIfPending(_ session: Session, in projects: [Project]) {
-        guard let pending = pendingReveal, pending == session.id else { return }
-        pendingReveal = nil
-        guard selectedSessionID == pending else { return }
-        state.reveal(session, in: projects)
     }
 
     /// What a window reports to `AppModel.setViewing`: the shown host's selected session while the window is active,
@@ -409,11 +386,18 @@ final class SceneModel {
     }
 
     /// Expands the sidebar group of `session`'s project when it is collapsed (no-op, and no state change, otherwise).
-    func expandGroup(containing session: Session, in projects: [Project]) {
+    /// `layout` is the shown host's `DaemonStore.sidebar`.
+    func expandGroup(containing session: Session, in layout: SidebarLayout, projects: [Project]) {
         var next = state
-        next.expandGroup(containing: session, in: projects)
+        next.expandGroup(containing: session, in: layout, projects: projects)
         guard next.collapsedGroups != state.collapsedGroups else { return }
-        state = next  // the sidebar animates the change (`GroupingAnimationKey`)
+        state = next  // the sidebar animates the change (`SidebarAnimationKey`)
+    }
+
+    /// Drops the shown host's collapse keys of groups no longer in `groups` (the shown host's layout, while connected).
+    func reconcile(withGroups groups: [GroupID]) {
+        let next = state.reconciled(withGroups: groups)
+        if next != state { state = next }
     }
 
     /// The selected session was archived: nothing is selected any more.

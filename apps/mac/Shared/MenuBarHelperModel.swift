@@ -54,7 +54,7 @@ final class MenuBarHelperModel {
         for watcher in watchers { watcher.cancel() }
     }
 
-    var summary: SidebarModel { SidebarModel(projects: store.projects, sessions: store.sessions) }
+    var summary: SidebarModel { SidebarModel(projects: store.projects, sessions: store.sessions, layout: store.sidebar) }
     var attention: AttentionCounts { store.attention }
     var isConnected: Bool { if case .connected = store.connection { true } else { false } }
 

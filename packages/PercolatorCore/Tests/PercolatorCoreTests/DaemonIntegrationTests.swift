@@ -78,12 +78,11 @@ import PercolatorClient
         var bare = project
         bare.homeSessionID = nil
         #expect(await bobEvents.next()?.event == .projectUpserted(bare))
-        #expect(await bobEvents.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])))
-        guard case let .sessionUpserted(home)? = await bobEvents.next()?.event else { Issue.record("expected the home session"); return }
+        guard case let .sessionUpserted(home)? = await bobEvents.nextSkippingSidebar()?.event else { Issue.record("expected the home session"); return }
         #expect(home.id == project.homeSessionID)
         #expect(home.layout?.main.first == .home)
-        #expect(await bobEvents.next()?.event == .projectUpserted(project))
-        #expect(await bobEvents.next()?.event == .sessionUpserted(session))
+        #expect(await bobEvents.nextSkippingSidebar()?.event == .projectUpserted(project))
+        #expect(await bobEvents.nextSkippingSidebar()?.event == .sessionUpserted(session))
 
         let failure = try await alice.request(.sessionCreate(SessionCreateParams(projectID: ProjectID(host: daemon.hostID, local: "nope"), name: "x", workspace: .root)))
         guard case let .failure(error) = failure else { Issue.record("expected failure"); return }
@@ -460,14 +459,14 @@ import PercolatorClient
         }
         let (bob, welcome) = try await DaemonClient.connect(socketPath: paths.socket, clientKind: .test)
         defer { Task { await bob.close() } }
-        #expect(welcome.seq == start + 4)
+        #expect(welcome.seq == start + 6)
         #expect(welcome.snapshot.projects == [project])
 
         var bobEvents = bob.events.makeAsyncIterator()
         guard case let .sessionCreated(sessionCreated) = try await alice.request(.sessionCreate(SessionCreateParams(projectID: project.id, name: "s", workspace: .root))), case let session = sessionCreated.session else {
             Issue.record("expected session"); return
         }
-        #expect(await bobEvents.next() == SequencedEvent(seq: start + 5, event: .sessionUpserted(session)))
+        #expect(await bobEvents.next() == SequencedEvent(seq: start + 7, event: .sessionUpserted(session)))
         guard case .failure(let error) = try await bob.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))) else {
             Issue.record("expected failure"); return
         }
@@ -644,10 +643,13 @@ import PercolatorClient
         guard case let .project(project) = try await alice.request(.projectAdd(ProjectAddParams(path: repo.path))) else { Issue.record("expected project"); return }
         let session = try await Self.createRootSession(alice, project: project)
         _ = await bobEvents.next() // project.upserted
-        _ = await bobEvents.next() // projects.order
+        _ = await bobEvents.next() // sidebar (the project)
         _ = await bobEvents.next() // session.upserted (the home)
+        _ = await bobEvents.next() // sidebar (the home as a plain session)
         _ = await bobEvents.next() // project.upserted (with its home)
+        _ = await bobEvents.next() // sidebar (the home leaves the session order)
         _ = await bobEvents.next() // session.upserted
+        _ = await bobEvents.next() // sidebar (the session)
 
         let updated = try await alice.applyLayout(.openTab(.diff, in: .main, at: nil), to: session.id)
         #expect(updated.layout?.main.last == .diff)

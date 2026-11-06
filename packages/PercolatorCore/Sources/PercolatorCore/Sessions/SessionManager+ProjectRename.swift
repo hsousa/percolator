@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 extension SessionManager {
-    /// Renames the project (trimmed, never empty) and its home session with it. The store republishes `projects.order`
+    /// Renames the project (trimmed, never empty) and its home session with it. The store republishes `sidebar`
     /// when the by-name order moves; a name that doesn't change publishes nothing.
     public func renameProject(_ params: ProjectRenameParams) async throws -> Project {
         guard let project = await store.project(params.projectID) else {

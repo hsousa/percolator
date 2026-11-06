@@ -17,7 +17,7 @@ import PercolatorProtocol
     @Test func roundTripsThroughItsStringForm() throws {
         var state = ClientSceneState()
         state.selectedSession = Self.session.id
-        state.sidebarFilter = "x"
+        state.setGroup(GroupID(host: Fixtures.host, local: "g"), collapsed: true)
         state.select(.diff, in: Self.session)
         let decoded = try #require(ClientSceneState(encoded: state.encoded()))
         #expect(decoded == state)
@@ -80,8 +80,8 @@ import PercolatorProtocol
 
     @Test func aStringWrittenWithProjectFoldingStillDecodes() throws {
         // Written while sidebar projects could be collapsed: the key is ignored, the rest kept.
-        let old = try #require(ClientSceneState(encoded: #"{"collapsedProjects":["\#(Self.project.id.description)"],"sidebarFilter":"x","showArchived":["\#(Self.project.id.description)"]}"#))
-        #expect(old.sidebarFilter == "x")
+        let old = try #require(ClientSceneState(encoded: #"{"collapsedProjects":["\#(Self.project.id.description)"],"selectedSession":"\#(Self.session.id.description)","showArchived":["\#(Self.project.id.description)"]}"#))
+        #expect(old.selectedSession == Self.session.id)
         #expect(!old.encoded().contains("collapsedProjects"))
         #expect(!old.encoded().contains("showArchived"))
     }
@@ -94,8 +94,8 @@ import PercolatorProtocol
     }
 
     @Test func aLegacyShowArchivedOfAnUnreadableFormStillDecodes() throws {
-        let old = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x","showArchived":42}"#))
-        #expect(old.sidebarFilter == "x")
+        let old = try #require(ClientSceneState(encoded: #"{"drafts":{"h:a":"hi"},"showArchived":42}"#))
+        #expect(old.drafts == ["h:a": "hi"])
     }
 
     // MARK: archived sessions
@@ -130,43 +130,16 @@ import PercolatorProtocol
         #expect(result.drafts.isEmpty)
     }
 
-    // MARK: reveal
+    // MARK: sidebar filter (removed, #304)
 
-    @Test func revealingAnArchivedSessionChangesNothingAndKeepsItSelectable() {
-        let (archived, initial) = Self.archivedState()
-        var filtered = initial
-        filtered.sidebarFilter = "zzz"
-        var state = filtered
-        state.reveal(archived, in: [Self.project])
-        // No sidebar lists it, so a filter that hides it is kept.
-        #expect(state == filtered)
-        #expect(state.reconciled(with: [archived]).selectedSession == archived.id)
-    }
-
-    @Test func revealingASessionTheFilterHidesClearsTheFilter() {
-        var state = ClientSceneState()
-        state.sidebarFilter = "zzz"
-        state.reveal(Self.session, in: [Self.project])
-        #expect(state.sidebarFilter == "")
-    }
-
-    @Test func revealingASessionTheFilterMatchesKeepsTheFilter() {
-        var state = ClientSceneState()
-        state.sidebarFilter = " MAI "
-        state.reveal(Self.session, in: [Self.project])
-        #expect(state.sidebarFilter == " MAI ")
-        state.sidebarFilter = "dem"
-        state.reveal(Self.session, in: [Self.project])
-        #expect(state.sidebarFilter == "dem", "the project's name matches")
-    }
-
-    @Test func revealingALiveSessionWithNoFilterChangesNothing() {
-        var state = ClientSceneState()
-        state.reveal(Self.session, in: [Self.project])
-        #expect(state == ClientSceneState())
-        state.sidebarFilter = "   "
-        state.reveal(Self.session, in: [Self.project])
-        #expect(state.sidebarFilter == "   ")
+    @Test func aLegacySidebarFilterIsIgnoredAndNotWrittenBack() throws {
+        let old = try #require(ClientSceneState(encoded: #"{"selectedSession":"\#(Self.session.id.description)","sidebarFilter":"zzz"}"#))
+        #expect(old.selectedSession == Self.session.id)
+        #expect(old == ClientSceneState(selectedSession: Self.session.id))
+        #expect(!old.encoded().contains("sidebarFilter"))
+        // Of an unreadable form too.
+        let odd = try #require(ClientSceneState(encoded: #"{"sidebarFilter":42,"drafts":{"h:a":"hi"}}"#))
+        #expect(odd.drafts == ["h:a": "hi"])
     }
 
     @Test func theSelectedHostRoundTripsAndAnOldStringStillDecodes() throws {
@@ -177,14 +150,13 @@ import PercolatorProtocol
         #expect(decoded == state)
         #expect(state.encoded().contains(#""selectedHost":"remote:h-0a1b2c3d""#))
         // Written before hosts existed: no selectedHost key, so This Mac.
-        let old = try #require(ClientSceneState(encoded: #"{"selectedSession":"\#(Self.session.id.description)","sidebarFilter":"x"}"#))
+        let old = try #require(ClientSceneState(encoded: #"{"selectedSession":"\#(Self.session.id.description)"}"#))
         #expect(old.selectedHost == nil)
         #expect(old.selectedSession == Self.session.id)
-        #expect(old.sidebarFilter == "x")
         // A host in a form this version can't read falls back to This Mac and keeps the rest.
-        let odd = try #require(ClientSceneState(encoded: #"{"selectedHost":"cloud:x","sidebarFilter":"y"}"#))
+        let odd = try #require(ClientSceneState(encoded: #"{"selectedHost":"cloud:x","drafts":{"h:a":"y"}}"#))
         #expect(odd.selectedHost == nil)
-        #expect(odd.sidebarFilter == "y")
+        #expect(odd.drafts == ["h:a": "y"])
     }
 
     @Test func aSelectedHostThatIsNoLongerKnownResetsToThisMac() {
@@ -414,25 +386,32 @@ import PercolatorProtocol
 
     // MARK: collapsed groups
 
-    @Test func collapsedGroupsRoundTripAndAreScopedToTheShownHost() throws {
+    static let groupA = GroupID(host: Fixtures.host, local: "ga")
+    static let groupB = GroupID(host: Fixtures.host, local: "gb")
+
+    @Test func collapsedGroupsAreKeyedByHostAndGroupIDAndScopedToTheShownHost() throws {
         var state = ClientSceneState()
-        state.setGroup("/Users/h/Code", collapsed: true)
-        #expect(state.isCollapsed(group: "/Users/h/Code"))
-        #expect(state.collapsedParentPaths == ["/Users/h/Code"])
+        state.setGroup(Self.groupA, collapsed: true)
+        #expect(state.isCollapsed(group: Self.groupA))
+        #expect(!state.isCollapsed(group: Self.groupB))
+        #expect(state.collapsedGroups == ["local\n\(Self.groupA.description)"])
+        #expect(state.collapsedGroupIDs == [Self.groupA])
         let decoded = try #require(ClientSceneState(encoded: state.encoded()))
         #expect(decoded == state)
         state.selectHost(.remote("h-1"))
-        #expect(!state.isCollapsed(group: "/Users/h/Code"))
-        #expect(state.collapsedParentPaths.isEmpty)
+        #expect(!state.isCollapsed(group: Self.groupA))
+        #expect(state.collapsedGroupIDs.isEmpty)
+        state.setGroup(Self.groupB, collapsed: true)
+        #expect(state.collapsedGroups.contains("remote:h-1\n\(Self.groupB.description)"))
         state.selectHost(.local)
-        #expect(state.isCollapsed(group: "/Users/h/Code"))
+        #expect(state.collapsedGroupIDs == [Self.groupA])
     }
 
     @Test func expandingRemovesTheGroupAndIsIdempotent() {
         var state = ClientSceneState()
-        state.setGroup("/a", collapsed: true)
-        state.setGroup("/a", collapsed: false)
-        state.setGroup("/a", collapsed: false)
+        state.setGroup(Self.groupA, collapsed: true)
+        state.setGroup(Self.groupA, collapsed: false)
+        state.setGroup(Self.groupA, collapsed: false)
         #expect(state.collapsedGroups.isEmpty)
     }
 
@@ -441,39 +420,70 @@ import PercolatorProtocol
         #expect(old.collapsedGroups.isEmpty)
     }
 
+    @Test func legacyParentPathKeysDecodeButAreNoGroups() throws {
+        let json = #"{"collapsedGroups":["local\n/work","local\n/Users/h/a:b","local\n~/x:y","local\n\#(Self.groupA.description)"]}"#
+        let state = try #require(ClientSceneState(encoded: json))
+        #expect(state.collapsedGroups.count == 4)
+        #expect(state.collapsedGroupIDs == [Self.groupA])
+    }
+
+    @Test func reconcilingWithGroupsDropsDeletedGroupsAndLegacyKeysOfTheShownHostOnly() {
+        var state = ClientSceneState()
+        state.setGroup(Self.groupA, collapsed: true)
+        state.setGroup(Self.groupB, collapsed: true)
+        state.collapsedGroups.insert("local\n/work")
+        state.collapsedGroups.insert("remote:h-1\n\(Self.groupB.description)")
+        let result = state.reconciled(withGroups: [Self.groupA])
+        #expect(result.collapsedGroups == ["local\n\(Self.groupA.description)", "remote:h-1\n\(Self.groupB.description)"])
+        #expect(state.reconciled(withGroups: []).collapsedGroups == ["remote:h-1\n\(Self.groupB.description)"])
+    }
+
     @Test func aMalformedCollapsedGroupsFieldKeepsTheRestOfTheState() throws {
-        let state = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x","collapsedGroups":{"a":1}}"#))
-        #expect(state.sidebarFilter == "x")
+        let state = try #require(ClientSceneState(encoded: #"{"drafts":{"h:a":"x"},"collapsedGroups":{"a":1}}"#))
+        #expect(state.drafts == ["h:a": "x"])
         #expect(state.collapsedGroups.isEmpty)
     }
 
-    @Test func showingASessionExpandsItsProjectsGroup() {
+    @Test func showingASessionExpandsTheGroupItsProjectIsIn() {
+        let project = Fixtures.project("p")
+        let loose = Fixtures.project("loose")
+        let session = Fixtures.session("s", in: project)
+        let layout = SidebarLayout(entries: [
+            .group(SidebarGroup(id: Self.groupB, name: "B", projectIDs: [loose.id])),
+            .group(SidebarGroup(id: Self.groupA, name: "A", projectIDs: [project.id])),
+        ])
+        var state = ClientSceneState()
+        state.setGroup(Self.groupA, collapsed: true)
+        state.setGroup(Self.groupB, collapsed: true)
+        state.expandGroup(containing: session, in: layout, projects: [project, loose])
+        #expect(!state.isCollapsed(group: Self.groupA))
+        #expect(state.isCollapsed(group: Self.groupB))
+    }
+
+    @Test func expandingForATopLevelOrUnknownProjectChangesNothing() {
         let project = Fixtures.project("p")
         let session = Fixtures.session("s", in: project)
         var state = ClientSceneState()
-        state.setGroup(project.parentPath, collapsed: true)
-        state.setGroup("/other", collapsed: true)
-        state.expandGroup(containing: session, in: [project])
-        #expect(!state.isCollapsed(group: project.parentPath))
-        #expect(state.isCollapsed(group: "/other"))
-    }
-
-    @Test func expandingForASessionWhoseProjectIsUnknownChangesNothing() {
-        var state = ClientSceneState()
-        state.setGroup("/a", collapsed: true)
-        state.expandGroup(containing: Self.session, in: [])
-        #expect(state.isCollapsed(group: "/a"))
+        state.setGroup(Self.groupA, collapsed: true)
+        let before = state
+        let topLevel = SidebarLayout(entries: [.project(project.id), .group(SidebarGroup(id: Self.groupA, name: "A"))])
+        state.expandGroup(containing: session, in: topLevel, projects: [project])
+        #expect(state == before)
+        // A layout naming the project in a group, but the project unknown: effective drops it.
+        let stale = SidebarLayout(entries: [.group(SidebarGroup(id: Self.groupA, name: "A", projectIDs: [project.id]))])
+        state.expandGroup(containing: session, in: stale, projects: [])
+        #expect(state == before)
     }
 
     @Test func aRemovedHostsCollapsedGroupsAreDropped() {
         var state = ClientSceneState()
-        state.setGroup("/a", collapsed: true)
+        state.setGroup(Self.groupA, collapsed: true)
         state.selectHost(.remote("h-1"))
-        state.setGroup("/b", collapsed: true)
+        state.setGroup(Self.groupB, collapsed: true)
         state.selectHost(.local)
         let result = state.reconciled(withHosts: [.local])
         #expect(result.collapsedGroups.count == 1)
-        #expect(result.isCollapsed(group: "/a"))
+        #expect(result.isCollapsed(group: Self.groupA))
         #expect(state.reconciled(withHosts: [.local, .remote("h-1")]).collapsedGroups.count == 2)
     }
 
@@ -508,14 +518,13 @@ import PercolatorProtocol
     @Test func aStateWrittenBeforeFilesExistedDecodesWithNone() throws {
         let older = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x","drafts":{"h:a":"hi"}}"#))
         #expect(older.files.isEmpty)
-        #expect(older.sidebarFilter == "x")
         #expect(older.drafts == ["h:a": "hi"])
     }
 
     @Test func hostileFilesValuesDropOnlyWhatCantBeRead() throws {
-        let garbage = try #require(ClientSceneState(encoded: #"{"sidebarFilter":"x","files":42}"#))
+        let garbage = try #require(ClientSceneState(encoded: #"{"drafts":{"h:a":"x"},"files":42}"#))
         #expect(garbage.files.isEmpty)
-        #expect(garbage.sidebarFilter == "x")
+        #expect(garbage.drafts == ["h:a": "x"])
 
         let mixed = try #require(ClientSceneState(encoded: """
             {"files":{"h:good":{"expanded":["b","a","a"],"selected":"a/x"},"h:bad":7,"h:badFields":{"expanded":3,"selected":["no"]},\

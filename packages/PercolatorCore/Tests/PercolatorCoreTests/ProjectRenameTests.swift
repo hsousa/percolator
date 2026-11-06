@@ -89,7 +89,7 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aChangeInTheNameOrderRepublishesProjectsOrder() async throws {
+    func aChangeInTheAlphabeticalOrderRepublishesTheSidebar() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let a = try await f.store.addProject(at: "/x/a") {
@@ -98,10 +98,12 @@ import PercolatorProtocol
         let b = try await f.store.addProject(at: "/x/b") {
             Project(id: ProjectID(host: ManagerFixture.host), name: "b", path: "/x/b", isGitRepository: false)
         }
+        try await f.store.applySidebar([.setProjectSort(.alphabetical)])
         var events = f.hub.subscribe().makeAsyncIterator()
         let renamed = try await rename(f, b.id, "0")
         #expect(await events.next()?.event == .projectUpserted(renamed))
-        #expect(await events.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [b.id, a.id])))
+        guard case let .sidebar(layout)? = await events.next()?.event else { Issue.record("expected a sidebar event"); return }
+        #expect(layout.projectIDs == [b.id, a.id])
         // "0" -> "00" keeps the order: an upsert, no order event; the next event is the tint's.
         let again = try await rename(f, b.id, "00")
         #expect(await events.next()?.event == .projectUpserted(again))

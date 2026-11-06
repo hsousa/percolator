@@ -167,9 +167,8 @@ import Testing
         await f.finish()
     }
 
-    @Test func projectOrderEventIsNotLocalOnly() {
-        let order = ProjectOrder(grouping: ProjectGrouping(groupByParent: true), ids: [])
-        #expect(!DaemonServer.isLocalOnly(.projectsOrder(order)))
+    @Test func sidebarEventIsNotLocalOnly() {
+        #expect(!DaemonServer.isLocalOnly(.sidebar(SidebarLayout())))
     }
 
     @Test func listenerStoppedCancelsTheOpenInvitation() async throws {

@@ -251,8 +251,8 @@ enum Fixtures {
         )
     }
 
-    static func welcome(projects: [Project] = [], sessions: [Session] = [], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:], modelCatalog: [ModelInfo] = [], seq: UInt64 = 0, epoch: String? = nil, projectGrouping: ProjectGrouping? = nil, slashCommands: [String] = []) -> Welcome {
-        Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host, snapshot: Snapshot(projects: projects, sessions: sessions, accounts: accounts, usage: usage, modelCatalogs: modelCatalog.isEmpty ? [:] : [.claude: modelCatalog], projectGrouping: projectGrouping, slashCommands: slashCommands.isEmpty ? [:] : [.claude: slashCommands]), seq: seq, epoch: epoch)
+    static func welcome(projects: [Project] = [], sessions: [Session] = [], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:], modelCatalog: [ModelInfo] = [], seq: UInt64 = 0, epoch: String? = nil, sidebar: SidebarLayout? = nil, slashCommands: [String] = []) -> Welcome {
+        Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: host, snapshot: Snapshot(projects: projects, sessions: sessions, accounts: accounts, usage: usage, modelCatalogs: modelCatalog.isEmpty ? [:] : [.claude: modelCatalog], sidebar: sidebar, slashCommands: slashCommands.isEmpty ? [:] : [.claude: slashCommands]), seq: seq, epoch: epoch)
     }
 }
 

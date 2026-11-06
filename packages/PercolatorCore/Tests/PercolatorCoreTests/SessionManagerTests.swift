@@ -19,13 +19,21 @@ import PercolatorProtocol
         #expect(await f.store.projects.count == 1)
     }
 
-    @Test func setProjectGroupingAppliesAndPersistsThroughTheStore() async throws {
+    @Test func applySidebarAppliesAndPersistsThroughTheStore() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let grouping = ProjectGrouping(groupByParent: true)
-        #expect(try await f.manager.setProjectGrouping(grouping) == grouping)
-        #expect(await f.store.projectGrouping == grouping)
-        #expect(FileManager.default.fileExists(atPath: f.paths.projectGroupingFile.path))
+        let layout = try await f.manager.applySidebar(SidebarApplyParams(ops: [.setProjectSort(.alphabetical)]))
+        #expect(layout.projectSort == .alphabetical)
+        #expect(await f.store.sidebar == layout)
+        #expect(FileManager.default.fileExists(atPath: f.paths.sidebarFile.path))
+    }
+
+    @Test func addProjectStampsCreatedAtFromTheClock() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let project = try await f.manager.addProject(path: f.repo.path)
+        #expect(project.createdAt == PercolatorJSON.wirePrecision(ManagerFixture.now))
+        #expect(await f.store.project(project.id)?.createdAt == project.createdAt)
     }
 
     @Test func addProjectPathMatchesGitToplevel() async throws {
@@ -412,13 +420,12 @@ import PercolatorProtocol
         var bare = project
         bare.homeSessionID = nil
         #expect(await iterator.next()?.event == .projectUpserted(bare))
-        #expect(await iterator.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])))
-        guard case let .sessionUpserted(home)? = await iterator.next()?.event else { Issue.record("expected the home session"); return }
+        guard case let .sessionUpserted(home)? = await iterator.nextSkippingSidebar()?.event else { Issue.record("expected the home session"); return }
         #expect(home.id == project.homeSessionID)
         // Created laid out (#216): its first upsert already carries the Home tab, no second write.
         #expect(home.layout?.main.first == .home)
-        #expect(await iterator.next()?.event == .projectUpserted(project))
-        #expect(await iterator.next()?.event == .sessionUpserted(session))
+        #expect(await iterator.nextSkippingSidebar()?.event == .projectUpserted(project))
+        #expect(await iterator.nextSkippingSidebar()?.event == .sessionUpserted(session))
     }
 
     @Test func concurrentAddsOfOnePathMakeOneProject() async throws {

@@ -116,9 +116,11 @@ public struct RequestHandler: RequestHandling {
             switch request {
             case .hello(let hello):
                 return await welcome(hello)
-            case .projectAdd, .projectsSetGrouping, .projectTrust, .projectSetTrust, .projectBranches, .projectRename, .projectRemove,
+            case .projectAdd, .projectTrust, .projectSetTrust, .projectBranches, .projectRename, .projectRemove,
                 .projectUpdateSetting, .projectSetDefaultAccount, .projectSetDefault:
                 return try await handleProject(request)
+            case .sidebarApply(let params):
+                return .sidebarLayout(try await manager.applySidebar(params))
             case .projectIconImage(let params):
                 return .projectIconImage(try await iconImage(params))
             case .projectImportIcon(let params):
@@ -331,8 +333,6 @@ public struct RequestHandler: RequestHandling {
         switch request {
         case .projectAdd(let params):
             return .project(try await manager.addProject(path: params.path))
-        case .projectsSetGrouping(let grouping):
-            return .projectGrouping(try await manager.setProjectGrouping(grouping))
         case .projectTrust(let target):
             return .projectTrust(try await manager.projectTrust(target))
         case .projectSetTrust(let params):

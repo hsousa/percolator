@@ -84,8 +84,8 @@ private struct TolerantComposerAttachments: Decodable {
     init(from decoder: any Decoder) { value = try? ComposerAttachments(from: decoder) }
 }
 
-/// What one window restores on relaunch: selected host and session, per-session tab selection, composer drafts, sidebar filter
-/// and collapsed groups. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
+/// What one window restores on relaunch: selected host and session, per-session tab selection, composer drafts and
+/// collapsed sidebar groups. Persisted by the app as a string in `@SceneStorage`; reconciled with the daemon's sessions once connected.
 public struct ClientSceneState: Codable, Equatable, Sendable {
     /// The host the sidebar shows; nil is This Mac (`.local` is stored as nil, so This Mac has one form). A session's
     /// id is qualified by the daemon's `HostID`, not by this.
@@ -95,22 +95,21 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var selectedSession: SessionID?
     /// Keyed by `SessionID.description` (JSON object keys must be strings).
     public var selections: [String: SurfaceSelection]
-    public var sidebarFilter: String
     /// The focused surface per session, keyed like `selections`.
     public var focus: [String: Surface]
     /// Unsent composer text per agent, keyed by `AgentID.description`. Client state: a draft is not the daemon's.
     public var drafts: [String: String]
     /// Unsent composer attachments per agent, keyed like `drafts` (#130). Encoded with only ready items (`ComposerAttachments`).
     public var draftAttachments: [String: ComposerAttachments]
-    /// The sidebar's collapsed project groups, one `<host>\n<parent folder path>` key per group (the path is the raw
-    /// `Project.parentPath`), so a folder shared by two hosts collapses on one only. Use `isCollapsed(group:)`.
+    /// The sidebar's collapsed groups, one `<host>\n<GroupID.description>` key per group (`<host>` = the shown host's
+    /// `HostRef.rawValue`), so collapse state is per client and per host. Use `isCollapsed(group:)`/`collapsedGroupIDs`.
+    /// Keys of an older form (`<host>\n<parent folder path>`) are ignored and dropped by `reconciled(withGroups:)`.
     public var collapsedGroups: Set<String>
     /// Each session's Files tab state in this window, keyed like `selections` (#226). Empty states are not stored.
     public var files: [String: FilesViewState]
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selections: [String: SurfaceSelection] = [:],
-        sidebarFilter: String = "",
         focus: [String: Surface] = [:], drafts: [String: String] = [:],
         draftAttachments: [String: ComposerAttachments] = [:], collapsedGroups: Set<String> = [],
         files: [String: FilesViewState] = [:]
@@ -118,7 +117,6 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
         self.selections = selections
-        self.sidebarFilter = sidebarFilter
         self.focus = focus
         self.drafts = drafts
         self.draftAttachments = draftAttachments.filter { !$0.value.isEmpty }
@@ -127,11 +125,11 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case selectedHost, selectedSession, selections, sidebarFilter, focus, drafts, draftAttachments, collapsedGroups, files
+        case selectedHost, selectedSession, selections, focus, drafts, draftAttachments, collapsedGroups, files
     }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
-    /// `showArchived`, `collapsedProjects`) are ignored and not written back.
+    /// `showArchived`, `collapsedProjects`, `sidebarFilter`) are ignored and not written back.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         // A host in a form this version can't read (a newer app's) falls back to This Mac instead of losing the rest.
@@ -139,7 +137,6 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         selectedHost = host == .local ? nil : host
         selectedSession = try container.decodeIfPresent(SessionID.self, forKey: .selectedSession)
         selections = try container.decodeIfPresent([String: SurfaceSelection].self, forKey: .selections) ?? [:]
-        sidebarFilter = try container.decodeIfPresent(String.self, forKey: .sidebarFilter) ?? ""
         focus = try container.decodeIfPresent([String: Surface].self, forKey: .focus) ?? [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
         let attachments = (try? container.decodeIfPresent([String: TolerantComposerAttachments].self, forKey: .draftAttachments)) ?? nil
@@ -227,37 +224,55 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         return result
     }
 
-    /// Makes the sidebar list `session`: clears a filter that neither its name nor its project's matches (the
-    /// `SidebarModel` rule). An archived session is listed by no sidebar, so revealing one changes nothing.
-    public mutating func reveal(_ session: Session, in projects: [Project]) {
-        guard session.status != .archived else { return }
-        let query = sidebarFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-        let projectName = projects.first { $0.id == session.projectID }?.name ?? ""
-        if !projectName.localizedStandardContains(query) && !session.name.localizedStandardContains(query) { sidebarFilter = "" }
+    // MARK: Collapsed groups (#304)
+
+    private var groupKeyPrefix: String { "\((selectedHost ?? .local).rawValue)\n" }
+
+    private func groupKey(_ id: GroupID) -> String { groupKeyPrefix + id.description }
+
+    /// The shown host's collapsed groups (what `SidebarModel` takes). Keys that don't read as a group id (an older
+    /// parent-path key) are ignored.
+    public var collapsedGroupIDs: Set<GroupID> {
+        let prefix = groupKeyPrefix
+        return Set(collapsedGroups.compactMap { key in
+            guard key.hasPrefix(prefix) else { return nil }
+            return Self.groupID(String(key.dropFirst(prefix.count)))
+        })
     }
 
-    // MARK: Collapsed project groups
-
-    private func groupKey(_ parentPath: String) -> String { "\((selectedHost ?? .local).rawValue)\n\(parentPath)" }
-
-    /// The shown host's collapsed groups, as raw parent folder paths (what `SidebarModel` takes).
-    public var collapsedParentPaths: Set<String> {
-        let prefix = "\((selectedHost ?? .local).rawValue)\n"
-        return Set(collapsedGroups.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
+    /// A group id from a key's suffix; nil for an older parent-path key (`/a:b` would otherwise read as host `/a`).
+    private static func groupID(_ text: String) -> GroupID? {
+        guard let id = GroupID(string: text), !id.host.rawValue.contains("/"), !id.host.rawValue.hasPrefix("~") else { return nil }
+        return id
     }
 
-    public func isCollapsed(group parentPath: String) -> Bool { collapsedGroups.contains(groupKey(parentPath)) }
+    public func isCollapsed(group id: GroupID) -> Bool { collapsedGroups.contains(groupKey(id)) }
 
-    /// Collapses or expands the shown host's group for `parentPath`.
-    public mutating func setGroup(_ parentPath: String, collapsed: Bool) {
-        if collapsed { collapsedGroups.insert(groupKey(parentPath)) } else { collapsedGroups.remove(groupKey(parentPath)) }
+    /// Collapses or expands the shown host's group `id`.
+    public mutating func setGroup(_ id: GroupID, collapsed: Bool) {
+        if collapsed { collapsedGroups.insert(groupKey(id)) } else { collapsedGroups.remove(groupKey(id)) }
     }
 
-    /// Expands the group `session`'s project is in, so a session being shown is never hidden inside a collapsed group.
-    public mutating func expandGroup(containing session: Session, in projects: [Project]) {
-        guard let project = projects.first(where: { $0.id == session.projectID }) else { return }
-        setGroup(project.parentPath, collapsed: false)
+    /// Expands the group `session`'s project is in (per `layout`), so a session being shown is never hidden inside a
+    /// collapsed group. A project that is top-level or unknown changes nothing.
+    public mutating func expandGroup(containing session: Session, in layout: SidebarLayout, projects: [Project]) {
+        let effective = layout.effective(projects: projects, sessions: [])
+        for entry in effective.entries {
+            if case .group(let group) = entry, group.projectIDs.contains(session.projectID) {
+                setGroup(group.id, collapsed: false)
+                return
+            }
+        }
+    }
+
+    /// Drops the shown host's collapse keys for groups not in `groups` (deleted ones) and its keys of an older form.
+    /// Other hosts' keys are left for when they are shown (`reconciled(withHosts:)` drops removed hosts').
+    public func reconciled(withGroups groups: [GroupID]) -> ClientSceneState {
+        var result = self
+        let prefix = groupKeyPrefix
+        let kept = Set(groups.map(groupKey))
+        result.collapsedGroups = collapsedGroups.filter { !$0.hasPrefix(prefix) || kept.contains($0) }
+        return result
     }
 
     /// Resets a selected remote host that is no longer registered to This Mac (nil), clearing the selected session with

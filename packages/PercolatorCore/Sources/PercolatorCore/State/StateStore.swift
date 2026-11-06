@@ -29,9 +29,9 @@ public actor StateStore {
         var sessions: [Session]
     }
 
-    private struct ProjectGroupingFile: Codable {
+    private struct SidebarFile: Codable {
         var version: Int
-        var grouping: ProjectGrouping
+        var layout: SidebarLayout
     }
 
     private struct VersionProbe: Decodable {
@@ -73,10 +73,11 @@ public actor StateStore {
     public private(set) var hostSettings: HostSettings?
     /// The `DeviceStore` revision last published (`setDevices`).
     private var devicesRevision = 0
-    /// Whether projects are grouped by parent folder (`project-grouping.json`); `projects` and snapshots follow it.
-    public private(set) var projectGrouping: ProjectGrouping = .default
-    /// The project ids as last published or loaded, to tell whether a change moved anything.
-    private var lastOrder: [ProjectID] = []
+    /// The stored sidebar layout (`sidebar.json`, #304): manual order and sort modes, normalised but never sorted.
+    /// Clients and `projects` see `sidebar` (the effective layout).
+    private var sidebarLayout = SidebarLayout.empty
+    /// The effective layout as last published or loaded, to tell whether a change moved anything.
+    private var lastPublished = SidebarLayout.empty
 
     public init(paths: PercolatorPaths, hub: EventHub) {
         self.paths = paths
@@ -90,14 +91,14 @@ public actor StateStore {
         let fileManager = FileManager.default
         var issues: [StateIssue] = []
         sweepRemovedProjects()
-        // Before the projects guard below: a home with a grouping file but no projects directory keeps its grouping.
-        if fileManager.fileExists(atPath: paths.projectGroupingFile.path),
-           case let .loaded(file) = read(paths.projectGroupingFile, as: ProjectGroupingFile.self, issues: &issues) {
-            projectGrouping = file.grouping
+        // Before the projects guard below: a home with a layout file but no projects directory keeps its layout.
+        if fileManager.fileExists(atPath: paths.sidebarFile.path),
+           case let .loaded(file) = read(paths.sidebarFile, as: SidebarFile.self, issues: &issues) {
+            sidebarLayout = file.layout
         }
         guard fileManager.fileExists(atPath: paths.projectsRoot.path) else {
             logIssues(issues)
-            lastOrder = projects.map(\.id)
+            finishSidebarLoad()
             return issues
         }
         for directory in try fileManager.contentsOfDirectory(at: paths.projectsRoot, includingPropertiesForKeys: nil) {
@@ -143,8 +144,14 @@ public actor StateStore {
             }
         }
         logIssues(issues)
-        lastOrder = projects.map(\.id)
+        finishSidebarLoad()
         return issues
+    }
+
+    /// Normalises the loaded layout once projects and sessions are known (never sorts) and records it as published.
+    private func finishSidebarLoad() {
+        sidebarLayout = normalizedSidebar()
+        lastPublished = sidebar
     }
 
     /// Providers a project keeps a slash command list for; a hand-edited file's further ones are dropped on load.
@@ -198,34 +205,46 @@ public actor StateStore {
         }
     }
 
+    /// Projects in the effective sidebar order (top level and group members, flattened).
     public var projects: [Project] {
-        let grouped = projectGrouping.groupByParent
-        return projectsByID.values.sorted { lhs, rhs in
-            if grouped {
-                let byParent = lhs.parentPath.localizedStandardCompare(rhs.parentPath)
-                if byParent != .orderedSame { return byParent == .orderedAscending }
-            }
-            let byName = lhs.name.localizedStandardCompare(rhs.name)
-            return byName == .orderedSame ? lhs.id.description < rhs.id.description : byName == .orderedAscending
-        }
+        sidebar.projectIDs.compactMap { projectsByID[$0] }
     }
 
-    /// Sets and persists the project grouping, then publishes the order. Nothing happens when it is the current grouping.
+    /// The effective sidebar layout: stored order with unknown ids dropped, new projects and sessions appended and the sort
+    /// modes applied (`SidebarLayout.effective`).
+    public var sidebar: SidebarLayout {
+        sidebarLayout.effective(projects: Array(projectsByID.values), sessions: Array(sessionsByID.values))
+    }
+
+    private func normalizedSidebar() -> SidebarLayout {
+        SidebarStore.normalized(sidebarLayout, projects: Array(projectsByID.values), sessions: Array(sessionsByID.values))
+    }
+
+    /// Applies the ops in order to the normalised stored layout, atomically: any invalid op (`notFound` / `invalidRequest`),
+    /// or a failed write, leaves layout, file and events untouched. Persists when the stored layout changed and publishes
+    /// `sidebar` when the effective one did. Returns the effective layout.
     @discardableResult
-    public func setProjectGrouping(_ grouping: ProjectGrouping) throws -> ProjectGrouping {
-        guard grouping != projectGrouping else { return projectGrouping }
-        try write(ProjectGroupingFile(version: Self.schemaVersion, grouping: grouping), to: paths.projectGroupingFile)
-        projectGrouping = grouping
-        publishOrderIfChanged(force: true)
-        return grouping
+    public func applySidebar(_ ops: [SidebarOp]) throws -> SidebarLayout {
+        guard ops.count <= SidebarApplyParams.maxOps else {
+            throw ProtocolError(code: .invalidRequest, message: "At most \(SidebarApplyParams.maxOps) sidebar ops per request")
+        }
+        let base = normalizedSidebar()
+        var layout = base
+        for op in ops { try SidebarStore.apply(op, to: &layout, projects: projectsByID, sessions: sessionsByID) }
+        if layout != base {
+            try write(SidebarFile(version: Self.schemaVersion, layout: layout), to: paths.sidebarFile)
+            sidebarLayout = layout
+        }
+        publishSidebarIfChanged()
+        return sidebar
     }
 
-    /// Publishes `projects.order` when the order differs from the last one published (or `force`, for a grouping change).
-    private func publishOrderIfChanged(force: Bool = false) {
-        let ids = projects.map(\.id)
-        guard force || ids != lastOrder else { return }
-        lastOrder = ids
-        hub.publish(.projectsOrder(ProjectOrder(grouping: projectGrouping, ids: ids)))
+    /// Publishes `sidebar` when the effective layout differs from the last one published.
+    private func publishSidebarIfChanged() {
+        let effective = sidebar
+        guard effective != lastPublished else { return }
+        lastPublished = effective
+        hub.publish(.sidebar(effective))
     }
 
     public func project(_ id: ProjectID) -> Project? {
@@ -259,7 +278,7 @@ public actor StateStore {
     public var snapshot: Snapshot {
         Snapshot(
             projects: projects, sessions: sessionsByID.values.sorted(by: Self.createdFirst), accounts: accounts,
-            usage: usage, providers: providers, modelCatalogs: modelCatalogs, projectGrouping: projectGrouping,
+            usage: usage, providers: providers, modelCatalogs: modelCatalogs, sidebar: sidebar,
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
             fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings
         )
@@ -325,7 +344,7 @@ public actor StateStore {
         let project = make()
         try save(project)
         hub.publish(.projectUpserted(project))
-        publishOrderIfChanged()
+        publishSidebarIfChanged()
         return project
     }
 
@@ -340,14 +359,14 @@ public actor StateStore {
         guard updated != current else { return current }
         try save(updated)
         hub.publish(.projectUpserted(updated))
-        publishOrderIfChanged()
+        publishSidebarIfChanged()
         return updated
     }
 
     /// Forgets the project and every session of it (archived ones too) and deletes `projects/<id>/` (project and sessions
     /// files, terminal scrollback, turn, task and queue logs). The folder is first moved out of `projects/` (one rename:
     /// the commit point; a failure leaves the project loaded, on disk and removable again), then deleted (best effort: a
-    /// leftover under `removed-projects/` is never loaded; `load` sweeps it). Publishes `project.removed`, then `projects.order`.
+    /// leftover under `removed-projects/` is never loaded; `load` sweeps it). Publishes `project.removed`, then `sidebar`.
     public func removeProject(_ id: ProjectID) throws {
         guard projectsByID[id] != nil else { throw StateError.unknownProject(id) }
         let fileManager = FileManager.default
@@ -365,8 +384,18 @@ public actor StateStore {
         }
         projectsByID[id] = nil
         sessionsByID = sessionsByID.filter { $0.value.projectID != id }
+        // Pruned in memory whatever the write does: a stale id in the file is dropped again on load.
+        let pruned = SidebarStore.pruning(id, from: sidebarLayout)
+        if pruned != sidebarLayout {
+            sidebarLayout = pruned
+            do {
+                try write(SidebarFile(version: Self.schemaVersion, layout: pruned), to: paths.sidebarFile)
+            } catch {
+                Self.logger.error("Couldn't save the sidebar layout: \(error.localizedDescription, privacy: .public)")
+            }
+        }
         hub.publish(.projectRemoved(ProjectRemoved(projectID: id)))
-        publishOrderIfChanged()
+        publishSidebarIfChanged()
     }
 
     /// Where `removeProject` moves a project's folder before deleting it.
@@ -399,7 +428,7 @@ public actor StateStore {
         guard persisted || settings != current.settings else { return false }
         projectsByID[id] = updated
         hub.publish(.projectUpserted(updated))
-        if persisted { publishOrderIfChanged() }
+        if persisted { publishSidebarIfChanged() }
         return true
     }
 
@@ -410,6 +439,7 @@ public actor StateStore {
         session.createdAt = PercolatorJSON.wirePrecision(session.createdAt)
         try save(session)
         hub.publish(.sessionUpserted(session))
+        publishSidebarIfChanged()
     }
 
     /// Applies `mutate` to the current stored session, then persists and publishes it unless nothing changed.

@@ -26,8 +26,8 @@ import PercolatorProtocol
         var seq: UInt64
     }
 
-    private func connected(projects: [Project], sessions: [Session]) async -> Harness {
-        let link = ScriptedLink(welcome: Fixtures.welcome(projects: projects, sessions: sessions, seq: 1))
+    private func connected(projects: [Project], sessions: [Session], sidebar: SidebarLayout? = nil) async -> Harness {
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: projects, sessions: sessions, seq: 1, sidebar: sidebar))
         let connector = ScriptedConnector()
         connector.enqueue(link)
         let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper)
@@ -92,14 +92,20 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func anActivityChangeThatReordersRowsReachesTheSidebar() async {
-        var h = await connected(projects: [Self.project], sessions: [Self.a, Self.b])
+    func anActivityChangeReachesTheSidebarOnlyUnderRecentActivity() async {
+        var h = await connected(projects: [Self.project], sessions: [Self.a, Self.b], sidebar: SidebarLayout(sessionSort: .recentActivity))
         let store = h.store
+        // A tick that keeps the order still wakes it: the rows carry the activity in this mode.
         let rows = track { readSidebar(store) }
-        var later = Self.a
-        later.lastActivityAt = Date(timeIntervalSince1970: 9)
+        var later = Self.b
+        later.lastActivityAt = Date(timeIntervalSince1970: 5)
         await upsert(&h, later)
         #expect(rows.value == 1)
+        let reorder = track { readSidebar(store) }
+        var first = Self.a
+        first.lastActivityAt = Date(timeIntervalSince1970: 9)
+        await upsert(&h, first)
+        #expect(reorder.value == 1)
         await store.stop()
     }
 

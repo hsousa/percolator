@@ -97,14 +97,14 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func theOrderEventAfterwardsKeepsTheRemainingProjects() async {
+    func theSidebarEventAfterwardsKeepsTheRemainingProjects() async {
         let (store, _, link) = await make(Self.answers)
         link.emit(2, .projectRemoved(ProjectRemoved(projectID: Self.demo.id)))
-        link.emit(3, .projectsOrder(ProjectOrder(grouping: .default, ids: [Self.other.id])))
+        link.emit(3, .sidebar(SidebarLayout(entries: [.project(Self.other.id)])))
         await waitUntil { store.lastSeq == 3 }
         #expect(store.projects.map(\.id) == [Self.other.id])
-        // An order that still lists the removed project must not bring it back.
-        link.emit(4, .projectsOrder(ProjectOrder(grouping: .default, ids: [Self.demo.id, Self.other.id])))
+        // A layout that still lists the removed project must not bring it back.
+        link.emit(4, .sidebar(SidebarLayout(entries: [.project(Self.demo.id), .project(Self.other.id)])))
         await waitUntil { store.lastSeq == 4 }
         #expect(store.projects.map(\.id) == [Self.other.id])
         await store.stop()

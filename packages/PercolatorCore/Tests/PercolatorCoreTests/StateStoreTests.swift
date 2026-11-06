@@ -57,11 +57,16 @@ import PercolatorProtocol
         #expect(await store.sessions(in: project.id).count == 1)
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next() == SequencedEvent(seq: 1, event: .projectUpserted(project)))
-        #expect(await iterator.next() == SequencedEvent(seq: 2, event: .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id]))))
+        let added = await iterator.next()
+        #expect(added?.seq == 2)
+        guard case let .sidebar(layout)? = added?.event else { Issue.record("expected a sidebar event"); return }
+        #expect(layout.entries == [.project(project.id)])
         #expect(await iterator.next() == SequencedEvent(seq: 3, event: .sessionUpserted(session)))
-        #expect(await iterator.next() == SequencedEvent(seq: 4, event: .sessionUpserted(updated)))
+        // The new session joins the project's session order.
+        #expect(await iterator.next()?.event.name == "sidebar")
+        #expect(await iterator.next() == SequencedEvent(seq: 5, event: .sessionUpserted(updated)))
         let state = await store.welcomeState()
-        #expect(state.seq == 4)
+        #expect(state.seq == 5)
         #expect(state.epoch == hub.epoch)
         #expect(state.snapshot.sessions == [updated])
     }
@@ -113,7 +118,7 @@ import PercolatorProtocol
 
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next()?.event == .sessionUpserted(updated))
-        #expect(hub.lastSeq == 4)
+        #expect(hub.lastSeq == 5)
     }
 
     @Test func applyLayoutPropagatesEngineErrors() async throws {
@@ -205,7 +210,7 @@ import PercolatorProtocol
         var expected = session
         expected.git = summary
         #expect(await iterator.next()?.event == .sessionUpserted(expected))
-        #expect(hub.lastSeq == 4) // project, order, insert, setGit
+        #expect(hub.lastSeq == 5) // project, sidebar, insert, sidebar, setGit
 
         let reloaded = StateStore(paths: paths, hub: EventHub())
         try await reloaded.load()

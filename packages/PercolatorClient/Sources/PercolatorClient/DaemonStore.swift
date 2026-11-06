@@ -35,9 +35,11 @@ public final class DaemonStore {
 
     public private(set) var connection: Connection = .connecting
     public private(set) var hostID: HostID?
-    /// In the daemon's order (`projectGrouping`): the client never sorts them.
+    /// In the daemon's order (`sidebar.projectIDs`): the client never sorts them.
     public private(set) var projects: [Project] = []
-    public private(set) var projectGrouping: ProjectGrouping = .default
+    /// The host's effective sidebar layout (#304): from Welcome and the `sidebar` event only (plus `dropProject`'s local
+    /// prune). Written through `setSidebar`, which also wakes `sidebarSessions` readers.
+    public private(set) var sidebar: SidebarLayout = .empty
     public private(set) var accounts: [Account] = []
     /// Each provider's account new sessions start on when their project names none; a provider with no entry uses its
     /// Default account. Changes only from Welcome or the `accounts.default` event (#221).
@@ -175,8 +177,8 @@ public final class DaemonStore {
     /// How long the connect-time `refreshRemote()` may take before it is abandoned (event consumption goes on).
     @ObservationIgnored private let remoteRefreshTimeout: Duration
     @ObservationIgnored private var task: Task<Void, Never>?
-    /// The last `setProjectGrouping` call, which the next one waits for.
-    @ObservationIgnored private var groupingTail: Task<Void, Never>?
+    /// The last `applySidebar` call, which the next one waits for.
+    @ObservationIgnored var sidebarTail: Task<Void, Never>?
     /// The run loop returned on its own (blocked or stopped): `start()` may run a new one. Tracked so a loop's own end
     /// is observable; `stop()`'s transition is observed through its `runEnded` write (`task` is not tracked).
     private var runEnded = false
@@ -260,8 +262,8 @@ public final class DaemonStore {
         // Compared as the sidebar would show them, so a field it doesn't render, or an activity time that keeps the
         // order, leaves it alone. An archive or restore changes the rows, so it still wakes the sidebar.
         let at = Date()
-        let before = SidebarModel(projects: projects, sessions: Array(old.values), now: at)
-        let after = SidebarModel(projects: projects, sessions: Array(updated.values), now: at)
+        let before = SidebarModel(projects: projects, sessions: Array(old.values), layout: sidebar, now: at)
+        let after = SidebarModel(projects: projects, sessions: Array(updated.values), layout: sidebar, now: at)
         if before != after { notify(\.sidebarSessions) }
         for notifier in notifiers { notifier.willSet() }
         sessionStore = updated
@@ -431,7 +433,7 @@ public final class DaemonStore {
         stopAnnounced = false
         hostID = welcome.hostID
         projects = welcome.snapshot.projects
-        projectGrouping = welcome.snapshot.projectGrouping ?? .default
+        setSidebar(welcome.snapshot.sidebar ?? .empty)
         accounts = welcome.snapshot.accounts
         defaultAccountIDs = welcome.snapshot.defaultAccountIDs
         // A daemon that predates the map sends only Claude's.
@@ -465,7 +467,7 @@ public final class DaemonStore {
         switch sequenced.event {
         case .projectUpserted(let project): upsert(project)
         case .projectRemoved(let removed): dropProject(removed.projectID)
-        case .projectsOrder(let order): reorder(order)
+        case .sidebar(let layout): applySidebarEvent(layout)
         case .accountsDefault(let value): defaultAccountIDs[value.provider ?? .claude] = value.accountID
         case .sessionUpserted(let session): setSession(session)
         case .usageUpdated(let usage): self.usage = usage
@@ -511,22 +513,32 @@ public final class DaemonStore {
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             projects[index] = project
         } else {
-            // The daemon places it with a following `projects.order` event.
+            // The daemon places it with a following `sidebar` event.
             projects.append(project)
         }
     }
 
-    /// Unknown ids are skipped; projects the event omits keep their relative order after the listed ones.
-    private func reorder(_ order: ProjectOrder) {
-        projectGrouping = order.grouping
+    /// Mirrors the layout and orders `projects` by it: unknown ids are skipped; projects the layout omits keep their
+    /// relative order after the listed ones.
+    private func applySidebarEvent(_ layout: SidebarLayout) {
+        setSidebar(layout)
         let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var placed = Set<ProjectID>()
         var result: [Project] = []
-        for id in order.ids {
+        for id in layout.projectIDs {
             if let project = byID[id], placed.insert(id).inserted { result.append(project) }
         }
         result += projects.filter { !placed.contains($0.id) }
-        projects = result
+        if result.map(\.id) != projects.map(\.id) { projects = result }
+    }
+
+    /// The one write path for `sidebar`: a change also wakes `sidebarSessions` readers (the model's order, groups and
+    /// row equality depend on the layout).
+    private func setSidebar(_ layout: SidebarLayout) {
+        guard layout != sidebar else { return }
+        _$observationRegistrar.willSet(self, keyPath: \.sidebarSessions)
+        sidebar = layout
+        _$observationRegistrar.didSet(self, keyPath: \.sidebarSessions)
     }
 
     /// Drops the project, its sessions (through `setSessions`, so each session's readers wake) and, through the
@@ -537,6 +549,7 @@ public final class DaemonStore {
     private func dropProject(_ id: ProjectID) {
         let knew = projects.contains { $0.id == id }
         if knew { projects.removeAll { $0.id == id } }
+        setSidebar(Self.pruned(sidebar, removing: id))
         setSessions(sessionStore.filter { $0.value.projectID != id })
         guard knew else { return }
         for handler in projectRemovedHandlers { handler(id) }
@@ -861,22 +874,6 @@ public final class DaemonStore {
         guard case .projectRemoved(let removal) = try await send(.projectRemove(params)) else { throw ClientError.unexpectedResponse }
         dropProject(removal.projectID)
         return removal
-    }
-
-    /// Asks the daemon to group the projects by parent folder or not; the mirror changes only when its `projects.order` event arrives.
-    @discardableResult
-    ///
-    /// Calls are sent one at a time, each after the previous one was answered (the daemon runs a connection's requests
-    /// concurrently, so two quick calls could otherwise be applied in the other order); an earlier failure doesn't block later calls.
-    public func setProjectGrouping(_ grouping: ProjectGrouping) async throws -> ProjectGrouping {
-        let previous = groupingTail
-        let call = Task { () -> Result<Response, any Error> in
-            await previous?.value
-            do { return .success(try await send(.projectsSetGrouping(grouping))) } catch { return .failure(error) }
-        }
-        groupingTail = Task { _ = await call.value }
-        guard case .projectGrouping(let applied) = try await call.value.get() else { throw ClientError.unexpectedResponse }
-        return applied
     }
 
     // MARK: Accounts (the list itself changes only through the `accounts` event)

@@ -11,8 +11,8 @@ import PercolatorProtocol
         PendingRequestSummary(requestID: id, kind: kind, tool: "Bash", detail: "ls")
     }
 
-    private static func row(_ session: Session, filter: String = "") -> SidebarModel.Row {
-        let model = SidebarModel(projects: [project], sessions: [session], filter: filter, now: now)
+    private static func row(_ session: Session) -> SidebarModel.Row {
+        let model = SidebarModel(projects: [project], sessions: [session], now: now)
         return model.sections[0].rows[0]
     }
 

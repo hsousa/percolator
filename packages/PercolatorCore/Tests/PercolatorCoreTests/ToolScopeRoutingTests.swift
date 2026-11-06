@@ -183,7 +183,7 @@ import PercolatorProtocol
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project, name: "n")),
             .projectRemove(ProjectRemoveParams(projectID: project, removeWorktrees: false, force: true)),
-            .projectsSetGrouping(ProjectGrouping(groupByParent: true)),
+            .sidebarApply(SidebarApplyParams(ops: [.setProjectSort(.alphabetical)])),
             .sessionCreate(SessionCreateParams(projectID: project, name: "n", workspace: .root)),
             .sessionFork(SessionForkParams(sessionID: session, agentID: agent, messageID: "msg_1", workspace: .same, name: "n")),
             .sessionPreviewWorkspace(SessionPreviewParams(projectID: project, name: "n", workspace: nil)),
@@ -292,7 +292,7 @@ import PercolatorProtocol
         case .linkPreview: 10
         case .projectRename: 11
         case .projectRemove: 12
-        case .projectsSetGrouping: 13
+        case .sidebarApply: 13
         case .sessionCreate: 14
         case .sessionFork: 15
         case .sessionPreviewWorkspace: 16

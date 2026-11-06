@@ -130,7 +130,7 @@ public actor SessionManager {
         let key = await store.projects.first { URL.pathsMatch($0.path, root.path, caseInsensitive: caseInsensitive) }?.path ?? root.path
         // Computed up front (one read, which also counts as the project's first refresh), so the first upsert of a new
         // project already carries its settings.
-        let prototype = Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit)
+        let prototype = Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit, createdAt: now())
         // Watched before the read (as at daemon start), so an edit in between triggers a refresh instead of being missed.
         await configWatcher?.watch(prototype)
         let settings = await projectSettings.computeForNewProject(prototype)
@@ -164,9 +164,9 @@ public actor SessionManager {
         return current
     }
 
-    /// Sets the host-wide project grouping; every client follows the `projects.order` event it publishes.
-    public func setProjectGrouping(_ grouping: ProjectGrouping) async throws -> ProjectGrouping {
-        try await store.setProjectGrouping(grouping)
+    /// `sidebar.apply`: an atomic batch of sidebar ops; every client follows the `sidebar` event it publishes.
+    public func applySidebar(_ params: SidebarApplyParams) async throws -> SidebarLayout {
+        try await store.applySidebar(params.ops)
     }
 
     // MARK: Trust

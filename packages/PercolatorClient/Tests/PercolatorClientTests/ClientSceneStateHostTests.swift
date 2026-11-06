@@ -67,14 +67,14 @@ import PercolatorProtocol
         let result = state.reconciled(withHosts: [.local])
         #expect(result.selectedHost == nil)
         #expect(result.selectedSession == nil)
-        #expect(result.sidebarFilter == "x")
+        #expect(!result.encoded().contains("sidebarFilter"))
     }
 
     @Test func hostileHostIdsAreNotKnownHosts() throws {
         for raw in ["remote:", "remote", "../etc", "cloud:x", "remote:h-1/../x"] {
             let state = try #require(ClientSceneState(encoded: #"{"selectedHost":"\#(raw)","sidebarFilter":"k"}"#))
             #expect(state.reconciled(withHosts: [.local, Self.h1]).selectedHost == nil)
-            #expect(state.sidebarFilter == "k")
+            #expect(state.selectedSession == nil)
         }
     }
 

@@ -52,6 +52,16 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.butitworks.percolator.surface</string>
 		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Percolator Sidebar Item</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.butitworks.percolator.sidebar-item</string>
+		</dict>
 	</array>
 </dict>
 </plist>

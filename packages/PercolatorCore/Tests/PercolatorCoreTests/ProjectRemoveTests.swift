@@ -105,7 +105,7 @@ private actor HookRecorder {
             if case let .projectRemoved(payload) = event.event { removed = payload }
         }
         #expect(removed == ProjectRemoved(projectID: project.id))
-        #expect(await events.next()?.event == .projectsOrder(ProjectOrder(grouping: .default, ids: [])))
+        #expect(await events.next()?.event == .sidebar(SidebarLayout()))
     }
 
     @Test(.timeLimit(.minutes(1)))

@@ -89,6 +89,11 @@ targets:
             UTTypeDescription: Percolator Tab
             UTTypeConformsTo:
               - public.data
+          # A dragged sidebar project, group or session (#304, `SidebarDrag.swift`): only this app reads it.
+          - UTTypeIdentifier: com.butitworks.percolator.sidebar-item
+            UTTypeDescription: Percolator Sidebar Item
+            UTTypeConformsTo:
+              - public.data
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

@@ -13,6 +13,7 @@ import Testing
         agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
     )
     static let agent = AgentID(host: host, local: "a")
+    static let sidebarGroup = GroupID(host: host, local: "g")
     static let terminal = TerminalID(host: host, local: "t")
     static let browserTab = BrowserTabID(host: host, local: "b")
     static let info = TerminalInfo(id: terminal, name: "n", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
@@ -33,7 +34,7 @@ import Testing
         case .linkPreview: "link.preview"
         case .projectRename: "project.rename"
         case .projectRemove: "project.remove"
-        case .projectsSetGrouping: "projects.setGrouping"
+        case .sidebarApply: "sidebar.apply"
         case .sessionCreate: "session.create"
         case .sessionFork: "session.fork"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
@@ -128,7 +129,7 @@ import Testing
         case .welcome: "welcome"
         case .project: "project"
         case .projectRemoved: "projectRemoved"
-        case .projectGrouping: "projectGrouping"
+        case .sidebarLayout: "sidebarLayout"
         case .defaultAccount: "defaultAccount"
         case .projectTrust: "projectTrust"
         case .session: "session"
@@ -179,7 +180,7 @@ import Testing
         switch event {
         case .projectUpserted: "project.upserted"
         case .projectRemoved: "project.removed"
-        case .projectsOrder: "projects.order"
+        case .sidebar: "sidebar"
         case .accountsDefault: "accounts.default"
         case .sessionUpserted: "session.upserted"
         case .accountsUpdated: "accounts"
@@ -386,6 +387,8 @@ import Testing
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
         65: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
              "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
+        66: ["sessionStarted", "userMessage", "messageStarted", "blockStarted", "blockDelta", "assistantBlocks", "toolResult",
+             "permissionRequested", "permissionResolved", "turnCompleted", "processExited", "unrecognized", "truncated", "streamDropped", "limitReached", "taskUpdated", "conversationCleared", "queueChanged", "notice"],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentEvents() throws {
@@ -440,6 +443,7 @@ import Testing
         63: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         64: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         65: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        66: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -463,6 +467,7 @@ import Testing
         63: ["mac", "ios", "cli", "test", "tool"],
         64: ["mac", "ios", "cli", "test", "tool"],
         65: ["mac", "ios", "cli", "test", "tool"],
+        66: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     /// How `PercolatorJSON` encodes `Date(timeIntervalSince1970: 0.25)`; pinned from version 57 (earlier versions wrote
@@ -477,6 +482,7 @@ import Testing
         63: "1970-01-01T00:00:00.250Z",
         64: "1970-01-01T00:00:00.250Z",
         65: "1970-01-01T00:00:00.250Z",
+        66: "1970-01-01T00:00:00.250Z",
     ]
 
     @Test func currentVersionMatchesItsPinnedDateEncoding() throws {
@@ -504,10 +510,21 @@ import Testing
         63: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
         64: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
         65: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
+        66: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
         #expect(Self.notificationKindSurfaces[ProtocolVersion.current] == NotificationKind.allCases.map(\.rawValue))
+    }
+
+    /// Every `SidebarOp` case, for `sidebar.apply` and its field pins.
+    static func allSidebarOps() -> [SidebarOp] {
+        [
+            .moveProject(project.id, group: sidebarGroup, index: 0), .moveGroup(sidebarGroup, index: 0),
+            .createGroup(sidebarGroup, name: "g", index: 0, projectIDs: [project.id]), .renameGroup(sidebarGroup, name: "g"),
+            .deleteGroup(sidebarGroup), .moveSession(project.id, session.id, index: 0), .setProjectSort(.alphabetical),
+            .setSessionSort(.recentActivity)
+        ]
     }
 
     static func allRequests() -> [Request] {
@@ -527,7 +544,7 @@ import Testing
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
             .projectRename(ProjectRenameParams(projectID: project.id, name: "n")),
             .projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)),
-            .projectsSetGrouping(ProjectGrouping(groupByParent: true)),
+            .sidebarApply(SidebarApplyParams(ops: Self.allSidebarOps())),
             .sessionCreate(SessionCreateParams(projectID: project.id, name: "n", workspace: nil)),
             .sessionFork(SessionForkParams(sessionID: session.id, agentID: agent, messageID: "msg_1", workspace: .same, name: "n")),
             .sessionPreviewWorkspace(SessionPreviewParams(projectID: project.id, name: "n", workspace: nil)),
@@ -619,7 +636,7 @@ import Testing
             .welcome(Welcome(protocolVersion: 0, daemonVersion: "", hostID: host, snapshot: Snapshot(projects: [], sessions: []), seq: 0)),
             .project(project),
             .projectRemoved(ProjectRemoval(projectID: project.id, keptWorktrees: [])),
-            .projectGrouping(ProjectGrouping(groupByParent: true)),
+            .sidebarLayout(SidebarLayout(entries: [.project(project.id)])),
             .defaultAccount(DefaultAccount(accountID: nil)),
             .projectTrust(ProjectTrustStatus(projectID: project.id, state: .noCommands, hash: nil, items: [])),
             .session(session),
@@ -666,7 +683,7 @@ import Testing
 
     static func allEvents() -> [Event] {
         [
-            .projectUpserted(project), .projectRemoved(ProjectRemoved(projectID: project.id)), .projectsOrder(ProjectOrder(grouping: .default, ids: [project.id])), .accountsDefault(DefaultAccount(accountID: nil)),
+            .projectUpserted(project), .projectRemoved(ProjectRemoved(projectID: project.id)), .sidebar(SidebarLayout(entries: [.project(project.id)])), .accountsDefault(DefaultAccount(accountID: nil)),
             .sessionUpserted(session), .accountsUpdated([]),
             .usageUpdated([:]), .modelCatalogUpdated(provider: .claude, models: []), .slashCommandsUpdated(provider: .claude, names: []),
             .providersUpdated([]),
@@ -819,6 +836,9 @@ import Testing
         65: ["welcome", "project", "projectRemoved", "projectGrouping", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
              "browserTab", "portOpened", "simulators", "simulatorScreenshot", "simulatorAttached", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
              "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
+        66: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "session", "sessionCreated", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "hostDirectory", "linkPreview",
+             "browserTab", "portOpened", "simulators", "simulatorScreenshot", "simulatorAttached", "accepted", "conversation", "history", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "fileListing", "fileContent", "fileSearch", "accounts", "account",
+             "accountLoginURL", "pairing", "devices", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "slotSnapshot", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -887,6 +907,8 @@ import Testing
         64: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping"],
         65: ["project.upserted", "project.removed", "projects.order", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
              "host.settings"],
+        66: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "accounts", "usage", "modelCatalog", "slashCommands", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "daemon.stopping",
+             "host.settings"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -954,6 +976,7 @@ import Testing
         63: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
         64: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
         65: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
+        66: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "files", "ports", "portClosed", "notification"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -1005,6 +1028,7 @@ import Testing
         63: [96, 96, 96],
         64: [96, 96, 96],
         65: [96, 96, 96],
+        66: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -1055,6 +1079,7 @@ import Testing
         63: ["expired": 1, "used": 2, "invalid": 3],
         64: ["expired": 1, "used": 2, "invalid": 3],
         65: ["expired": 1, "used": 2, "invalid": 3],
+        66: ["expired": 1, "used": 2, "invalid": 3],
     ]
 
     @Test func currentVersionMatchesItsPinnedInvitedHandshake() async throws {
@@ -1164,6 +1189,7 @@ import Testing
         63: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         64: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
         65: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
+        66: ["agent", "diff", "terminal", "tasks", "settings", "home", "files", "browser"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1255,5 +1281,6 @@ extension WireSurfaceTests {
         63: [64, 96, 96],
         64: [64, 96, 96],
         65: [64, 96, 96],
+        66: [64, 96, 96],
     ]
 }

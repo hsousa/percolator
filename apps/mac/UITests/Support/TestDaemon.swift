@@ -488,6 +488,37 @@ final class TestDaemon: @unchecked Sendable {
         try await withConnection { _, welcome in welcome.snapshot.sessions }
     }
 
+    /// The daemon's current projects (effective sidebar order), read from a fresh Welcome.
+    func projects() async throws -> [Project] {
+        try await withConnection { _, welcome in welcome.snapshot.projects }
+    }
+
+    /// The host's sidebar layout (#304), read from a fresh Welcome.
+    func sidebar() async throws -> SidebarLayout {
+        try await withConnection { _, welcome in welcome.snapshot.sidebar ?? .empty }
+    }
+
+    /// Sends `sidebar.apply` (#304) as a client would; throws the daemon's refusal.
+    @discardableResult
+    func applySidebar(_ ops: [SidebarOp]) async throws -> SidebarLayout {
+        try await withConnection { client, _ in
+            switch try await client.request(.sidebarApply(SidebarApplyParams(ops: ops))) {
+            case .sidebarLayout(let layout): return layout
+            case .failure(let error): throw error
+            default: throw ClientError.unexpectedResponse
+            }
+        }
+    }
+
+    /// Creates group `name` holding `projects` at the end of the top level, returning its id.
+    @discardableResult
+    func createGroup(_ name: String, containing projects: [ProjectID]) async throws -> GroupID {
+        let id = try await withConnection { _, welcome in GroupID(host: welcome.hostID, local: UUID().uuidString) }
+        let index = try await sidebar().entries.count
+        try await applySidebar([.createGroup(id, name: name, index: index, projectIDs: projects)])
+        return id
+    }
+
     /// Archives a session (`session.archive`, as the sidebar's Archive… does), keeping its worktree unless
     /// `removeWorktree` (then a restore is refused `worktreeMissing`).
     func archive(_ session: Session, removeWorktree: Bool = false) async throws {

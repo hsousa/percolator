@@ -18,8 +18,8 @@ public enum Request: Sendable, Equatable {
     case projectIconCandidates(ProjectIconCandidatesParams)
     /// `project.remove`: answered with `.projectRemoved`. Added in 42 (#242).
     case projectRemove(ProjectRemoveParams)
-    /// `projects.setGrouping`: set the host-wide project grouping; answered with `.projectGrouping`. Added in 26.
-    case projectsSetGrouping(ProjectGrouping)
+    /// `sidebar.apply`: an atomic batch of sidebar ops; answered with `.sidebarLayout`. Added in 66 (#304).
+    case sidebarApply(SidebarApplyParams)
     case sessionCreate(SessionCreateParams)
     /// `session.fork`: answered with `.sessionCreated`. Added in 50 (#147).
     case sessionFork(SessionForkParams)
@@ -154,7 +154,7 @@ public enum Request: Sendable, Equatable {
         case .projectUpdateSetting: "project.updateSetting"
         case .projectRename: "project.rename"
         case .projectRemove: "project.remove"
-        case .projectsSetGrouping: "projects.setGrouping"
+        case .sidebarApply: "sidebar.apply"
         case .sessionCreate: "session.create"
         case .sessionFork: "session.fork"
         case .sessionPreviewWorkspace: "session.previewWorkspace"
@@ -259,7 +259,7 @@ public enum Request: Sendable, Equatable {
         case .projectUpdateSetting(let params): try container.encode(params, forKey: key)
         case .projectRename(let params): try container.encode(params, forKey: key)
         case .projectRemove(let params): try container.encode(params, forKey: key)
-        case .projectsSetGrouping(let grouping): try container.encode(grouping, forKey: key)
+        case .sidebarApply(let params): try container.encode(params, forKey: key)
         case .sessionCreate(let params): try container.encode(params, forKey: key)
         case .sessionFork(let params): try container.encode(params, forKey: key)
         case .sessionPreviewWorkspace(let params): try container.encode(params, forKey: key)
@@ -348,7 +348,7 @@ public enum Request: Sendable, Equatable {
         case "project.updateSetting": .projectUpdateSetting(try container.decode(UpdateProjectSettingParams.self, forKey: key))
         case "project.rename": .projectRename(try container.decode(ProjectRenameParams.self, forKey: key))
         case "project.remove": .projectRemove(try container.decode(ProjectRemoveParams.self, forKey: key))
-        case "projects.setGrouping": .projectsSetGrouping(try container.decode(ProjectGrouping.self, forKey: key))
+        case "sidebar.apply": .sidebarApply(try container.decode(SidebarApplyParams.self, forKey: key))
         case "session.create": .sessionCreate(try container.decode(SessionCreateParams.self, forKey: key))
         case "session.fork": .sessionFork(try container.decode(SessionForkParams.self, forKey: key))
         case "session.previewWorkspace": .sessionPreviewWorkspace(try container.decode(SessionPreviewParams.self, forKey: key))
@@ -450,8 +450,8 @@ public enum Response: Sendable, Equatable {
     case project(Project)
     /// `project.remove`'s answer. Added in 42.
     case projectRemoved(ProjectRemoval)
-    /// `projects.setGrouping`'s answer: the grouping now in force. Added in 26.
-    case projectGrouping(ProjectGrouping)
+    /// `sidebar.apply`'s answer: the effective layout now in force. Added in 66 (#304).
+    case sidebarLayout(SidebarLayout)
     /// `account.setDefault`'s answer: the default account now in force. Added in 33.
     case defaultAccount(DefaultAccount)
     case projectTrust(ProjectTrustStatus)
@@ -533,7 +533,7 @@ public enum Response: Sendable, Equatable {
         case .welcome(let value): try put("welcome", value)
         case .project(let value): try put("project", value)
         case .projectRemoved(let value): try put("projectRemoved", value)
-        case .projectGrouping(let value): try put("projectGrouping", value)
+        case .sidebarLayout(let value): try put("sidebarLayout", value)
         case .defaultAccount(let value): try put("defaultAccount", value)
         case .projectTrust(let value): try put("projectTrust", value)
         case .session(let value): try put("session", value)
@@ -587,7 +587,7 @@ public enum Response: Sendable, Equatable {
         case "welcome": .welcome(try container.decode(Welcome.self, forKey: key))
         case "project": .project(try container.decode(Project.self, forKey: key))
         case "projectRemoved": .projectRemoved(try container.decode(ProjectRemoval.self, forKey: key))
-        case "projectGrouping": .projectGrouping(try container.decode(ProjectGrouping.self, forKey: key))
+        case "sidebarLayout": .sidebarLayout(try container.decode(SidebarLayout.self, forKey: key))
         case "defaultAccount": .defaultAccount(try container.decode(DefaultAccount.self, forKey: key))
         case "projectTrust": .projectTrust(try container.decode(ProjectTrustStatus.self, forKey: key))
         case "session": .session(try container.decode(Session.self, forKey: key))
@@ -637,10 +637,10 @@ public enum Response: Sendable, Equatable {
 
 public enum Event: Sendable, Equatable {
     case projectUpserted(Project)
-    /// The project and its sessions are gone (`project.remove`); `projects.order` follows. Added in 42.
+    /// The project and its sessions are gone (`project.remove`). Added in 42.
     case projectRemoved(ProjectRemoved)
-    /// The project order and the grouping behind it, sent whenever either changes. Added in 26.
-    case projectsOrder(ProjectOrder)
+    /// The full effective sidebar layout, sent whenever it changes. Added in 66 (#304).
+    case sidebar(SidebarLayout)
     /// The host-wide default account (nil is the Default account), sent whenever it changes. Added in 33.
     case accountsDefault(DefaultAccount)
     case sessionUpserted(Session)
@@ -681,7 +681,7 @@ public enum Event: Sendable, Equatable {
         switch self {
         case .projectUpserted: "project.upserted"
         case .projectRemoved: "project.removed"
-        case .projectsOrder: "projects.order"
+        case .sidebar: "sidebar"
         case .accountsDefault: "accounts.default"
         case .sessionUpserted: "session.upserted"
         case .accountsUpdated: "accounts"
@@ -706,7 +706,7 @@ public enum Event: Sendable, Equatable {
         switch self {
         case .projectUpserted(let project): try container.encode(project, forKey: key)
         case .projectRemoved(let removed): try container.encode(removed, forKey: key)
-        case .projectsOrder(let order): try container.encode(order, forKey: key)
+        case .sidebar(let layout): try container.encode(layout, forKey: key)
         case .accountsDefault(let value): try container.encode(value, forKey: key)
         case .sessionUpserted(let session): try container.encode(session, forKey: key)
         case .accountsUpdated(let accounts): try container.encode(accounts, forKey: key)
@@ -732,7 +732,7 @@ public enum Event: Sendable, Equatable {
         switch name {
         case "project.upserted": .projectUpserted(try container.decode(Project.self, forKey: key))
         case "project.removed": .projectRemoved(try container.decode(ProjectRemoved.self, forKey: key))
-        case "projects.order": .projectsOrder(try container.decode(ProjectOrder.self, forKey: key))
+        case "sidebar": .sidebar(try container.decode(SidebarLayout.self, forKey: key))
         case "accounts.default": .accountsDefault(try container.decode(DefaultAccount.self, forKey: key))
         case "session.upserted": .sessionUpserted(try container.decode(Session.self, forKey: key))
         case "accounts": .accountsUpdated(try container.decode([Account].self, forKey: key))

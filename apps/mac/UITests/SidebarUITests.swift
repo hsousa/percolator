@@ -94,18 +94,14 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(element("new-session-create").isEnabled)
     }
 
-    func testTheSidebarFilterNarrowsTheList() async throws {
+    /// The sidebar has no filter field (#304): every live session is listed.
+    func testTheSidebarHasNoFilter() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main", "feature", "other"])
         launchApp()
 
         XCTAssertTrue(element("session-row-feature").waitForExistence(timeout: 20))
-        let search = app.searchFields.firstMatch
-        search.click()
-        search.typeText("feat")
-        XCTAssertTrue(element("session-row-feature").exists)
-        waitUntilGone("session-row-other")
-        // The section of a matching row keeps its header.
-        XCTAssertTrue(homeHeader().exists)
+        XCTAssertTrue(element("session-row-other").exists)
+        XCTAssertFalse(app.searchFields.firstMatch.exists, "the sidebar still has a filter field")
     }
 
     /// The sidebar lists live sessions only (#216): an archived one is in the project's Home history instead.

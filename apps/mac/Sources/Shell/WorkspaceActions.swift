@@ -117,14 +117,12 @@ struct WorkspaceActions {
         await openSingleton(.home, in: home)
     }
 
-    /// Restores an archived session, reveals it in the sidebar (a filter hiding it cleared, its collapsed group
-    /// expanded) and selects it. The refusal's text (nil on success) is for the caller to show inline (Home's
+    /// Restores an archived session, expands its collapsed sidebar group and selects it. The refusal's text (nil on success) is for the caller to show inline (Home's
     /// history), never the window's alert; `worktreeMissing` leaves the session archived.
     func restore(_ id: SessionID) async -> String? {
         do {
             let restored = try await store.unarchiveSession(id)
-            scene.state.reveal(restored, in: store.projects)
-            scene.expandGroup(containing: restored, in: store.projects)
+            scene.expandGroup(containing: restored, in: store.sidebar, projects: store.projects)
             scene.selectedSessionID = restored.id
             return nil
         } catch {

@@ -1,8 +1,9 @@
 import Foundation
 import PercolatorProtocol
 
-/// What the sidebar shows, derived from the store: projects with their sessions, ordered and badged. Pure, so the
-/// ordering, filtering and badge rules are tested without a UI. The host level is omitted while there is one host.
+/// What the sidebar shows, derived from the store: groups and projects with their sessions, in the host's sidebar layout
+/// order (`SidebarLayout.effective`), badged. Pure, so the ordering, grouping and badge rules are tested without a UI.
+/// The host level is omitted while there is one host.
 public struct SidebarModel: Equatable, Sendable {
     public enum Badge: Equatable, Sendable { case none, running, waiting, limited, stopped, missing, unread }
     public enum Kind: Equatable, Sendable { case root, worktree }
@@ -32,15 +33,18 @@ public struct SidebarModel: Equatable, Sendable {
         /// The session has an agent that has been used (`SidebarModel.hasUsedAgent`). Every session gets an agent when
         /// it is made, so a project's home that was never prompted has one too: that one doesn't count.
         public let hasAgent: Bool
-        fileprivate let lastActivityAt: Date
+        /// The session's activity time while the layout sorts sessions by `recentActivity`, else nil.
+        fileprivate let orderingActivity: Date?
 
         /// The session has a used agent (`hasAgent`) and is not missing.
         public var isAlive: Bool { hasAgent && glyph != .missing }
 
-        /// The activity time only orders rows, and the order is the rows' position: two models with the same rows in
-        /// the same places show the same sidebar, so `DaemonStore` doesn't wake the sidebar for a bare activity change.
+        /// The activity time is not shown: in manual order it is ignored, so `DaemonStore` doesn't wake the sidebar for a
+        /// bare activity change. Under `recentActivity` it orders the rows, so it takes part (`orderingActivity`) and an
+        /// activity tick wakes the sidebar, which re-sorts (the daemon publishes no `sidebar` event for it).
         public static func == (lhs: Row, rhs: Row) -> Bool {
             lhs.id == rhs.id && lhs.name == rhs.name && lhs.kind == rhs.kind && lhs.badge == rhs.badge
+                && lhs.orderingActivity == rhs.orderingActivity
                 && lhs.sharedWorkspace == rhs.sharedWorkspace
                 && lhs.runningTasks == rhs.runningTasks && lhs.glyph == rhs.glyph && lhs.turnStartedAt == rhs.turnStartedAt
                 && lhs.pending == rhs.pending && lhs.pendingAgentID == rhs.pendingAgentID && lhs.git == rhs.git && lhs.hasAgent == rhs.hasAgent
@@ -65,14 +69,8 @@ public struct SidebarModel: Equatable, Sendable {
         public let home: Row?
         /// The project's live sessions; archived ones are listed only by the project's Home tab (`HomeModel`).
         public let rows: [Row]
-        /// The parent folder (home shown as `~`), on the first section of each run of projects with the same parent
-        /// folder; nil elsewhere and when the sidebar is not grouped.
-        public let groupHeader: String?
-        /// The unabbreviated parent folder behind `groupHeader`; non-nil exactly when `groupHeader` is.
-        public let groupParentPath: String?
-        /// The section's group is collapsed: its projects are not listed (the group's header stays), and its sessions are
-        /// not quick-switch targets. Never set when the sidebar is not grouped or a filter is active.
-        public let isCollapsed: Bool
+        /// The section's group, nil for a top-level project.
+        public let group: GroupRef?
 
         /// The header row's selection tag: the home's id, else an id no session has (its local part is not a UUID), so
         /// the header always carries a plain `SessionID` tag. A `List(selection: Binding<SessionID?>)` matches only
@@ -98,50 +96,107 @@ public struct SidebarModel: Equatable, Sendable {
         }
     }
 
+    /// Where a project section sits: its group and how that group shows.
+    public struct GroupRef: Equatable, Sendable {
+        public let id: GroupID
+        public let name: String
+        /// The section is the group's first project.
+        public let isFirstInGroup: Bool
+        public let isCollapsed: Bool
+        public let projectCount: Int
+    }
+
+    /// A group's header row. Shown for every group, an empty one included.
+    public struct GroupHeader: Identifiable, Equatable, Sendable {
+        public let id: GroupID
+        public let name: String
+        public let projectCount: Int
+        public let isCollapsed: Bool
+        /// Live sessions (homes included) of the group's projects holding a pending approval or question (`Row.pending`).
+        /// Always computed; the UI shows it only while the group is collapsed.
+        public let attentionCount: Int
+    }
+
+    /// One sidebar entry in display order: a group header, or a project shown (a collapsed group's projects are not).
+    public enum Item: Identifiable, Equatable, Sendable {
+        case group(GroupHeader)
+        case project(ProjectSection)
+
+        public enum ItemID: Hashable, Sendable {
+            case group(GroupID)
+            case project(ProjectID)
+        }
+
+        public var id: ItemID {
+            switch self {
+            case .group(let header): .group(header.id)
+            case .project(let section): .project(section.id)
+            }
+        }
+    }
+
+    /// Group headers and shown projects, in display order.
+    public let items: [Item]
+    /// The shown projects in display order (collapsed groups' projects excluded).
     public let sections: [ProjectSection]
     public let runningCount: Int
     public let waitingCount: Int
-    /// Up to nine live sessions in the order the sidebar shows them (project order, then row order; the filter applies; collapsed groups are skipped), for ⌘1–9.
+    /// Up to nine live sessions in the order the sidebar shows them (section order, home first, then row order; collapsed
+    /// groups are skipped), for ⌘1–9.
     public let quickSwitch: [QuickSwitchItem]
     public var quickSwitchOrder: [SessionID] { quickSwitch.map(\.id) }
 
+    /// `layout` is the host's (the mirror's `sidebar`): its effective form gives the project order, the groups and each
+    /// project's session order; projects it lacks are appended (`SidebarLayout.effective`). Archived sessions are not listed.
     public init(
-        projects: [Project], sessions: [Session], filter: String = "", groupByParent: Bool = false,
-        collapsedGroups: Set<String> = [], home: String = NSHomeDirectory(), now: Date = Date()
+        projects: [Project], sessions: [Session], layout: SidebarLayout = .empty, collapsedGroups: Set<GroupID> = [],
+        now: Date = Date()
     ) {
-        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        var sections: [ProjectSection] = []
-        var previousParent: String?
-        for project in projects {
-            let live = sessions.filter { $0.projectID == project.id && $0.status != .archived }
-            var rows = live.map { Row(session: $0, shared: Self.isShared($0, among: live), now: now) }
-            var homeRow: Row?
-            if let homeID = project.homeSessionID, let index = rows.firstIndex(where: { $0.id == homeID }) {
-                homeRow = rows.remove(at: index)
+        let effective = layout.effective(projects: projects, sessions: sessions)
+        let byActivity = effective.sessionSort == .recentActivity
+        let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let liveByProject = Dictionary(grouping: sessions.filter { $0.status != .archived }, by: \.projectID)
+
+        func section(_ id: ProjectID, group: GroupRef?) -> ProjectSection? {
+            guard let project = projectsByID[id] else { return nil }
+            let live = liveByProject[id] ?? []
+            let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            func row(_ session: Session) -> Row {
+                Row(session: session, shared: Self.isShared(session, among: live), byActivity: byActivity, now: now)
             }
-            if !query.isEmpty {
-                let projectMatches = project.name.localizedStandardContains(query)
-                rows = rows.filter { projectMatches || $0.name.localizedStandardContains(query) }
-                if let candidate = homeRow, !projectMatches, !candidate.name.localizedStandardContains(query) { homeRow = nil }
-                if rows.isEmpty && homeRow == nil { continue }
-            }
-            rows.sort(by: Self.isOrderedBefore)
-            let parent = project.parentPath
-            let startsRun = groupByParent && parent != previousParent
-            let header = startsRun ? Self.abbreviated(parent, home: home) : nil
-            previousParent = parent
-            let collapsed = groupByParent && query.isEmpty && collapsedGroups.contains(parent)
-            sections.append(ProjectSection(
-                id: project.id, name: project.name, home: homeRow, rows: rows, groupHeader: header,
-                groupParentPath: startsRun ? parent : nil, isCollapsed: collapsed
-            ))
+            let home = project.homeSessionID.flatMap { liveByID[$0] }.map(row)
+            let rows = (effective.sessionOrder[id] ?? []).compactMap { liveByID[$0] }.map(row)
+            return ProjectSection(id: id, name: project.name, home: home, rows: rows, group: group)
         }
-        self.sections = sections
+
+        var items: [Item] = []
+        for entry in effective.entries {
+            switch entry {
+            case .project(let id):
+                if let section = section(id, group: nil) { items.append(.project(section)) }
+            case .group(let group):
+                let collapsed = collapsedGroups.contains(group.id)
+                let members = group.projectIDs.enumerated().compactMap { offset, id in
+                    section(id, group: GroupRef(
+                        id: group.id, name: group.name, isFirstInGroup: offset == 0, isCollapsed: collapsed,
+                        projectCount: group.projectIDs.count
+                    ))
+                }
+                let attention = members.reduce(0) { total, section in
+                    total + ([section.home].compactMap { $0 } + section.rows).count { $0.pending != nil }
+                }
+                items.append(.group(GroupHeader(
+                    id: group.id, name: group.name, projectCount: members.count, isCollapsed: collapsed, attentionCount: attention
+                )))
+                if !collapsed { items += members.map(Item.project) }
+            }
+        }
+        self.items = items
+        sections = items.compactMap { if case .project(let section) = $0 { section } else { nil } }
         let counts = AttentionCounts(sessions: sessions)
         runningCount = counts.running
         waitingCount = counts.waiting
         quickSwitch = sections
-            .filter { !$0.isCollapsed }
             .flatMap { [$0.home].compactMap { $0 } + $0.rows }
             .prefix(9)
             .map { QuickSwitchItem(id: $0.id, name: $0.name) }
@@ -172,15 +227,6 @@ public struct SidebarModel: Equatable, Sendable {
         }
     }
 
-    /// `path` with the home directory shown as `~`; a path outside home stays absolute.
-    static func abbreviated(_ path: String, home: String) -> String {
-        var home = home
-        while home.count > 1, home.hasSuffix("/") { home.removeLast() }
-        guard home != "/", !home.isEmpty else { return path }
-        if path == home { return "~" }
-        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
-    }
-
     private static func workspaceKey(_ session: Session) -> String {
         switch session.workspace {
         case .root: "root"
@@ -190,13 +236,6 @@ public struct SidebarModel: Equatable, Sendable {
 
     private static func isShared(_ session: Session, among live: [Session]) -> Bool {
         live.contains { $0.id != session.id && workspaceKey($0) == workspaceKey(session) }
-    }
-
-    /// Root before worktree, then most recent activity, then id for a stable order.
-    private static func isOrderedBefore(_ lhs: Row, _ rhs: Row) -> Bool {
-        if lhs.kind != rhs.kind { return lhs.kind == .root }
-        if lhs.lastActivityAt != rhs.lastActivityAt { return lhs.lastActivityAt > rhs.lastActivityAt }
-        return lhs.id.description < rhs.id.description
     }
 }
 
@@ -215,13 +254,13 @@ extension SidebarModel {
 }
 
 extension SidebarModel.Row {
-    fileprivate init(session: Session, shared: Bool, now: Date) {
+    fileprivate init(session: Session, shared: Bool, byActivity: Bool, now: Date) {
         id = session.id
         name = session.name
         badge = SidebarModel.badge(for: session.status, unread: session.unread, limit: session.activeLimit(at: now), now: now)
         runningTasks = session.runningTasks
         sharedWorkspace = shared
-        lastActivityAt = session.lastActivityAt
+        orderingActivity = byActivity ? session.lastActivityAt : nil
         hasAgent = SidebarModel.hasUsedAgent(session)
         let first = session.firstPendingRequest
         pending = first?.request

@@ -13,14 +13,14 @@ final class FullDiskAccessUITests: PercolatorUITestCase {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
     }
 
-    private func openDevices() {
+    private func openRemoteAccess() {
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
-        openSettings(tab: "Devices", pane: "devices-pane")
+        openSettings(tab: "Remote access", pane: "remote-access-pane")
     }
 
     func testNoticeShowsAndClearsAfterGrant() throws {
-        openDevices()
+        openRemoteAccess()
         XCTAssertTrue(element("remote-fda").waitForExistence(timeout: 10), "no Full Disk Access notice")
         XCTAssertTrue(element("remote-fda-open").exists)
         let recheck = element("remote-fda-recheck")
@@ -35,7 +35,7 @@ final class FullDiskAccessUITests: PercolatorUITestCase {
 
     func testNoticeAbsentWhenGranted() throws {
         try daemon.setFullDiskAccess(true)
-        openDevices()
+        openRemoteAccess()
         XCTAssertTrue(element("remote-status").waitForExistence(timeout: 10))
         XCTAssertFalse(element("remote-fda").exists)
     }

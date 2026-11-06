@@ -3,12 +3,13 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The top of Settings > Devices: remote access on or off, where it listens (This Mac only, or one address of the
+/// Settings > Remote access: remote access on or off, where it listens (This Mac only, or one address of the
 /// local network / VPN, or all interfaces), the port, invitation-only, and Pair a device…. Every change goes through
 /// `remote.configure` and shows in the status the daemon answers with; controls are disabled while one is in flight.
-/// Only This Mac (`app.store`) is ever configured here.
+/// Acts on the picked host (`host.store`); a remote host shows a warning and asks before an edit that can cut this connection off.
 struct RemoteAccessSection: View {
-    @Environment(AppModel.self) private var app
+    let host: HostScope
+    @Environment(\.hostPaneReadOnly) private var readOnly
     let flow: RemoteAccessFlow
     @State private var portText = ""
     @State private var portProblem: String?
@@ -16,16 +17,34 @@ struct RemoteAccessSection: View {
     /// Local network picked while there is no real address: the address picker shows (All interfaces is still a
     /// choice, never made for the person) and nothing is written until one is picked.
     @State private var wantsNetwork = false
+    /// Lockout-prone edits on a remote host waiting for the confirmation dialog (it shows the oldest).
+    @State private var pending = RemoteAccessModel.PendingEdits<Action>()
     @FocusState private var portFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Action: Equatable, Sendable {
+        case configure(RemoteConfigureParams)
+        case port(UInt16)
+    }
+
+    private var isThisMac: Bool { host.ref == .local }
+    private var controlsDisabled: Bool { flow.inFlight || host.store.remoteStatus == nil || !RemoteAccessModel.canEdit(readOnly: readOnly) }
 
     var body: some View {
         let model = currentModel
         let showsNetwork = model.reach == .network || wantsNetwork
         VStack(alignment: .leading, spacing: Spacing.m) {
+            if RemoteAccessModel.showsRemoteWarning(for: host.ref) {
+                Label(RemoteAccessModel.remoteWarning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.statusWaiting)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("settings-remote-warning")
+            }
             Toggle("Remote access", isOn: enabledBinding(model))
                 .toggleStyle(.switch)
-                .disabled(flow.inFlight || app.store.remoteStatus == nil)
+                .disabled(controlsDisabled)
                 .accessibilityIdentifier("remote-toggle")
             statusBlock(model)
             if let notice = fullDiskAccessNotice { fullDiskAccessView(notice) }
@@ -33,7 +52,7 @@ struct RemoteAccessSection: View {
                 GridRow {
                     Text("Reach").gridColumnAlignment(.trailing)
                     Picker("Reach", selection: reachBinding(model)) {
-                        Text("This Mac only").tag(RemoteAccessModel.Reach.thisMac)
+                        Text(isThisMac ? "This Mac only" : "This host only").tag(RemoteAccessModel.Reach.thisMac)
                         Text("Local network or VPN").tag(RemoteAccessModel.Reach.network)
                     }
                     .labelsHidden()
@@ -90,13 +109,13 @@ struct RemoteAccessSection: View {
                     }
                 }
             }
-            .disabled(flow.inFlight || app.store.remoteStatus == nil)
+            .disabled(controlsDisabled)
             Toggle("Only devices with an invitation can pair", isOn: invitationOnlyBinding(model))
-                .disabled(flow.inFlight || app.store.remoteStatus == nil)
+                .disabled(controlsDisabled)
                 .accessibilityIdentifier("invitation-only")
             HStack(alignment: .firstTextBaseline) {
                 Button("Pair a device…") { showsPairSheet = true }
-                    .disabled(!model.canPair || flow.inFlight)
+                    .disabled(!model.canPair || flow.inFlight || readOnly)
                     .accessibilityIdentifier("pair-device")
                 Text(model.pairHint)
                     .font(.caption)
@@ -106,8 +125,8 @@ struct RemoteAccessSection: View {
             }
         }
         .padding(Spacing.l)
-        .task { await flow.loadInterfaces(store: app.store) }
-        .task { await app.store.checkFullDiskAccess() }
+        .task { await flow.loadInterfaces(store: host.store) }
+        .task { if isThisMac { await host.store.checkFullDiskAccess() } }
         .onAppear { portText = model.portText }
         .onChange(of: model.portText) { _, new in
             // The status changed (a change from elsewhere, or ours): a complaint about the typed text is stale.
@@ -120,7 +139,7 @@ struct RemoteAccessSection: View {
         .onChange(of: showsNetwork) { _, shows in
             // The list was read when the pane appeared: read it again as the picker comes up.
             if shows {
-                let store = app.store
+                let store = host.store
                 Task { await flow.loadInterfaces(store: store) }
             }
         }
@@ -131,20 +150,33 @@ struct RemoteAccessSection: View {
             // A refused port leaves the status as it was: show that port again, unless another edit is waiting.
             if !inFlight, !portFocused, flow.queuedPort == nil { portText = currentModel.portText }
         }
-        .sheet(isPresented: $showsPairSheet) { PairDeviceSheet() }
+        .sheet(isPresented: $showsPairSheet) { PairDeviceSheet(host: host) }
+        .confirmationDialog(
+            pending.current.map { RemoteAccessModel.confirmTitle(for: $0.change) } ?? "", isPresented: confirmBinding,
+            presenting: pending.current
+        ) { edit in
+            Button("Change", role: .destructive) { confirm(edit) }
+                .accessibilityIdentifier("remote-confirm")
+            Button("Cancel", role: .cancel) { cancel(edit) }
+                .accessibilityIdentifier("remote-confirm-cancel")
+        } message: { edit in
+            Text(RemoteAccessModel.confirmMessage(for: edit.change, hostName: host.connection.name))
+        }
     }
 
     private var currentModel: RemoteAccessModel {
         RemoteAccessModel(
-            status: app.store.remoteStatus, interfaces: flow.interfaces, interfacesFailed: flow.interfacesFailed,
+            status: host.store.remoteStatus, interfaces: flow.interfaces, interfacesFailed: flow.interfacesFailed,
             interfacesLoaded: flow.interfacesLoaded
         )
     }
 
+    /// Only This Mac's daemon: the permission is granted to this app, a remote host's is its own business.
     private var fullDiskAccessNotice: FullDiskAccessNotice? {
-        let isConnected = if case .connected = app.store.connection { true } else { false }
+        guard isThisMac else { return nil }
+        let isConnected = if case .connected = host.store.connection { true } else { false }
         return FullDiskAccessNotice.make(
-            fullDiskAccess: app.store.fullDiskAccess, isConnected: isConnected, hostName: "this Mac",
+            fullDiskAccess: host.store.fullDiskAccess, isConnected: isConnected, hostName: "this Mac",
             appName: FullDiskAccessNotice.thisAppName
         )
     }
@@ -162,7 +194,7 @@ struct RemoteAccessSection: View {
                 Button("Open Full Disk Access Settings") { NSWorkspace.shared.open(FullDiskAccessNotice.settingsURL) }
                     .accessibilityIdentifier("remote-fda-open")
                 Button("Check Again") {
-                    let store = app.store
+                    let store = host.store
                     Task { await store.checkFullDiskAccess() }
                 }
                 .accessibilityIdentifier("remote-fda-recheck")
@@ -204,7 +236,9 @@ struct RemoteAccessSection: View {
     // MARK: Bindings (a change applies at once and the status that comes back is what shows)
 
     private func enabledBinding(_ model: RemoteAccessModel) -> Binding<Bool> {
-        Binding(get: { model.isEnabled }, set: { apply(model.enableParams($0)) })
+        Binding(get: { model.isEnabled }, set: { on in
+            request(on ? .enable : .disable, .configure(model.enableParams(on)))
+        })
     }
 
     private func reachBinding(_ model: RemoteAccessModel) -> Binding<RemoteAccessModel.Reach> {
@@ -212,7 +246,7 @@ struct RemoteAccessSection: View {
             wantsNetwork = false
             guard new != model.reach else { return }
             if let params = model.reachParams(new) {
-                apply(params)
+                request(.address, .configure(params))
             } else {
                 // No real address: show the picker (with its hint) instead of opening every interface.
                 wantsNetwork = true
@@ -224,17 +258,52 @@ struct RemoteAccessSection: View {
         Binding(get: { model.selectedAddressID }, set: { id in
             guard let id, id != model.selectedAddressID, let params = model.addressParams(id: id) else { return }
             wantsNetwork = false
-            apply(params)
+            request(.address, .configure(params))
         })
     }
 
     private func invitationOnlyBinding(_ model: RemoteAccessModel) -> Binding<Bool> {
-        Binding(get: { model.invitationOnly }, set: { apply(model.invitationOnlyParams($0)) })
+        Binding(get: { model.invitationOnly }, set: { request(.invitationOnly, .configure(model.invitationOnlyParams($0))) })
     }
 
-    private func apply(_ params: RemoteConfigureParams) {
-        let store = app.store
-        Task { await flow.apply(params, store: store) }
+    /// Dismissing (Esc) cancels the edit shown; after a button the shown one is already resolved and this is a no-op.
+    private var confirmBinding: Binding<Bool> {
+        let shown = pending.current
+        return Binding(get: { pending.current != nil }, set: { if !$0, let shown { cancel(shown) } })
+    }
+
+    /// Confirmed: applied unless the host went read-only while the dialog was up.
+    private func confirm(_ edit: RemoteAccessModel.PendingEdits<Action>.Edit) {
+        guard pending.resolve(edit.id) != nil else { return }
+        guard RemoteAccessModel.canEdit(readOnly: readOnly) else {
+            if edit.change == .port { portText = currentModel.portText }
+            return
+        }
+        perform(edit.action)
+    }
+
+    private func cancel(_ edit: RemoteAccessModel.PendingEdits<Action>.Edit) {
+        guard pending.resolve(edit.id) != nil else { return }
+        // A cancelled port edit shows the real port again.
+        if edit.change == .port { portText = currentModel.portText }
+    }
+
+    /// Runs an edit now, or asks first when it can cut a remote session off. A read-only host refuses it.
+    private func request(_ change: RemoteAccessModel.Change, _ action: Action) {
+        guard RemoteAccessModel.canEdit(readOnly: readOnly) else { return }
+        if RemoteAccessModel.needsConfirmation(change, isRemoteHost: !isThisMac) {
+            pending.ask(change, action)
+        } else {
+            perform(action)
+        }
+    }
+
+    private func perform(_ action: Action) {
+        let store = host.store
+        switch action {
+        case .configure(let params): Task { await flow.apply(params, store: store) }
+        case .port(let port): Task { await flow.commitPort(port, store: store) }
+        }
     }
 
     private func commitPort(_ model: RemoteAccessModel) {
@@ -245,8 +314,7 @@ struct RemoteAccessSection: View {
             portProblem = nil
             portText = String(port)
             guard String(port) != model.portText else { return }
-            let store = app.store
-            Task { await flow.commitPort(port, store: store) }
+            request(.port, .port(port))
         }
     }
 }

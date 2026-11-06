@@ -160,7 +160,9 @@ final class HostsUITests: PercolatorUITestCase {
         element("add-host-cancel").click()
         XCTAssertTrue(element("add-host-name").waitForNonExistence(timeout: 10))
 
+        // The gear opens the shown host's settings (#308): Accounts, picker on This Mac.
         element("host-settings-button").click()
-        XCTAssertTrue(element("hosts-pane").waitForExistence(timeout: 10), "the gear didn't open the Hosts tab")
+        XCTAssertTrue(element("accounts-pane").waitForExistence(timeout: 10), "the gear didn't open the host's Accounts")
+        XCTAssertEqual(element("settings-host-picker").value as? String, "This Mac")
     }
 }

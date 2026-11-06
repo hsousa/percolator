@@ -328,12 +328,16 @@ private struct SceneSideEffects: View {
             }
             .onChange(of: appearsActive) { _, active in
                 guard active else { return }
+                app.mainWindowHost = scene.selectedHost
                 Task { await host.trust.refreshAll() }
                 app.refreshLaunchState()
                 consumePendingSelection()
                 consumeAddHostRequest()
                 consumePendingInvitation()
                 consumeProviderLoss()
+            }
+            .onChange(of: scene.selectedHost, initial: true) { _, selected in
+                if appearsActive { app.mainWindowHost = selected }
             }
             .onChange(of: app.pendingSelection, initial: true) { consumePendingSelection() }
             .onChange(of: app.addHostRequest, initial: true) { consumeAddHostRequest() }

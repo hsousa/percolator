@@ -7,22 +7,22 @@ import SwiftUI
 /// Pair a device: opens one invitation (a QR code and a link, one use, 5 minutes) and shows it until the device pairs
 /// (a confirmation naming it), the code expires or is cancelled (New code / Close). New code replaces the open one.
 /// However the sheet closes (Cancel, Esc, Done, the window) the open invitation is cancelled.
-/// The invitation itself lives in `DaemonStore` (also recovered after a reconnect); only This Mac's store is used.
+/// The invitation itself lives in `DaemonStore` (also recovered after a reconnect); the sheet uses the picked host's store (`host.store`).
 struct PairDeviceSheet: View {
-    @Environment(AppModel.self) private var app
+    let host: HostScope
     @Environment(\.dismiss) private var dismiss
     @State private var flow = PairingFlow()
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             content(InvitationSheetModel(
-                invitation: app.store.invitation, result: app.store.invitationResult, now: context.date
+                invitation: host.store.invitation, result: host.store.invitationResult, now: context.date
             ))
         }
         .padding(Spacing.xl)
         .frame(width: 420)
-        .onAppear { flow.start(store: app.store) }
-        .onDisappear { flow.close(store: app.store) }
+        .onAppear { flow.start(store: host.store) }
+        .onDisappear { flow.close(store: host.store) }
     }
 
     private func content(_ model: InvitationSheetModel) -> some View {
@@ -89,7 +89,7 @@ struct PairDeviceSheet: View {
                 .foregroundStyle(.statusWaiting)
                 .fixedSize(horizontal: false, vertical: true)
             Label(
-                RemoteAccessModel.pairSheetEncryptionText(status: app.store.remoteStatus, invitation: model.invitation),
+                RemoteAccessModel.pairSheetEncryptionText(status: host.store.remoteStatus, invitation: model.invitation),
                 systemImage: "lock.fill"
             )
             .font(.caption)
@@ -123,7 +123,7 @@ struct PairDeviceSheet: View {
             }
             Spacer()
             if !model.state.isPaired {
-                Button("New code") { flow.create(store: app.store) }
+                Button("New code") { flow.create(store: host.store) }
                     .disabled(flow.isCreating)
                     .accessibilityIdentifier("pair-new")
             }
@@ -153,7 +153,7 @@ struct PairDeviceSheet: View {
 
     /// Cancel / Done / Close: cancel the open invitation, then dismiss (Esc and the window go through `onDisappear`).
     private func closeSheet() {
-        flow.close(store: app.store)
+        flow.close(store: host.store)
         dismiss()
     }
 }

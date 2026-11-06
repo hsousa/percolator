@@ -24,6 +24,37 @@ private enum R {
 }
 
 @Suite struct RemoteAccessModelTests {
+    // MARK: Lockout confirmation
+
+    @Test(arguments: [RemoteAccessModel.Change.disable, .port, .address, .invitationOnly])
+    func lockoutEditsOnARemoteHostNeedConfirmation(change: RemoteAccessModel.Change) {
+        #expect(RemoteAccessModel.needsConfirmation(change, isRemoteHost: true))
+        #expect(!RemoteAccessModel.needsConfirmation(change, isRemoteHost: false))
+    }
+
+    @Test func enablingNeverNeedsConfirmation() {
+        #expect(!RemoteAccessModel.needsConfirmation(.enable, isRemoteHost: true))
+        #expect(!RemoteAccessModel.needsConfirmation(.enable, isRemoteHost: false))
+    }
+
+    @Test func theWarningShowsOnlyOnARemoteHost() {
+        #expect(!RemoteAccessModel.showsRemoteWarning(for: .local))
+        #expect(RemoteAccessModel.showsRemoteWarning(for: .remote("studio")))
+    }
+
+    @Test func theConfirmationNamesTheChange() {
+        for change in [RemoteAccessModel.Change.disable, .port, .address, .invitationOnly] {
+            #expect(!RemoteAccessModel.confirmTitle(for: change).isEmpty)
+            #expect(!RemoteAccessModel.confirmMessage(for: change, hostName: "Studio").isEmpty)
+        }
+        #expect(RemoteAccessModel.confirmMessage(for: .disable, hostName: "Studio").contains("Studio"))
+    }
+
+    @Test func aReadOnlyHostRefusesEdits() {
+        #expect(RemoteAccessModel.canEdit(readOnly: false))
+        #expect(!RemoteAccessModel.canEdit(readOnly: true))
+    }
+
     // MARK: Status
 
     @Test func noStatusIsUnknownAndOffByDefault() {
@@ -252,6 +283,30 @@ private enum R {
         let model = RemoteAccessModel(status: R.status())
         #expect(model.canPair)
         #expect(model.pairHint == RemoteAccessModel.availableHint)
+    }
+
+    /// M2: a second lockout edit (a toggle after a typed port's blur) queues behind the first instead of dropping it.
+    @Test func aSecondPendingEditQueuesBehindTheFirst() throws {
+        var pending = RemoteAccessModel.PendingEdits<String>()
+        pending.ask(.port, "port 9000")
+        pending.ask(.invitationOnly, "invitation only")
+        let first = try #require(pending.current)
+        #expect(first.change == .port)
+        #expect(first.action == "port 9000")
+        #expect(pending.resolve(first.id) == first)
+        #expect(pending.current?.change == .invitationOnly)
+        // The dialog's dismissal after the button resolves the shown id again: the next edit stays.
+        #expect(pending.resolve(first.id) == nil)
+        #expect(pending.current?.action == "invitation only")
+    }
+
+    /// A newer edit of the same kind replaces the queued one in place (the older never applied).
+    @Test func aNewerEditOfTheSameKindReplacesTheQueuedOne() {
+        var pending = RemoteAccessModel.PendingEdits<String>()
+        pending.ask(.port, "port 9000")
+        pending.ask(.invitationOnly, "invitation only")
+        pending.ask(.port, "port 9001")
+        #expect(pending.edits.map(\.action) == ["port 9001", "invitation only"])
     }
 }
 

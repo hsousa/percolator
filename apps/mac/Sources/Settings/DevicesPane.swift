@@ -5,7 +5,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// What Settings > Devices shows: This Mac's paired devices (never a remote host's) and its remote listener's status.
+/// What Settings > Devices shows: the picked host's paired devices and its remote listener's status.
 struct DevicesPaneModel {
     struct Row: Identifiable, Equatable {
         let id: String
@@ -17,12 +17,15 @@ struct DevicesPaneModel {
         /// The device has a live connection now (`Device.connected == true`): "Connected" replaces the last-seen caption.
         /// False when the daemon doesn't say (an older daemon).
         let isConnected: Bool
+        /// The device this connection came from (`Device.isCurrent == true`): tagged "This device".
+        let isCurrent: Bool
 
         /// `device-connected-<device id>`, on the "Connected" caption (absent while the device isn't connected).
         var connectedAccessibilityID: String { "device-connected-\(id)" }
     }
 
     static let connectedText = String(localized: "Connected")
+    static let thisDeviceText = String(localized: "This device")
 
     static let emptyText = String(localized: "No paired devices.")
 
@@ -44,17 +47,20 @@ struct DevicesPaneModel {
                 accessibilityID: unique ? "device-row-\(device.name)" : "device-row-\(device.name)-\(device.id)",
                 added: Self.addedCaption(device.addedAt, locale: locale, timeZone: timeZone),
                 lastSeen: Self.lastSeenCaption(device.lastSeen, now: now, locale: locale),
-                isConnected: device.connected == true
+                isConnected: device.connected == true, isCurrent: device.isCurrent == true
             )
         }
         status = Self.statusText(remoteStatus)
         selected = rows.first { $0.id == selection }
     }
 
-    /// This Mac's devices, whatever host a window shows.
-    @MainActor init(app: AppModel, selection: String? = nil, now: Date = .now) {
-        self.init(devices: app.store.devices, remoteStatus: app.store.remoteStatus, selection: selection, now: now)
+    /// The devices of the host whose store this is.
+    @MainActor init(store: DaemonStore, selection: String? = nil, now: Date = .now) {
+        self.init(devices: store.devices, remoteStatus: store.remoteStatus, selection: selection, now: now)
     }
+
+    /// Revoking is refused while the host reconnects.
+    static func canEdit(readOnly: Bool) -> Bool { !readOnly }
 
     static func statusText(_ status: RemoteStatus?) -> String {
         guard let status else { return String(localized: "Remote access status unknown") }
@@ -82,7 +88,9 @@ struct DevicesPaneModel {
     static func revokeTitle(for device: Device) -> String { String(localized: "Revoke \(device.name)?") }
 
     static func revokeMessage(for device: Device) -> String {
-        String(localized: "\(device.name) loses access immediately and has to pair again.")
+        let base = String(localized: "\(device.name) loses access immediately and has to pair again.")
+        guard device.isCurrent == true else { return base }
+        return base + " " + String(localized: "This is the device you're connected from. Revoking it ends this connection.")
     }
 }
 
@@ -112,19 +120,17 @@ final class DeviceRevokeFlow {
     }
 }
 
-/// Settings > Devices: the devices paired with This Mac (whatever host a window shows), Revoke… with a confirmation,
-/// and the remote listener's status. `device.list` works with remote access off, so devices stay revocable.
+/// Settings > Devices: the devices paired with the picked host, Revoke… with a confirmation (the current device says
+/// so). The remote listener is Settings > Remote access. `device.list` works with remote access off, so devices stay revocable.
 struct DevicesPane: View {
-    @Environment(AppModel.self) private var app
+    let host: HostScope
+    @Environment(\.hostPaneReadOnly) private var readOnly
     @State private var selection: String?
     @State private var flow = DeviceRevokeFlow()
-    @State private var remote = RemoteAccessFlow()
 
     var body: some View {
-        let model = DevicesPaneModel(app: app, selection: selection)
+        let model = DevicesPaneModel(store: host.store, selection: selection)
         VStack(alignment: .leading, spacing: 0) {
-            RemoteAccessSection(flow: remote)
-            Divider()
             if model.isEmpty {
                 Text(DevicesPaneModel.emptyText)
                     .foregroundStyle(.secondary)
@@ -143,27 +149,27 @@ struct DevicesPane: View {
             HStack {
                 Spacer()
                 Button("Revoke…", role: .destructive) {
-                    if let id = model.selected?.id, let device = app.store.devices.first(where: { $0.id == id }) {
+                    if let id = model.selected?.id, let device = host.store.devices.first(where: { $0.id == id }) {
                         flow.ask(device)
                     }
                 }
-                .disabled(model.selected == nil)
+                .disabled(model.selected == nil || !DevicesPaneModel.canEdit(readOnly: readOnly))
                 .accessibilityIdentifier("device-revoke")
             }
             .padding(Spacing.l)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("devices-pane")
-        // One read on appear; after that the daemon's `devices` and `remote.status` events keep both current.
-        .task { try? await app.store.refreshRemote() }
-        // The interfaces change outside the daemon (Wi-Fi, VPN): read them again while the pane is visible.
-        .task { await remote.monitor(store: app.store) }
+        // One read on appear; after that the daemon's `devices` event keeps the list current.
+        .task { try? await host.store.refreshRemote() }
         .confirmationDialog(
             flow.pending.map(DevicesPaneModel.revokeTitle(for:)) ?? "", isPresented: confirmationBinding,
             presenting: flow.pending
         ) { device in
             Button("Revoke", role: .destructive) {
-                let store = app.store
+                // The host may have gone read-only (reconnecting) while the dialog was up.
+                guard DevicesPaneModel.canEdit(readOnly: readOnly) else { return }
+                let store = host.store
                 Task { await flow.confirm(device, store: store) }
             }
             .accessibilityIdentifier("device-revoke-confirm")
@@ -172,12 +178,9 @@ struct DevicesPane: View {
             Text(DevicesPaneModel.revokeMessage(for: device))
         }
         .alert("Something went wrong", isPresented: errorBinding) {
-            Button("OK") {
-                flow.dismissError()
-                remote.dismissError()
-            }
+            Button("OK") { flow.dismissError() }
         } message: {
-            Text(flow.errorMessage ?? remote.errorMessage ?? "")
+            Text(flow.errorMessage ?? "")
         }
     }
 
@@ -186,10 +189,7 @@ struct DevicesPane: View {
     }
 
     private var errorBinding: Binding<Bool> {
-        Binding(
-            get: { flow.errorMessage != nil || remote.errorMessage != nil },
-            set: { if !$0 { flow.dismissError(); remote.dismissError() } }
-        )
+        Binding(get: { flow.errorMessage != nil }, set: { if !$0 { flow.dismissError() } })
     }
 }
 
@@ -199,7 +199,16 @@ private struct DeviceRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            Text(verbatim: row.name).fontWeight(.medium)
+            HStack(spacing: Spacing.s) {
+                Text(verbatim: row.name).fontWeight(.medium)
+                if row.isCurrent {
+                    Text(DevicesPaneModel.thisDeviceText)
+                        .font(.caption2)
+                        .padding(.horizontal, Spacing.xs)
+                        .background(.quaternary, in: Capsule())
+                        .accessibilityIdentifier("device-current-\(row.id)")
+                }
+            }
             HStack(spacing: Spacing.xs) {
                 Text(verbatim: "\(row.added) ·")
                 if row.isConnected {

@@ -53,7 +53,7 @@ final class DevicesUITests: PercolatorUITestCase {
         defer { Task { await link.close() } }
         XCTAssertTrue(element("pairing-prompt-code").waitForNonExistence(timeout: 10))
 
-        openSettings(tab: "Devices", pane: "devices-pane")
+        openSettings(tab: "Remote access", pane: "remote-access-pane")
         let listening = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS 'Listening' OR value CONTAINS 'Listening'"),
             object: element("remote-status")
@@ -67,6 +67,9 @@ final class DevicesUITests: PercolatorUITestCase {
         )
         XCTAssertEqual(XCTWaiter().wait(for: [key], timeout: 10), .completed, "no fingerprint \(fingerprint) in remote-key")
         XCTAssertFalse(element("pair-qr").exists)
+        // The device list is its own pane now.
+        openSettings(tab: "Devices", pane: "devices-pane")
+        XCTAssertFalse(element("remote-toggle").exists, "Remote access moved to its own pane")
         let row = element("device-row-\(Self.deviceName)")
         XCTAssertTrue(row.waitForExistence(timeout: 10))
 

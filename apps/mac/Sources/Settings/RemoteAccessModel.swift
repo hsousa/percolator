@@ -19,6 +19,83 @@ struct RemoteAccessModel: Equatable {
 
     enum PortError: Error, Equatable, Sendable { case notANumber, outOfRange }
 
+    /// An edit of the listener. On a remote host the ones that can cut this connection off ask first.
+    enum Change: Equatable, Sendable { case enable, disable, port, address, invitationOnly }
+
+    /// Disable, port, address (reach included) and invitation-only can lock a remote session out; only on a remote host.
+    static func needsConfirmation(_ change: Change, isRemoteHost: Bool) -> Bool {
+        guard isRemoteHost else { return false }
+        return switch change {
+        case .enable: false
+        case .disable, .port, .address, .invitationOnly: true
+        }
+    }
+
+    /// Lockout-prone edits waiting for the confirmation dialog, oldest first (the dialog shows `current`). A second
+    /// edit never drops the first (a typed port committed on blur, then a toggle click); a newer edit of the same kind
+    /// replaces the queued one (it never applied).
+    struct PendingEdits<Action: Equatable & Sendable>: Equatable, Sendable {
+        struct Edit: Equatable, Sendable {
+            let id: Int
+            let change: Change
+            let action: Action
+        }
+
+        private(set) var edits: [Edit] = []
+        private var nextID = 0
+
+        var current: Edit? { edits.first }
+
+        mutating func ask(_ change: Change, _ action: Action) {
+            nextID += 1
+            let edit = Edit(id: nextID, change: change, action: action)
+            if let index = edits.firstIndex(where: { $0.change == change }) {
+                edits[index] = edit
+            } else {
+                edits.append(edit)
+            }
+        }
+
+        /// Takes `id` out (confirmed, cancelled or dismissed); an id already gone changes nothing, so the dialog's
+        /// dismissal after a button never drops the next edit.
+        @discardableResult mutating func resolve(_ id: Int) -> Edit? {
+            guard let index = edits.firstIndex(where: { $0.id == id }) else { return nil }
+            return edits.remove(at: index)
+        }
+    }
+
+    static func showsRemoteWarning(for ref: HostRef) -> Bool { ref != .local }
+
+    /// Edits are refused while the host reconnects.
+    static func canEdit(readOnly: Bool) -> Bool { !readOnly }
+
+    static let remoteWarning = String(localized: """
+        You are changing the remote access of the host you may be connected to. A wrong change can cut this \
+        connection off, and only someone at that host can undo it.
+        """)
+
+    static func confirmTitle(for change: Change) -> String {
+        switch change {
+        case .enable: String(localized: "Turn on remote access?")
+        case .disable: String(localized: "Turn off remote access?")
+        case .port: String(localized: "Change the port?")
+        case .address: String(localized: "Change where it listens?")
+        case .invitationOnly: String(localized: "Change who can pair?")
+        }
+    }
+
+    static func confirmMessage(for change: Change, hostName: String) -> String {
+        let trimmed = hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = trimmed.isEmpty ? String(localized: "that host") : trimmed
+        return switch change {
+        case .enable: String(localized: "Remote access on \(host) turns on.")
+        case .disable: String(localized: "Turning it off disconnects every device from \(host), this one included.")
+        case .port: String(localized: "Devices connected to \(host) on the old port are disconnected, this one included.")
+        case .address: String(localized: "Devices connected to \(host) on the old address are disconnected, this one included.")
+        case .invitationOnly: String(localized: "This changes how devices pair with \(host). A wrong setting can lock this device out.")
+        }
+    }
+
     /// The pair button: usable, or disabled with the hint saying why.
     enum Pairing: Equatable, Sendable {
         case available

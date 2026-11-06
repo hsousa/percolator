@@ -130,7 +130,8 @@ struct HostFooterRow: View {
                     .help("Add a host")
                     .accessibilityIdentifier("host-add-button")
                 Button("Host Settings", systemImage: "gearshape") {
-                    app.settingsTab = .hosts
+                    app.settingsHost = scene.selectedHost
+                    app.settingsTab = .accounts
                     openSettings()
                 }
                 .labelStyle(.iconOnly)

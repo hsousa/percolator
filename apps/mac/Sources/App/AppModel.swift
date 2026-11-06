@@ -30,6 +30,37 @@ final class AppModel {
     }
     /// The tab the Settings window shows (the host popover's "Manage" asks for Hosts).
     var settingsTab: SettingsTab = .accounts
+    /// The host the active main window shows (`RootView` reports it while its window is active): the Settings host
+    /// picker starts there when nothing was picked yet.
+    var mainWindowHost: HostRef?
+    /// The last explicit pick in the Settings host picker (`.local` = This Mac), kept in `UserDefaults` under
+    /// `settings-host`. Client-local, never daemon state.
+    private var rememberedSettingsHost: HostRef?
+    /// Where the pick is kept (`settingsHostDefaults`); nil = only in memory (UI and hosted unit tests).
+    @ObservationIgnored private let defaults: UserDefaults?
+    static let settingsHostKey = "settings-host"
+    /// The host the Settings host panes show (nil = This Mac): the remembered pick while that host is still known,
+    /// else the active window's host, else This Mac (`SettingsHostChoice.resolve`). Setting it remembers it.
+    var settingsHost: HostRef? {
+        get {
+            SettingsHostChoice.resolve(
+                remembered: rememberedSettingsHost, selected: mainWindowHost, known: hosts.hosts.map(\.ref)
+            )
+        }
+        set {
+            let pick = newValue ?? .local
+            rememberedSettingsHost = pick
+            defaults?.set(pick.rawValue, forKey: Self.settingsHostKey)
+        }
+    }
+
+    /// The store for the remembered Settings host: the one a test passes, else none under `-UITesting` or a hosted
+    /// unit-test run (a pick must not leak into the next UI test or the developer's own Percolator Dev settings), else
+    /// the app's standard defaults.
+    static func settingsHostDefaults(_ injected: UserDefaults?, options: LaunchOptions) -> UserDefaults? {
+        if let injected { return injected }
+        return options.isUITesting || options.isUnitTesting ? nil : .standard
+    }
     /// File > Add Host… asked for the Add Host sheet; the active window takes it (`takeAddHostRequest()`).
     var addHostRequest = false
     /// An opened invitation URL (`percolator://pair`, `percolator-dev` in Debug); the active window takes it
@@ -91,9 +122,13 @@ final class AppModel {
         connector: (any DaemonConnecting)? = nil,
         hosts: HostsStore? = nil,
         replacer: (any DaemonReplacing)? = nil,
-        launchctl: (@Sendable ([String]) async -> Int32)? = nil
+        launchctl: (@Sendable ([String]) async -> Int32)? = nil,
+        defaults: UserDefaults? = nil
     ) {
         self.options = options
+        let defaults = Self.settingsHostDefaults(defaults, options: options)
+        self.defaults = defaults
+        rememberedSettingsHost = defaults?.string(forKey: Self.settingsHostKey).flatMap(HostRef.init(rawValue:))
         messageReader = Self.makeMessageReader(options: options)
         let launcher: DaemonLauncher? = if options.registersDaemon {
             switch (service, launchctl) {
@@ -677,7 +712,7 @@ final class AppModel {
 
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable {
-    case general, accounts, hosts, devices
+    case general, hosts, accounts, devices, remoteAccess
 }
 
 /// Which host and session each window is showing, shared with the notification controllers (which are built before

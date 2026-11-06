@@ -192,14 +192,45 @@ class PercolatorUITestCase: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "window title is \"\(window.title)\", not \"\(title)\"")
     }
 
-    /// Opens Settings (⌘,) on `tab` (its toolbar button: "Accounts", "Hosts", "Devices") and waits for `pane`.
+    /// Opens Settings (⌘,) on `tab` (its sidebar row: "General", "Hosts", "Accounts", "Devices", "Remote access",
+    /// id `settings-pane-<tab, lowercased, dashes>`) and waits for `pane`.
     func openSettings(tab: String, pane: String) {
         app.typeKey(",", modifierFlags: .command)
-        let toolbarButton = app.toolbars.buttons[tab].firstMatch
-        let button = toolbarButton.waitForExistence(timeout: 10) ? toolbarButton : app.buttons[tab].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 5), "no Settings tab named \(tab)")
-        button.click()
+        let id = "settings-pane-" + tab.lowercased().replacingOccurrences(of: " ", with: "-")
+        let row = element(id)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no Settings tab named \(tab)")
+        row.click()
         XCTAssertTrue(element(pane).waitForExistence(timeout: 10))
+    }
+
+    /// Adds the harness `remote` as host `name` from File > Add Host… through the real pairing path, approving on the
+    /// remote, and waits for the sheet to close.
+    func addAndPairRemote(_ remote: TestDaemon, name: String = "Studio") async throws {
+        app.menuBars.menuBarItems["File"].click()
+        let item = app.menuItems["Add Host…"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.click()
+        let nameField = element("add-host-name")
+        XCTAssertTrue(nameField.waitForExistence(timeout: 10))
+        nameField.click()
+        nameField.typeText(name)
+        let urlField = element("add-host-url")
+        urlField.click()
+        urlField.typeText(remote.remoteURL.absoluteString)
+        element("add-host-connect").click()
+        XCTAssertTrue(element("add-host-code").waitForExistence(timeout: 20))
+        _ = try await remote.approveNextPairing()
+        XCTAssertTrue(element("add-host-code").waitForNonExistence(timeout: 20))
+    }
+
+    /// Picks `name` in the Settings host picker (`settings-host-picker`, rows `settings-host-<name>`).
+    func pickSettingsHost(_ name: String) {
+        let picker = element("settings-host-picker")
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "no Settings host picker")
+        picker.click()
+        let row = app.menuItems["settings-host-\(name)"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no picker row for \(name)")
+        row.click()
     }
 
     /// Closes the Settings window showing `pane` by its close button (⌘W doesn't reach it reliably) and waits for the

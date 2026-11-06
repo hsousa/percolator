@@ -196,6 +196,28 @@ final class AccountsUITests: PercolatorUITestCase {
         }
         XCTAssertNil(switched.accountID)
     }
+
+    /// Settings > Accounts follows the host picker: a remote's accounts show (not This Mac's), and back.
+    func testRemoteHostAccountsRetarget() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try await daemon.createAccount("Local")
+        let remote = try await startRemoteDaemon()
+        _ = try await remote.seed(projectName: "remote", sessions: ["remote-main"])
+        _ = try await remote.createAccount("Studioacct")
+        launchApp()
+        XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
+        try await addAndPairRemote(remote, name: "Studio")
+        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+
+        // The window shows Studio, so Settings opens on it: its account, not This Mac's.
+        openSettings(tab: "Accounts", pane: "accounts-pane")
+        XCTAssertTrue(element("account-row-studioacct").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("account-row-local").exists, "This Mac's account shows under the remote host")
+
+        pickSettingsHost("This Mac")
+        XCTAssertTrue(element("account-row-local").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("account-row-studioacct").waitForNonExistence(timeout: 10))
+    }
 }
 
 /// Settings > Accounts on a host with a second provider (`extraProviders`: Claude-backed "Codex", #222): a section per

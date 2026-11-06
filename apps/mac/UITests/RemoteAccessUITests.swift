@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import XCTest
 
-/// Settings > Devices > Remote access and Pair a device, against the app's own daemon: remote starts off (`config.json`
+/// Settings > Remote access and Pair a device, against the app's own daemon: remote starts off (`config.json`
 /// names a free loopback port and nothing else, `TestDaemon(remoteOffPort:)`), the toggle turns it on for This Mac only
 /// (the daemon binds `127.0.0.1` at that port), and the sheet's invitation is redeemed by a harness `RemoteDevice`
 /// through the real WebSocket + Noise path. Every change is read back from the daemon, not only from the UI.
@@ -20,10 +20,10 @@ final class RemoteAccessUITests: PercolatorUITestCase {
 
     // MARK: Helpers
 
-    private func openDevices() {
+    private func openRemoteAccess() {
         launchApp()
         XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
-        openSettings(tab: "Devices", pane: "devices-pane")
+        openSettings(tab: "Remote access", pane: "remote-access-pane")
     }
 
     /// A toggle's state ("1" on, "0" off).
@@ -76,7 +76,7 @@ final class RemoteAccessUITests: PercolatorUITestCase {
     // MARK: Tests
 
     func testEnablePairFromTheSheetAndRevoke() async throws {
-        openDevices()
+        openRemoteAccess()
         try await enableRemote()
         let listening = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS 'Listening' OR value CONTAINS 'Listening'"),
@@ -101,6 +101,9 @@ final class RemoteAccessUITests: PercolatorUITestCase {
         app.buttons["pair-done"].click()
         XCTAssertTrue(element("pair-qr").waitForNonExistence(timeout: 10))
 
+        // The paired device is listed on its own pane.
+        element("settings-pane-devices").click()
+        XCTAssertTrue(element("devices-pane").waitForExistence(timeout: 10))
         let row = element("device-row-\(Self.deviceName)")
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.click()
@@ -117,7 +120,7 @@ final class RemoteAccessUITests: PercolatorUITestCase {
     }
 
     func testNewCodeReplacesAndCancelCancels() async throws {
-        openDevices()
+        openRemoteAccess()
         try await enableRemote()
 
         let first = openPairSheet()
@@ -160,8 +163,49 @@ final class RemoteAccessUITests: PercolatorUITestCase {
         XCTAssertTrue(devices.isEmpty)
     }
 
+    /// A remote host's Remote access warns, and the edits that can cut this connection off ask first (Cancel changes
+    /// nothing, confirming writes to that host's daemon); This Mac's own stay unwarned and unconfirmed.
+    func testRemoteHostShowsWarningAndConfirmsLockoutEdits() async throws {
+        let remote = try await startRemoteDaemon()
+        _ = try await remote.seed(projectName: "remote", sessions: ["remote-main"])
+        launchApp()
+        XCTAssertTrue(element("project-header-demo").waitForExistence(timeout: 20))
+        try await addAndPairRemote(remote, name: "Studio")
+        XCTAssertTrue(homeHeader("remote").waitForExistence(timeout: 20))
+
+        openSettings(tab: "Remote access", pane: "remote-access-pane")
+        pickSettingsHost("Studio")
+        XCTAssertTrue(element("settings-remote-warning").waitForExistence(timeout: 10), "no warning on a remote host")
+
+        let before = try await remote.remoteStatus()
+        XCTAssertNotEqual(before.invitationOnly, true)
+        let toggle = element("invitation-only")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        waitForEnabled("invitation-only", true)
+        toggle.click()
+        let cancel = app.buttons["remote-confirm-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5), "no confirmation")
+        cancel.click()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        let unchanged = try await remote.remoteStatus()
+        XCTAssertNotEqual(unchanged.invitationOnly, true, "a cancelled edit must not be written")
+
+        toggle.click()
+        let confirm = app.buttons["remote-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.click()
+        try await remote.waitForRemoteStatus("invitation-only on the remote host") { $0.invitationOnly == true }
+
+        // This Mac: no warning, and the same edit applies at once.
+        pickSettingsHost("This Mac")
+        XCTAssertTrue(element("settings-remote-warning").waitForNonExistence(timeout: 10))
+        element("invitation-only").click()
+        try await daemon.waitForRemoteStatus("invitation-only on This Mac") { $0.invitationOnly == true }
+        XCTAssertFalse(app.buttons["remote-confirm"].exists)
+    }
+
     func testInvitationOnlyWritesThroughAndPairNeedsRemoteOn() async throws {
-        openDevices()
+        openRemoteAccess()
         // Remote is off: nothing to pair with, and the hint says why.
         XCTAssertTrue(element("pair-device").waitForExistence(timeout: 10))
         waitForEnabled("pair-device", false)

@@ -31,7 +31,7 @@ struct AccountLoginSheet: View {
         case failed(String)
     }
 
-    @Environment(AppModel.self) private var app
+    let host: HostScope
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let start: Start
@@ -63,24 +63,24 @@ struct AccountLoginSheet: View {
         }
         guard let followed else { return nil }
         return AccountLoginFlow.Observed(
-            state: app.store.accountLogins[followed], isListed: app.store.accounts.contains { $0.id == followed }
+            state: host.store.accountLogins[followed], isListed: host.store.accounts.contains { $0.id == followed }
         )
     }
 
     /// The providers a new account can be for: the available ones, Claude first.
-    private var availableProviders: [ProviderInfo] { AccountsGrouping.loginProviders(app.store.providers) }
+    private var availableProviders: [ProviderInfo] { AccountsGrouping.loginProviders(host.store.providers) }
 
     private var showsProviderPicker: Bool { AccountsGrouping.showsProviderPicker(isAdd: start == .add, available: availableProviders) }
 
     /// The provider this account signs in to (`AccountsGrouping.loginProvider`).
     private var loginProvider: ProviderID {
         var existing: Account?
-        if case .relogin(let id) = start { existing = app.store.accounts.first { $0.id == id } }
+        if case .relogin(let id) = start { existing = host.store.accounts.first { $0.id == id } }
         return AccountsGrouping.loginProvider(existing: existing, chosen: chosenProvider, available: availableProviders)
     }
 
     private var loginProviderName: String {
-        ProviderDisplay.name(for: app.store.providerInfo(for: loginProvider))
+        ProviderDisplay.name(for: host.store.providerInfo(for: loginProvider))
     }
 
     var body: some View {
@@ -175,13 +175,13 @@ struct AccountLoginSheet: View {
                     .accessibilityIdentifier("account-login-copy")
             }
         }
-        if let state = app.store.accountLogins[account], state.takesCode {
-            LoginCodeSection(account: account, state: state)
+        if let state = host.store.accountLogins[account], state.takesCode {
+            LoginCodeSection(host: host, account: account, state: state)
         }
     }
 
     private func waitingMessage(_ account: AccountID) -> Text {
-        if app.store.accountLogins[account]?.takesCode == true {
+        if host.store.accountLogins[account]?.takesCode == true {
             Text("Finish signing in in your browser, then paste the code it shows you here.")
         } else {
             Text("Finish signing in in your browser.")
@@ -195,10 +195,10 @@ struct AccountLoginSheet: View {
         phase = .starting
         nameError = nil
         do {
-            let created = try await app.store.createAccount(label: label, provider: AccountsGrouping.createProvider(loginProvider, pickerShown: showsProviderPicker)).id
+            let created = try await host.store.createAccount(label: label, provider: AccountsGrouping.createProvider(loginProvider, pickerShown: showsProviderPicker)).id
             if isClosed {
                 // Cancelled while the account was being created: nothing will sign it in.
-                try? await app.store.removeAccount(created, force: true)
+                try? await host.store.removeAccount(created, force: true)
                 return
             }
             account = created
@@ -218,10 +218,10 @@ struct AccountLoginSheet: View {
         wasListed = false
         awaitsResult = nil
         do {
-            let url = try await app.store.startAccountLogin(account, isNew: createdAccount)
+            let url = try await host.store.startAccountLogin(account, isNew: createdAccount)
             if AccountLoginFlow.stopsStartedSignIn(isClosed: isClosed, error: nil) {
                 // Cancelled while the sign-in was starting: stop it (the daemon removes a new account with it).
-                try? await app.store.cancelAccountLogin(account)
+                try? await host.store.cancelAccountLogin(account)
                 return
             }
             phase = .waiting(account, url)
@@ -229,7 +229,7 @@ struct AccountLoginSheet: View {
         } catch {
             if AccountLoginFlow.stopsStartedSignIn(isClosed: isClosed, error: error) {
                 // Whatever the daemon started has nobody to finish it.
-                try? await app.store.cancelAccountLogin(account)
+                try? await host.store.cancelAccountLogin(account)
             } else {
                 phase = .failed(UserMessage.text(for: error))
             }
@@ -239,7 +239,7 @@ struct AccountLoginSheet: View {
     /// A new account the daemon removed after the failure is created again under the same name; otherwise the same
     /// account signs in again.
     private func retry() async {
-        if AccountLoginFlow.retryRecreates(account: account, created: createdAccount, accounts: app.store.accounts) {
+        if AccountLoginFlow.retryRecreates(account: account, created: createdAccount, accounts: host.store.accounts) {
             account = nil
             createdAccount = false
             await add()
@@ -276,7 +276,7 @@ struct AccountLoginSheet: View {
     /// remove a created account that is still there without a login (a daemon restart left it).
     private func abandon() {
         guard let account else { return }
-        let store = app.store, created = createdAccount
+        let store = host.store, created = createdAccount
         Task {
             try? await store.cancelAccountLogin(account)
             if AccountLoginFlow.isLeftBehind(account, created: created, accounts: store.accounts) {
@@ -287,7 +287,7 @@ struct AccountLoginSheet: View {
 
     private func open(_ url: URL) {
         // Under UI tests the browser step belongs to the test (it releases the fake claude): never open a real browser.
-        guard AccountLoginFlow.opensInBrowser(url, isUITesting: app.options.isUITesting) else { return }
+        guard AccountLoginFlow.opensInBrowser(url, isUITesting: host.isUITesting) else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -301,7 +301,7 @@ struct AccountLoginSheet: View {
 /// and stays enabled, so a code the CLI rejects (it asks again) can be replaced. Its state starts over with each
 /// sign-in.
 private struct LoginCodeSection: View {
-    @Environment(AppModel.self) private var app
+    let host: HostScope
     let account: AccountID
     let state: AccountLoginState
     @State private var code = ""
@@ -349,7 +349,7 @@ private struct LoginCodeSection: View {
         codeError = nil
         Task {
             do {
-                try await app.store.submitAccountLoginCode(account, code: code)
+                try await host.store.submitAccountLoginCode(account, code: code)
                 // Ready for another code if the CLI asks again.
                 self.code = ""
             } catch {

@@ -13,7 +13,8 @@ struct AccountsPane: View {
         let message: String
     }
 
-    @Environment(AppModel.self) private var app
+    let host: HostScope
+    @Environment(\.hostPaneReadOnly) private var readOnly
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loginSheet: AccountLoginSheet.Start?
     @State private var renaming: Account?
@@ -23,7 +24,7 @@ struct AccountsPane: View {
     @State private var errorMessage: String?
 
     private var groups: [AccountsGrouping.Group] {
-        AccountsGrouping.groups(accounts: app.store.accounts, providers: app.store.providers)
+        AccountsGrouping.groups(accounts: host.store.accounts, providers: host.store.providers)
     }
 
     var body: some View {
@@ -40,9 +41,11 @@ struct AccountsPane: View {
             }
             .formStyle(.grouped)
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: grouped)
+            .disabled(!AccountsPaneModel.canEdit(readOnly: readOnly))
             HStack {
                 Button("Add Account…") { loginSheet = .add }
                     .accessibilityIdentifier("add-account-button")
+                    .disabled(!AccountsPaneModel.canEdit(readOnly: readOnly))
                 Spacer()
             }
             .padding([.horizontal, .bottom], Spacing.l)
@@ -51,11 +54,11 @@ struct AccountsPane: View {
         .accessibilityIdentifier("accounts-pane")
         // The System accounts' sign-in state is read at startup; reread it when the pane opens, so a `claude auth login`
         // made outside Percolator shows.
-        .task {
-            for system in groups.compactMap(\.system) { _ = try? await app.store.refreshAccount(system.id) }
+        .task(id: host.ref) {
+            for system in groups.compactMap(\.system) { _ = try? await host.store.refreshAccount(system.id) }
         }
         .sheet(item: $loginSheet) { start in
-            AccountLoginSheet(start: start)
+            AccountLoginSheet(host: host, start: start)
         }
         .alert("Rename Account", item: $renaming) { account in
             TextField("Name", text: $renameText)
@@ -66,7 +69,7 @@ struct AccountsPane: View {
         .confirmationDialog("Remove this account?", item: $removing) { account in
             Button("Remove \(account.label)", role: .destructive) { remove(account, force: false) }
         } message: { account in
-            Text("\(account.label)'s account folder is deleted from this Mac.")
+            Text(AccountsPaneModel.removeMessage(label: account.label, scope: host))
         }
         .alert("The account is in use", item: $pinnedRemoval) { pending in
             Button("Remove Anyway", role: .destructive) { remove(pending.account, force: true) }
@@ -98,9 +101,9 @@ struct AccountsPane: View {
                 account: nil, system: groups.first?.system, defaultHome: AccountsGrouping.defaultHome(for: provider),
                 onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
                 .accessibilityIdentifier("account-row-default")
-            ForEach(app.store.accounts.filter { !Account.isSystem($0.id) }) { account in accountRow(account) }
+            ForEach(host.store.accounts.filter { !Account.isSystem($0.id) }) { account in accountRow(account) }
         } footer: {
-            Text("Each account keeps its own \(ProviderDisplay.name(for: app.store.providerInfo(for: provider))) login. Sessions pin an account when they're created.")
+            Text("Each account keeps its own \(ProviderDisplay.name(for: host.store.providerInfo(for: provider))) login. Sessions pin an account when they're created.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -111,7 +114,7 @@ struct AccountsPane: View {
         let id = group.provider.id
         return Section {
             Picker("Default for New Sessions", selection: Binding<AccountID?>(
-                get: { AccountsGrouping.defaultSelection(provider: id, defaultAccountIDs: app.store.defaultAccountIDs, accounts: group.accounts) },
+                get: { AccountsGrouping.defaultSelection(provider: id, defaultAccountIDs: host.store.defaultAccountIDs, accounts: group.accounts) },
                 set: { setDefault($0, provider: id) }
             )) {
                 ForEach(AccountPickerModel.entries(accounts: group.accounts)) { entry in
@@ -150,14 +153,14 @@ struct AccountsPane: View {
     /// The host-wide default of the list's provider (nil is System): what new sessions start on in a project without its
     /// own default. The selection follows the daemon's `accounts.default` event, not the answer.
     private func defaultAccountPicker(provider: ProviderID) -> some View {
-        let current = AccountsGrouping.singleListDefault(provider: provider, defaultAccountIDs: app.store.defaultAccountIDs)
+        let current = AccountsGrouping.singleListDefault(provider: provider, defaultAccountIDs: host.store.defaultAccountIDs)
         let selection = Binding<AccountID?>(
             get: { current },
             set: { id in setDefault(id, provider: AccountsGrouping.defaultProviderToSend(provider)) }
         )
         return Picker("Account", selection: selection) {
             // A default whose account is gone still has a tag (an "Unavailable account" entry) until another is picked.
-            ForEach(AccountPickerModel.entries(accounts: app.store.accounts, selection: current)) { entry in
+            ForEach(AccountPickerModel.entries(accounts: host.store.accounts, selection: current)) { entry in
                 AccountPickerEntryRow(entry: entry, showsSubtitle: false).tag(entry.accountID)
             }
         }
@@ -166,15 +169,17 @@ struct AccountsPane: View {
 
     private func setDefault(_ id: AccountID?, provider: ProviderID? = nil) {
         Task {
-            do { try await app.store.setDefaultAccount(id, provider: provider) } catch {
+            do { try await host.store.setDefaultAccount(id, provider: provider) } catch {
                 errorMessage = UserMessage.text(for: error)
             }
         }
     }
 
     private func rename(_ id: AccountID, to label: String) {
+        // A confirmation answered after the host went read-only (reconnecting) is dropped.
+        guard AccountsPaneModel.canEdit(readOnly: readOnly) else { return }
         Task {
-            do { try await app.store.renameAccount(id, label: label) } catch {
+            do { try await host.store.renameAccount(id, label: label) } catch {
                 errorMessage = UserMessage.text(for: error)
             }
         }
@@ -182,16 +187,18 @@ struct AccountsPane: View {
 
     private func refresh(_ id: AccountID) {
         Task {
-            do { try await app.store.refreshAccount(id) } catch {
+            do { try await host.store.refreshAccount(id) } catch {
                 errorMessage = UserMessage.text(for: error)
             }
         }
     }
 
     private func remove(_ account: Account, force: Bool) {
+        // A confirmation answered after the host went read-only (reconnecting) is dropped.
+        guard AccountsPaneModel.canEdit(readOnly: readOnly) else { return }
         Task {
             do {
-                try await app.store.removeAccount(account.id, force: force)
+                try await host.store.removeAccount(account.id, force: force)
             } catch {
                 if !force, let message = UserMessage.pinnedAccountRefusal(error) {
                     pinnedRemoval = PinnedRemoval(account: account, message: message)

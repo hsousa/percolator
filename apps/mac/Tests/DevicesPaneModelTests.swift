@@ -76,11 +76,31 @@ enum DeviceFixtures {
     static let laptop = Device(id: "d-00000002", name: "Laptop", publicKey: "b", addedAt: added)
     static let otherPhone = Device(id: "d-00000003", name: "iPhone", publicKey: "c", addedAt: added)
     static let english = Locale(identifier: "en_US")
+    static let thisDevice = Device(id: "d-00000009", name: "MacBook", publicKey: "z", addedAt: added, isCurrent: true)
 }
 
 // MARK: - Formatting
 
 @MainActor @Suite struct DevicesPaneModelTests {
+    @Test func theCurrentDeviceIsTaggedAndItsRevokeMessageSaysSo() {
+        let model = DevicesPaneModel(devices: [D.phone, D.thisDevice], remoteStatus: nil)
+        #expect(model.rows.map(\.isCurrent) == [false, true])
+        #expect(DevicesPaneModel.thisDeviceText == "This device")
+        let message = DevicesPaneModel.revokeMessage(for: D.thisDevice)
+        #expect(message.hasPrefix("MacBook loses access immediately and has to pair again."))
+        #expect(message.hasSuffix("This is the device you're connected from. Revoking it ends this connection."))
+        #expect(DevicesPaneModel.revokeMessage(for: D.phone) == "iPhone loses access immediately and has to pair again.")
+    }
+
+    @Test func aDaemonThatDoesNotSayIsNeverCurrent() {
+        #expect(DevicesPaneModel(devices: [D.phone], remoteStatus: nil).rows.map(\.isCurrent) == [false])
+    }
+
+    @Test func revokingIsRefusedWhileReadOnly() {
+        #expect(DevicesPaneModel.canEdit(readOnly: false))
+        #expect(!DevicesPaneModel.canEdit(readOnly: true))
+    }
+
     typealias D = DeviceFixtures
 
     struct StatusCase: Sendable, CustomTestStringConvertible {
@@ -297,9 +317,9 @@ enum DeviceFixtures {
         let link = DevicesLink(devices: [D.phone])
         let app = AppModel(options: F.options(), hosts: F.hosts(local: DevicesConnector(link: link)))
         app.hosts.startAll()
-        #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.id) == [D.phone.id] })
+        #expect(await F.eventually { DevicesPaneModel(store: app.store).rows.map(\.id) == [D.phone.id] })
         link.send(.devicesUpdated([D.phone, D.laptop]))
-        #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.id) == [D.phone.id, D.laptop.id] })
+        #expect(await F.eventually { DevicesPaneModel(store: app.store).rows.map(\.id) == [D.phone.id, D.laptop.id] })
         await app.hosts.stopAll()
     }
 
@@ -307,18 +327,18 @@ enum DeviceFixtures {
         let link = DevicesLink(devices: [D.phone])
         let app = AppModel(options: F.options(), hosts: F.hosts(local: DevicesConnector(link: link)))
         app.hosts.startAll()
-        #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.isConnected) == [false] })
+        #expect(await F.eventually { DevicesPaneModel(store: app.store).rows.map(\.isConnected) == [false] })
         var connected = D.phone
         connected.connected = true
         link.send(.devicesUpdated([connected]))
-        #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.isConnected) == [true] })
+        #expect(await F.eventually { DevicesPaneModel(store: app.store).rows.map(\.isConnected) == [true] })
         connected.connected = false
         link.send(.devicesUpdated([connected]))
-        #expect(await F.eventually { DevicesPaneModel(app: app).rows.map(\.isConnected) == [false] })
+        #expect(await F.eventually { DevicesPaneModel(store: app.store).rows.map(\.isConnected) == [false] })
         await app.hosts.stopAll()
     }
 
-    @Test func theListIsThisMacsEvenWithARemoteHostSelected() async throws {
+    @Test func theListFollowsTheStoreItIsGiven() async throws {
         let local = DevicesLink(host: "mac", devices: [D.phone])
         let remote = DevicesLink(host: "studio", devices: [D.laptop])
         let registry = HostRegistry(file: F.directory().appending(path: "hosts.json"), secrets: InMemorySecretStore())
@@ -330,11 +350,9 @@ enum DeviceFixtures {
         app.hostAdded(studio)
         hosts.startAll()
         #expect(await F.eventually { studio.store.devices == [D.laptop] && app.store.devices == [D.phone] })
-        // A window showing the remote changes nothing: the pane reads This Mac's store.
-        let scene = SceneModel()
-        scene.selectHost(studio.ref)
-        #expect(app.shownScope(for: scene.selectedHost).store === studio.store)
-        #expect(DevicesPaneModel(app: app).rows.map(\.id) == [D.phone.id])
+        // The pane reads the store of the host Settings shows.
+        #expect(DevicesPaneModel(store: app.store).rows.map(\.id) == [D.phone.id])
+        #expect(DevicesPaneModel(store: studio.store).rows.map(\.id) == [D.laptop.id])
         await hosts.stopAll()
     }
 }
